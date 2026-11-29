@@ -480,8 +480,8 @@ static bool passes_on_the_clash(const walker* ob, const walker* w, bool quiet, b
     // tests: SemLineCheck.a_shot_at_an_enemy_door_strikes_it_on_every_stream_with_the_setting_on, SemBotDoor.every_swing_at_an_enemy_door_lands_with_the_setting_on
     // tests: SemBotDoor.a_door_in_two_or_four_piles_takes_one_blow_a_swing_and_no_clash_draw, QuietProbe.a_quiet_probe_meets_an_enemy_door_as_the_loud_one_does_with_the_setting_on
     // tests: SemLineCheck.a_shot_the_check_refuses_at_a_door_strikes_that_door_when_fired, SemLineCheck.an_energy_wave_does_not_pass_an_enemy_door_with_the_setting_on
-    // tests: SemKnifeBack.a_returning_knife_strikes_an_enemy_door_it_crosses_with_the_setting_on, SemLineCheck.nobody_behind_an_enemy_door_is_hit_through_it_with_the_setting_on
-    // tests: SemLineCheck.a_door_on_the_shots_path_refuses_the_check_with_the_setting_on, SemReach.the_judging_flight_passes_a_tree_without_a_draw_and_stops_at_every_door
+    // tests: SemKnifeBack.a_returning_knife_strikes_an_enemy_door_it_crosses_with_the_setting_on, SemLineCheck.nobody_behind_an_enemy_door_is_hit_through_it_with_the_setting_on, parity:archer_arrows_at_door_scen99, parity:archer_arrows_at_door_fixes_scen99
+    // tests: SemLineCheck.a_door_on_the_shots_path_refuses_the_check_with_the_setting_on, SemReach.the_judging_flight_passes_a_tree_without_a_draw_and_stops_at_every_door, parity:orc_swings_at_door_scen99, parity:orc_swings_at_door_fixes_scen99
     // tests: SemLineCheck.a_grown_tree_still_takes_the_clash_roll_with_the_setting_on, SemAi5.a_door_on_a_melee_attackers_pad_is_swung_at_with_the_setting_on, parity:tower_foe_behind_door_fixes_scen99
     if (w->is_door() && og::sim::session_gameplay_fixes() != 0)
         return false;

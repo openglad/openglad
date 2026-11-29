@@ -1625,10 +1625,16 @@ The parity goldens are captures from the old game (branch
   setting-on twins of the door rows alone (BK's by itself none). The
   nineteen twins were captured again at `2612051c`, and each is
   byte-equal to this game's run of the same row; no setting-off golden
-  and no golden of an earlier row moved.
-  `2612051c` is the commit the goldens are captured from: 446 of 446
+  and no golden of an earlier row moved. Then the door that always stops
+  what meets it (BM), whose rows came before its port: the table mirror
+  `1976ce0e` (its two pairs, below; nothing else moved), two new goldens,
+  both with the setting off. The old game does not have BM yet, so the
+  two setting-on twins of those pairs have no golden, and seventeen
+  setting-on goldens of the door rows, which recorded the clash roll at a
+  door, differ from this game's run of the same row.
+  `1976ce0e` is the commit the goldens are captured from: 448 of 448
   goldens `cmp` equal to a full capture there, and every capture there
-  `cmp`s equal to this game's run of the same row.
+  but those nineteen `cmp`s equal to this game's run of the same row.
   `tests/parity/golden/DRIFT_LEDGER.md` records each one.
 
 The rows with the setting on, by fix:
@@ -1677,6 +1683,7 @@ The rows with the setting on, by fix:
 | BJ | `orc_bot_foe_in_door_ring_fixes_scen99` (the foe search passes a ringed enemy over), `orc_bot_handed_foe_let_go_fixes_scen99` (a ringed enemy a knife handed the bot is let go at its next round), `orc_bot_near_ring_crowded_fixes_scen99` (on a crowded map the near branch counts no ringed enemy), `archer_bot_shot_past_door_fence_fixes_scen99` (an archer shut in a pen holds its foe by a shot through a gap and takes no step), `soldier_bot_outside_ring_fixes_scen99` (the shot term reads a soldier's reach without its weapon hook) `archer_bot_ring_no_cast_fixes_scen99` (the ring rule of FIRE ARROWS counts no ringed enemy) and `orc_bot_room_opens_fixes_scen99` (a bot that held the door in its way takes the enemy in the room in the tick a key opens the room's door, acting after the key holder), seven new arenas, each with its setting-off twin; captured from the old game at `2612051c`, after the port (`1a898038`; five of the twins also need BL's) |
 | BK | `orc_bot_keyed_at_wall_fixes_scen99` (a bot holding the key of the one door its key opens walks round the ring to it instead of pushing at the near doors), a new arena with its setting-off twin; and `orc_bot_keyed_door_scen99` with `orc_bot_keyed_door_fixes_scen99`, the key test the door rules share, whose fact (a door the key holder's step meets opens) holds on both settings; captured from the old game at `2612051c`, after the port (`45530591`; both twins also need BL's, which first moves their orc) |
 | BL | `orc_bot_breaks_ring_door_fixes_scen99` (a bot that gets at no enemy is handed the ring's door and strikes it), `orc_bot_lets_door_go_fixes_scen99` (it lets the door go when an enemy walks out of its pen), `orc_bot_two_rings_fixes_scen99` (the door behind which an enemy is reached through the fewest doors is handed, not the nearer one), and for the walk of a melee bot into the door it holds, `orc_bot_routes_to_held_door_fixes_scen99` (it plans its route into the door within 100 px), `orc_bot_handed_door_replans_fixes_scen99` (it re-plans at once when a door is handed), `orc_bot_held_door_start_cell_fixes_scen99` and `orc_bot_hops_into_held_door_fixes_scen99` (from beside the door, its corner inside the door's cell, it steps from its start cell into the door), and `archer_bot_random_act_keeps_door_fixes_scen99` (a bot that shoots keeps the door it holds through its random act's one-in-80 and starts its shot at the door on that act), eight new arenas, each with its setting-off twin; captured from the old game at `2612051c`, after the port (`2612051c`) |
+| BM | `archer_arrows_at_door_fixes_scen99` (the player's arrows at an enemy door with an enemy tower right behind it: every arrow strikes the door and the tower is not hit, where with the setting off an arrow wins the clash roll, flies through and strikes the tower) and `orc_swings_at_door_fixes_scen99` (the player's orc swings three times at an enemy door: every swing lands and clangs, where with the setting off a swing wins the roll and passes the door), two new arenas, each with its setting-off twin; the setting-off twins captured from the old game at `1976ce0e` |
 
 Fix AE has no row with the setting on (with it on a struck bot answers by
 fix R, and no row reaches a seat-driven archmage's hit response); its proof

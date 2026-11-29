@@ -697,6 +697,10 @@ OG_PARITY_TEST(orc_bot_room_opens_scen99)
 OG_PARITY_TEST(orc_bot_room_opens_fixes_scen99)
 OG_PARITY_TEST(archer_bot_random_act_keeps_door_scen99)
 OG_PARITY_TEST(archer_bot_random_act_keeps_door_fixes_scen99)
+OG_PARITY_TEST(archer_arrows_at_door_scen99)
+OG_PARITY_TEST(archer_arrows_at_door_fixes_scen99)
+OG_PARITY_TEST(orc_swings_at_door_scen99)
+OG_PARITY_TEST(orc_swings_at_door_fixes_scen99)
 
 #undef OG_PARITY_TEST
 
