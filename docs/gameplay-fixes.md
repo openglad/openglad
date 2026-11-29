@@ -5551,10 +5551,11 @@ door on 2026-11-24, and whether a door stops every shot on 2026-11-29
      and now take the pad question out of the rule, so the cast goes ahead
      and its weapon strikes the door on its pad;
      `orc_bot_held_door_start_cell_fixes_scen99` and
-     `orc_bot_hops_into_held_door_fixes_scen99` (fix BL) counted one blow
-     where every swing now lands, and now count at least five of their six
-     blows by tick 50 (the pin's orc lands four) and at least two of their
-     three by tick 30 (the pin's orc lands one);
+     `orc_bot_hops_into_held_door_fixes_scen99` (fix BL) counted at least
+     three and at least one blow, which their pins' orcs now reach as well
+     (four and one) since every swing at the door lands, and now count at
+     least five of their six blows by tick 50 and at least two of their
+     three by tick 30;
      `archer_bot_random_act_keeps_door_fixes_scen99` (fix BL), whose archer
      on seed 272 no longer reaches its random act while it holds its door,
      has a seed of its own, 3983, the first from 0 at which its fact flips
