@@ -242,16 +242,17 @@ TEST_F(GameplayFixesBots, mage_energy_wave_refuses_a_pad_on_a_wall)
 
 // Gameplay Fixes BH (#590): ENERGY WAVE's rule asks the fireball's pad with
 // the strict question (G.pad_clear_of_weapons). An enemy door, an enemy
-// grown tree or an enemy arrow in flight on the pad passes the plain
-// question, and fire() meets it on 4 rolls in 10: the cast then refused COULD
-// NOT FIRE after the rule's yes. With the setting on the rule says no to
+// grown tree or an enemy arrow in flight on the pad passed the plain
+// question, and fire() met it on 4 rolls in 10: the cast then refused COULD
+// NOT FIRE after the rule's yes (since Gameplay Fixes BM a door stops both). With the setting on the rule says no to
 // each, a door of the mage's own team passes, the classic rule (here one foe
 // within 110 px: no) is unchanged, and nothing draws (expect_a_strict_pad).
 // The staging is mage_energy_wave_refuses_a_pad_on_a_wall's on open grass:
 // the level-10 mage faces RIGHT from (192, 192), the tower 40 px east, faced
 // and within 110.
 // RED (the rule broken: living-03-mage.lua:120 asking `G.pad_clear(self)`):
-// the three enemy arms read true with the setting on.
+// the tree's and the arrow's arms read true with the setting on (the door's
+// stays no: since Gameplay Fixes BM the plain question refuses a door too).
 TEST_F(GameplayFixesBots, mage_energy_wave_wants_its_pad_clear_of_a_door_a_grown_tree_and_a_shot)
 {
     living* mage = settle_body(body(add(FAMILY_MAGE, 1, 192, 192, 10, 600.0f), 16, 16));

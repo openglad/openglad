@@ -936,14 +936,16 @@ TEST_F(GameplayFixesBots, druid_faerie_wants_room_where_the_bolt_stands)
 // Gameplay Fixes BH (#590): GROW TREE's rule asks the lightning's pad with
 // the strict question (G.pad_clear_of_weapons), as the elf's volleys do (fix
 // AV). An enemy door, an enemy grown tree or an enemy arrow in flight on the
-// pad passes the plain question, and fire() meets it on 4 rolls in 10: the
-// cast then refused COULD NOT FIRE after the rule's yes. With the setting on
+// pad passed the plain question, and fire() met it on 4 rolls in 10: the
+// cast then refused COULD NOT FIRE after the rule's yes (since Gameplay Fixes
+// BM a door stops both, every time). With the setting on
 // the rule says no to each, a door of the druid's own team passes, the
 // classic druid casts every roll and nothing draws (expect_a_strict_pad).
 // The staging is druid_tree_refuses_a_pad_on_a_wall's: the druid faces RIGHT
 // from (192, 192), its foe 40 px east, faced, closing and not at blows.
 // RED (the rule broken: living-13-druid.lua:278 asking `G.pad_clear(self)`):
-// the three enemy arms read true with the setting on.
+// the tree's and the arrow's arms read true with the setting on (the door's
+// stays no: since Gameplay Fixes BM the plain question refuses a door too).
 TEST_F(GameplayFixesBots, druid_tree_wants_its_pad_clear_of_a_door_a_grown_tree_and_a_shot)
 {
     living* druid = settle_body(body(add(FAMILY_DRUID, 1, 192, 192, 1, 100.0f), 16, 16));
@@ -965,7 +967,8 @@ TEST_F(GameplayFixesBots, druid_tree_wants_its_pad_clear_of_a_door_a_grown_tree_
 // faerie of its own out.
 // RED (the rule broken: the rule asking the plain pad and no room,
 // living-13-druid.lua:305 `G.summon_pad_clear(...)` -> `G.pad_clear(self)`):
-// the three enemy arms read true with the setting on.
+// the tree's and the arrow's arms read true with the setting on (the door's
+// stays no: since Gameplay Fixes BM the plain question refuses a door too).
 TEST_F(GameplayFixesBots, druid_faerie_wants_its_pad_clear_of_a_door_a_grown_tree_and_a_shot)
 {
     living* druid = settle_body(body(add(FAMILY_DRUID, 1, 200, 200, 4, 300.0f), 16, 16));

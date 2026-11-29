@@ -827,16 +827,18 @@ TEST_F(GameplayFixesBots, archer_exploding_bolt_asks_the_fire_arrows_own_pad)
 // Gameplay Fixes BH (#590): EXPLODING BOLT's rule asks the fire arrow's pad
 // with the strict question (G.pad_clear_of_weapons with the fire arrow), as
 // BARRAGE's does (fix AS). An enemy door, an enemy grown tree or an enemy
-// arrow in flight on the pad passes the plain question, and fire() meets it
+// arrow in flight on the pad passed the plain question, and fire() met it
 // on 4 rolls in 10: the cast then refused COULD NOT FIRE after the rule's
-// yes. With the setting on the rule says no to each, a door of the archer's
+// yes (since Gameplay Fixes BM a door stops both, every time). With the setting on the rule says no to each, a door of the archer's
 // own team passes, the classic gate (its foe within 130) is unchanged, and
 // nothing draws (expect_a_strict_pad). The staging is
 // archer_exploding_bolt_asks_the_fire_arrows_own_pad's on open grass: the
 // level-7 archer faces UP from (192, 184) and holds the tower 85 px above as
 // its foe, faced, in flight and past the archer's own blast.
 // RED (the rule broken: living-02-archer.lua:198 asking `G.pad_clear(self,
-// WEAPON_FIRE_ARROW)`): the three enemy arms read true with the setting on.
+// WEAPON_FIRE_ARROW)`): the tree's and the arrow's arms read true with the
+// setting on (the door's stays no: since Gameplay Fixes BM the plain question
+// refuses a door too).
 TEST_F(GameplayFixesBots, archer_exploding_bolt_wants_its_pad_clear_of_a_door_a_grown_tree_and_a_shot)
 {
     living* archer = settle_body(body(add(FAMILY_ARCHER, 1, 192, 184, 7, 300.0f), 16, 16));
@@ -952,16 +954,18 @@ TEST_F(GameplayFixesBots, barbarian_boulder_refuses_a_pad_on_a_wall)
 
 // Gameplay Fixes BH (#590): both throws' rule asks the hammer's pad with the
 // strict question (G.pad_clear_of_weapons). An enemy door, an enemy grown
-// tree or an enemy arrow in flight on the pad passes the plain question, and
-// fire() meets it on 4 rolls in 10: the throw then refused COULD NOT FIRE
-// after the rule's yes. With the setting on the rule says no to each for
+// tree or an enemy arrow in flight on the pad passed the plain question, and
+// fire() met it on 4 rolls in 10: the throw then refused COULD NOT FIRE
+// after the rule's yes (since Gameplay Fixes BM a door stops both). With the setting on the rule says no to each for
 // HURL BOULDER and for EXPLODING BOULDER, a door of the barbarian's own team
 // passes, the classic barbarian throws every roll and nothing draws
 // (expect_a_strict_pad). The staging is barbarian_boulder_refuses_a_pad_on_a_wall's
 // on open grass: the level-4 barbarian faces RIGHT from (192, 192), its foe
 // 40 px past it and a second foe 20 px from that one.
 // RED (the rule broken: living-16-barbarian.lua:166 asking `G.pad_clear(self)`):
-// the three enemy arms read true with the setting on, for both slots.
+// the tree's and the arrow's arms read true with the setting on, for both
+// slots (the door's stays no: since Gameplay Fixes BM the plain question
+// refuses a door too).
 TEST_F(GameplayFixesBots, barbarian_throws_want_the_hammers_pad_clear_of_a_door_a_grown_tree_and_a_shot)
 {
     living* barbarian = settle_body(body(add(FAMILY_BARBARIAN, 1, 192, 192, 4, 200.0f), 16, 16));

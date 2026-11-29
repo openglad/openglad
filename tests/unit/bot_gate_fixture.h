@@ -170,8 +170,10 @@ protected:
     }
 
     // Gameplay Fixes BH: a cast's rule asks its weapon's pad with the strict
-    // question. The bodies a quiet weapon probe passes (an enemy door, an
-    // enemy grown tree, an enemy arrow in flight) and a door of the caster's
+    // question. The bodies a quiet weapon probe passes (an enemy grown tree,
+    // an enemy arrow in flight, and with the setting off an enemy door: with
+    // it on a door stops the quiet question too, Gameplay Fixes BM, and both
+    // questions answer Body) and a door of the caster's
     // own team are put on the pad of the weapon the cast fires (`weapon` its
     // family, -1 the caster's current one), one at a time, in their sprites'
     // boxes (16, 12, 7 and 16 px a side). Each meets the pad and reaches away
@@ -236,15 +238,26 @@ protected:
             ASSERT_EQ(0, collide(bx, by, s, s, caster->xpos(), caster->ypos(), caster->sizex(),
                                  caster->sizey()))
                 << "the staging: the body is clear of the caster";
+            world().gameplay_fixes = 0;
             ASSERT_EQ(walker::PadAnswer::Clear, caster->fire_pad_answer(weapon))
-                << "precondition: the quiet question passes it";
+                << "precondition, the setting off: the quiet question passes it";
             ASSERT_EQ(arm.passes ? walker::PadAnswer::Clear : walker::PadAnswer::Weapon,
                       caster->fire_pad_answer(weapon, true))
-                << "precondition: the strict question";
+                << "precondition, the setting off: the strict question";
+            world().gameplay_fixes = 1;
+            const bool door_stops = arm.family == FAMILY_DOOR && !arm.passes;  // Gameplay Fixes BM
+            ASSERT_EQ(door_stops ? walker::PadAnswer::Body : walker::PadAnswer::Clear, caster->fire_pad_answer(weapon))
+                << (door_stops ? "precondition, the setting on: an enemy door stops the quiet question as it stops fire()"
+                               : "precondition, the setting on: the quiet question passes it");
+            ASSERT_EQ(door_stops ? walker::PadAnswer::Body
+                                 : (arm.passes ? walker::PadAnswer::Clear : walker::PadAnswer::Weapon),
+                      caster->fire_pad_answer(weapon, true))
+                << "precondition, the setting on: the strict question";
             EXPECT_EQ(classic, gate(caster, slot, 0)) << "the setting off: the classic answer";
             EXPECT_EQ(arm.passes, gate(caster, slot, 1))
                 << (arm.passes ? "the setting on: the weapon passes its own side"
-                               : "the setting on: fire() meets it on 4 rolls in 10, so the rule says no");
+                    : door_stops ? "the setting on: fire() meets the door every time (BM), so the rule says no"
+                                 : "the setting on: fire() meets it on 4 rolls in 10, so the rule says no");
             b->set_dead(1);
         }
         EXPECT_TRUE(gate(caster, slot, 1)) << "the pad clear again";
