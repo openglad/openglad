@@ -117,11 +117,11 @@ usual pause.
 | BF | A bot leaves a door alone | A door is a weapon-order body of 5,000 hit points that no foe search picks, and three rules written for an enemy thing reach it. A tower's or a shooting bot's line check passes on any body its test weapon meets, a door included: the test weapon meets an enemy door, as it meets every enemy weapon-order body, on the clash roll, and a door that stops it passes the check as a body does, so a bot whose foe stands behind a door shoots into the door and the shot is spent on it. A walker that walks into an enemy door swings at it, as at every body a bump attacks. And a blow makes whatever it lands on its owner's foe, a door included, after which the bot shoots at the door as at any foe until it takes another foe or the door falls. With the setting on before this fix, on Gladiator and The Tryxian Chronicles (twenty seeds of each level), 98,695 of the 104,342 checks that passed although no fighter or tent stood in the flight ended on an enemy door. | A bot attacks a door only when it is its foe, and Gameplay Fixes BL makes a door its foe only as a last resort: three rules no longer make a bot attack a door, so its line check is refused at a door, it starts no swing at a door it walks into, and a blow on a door names no foe. An enemy door on the shot's path refuses the line check, always, as a wall does: the test weapon meets the door without the clash roll and draws nothing for it, on the pad and on every step, and the check answers no. A bot (a walker no player drives) that walks into an enemy door starts no swing at it; the door stops its step as before. A blow that lands on a door, anyone's shot, blast or spell, does not make the door its owner's foe; the door still takes the blow. One exception, in the line check and the bump: a door that already is the bot's foe (a level script or a mod can name one, and Gameplay Fixes BL hands one to a bot that has no enemy it can get at) passes the check and is swung at when the bot walks into it; a blow on it names no foe either, and it stays the foe because nothing names another, so it is fought like any foe. A player's own fighter still swings at a door the player walks it into. A bot is a walker that carries no seat number: a walker with one is a player's fighter to the rule, so the measuring crews of the tests, which seat their first four fighters while nobody drives them, still swing at a door with those four (#593). A grown tree, an enemy shot in flight and every other body are as before: a tree and a shot pass the check on their clash roll, a bot that walks into a tree or a fighter swings at it, and a blow on either makes it the foe. The shot itself is not changed by this fix; since Gameplay Fixes BM (below) a door stops it, as it stops the check's test weapon, every time. What still strikes a door for a bot, each counted below: a special cast from a distance at a foe behind the door (no special's rule asks the path to its foe, #591), a CHARGE whose last step meets a door, a shot or a swing started at a foe that meets a door on its way, a pad that holds both the foe and a door, and a tent whose spawn pad lies on another side's door. What follows: a bot that holds the door's key walks into the door and opens it, where it stood and shot at it before; a bot with no key whose foe stands behind the door lets that foe go (Gameplay Fixes BJ) and, with no enemy it can get at, is handed the door as its foe (Gameplay Fixes BL), which it then breaks down, the door's own rule here; and a door still loses hit points to a shot that strays into it, to a player's blows and to whoever fights a door that is its foe, and still dies at 0 and opens. With the setting off every walker's bump on an enemy door swings and every blow names its foe, as in the classic game. Measured with the setting on, on Gladiator and The Tryxian Chronicles (twenty seeds of each level, 600 ticks), on one game with the door rules switched off and on, before any door rule, with the line check's part alone and with all three parts and Gameplay Fixes BG and BH: checks that passed on an enemy door 117,386, 80,470 (every one on a door that already was the shooter's foe) and 0; a door made a bot's foe by the bot's own shot 9,238, 5,107 and 0 times; bots' swings at a door they walked into 20,616, 22,585 and 0 (7,341 and 6,488 of them at a door that already was the bot's foe); blows that landed on a door 38,922, 31,648 and 1,204; the doors' hit points lost 1,801,741, 1,405,275 and 46,309; doors gone by tick 600 178, 181 and 2 of 6,680 (erased by a guard 144, 161 and 0, broken under blows 26, 14 and 0, opened with a key 8, 6 and 2). Of the 1,204 blows left, 553 are the measuring crews' seated fighters' (#593) and 651 the bots': the archer's FIRE ARROWS, whose eight fire arrows fly every way at once, 381; other specials 114, of them 101 cast from a distance at a foe; a shot or a swing started at a foe that met a door on its way 140; a pad that held both the foe and a door 16; a CHARGE and a tent's spawn none. On The Tryxian Chronicles' first level played to tick 2,400 (six seeds) the doors lost 117,396, 124,911 and 832 hit points, and 38, 51 and 0 of its 180 doors were gone at the end. With these three rules alone, before Gameplay Fixes BI to BL, a bot with no key stood at a door more: the ticks in which a locked door refused a step of one of the levels' bots on the classic campaigns went 101,179, 109,216 and 233,215, and of them the ticks in which the bot's live foe, not a door, stood farther off than the door 35,520, 42,638 and 210,419 (at the first two points that count leaves out a bot whose foe was the door itself, and both leave out the acts a bot spent finishing a swing or a shot at the door, so both rise more than the time bots stand at doors); with every rule they and the crew's make 10,422 stays, of which 9,237 ended within 60 ticks, 593 within 600, 547 lasted to tick 600 and in 45 the bot died, and the 840 stays longer than 60 ticks span 182,542 of the 264,369 ticks that all the stays span, 69 in 100 (see [Balance](#balance) and [Rulings (2026-11-16)](#rulings-2026-11-16), entry 6). |
 | BG | A guard passes a door or a grown tree by | The guard of a cleric's MAGIC SHIELD, a soldier's BOOMERANG and an orc captain's HOOK BLADE destroys every enemy weapon-order body inside its ring, each costing it that body's damage in hit points, and passes by only the solid scenery a pack declares, a bone wall or a war banner (#472). The rule is meant for shots in flight, but a door (5,000 hit points) and a grown tree are weapon-order bodies too, so a guard that passes an enemy door or tree erases it at once, with no key and no blow (#588). On Gladiator and The Tryxian Chronicles (twenty seeds of each level, 600 ticks, the setting on, with the line check's part of Gameplay Fixes BF) 161 of the 181 doors that were gone at tick 600 went that way. | The guard passes an enemy door and an enemy grown tree by, as it passes a bone wall or a war banner by: neither is destroyed and the guard pays nothing for it. A door then needs its key or blows, and a tree has to be cut down. Every other body the guard meets is destroyed as before: a shot in flight, a cleric's glow, a boulder, a blood stain, an enemy's circle of protection (#592). A door or a tree is weapon order and that family, because a golem's family number is a door's. The three guards ask one question for it, so the hook blade passes them by too. The grown tree was added in this work, for the maintainer to overrule (the alternative: the door alone, as he asked). Measured with the setting on, on Gladiator and The Tryxian Chronicles (twenty seeds of each level, 600 ticks), on one game before any door rule, with the line check's part of Gameplay Fixes BF alone and with every door rule: doors a guard erased 144, 161 and 0, grown trees a guard erased 20, 15 and 0, and on The Tryxian Chronicles' first level played to tick 2,400 doors a guard erased 33, 39 and 0; a guard erased no circle of protection in any measured battle, where no bot cast one and the only circles were the 260 placed on Tryxian 107 (see [Balance](#balance)). |
 | BH | A bot's cast wants its pad clear of a door, a grown tree and a shot in flight | No rule (fix Q). With the setting on before this fix the rules of the druid's GROW TREE and SUMMON FAERIE, the barbarian's HURL BOULDER and EXPLODING BOULDER, the mage's ENERGY WAVE and the archer's EXPLODING BOLT (fix AA) asked their weapon's pad the plain way: a wall, the map's edge, a foe's body or a tent on it said no, but an enemy door, an enemy grown tree or an enemy shot in flight passed, because a quiet weapon probe passed every enemy weapon-order body; `fire()` met such a body on 4 rolls in 10, so the cast was then refused `COULD NOT FIRE` and the bot had paid its swing for nothing (#590; since Gameplay Fixes BM a door stops the plain question and `fire()` alike, every time). With Gameplay Fixes BG more doors stand, and on The Tryxian Chronicles' first level (six seeds of 2,400 ticks) the druid's GROW TREE met that refusal 11 times. | The five rules ask the strict question of fix AV, as the elf's volleys and BARRAGE do: an enemy door, grown tree or shot in flight on the pad is a no, the clash roll taken as lost and nothing drawn; a body of the caster's own side still passes. SUMMON FAERIE already said no to such a body through the faerie's room (fix AR: its faerie stands on the bolt's spot in a box of the bolt's size), so for it the strict question changes no answer in stock play. The rule asks the pad, the first step of the flight, not the path: a cast from a few steps back at a foe behind a door or a wall is still made (#591). A player's cast is not asked about. Measured with the setting on, on one game with this rule switched off and on: on that level and those seeds the refusals read 0 before any door rule, 0 with the line check's part of Gameplay Fixes BF alone, 11 with every door rule but this one and 0 with it; on Gladiator and The Tryxian Chronicles (twenty seeds of each level, 600 ticks) the druid's, barbarian's, mage's and archer's casts refused `COULD NOT FIRE` after their rule's yes read 47 without it and 0 with it, and the rule said no on 1,312 pads the plain question passed: the barbarian's throws 1,115 (an enemy shot in flight on the pad 1,111 times, a door 4), GROW TREE 149 (a shot 130, a door 19), SUMMON FAERIE 47 (the faerie's room said no to each of them too), ENERGY WAVE 1 and EXPLODING BOLT none. Westlands, The Long Season and the Tower place no door, no grown tree and no druid, but the rule holds a barbarian's throw while an enemy shot in flight is on its pad (on the forty seeds 1,451 times on Westlands, 1,123 on The Long Season and 86 on the Tower), so their runs change: none of their levels fell by the measure's three errors and none rose by two, and The Long Season 4 reads two errors under, 1.38 to 1.20; on Imaginations, which places doors, it alone moved the survivors: level 3 rose by two errors, 7.28 to 7.45 (see [Balance](#balance)). |
-| BI | A door a bot cannot open is a wall to it | No rule. The route finder prices a door like any body, ten a cell, and asks the terrain alone whether a cell can be stood on, so a bot's route to its foe or to a point runs through a locked door whenever going round costs more, and a bot standing just under a door, its corner a pixel inside the door's cell, is routed from that cell straight into the door. The straight walk toward a foe or a point asks the terrain alone and steps into the door. The push an ally gives (fix X) asks the terrain alone too, so a bot standing at a door is sent into it again and again and loses its own orders each time. | For a bot (a walker no player drives), a door it cannot open, an enemy door whose key it does not hold, is a wall to its route, its straight walk and the push an ally gives it. The route is planned on a map of where the bot's kind of fighter can stand with such doors shut: it goes round such a door as round a wall, takes no diagonal past one, starts from the cell the bot's body overlaps most when its corner sits in a door's cell, and ends beside a foe whose own cell such a door closes. A route that could only fail is not searched; the route stays empty, as a failed search leaves it. A stair whose landing such a door closes is no way up or down. The straight walk takes no step whose box meets such a door, and an ally pushed toward one keeps its orders. A door the bot can open (its own side's, or one it holds the key to) is walked through and costs ten a cell, as before; a bot whose foe is a door that bars it (a level script or a mod can name one) is routed into that door and no other. A player's own fighter routes, walks and is pushed as before. A tower and a guard at its post are bots here too: a tower never moves, so its route and straight walk only turn it (along the way round such a door rather than toward the door), and a guard or a tower standing at such a door is not pushed into it. Limits: the ATTACK order's step, a FOLLOW order's step, a hurt bot's flight and the wall-following walk still step toward a door, so a bot whose foe is near (within 100 px, or anywhere on a map of more than 200 bodies, where no route is planned) can still be seen pushing at a door, as at a wall (#582); a teleporter is not a way round; a replay recorded with the setting on before this fix parts from its recording at the first route, step or push a door changes. Measured on Gladiator and The Tryxian Chronicles (twenty seeds of each level, 600 ticks, the setting on), in a measuring build of the finished game that switches the door rules off one by one: with this rule the levels' bots' stays at a locked door longer than 60 ticks went from 826 to 152 (a stay is a locked door refusing the bot a step while its foe stands beyond the door, from the first such tick to the last with gaps of up to 20 ticks), the ticks in which a locked door refused one of them a step from 233,215 to 66,753, and the walks an ally's push queued into a door the pushed bot cannot open from 127,611 to 0. |
-| BJ | A bot treats an enemy that only a locked door keeps it from as if it were not there | No rule. A bot takes, holds and walks at an enemy it could reach only through a door it cannot open: the foe searches answer the nearest enemy whatever stands between, a foe handed over by a blow, by the bot's own shot or by a script is held, the near branch of the chase counts every enemy within 100 px, an ally following the player's fighter takes its leader's foe, and a cast rule counts every enemy in its range, so an archer behind a locked door fires rings of arrows at a room it cannot get into. With Gameplay Fixes BI such a door is a wall to the bot's route, so it pushes at the door or stands beside it for the enemy behind. | For a bot (a walker no player drives, not a tower and not a guard at its post), an enemy that only a door it cannot open keeps it from is not there: with every such door open the bot could walk to the enemy, with them shut it cannot, and its own shot does not land on the enemy from where it stands. The quick foe search passes such a candidate after its cloak roll and goes on; the full scan passes it for both its picks, and with it the world's hand-out of a foe after each act; a held foe of that kind is let go at the top of the bot's next SEARCH or ATTACK round, its orders, its leader and its route cleared, which catches a foe handed over by a blow, by the bot's own shot landing, by a yell or by a script; the near branch counts no such foe; an ally following the player's fighter does not take its leader's foe of that kind and follows instead; and while a bot's cast rule is asked, the range finder leaves such enemies out. A bot with no foe that has such an enemy on its floor wanders no more: it is handed the door in its way as its foe when it has no enemy it can get at (Gameplay Fixes BL), and stays where it is when there is none to hand. An enemy the bot's shot lands on from where it stands (through an arrow slit, across water) is kept only by the shot: the bot faces it, shoots, and takes no step for it. When a door opens, the enemy is an enemy again on the next tick. A foe behind a wall or across water with no door in the way, a foe with a way round, a foe on another floor, a player's fighter, a tower and a guard at its post are as before. Limits: a struck bot still takes its striker at the blow and lets it go on its next round; a cast rule that wants no enemy near (the mage's TELEPORT, the skeleton's TUNNEL) says yes more often, which is an idle bot's cast and stays; a teleporter is not a way round; a bot can still be seen pushing at a door when its enemy is near and has a way round (the ATTACK order's step, as at a wall, #582); two sides a locked door keeps apart no longer stand and wait, each bot breaks the door in its way down (Gameplay Fixes BL); a replay recorded with the setting on before this fix parts from its recording at the first enemy let go or passed over. Measured on Gladiator and The Tryxian Chronicles (twenty seeds of each level, 600 ticks, the setting on), in a measuring build of the finished game that switches the door rules off one by one: with this rule as well the levels' bots' stays at a locked door longer than 60 ticks went from 152 to 66 (826 before the four rules), and the ticks a locked door refused one of them a step from 66,753 to 44,392; bots let go 3,303 times of an enemy only a locked door kept them from; the archers' FIRE ARROWS, whose arrows fly every way at once, was cast 524 times by a bot whose every enemy within the 400 pixels its rule scans was one only a locked door kept it from, and never with this rule, whose cast rules' part left such an enemy out of 34,541 questions of a cast rule (33,949 of them answered no). On a trial build of 2026-11-20, with Gameplay Fixes BI and every part of this rule but the cast rules' part, archers waiting behind a locked door cast a special at nobody 5,525 times, and with that part never; the finished game cannot switch that part off alone, so that figure was not measured again. |
-| BK | A bot that holds the key to a door on its way walks its route into the door | No rule. Once its enemy is within 100 px, or anywhere on a map of more than 200 bodies, a bot's chase skips the route finder and steps straight at the enemy (the near branch), whatever stands between. A bot that holds the key of the door between it and its enemy therefore steps at the wall beside the door instead of walking into the door, which its key would open. With Gameplay Fixes BI and BJ such a bot walks its route while its enemy is farther off, then pushes along the wall beside the door once it comes near. | For a bot (a walker no player drives, not a tower and not a guard at its post) whose way to its foe on its own floor only its key opens (it holds the key of a door on its floor, walks to the foe with the doors it cannot open shut, and holding no key would have no way), the near branch is not taken: its route is planned as for a far foe, it follows it, and its step into the door's cell opens the door with its key. The question is asked only where the near branch would be taken, and it draws nothing; when it acts, the near branch's draws (its foe search's cloak rolls, the ATTACK length, the swing) are not made. Nobody goes to fetch a key: this is the use of a key a bot already holds, by a monster as by a teammate. A bot with no key, a foe with a way that needs no key, a foe on another floor, a player's fighter, a tower and a guard at its post are as before. Limits: nothing changes in the ATTACK order, so a bot already in it when its enemy came near keeps its steps (as at a wall, #582); a key holder whose foe stands on a cell its own kind of fighter cannot stand on (a fish in a pond inside the room, a ghost in a wall, a 16 px foe beside a wall for a 32 px bot) gets an empty route and walks as for a far foe (not counted on the campaigns); a replay recorded with the setting on before this fix parts from its recording at the first chase that plans a route instead. Measured on Gladiator and The Tryxian Chronicles (twenty seeds of each level, 600 ticks, the setting on), in a measuring build of the finished game that switches the door rules off one by one: the rule changed the chase's branch on 35 re-plans of the levels' bots (57 with Gameplay Fixes BL as well) and moved no survivor or damage figure of any level, on the twenty seeds or on 200 further seeds of the four levels read again. On a trial build of 2026-11-20 a bot handed the key of a staged room's door at tick 200 opened it in 20 runs of 20, 48 or 49 ticks after the key, against 1 run of 20 with Gameplay Fixes BI and BJ alone; that room was not played again, since the unit tests stage a crew bot handed a key and assert that it walks its route into the door and opens it. |
-| BL | A bot with no enemy it can get at breaks down the locked door in its way | No rule. A door no bot can open stands until a key opens it or it falls to blows. With Gameplay Fixes BI and BJ a bot whose only enemies stand behind a locked door holds no foe and stays where it is, so two sides a locked door keeps apart stand and wait for as long as the level lasts. | For a bot (a walker no player drives, not a tower and not a guard at its post) that has no enemy it can get at (one it walks to with the doors it cannot open shut, or one its shot lands on from where it stands) while an enemy on its floor is one only a locked door keeps it from, the door in its way becomes its foe: the world's hand-out of a foe after each act, when it finds none, and the bot's own decision of what to do with no foe hand it the door. The door in its way is found by a walk over the bot's map, from the regions the bot gets to (its own, and those its stairs lead to, one way, at no cost) through the doors that bar it to a region from which an enemy living or tent can be reached; each door entered counts one, so two doors in a row count two, with floor between them or none, and the walk never steps back into a region the bot already gets to, so a door whose far side leads to an enemy only back through the bot's own region leads to none. Of the doors on the bot's floor beside its regions, the one through which the fewest doors are entered is handed, then the nearest (in cells from the bot), then the topmost, then the leftmost; a door that leads to no enemy (a closet's) is handed to nobody. A bot that fights only hand to hand (the orc and the small slime; the ghost has the same flag but walks through walls, so no door shuts it out) walks into the door: on its first chase after the door is handed it plans its route into the door (Gameplay Fixes BI's route ends in the door that is its foe), at any distance and on a map of more than 200 bodies, never by the chase's near branch, and it follows that route from the cell it now stands in, read anew on every step as a route planned there would read it, so its last step meets the door from every side, from below and from the right too, where it rests one pixel inside the door's cell; its bump swings at the door (Gameplay Fixes BF lets a bot swing at a door that is its foe), and an enemy near it that it could not get at even with every door open (across water, walled in) no longer pulls it off its door into an attack. A bot that shoots keeps its walk and shoots at the door from where its line check passes (the line check passes on the door that is the shooter's foe). It keeps the door while it still has no enemy it can get at and the door still leads to an enemy, even when a better door appears; when only another door does, it takes that one; the moment it can get at an enemy (a key it is given included: a door it can open is no door in its way) it lets the door go, its orders, its leader and its route cleared, and the hand-out of the same tick gives it that enemy. This keep is asked at the top of its rounds and after every act, so a bot in the middle of a swing lets go too, and of the door rules it alone lets a door go: one act in five a bot with no orders runs its random act, which one time in 80 throws its foe away for a fresh search of the foes near it; a bot holding a door does not (its draw of 80 is made as before, but the fresh search and its cloak rolls are not), so it never drops its door there and is never handed another door for having stepped aside. What gives any bot a new foe still gives a bot holding a door one: a swing or a shot at the door that passes through it onto a fighter makes that fighter its striker's foe, a bot struck by a new attacker takes the attacker, a yell gives the yeller's friends near it the yeller's attacker, and a bot that shoots, within 100 px of its door (or on a map of more than 200 bodies), takes an enemy within 100 px of it, nearer than the door, that it cannot get at even with every door open (walled in), by the chase's near branch, which a melee bot holding a door no longer takes. Every judgment still sees the held door as shut, so the enemy behind it stays out of reach until the door falls or opens. Monsters shut in a room break their door as the player's teammates outside do: no rule asks whose side a bot is on. A door keeps its 5,000 hit points, so under blows it mostly held for longer than two minutes, as measured before Gameplay Fixes BM; the key stays the fast way. Nothing is stored for the rule: the door a bot holds is its foe, which a snapshot carries. A player's fighter, a tower and a guard at its post are never handed a door. Limits: before Gameplay Fixes BM a swing or a shot at the door took the clash roll, each roll letting it through 6 times in 10, and a shot rolled again on each step its box met the door, so a shot could strike the room behind (the struck fighter was its striker's foe for a round, Gameplay Fixes BJ let it go, and the door was handed again): measured before BM on the classic campaigns, 50,596 of the 53,813 shots bots fired at the door they held met it and 21,019 flew through it, about 4 in 10, and 796 of those then struck a fighter, 229 of the 422 swings met it and 133 passed it, about 6 in 10, and the same door was handed again within 10 ticks of a fighter foe the bot's own blow had struck 769 times (1,190 times of a fighter foe taken any way); with BM a door stops every swing and shot that meets it; a crowd at a one-cell doorway strikes the door one bot at a time; a swing or a shot can strike the door beside the one it aimed at (a door next to a door: at the pad 172 swings and 2,549 shots did on the classic campaigns); a fighter whose weapon is wider than the doorway lands nothing on a door set in a wall (the cleric: the wall cells beside a one-cell door refuse its 20 px glow, as they refuse a player's cleric's); a fighter wider than the doorway is handed no such door, since it could not pass it even open (the medium slime, the two beasts); a melee bot with no route to its door (a body wider than a cell at one door of a two-door doorway) takes the old walk and strikes the door seldom; a bot that holds the key of a door behind a crowd of its own side pressed against that door is held off it (the crowd breaks the door instead); a door a level script or a mod named a bot's foe is let go like any other when the bot can get at an enemy or the door leads to none; a replay recorded with the setting on before this fix parts from its recording at the first door handed. Open, for the maintainer to rule: an archer holding a door lets it go when it can get at an enemy and is handed it again within 10 ticks, 57 times on the classic campaigns, all on Gladiator 7 and 11 (on the two traced, the enemy was one only a locked door kept the archer from on foot and its shot reached from where it stood, and the door was handed again when that enemy stepped out of the shot's line; the other 55 were not traced); the alternative is that a bot keeps its door while the only enemy it gets at is one its shot alone reaches. Measured on Gladiator and The Tryxian Chronicles (twenty seeds of each level, 600 ticks, the setting on), in a measuring build of the finished game that switches the door rules off one by one: 2,854 of the levels' bots and 34 of the crew's were handed a door, 1,134 doors in all, and bots held a door for 1,302,984 bot-ticks (one tick of one bot); the doors they held took 29,981 blows and lost 1,435,547 hit points, other doors, struck while a bot held one, 10,723 blows and 468,977 hit points; 24 of the 6,680 doors fell to blows by tick 600 (none without this rule) and 3 were opened with a key (10 without it); no blow fell on a held door that led to no enemy; a bot holding a door that could get at an enemy let the door go on the same tick 249 times and on the next 240 times, never later; and its random act's one-in-80 came 170 times while it held a door, each a time it kept the door. On Gladiator 13, 36 and 37 played to tick 1,800 (twenty seeds), 648 doors were handed: 125 fell to blows by tick 1,800, a median of 848 ticks after the door was first handed, and 30 were opened with a key; 357 held for two minutes or more after they were first handed (16 of them fell later), 109 fell to blows sooner, and 152 were first handed less than two minutes before the end, so a door mostly holds for longer than two minutes (see [Balance](#balance)). On a trial build of 2026-11-24, before the rule was finished, a staged room of twelve orcs behind a door of a third side, four crew bots outside (twenty seeds, 1,800 ticks), showed every bot of both sides handed the door on the first tick, a closet's door beside the crew taking no blow, and every crew bot letting its door go one tick after an enemy it could walk to appeared; that room was measured again with the finished rules on 2026-11-26, below. Measured on 2026-11-26, before Gameplay Fixes BM, with melee bots walking into their door and every bot keeping its door through its random act, in the same room in the unit tests' world, where every damage draw answers its least (the least a blow can do): the door fell in 6 runs of 20 (ticks 1,141 to 1,771), to the barbarian alone in 13 of 20 (ticks 1,359 to 1,587) and to the twelve orcs alone in none (on average 1,713 of its 5,000 hit points off by tick 1,800: one orc at a time strikes it from the doorway); over those 60 runs a bot holding a door drew its random act's one-in-80 97 times, each a time it kept its door; with one fighter of each family alone outside and the orcs inside at their posts (six seeds of 1,800 ticks) the door fell to the soldier in 5 runs of 6 and to the fire elemental, the thief, the orc captain and the barbarian in 6 of 6, an orc took 1,498 of its hit points on average, a small slime 145 and a faerie 370 (their blows are light, and a small slime swings about once in 36 ticks against an orc's once in 9: its swing is its whole 28-frame animation and its pause between swings counts down only after it), the cleric none, and the medium slime, the two beasts and the ghost were never handed it. |
-| BM | A door always stops what meets it | A door is a weapon-order body, and two hostile weapon-order bodies that meet pass each other on 6 rolls in 10 (`rng(10) > 3`), the original game's roll: a shot or a swing that meets an enemy door passes through it 6 times in 10, the roll drawn before its box is compared with the door's, once for each 32-pixel map cell of its box that holds the door (most doors are filed in two or four), and a shot rolls again on each step its box meets the door, so a shot that passes can strike the fighter behind the door. A quiet question about a pad (the bot rules' pad questions) passes a door, and asked the strict way takes the roll as lost. With the setting on before this fix only the line check's test weapon met a door without the roll (Gameplay Fixes BF); what was measured at the doors bots held then is in the BL row. | With the setting on a live enemy door is offered no roll, whoever meets it, and nothing is drawn for it: the box test decides, so a door whose box a shot in flight, a swing's or a shot's pad, a quiet question or a returning knife's probe meets stops it, every time. An arrow fired at a locked door strikes it, a swing at it lands, and nobody behind it is hit through it. The line check's test weapon and the real shot meet a door the same way, so the check and the shot agree (Gameplay Fixes BF's exception for the test weapon is this rule now). A quiet question about a pad answers at a door what the swing meets there: a door on the pad is in the way of the plain question as of the strict one, so the bot rules that ask a pad (fixes AV, AS, AA and BH) say no as before. A melee-only bot that faces its foe, in its ATTACK order (fix BC) or the chase's near branch (fix BB), swings only at a foe's body on its pad, and an enemy door there that is not its foe is none (a bot leaves a door alone, fix BF), so it steps at the door as it did before this fix: its bump starts no swing, and a door it holds the key to opens to its step. A door that is its foe is swung at. A struck door takes the blow as before, one damage draw a blow; a door filed in two or four map cells is struck once a step. The wave family (ENERGY WAVE: flying, immortal, no-collide) does not pass a door: each strike wears the wave by the damage it deals, and when its hit points run out it becomes the next of its three stages (WAVE, WAVE2, WAVE3), so one wave strikes a door a few times over its life, not on every act. A returning knife still flies through a door untouched, but its probe strikes every enemy door the knife crosses, on each step it meets it, and quarters the knife's damage each time. Left as they are: a side's own door, which its side walks through and its weapons pass on both settings (the friendly pass comes before the roll; without it a side's own shot would open its own door, since a door its side meets is not locked to it); a grown tree and an enemy shot in flight, which still take the roll; a door's 5,000 hit points; and a guard's pass of a door (Gameplay Fixes BG asks no such question). With the setting off the roll stays at a door, as in the classic game. |
+| BI | A door a bot cannot open is a wall to it | No rule. The route finder prices a door like any body, ten a cell, and asks the terrain alone whether a cell can be stood on, so a bot's route to its foe or to a point runs through a locked door whenever going round costs more, and a bot standing just under a door, its corner a pixel inside the door's cell, is routed from that cell straight into the door. The straight walk toward a foe or a point asks the terrain alone and steps into the door. The push an ally gives (fix X) asks the terrain alone too, so a bot standing at a door is sent into it again and again and loses its own orders each time. | For a bot (a walker no player drives), a door it cannot open, an enemy door whose key it does not hold, is a wall to its route, its straight walk and the push an ally gives it. The route is planned on a map of where the bot's kind of fighter can stand with such doors shut: it goes round such a door as round a wall, takes no diagonal past one, starts from the cell the bot's body overlaps most when its corner sits in a door's cell, and ends beside a foe whose own cell such a door closes. A route that could only fail is not searched; the route stays empty, as a failed search leaves it. A stair whose landing such a door closes is no way up or down. The straight walk takes no step whose box meets such a door, and an ally pushed toward one keeps its orders. A door the bot can open (its own side's, or one it holds the key to) is walked through and costs ten a cell, as before; a bot whose foe is a door that bars it (a level script or a mod can name one) is routed into that door and no other. A player's own fighter routes, walks and is pushed as before. A tower and a guard at its post are bots here too: a tower never moves, so its route and straight walk only turn it (along the way round such a door rather than toward the door), and a guard or a tower standing at such a door is not pushed into it. Limits: the ATTACK order's step, a FOLLOW order's step, a hurt bot's flight and the wall-following walk still step toward a door, so a bot whose foe is near (within 100 px, or anywhere on a map of more than 200 bodies, where no route is planned) can still be seen pushing at a door, as at a wall (#582); a teleporter is not a way round; a replay recorded with the setting on before this fix parts from its recording at the first route, step or push a door changes. Measured on Gladiator and The Tryxian Chronicles (twenty seeds of each level, 600 ticks, the setting on), in a measuring build of the game before Gameplay Fixes BM that switches the door rules off one by one: with this rule the levels' bots' stays at a locked door longer than 60 ticks went from 826 to 152 (a stay is a locked door refusing the bot a step while its foe stands beyond the door, from the first such tick to the last with gaps of up to 20 ticks), the ticks in which a locked door refused one of them a step from 233,215 to 66,753, and the walks an ally's push queued into a door the pushed bot cannot open from 127,611 to 0. |
+| BJ | A bot treats an enemy that only a locked door keeps it from as if it were not there | No rule. A bot takes, holds and walks at an enemy it could reach only through a door it cannot open: the foe searches answer the nearest enemy whatever stands between, a foe handed over by a blow, by the bot's own shot or by a script is held, the near branch of the chase counts every enemy within 100 px, an ally following the player's fighter takes its leader's foe, and a cast rule counts every enemy in its range, so an archer behind a locked door fires rings of arrows at a room it cannot get into. With Gameplay Fixes BI such a door is a wall to the bot's route, so it pushes at the door or stands beside it for the enemy behind. | For a bot (a walker no player drives, not a tower and not a guard at its post), an enemy that only a door it cannot open keeps it from is not there: with every such door open the bot could walk to the enemy, with them shut it cannot, and its own shot does not land on the enemy from where it stands. The quick foe search passes such a candidate after its cloak roll and goes on; the full scan passes it for both its picks, and with it the world's hand-out of a foe after each act; a held foe of that kind is let go at the top of the bot's next SEARCH or ATTACK round, its orders, its leader and its route cleared, which catches a foe handed over by a blow, by the bot's own shot landing, by a yell or by a script; the near branch counts no such foe; an ally following the player's fighter does not take its leader's foe of that kind and follows instead; and while a bot's cast rule is asked, the range finder leaves such enemies out. A bot with no foe that has such an enemy on its floor wanders no more: it is handed the door in its way as its foe when it has no enemy it can get at (Gameplay Fixes BL), and stays where it is when there is none to hand. An enemy the bot's shot lands on from where it stands (through an arrow slit, across water) is kept only by the shot: the bot faces it, shoots, and takes no step for it. When a door opens, the enemy is an enemy again on the next tick. A foe behind a wall or across water with no door in the way, a foe with a way round, a foe on another floor, a player's fighter, a tower and a guard at its post are as before. Limits: a struck bot still takes its striker at the blow and lets it go on its next round; a cast rule that wants no enemy near (the mage's TELEPORT, the skeleton's TUNNEL) says yes more often, which is an idle bot's cast and stays; a teleporter is not a way round; a bot can still be seen pushing at a door when its enemy is near and has a way round (the ATTACK order's step, as at a wall, #582); two sides a locked door keeps apart no longer stand and wait, each bot breaks the door in its way down (Gameplay Fixes BL); a replay recorded with the setting on before this fix parts from its recording at the first enemy let go or passed over. Measured on Gladiator and The Tryxian Chronicles (twenty seeds of each level, 600 ticks, the setting on), in a measuring build of the game before Gameplay Fixes BM that switches the door rules off one by one: with this rule as well the levels' bots' stays at a locked door longer than 60 ticks went from 152 to 66 (826 before the four rules), and the ticks a locked door refused one of them a step from 66,753 to 44,392; bots let go 3,303 times of an enemy only a locked door kept them from; the archers' FIRE ARROWS, whose arrows fly every way at once, was cast 524 times by a bot whose every enemy within the 400 pixels its rule scans was one only a locked door kept it from, and never with this rule, whose cast rules' part left such an enemy out of 34,541 questions of a cast rule (33,949 of them answered no). On a trial build of 2026-11-20, with Gameplay Fixes BI and every part of this rule but the cast rules' part, archers waiting behind a locked door cast a special at nobody 5,525 times, and with that part never; the finished game cannot switch that part off alone, so that figure was not measured again. |
+| BK | A bot that holds the key to a door on its way walks its route into the door | No rule. Once its enemy is within 100 px, or anywhere on a map of more than 200 bodies, a bot's chase skips the route finder and steps straight at the enemy (the near branch), whatever stands between. A bot that holds the key of the door between it and its enemy therefore steps at the wall beside the door instead of walking into the door, which its key would open. With Gameplay Fixes BI and BJ such a bot walks its route while its enemy is farther off, then pushes along the wall beside the door once it comes near. | For a bot (a walker no player drives, not a tower and not a guard at its post) whose way to its foe on its own floor only its key opens (it holds the key of a door on its floor, walks to the foe with the doors it cannot open shut, and holding no key would have no way), the near branch is not taken: its route is planned as for a far foe, it follows it, and its step into the door's cell opens the door with its key. The question is asked only where the near branch would be taken, and it draws nothing; when it acts, the near branch's draws (its foe search's cloak rolls, the ATTACK length, the swing) are not made. Nobody goes to fetch a key: this is the use of a key a bot already holds, by a monster as by a teammate. A bot with no key, a foe with a way that needs no key, a foe on another floor, a player's fighter, a tower and a guard at its post are as before. Limits: nothing changes in the ATTACK order, so a bot already in it when its enemy came near keeps its steps (as at a wall, #582); a key holder whose foe stands on a cell its own kind of fighter cannot stand on (a fish in a pond inside the room, a ghost in a wall, a 16 px foe beside a wall for a 32 px bot) gets an empty route and walks as for a far foe (not counted on the campaigns); a replay recorded with the setting on before this fix parts from its recording at the first chase that plans a route instead. Measured on Gladiator and The Tryxian Chronicles (twenty seeds of each level, 600 ticks, the setting on), in a measuring build of the game before Gameplay Fixes BM that switches the door rules off one by one: the rule changed the chase's branch on 35 re-plans of the levels' bots (57 with Gameplay Fixes BL as well) and moved no survivor or damage figure of any level, on the twenty seeds or on 200 further seeds of the four levels read again. On a trial build of 2026-11-20 a bot handed the key of a staged room's door at tick 200 opened it in 20 runs of 20, 48 or 49 ticks after the key, against 1 run of 20 with Gameplay Fixes BI and BJ alone; that room was not played again, since the unit tests stage a crew bot handed a key and assert that it walks its route into the door and opens it. |
+| BL | A bot with no enemy it can get at breaks down the locked door in its way | No rule. A door no bot can open stands until a key opens it or it falls to blows. With Gameplay Fixes BI and BJ a bot whose only enemies stand behind a locked door holds no foe and stays where it is, so two sides a locked door keeps apart stand and wait for as long as the level lasts. | For a bot (a walker no player drives, not a tower and not a guard at its post) that has no enemy it can get at (one it walks to with the doors it cannot open shut, or one its shot lands on from where it stands) while an enemy on its floor is one only a locked door keeps it from, the door in its way becomes its foe: the world's hand-out of a foe after each act, when it finds none, and the bot's own decision of what to do with no foe hand it the door. The door in its way is found by a walk over the bot's map, from the regions the bot gets to (its own, and those its stairs lead to, one way, at no cost) through the doors that bar it to a region from which an enemy living or tent can be reached; each door entered counts one, so two doors in a row count two, with floor between them or none, and the walk never steps back into a region the bot already gets to, so a door whose far side leads to an enemy only back through the bot's own region leads to none. Of the doors on the bot's floor beside its regions, the one through which the fewest doors are entered is handed, then the nearest (in cells from the bot), then the topmost, then the leftmost; a door that leads to no enemy (a closet's) is handed to nobody. A bot that fights only hand to hand (the orc and the small slime; the ghost has the same flag but walks through walls, so no door shuts it out) walks into the door: on its first chase after the door is handed it plans its route into the door (Gameplay Fixes BI's route ends in the door that is its foe), at any distance and on a map of more than 200 bodies, never by the chase's near branch, and it follows that route from the cell it now stands in, read anew on every step as a route planned there would read it, so its last step meets the door from every side, from below and from the right too, where it rests one pixel inside the door's cell; its bump swings at the door (Gameplay Fixes BF lets a bot swing at a door that is its foe), and an enemy near it that it could not get at even with every door open (across water, walled in) no longer pulls it off its door into an attack. A bot that shoots keeps its walk and shoots at the door from where its line check passes (the line check passes on the door that is the shooter's foe). It keeps the door while it still has no enemy it can get at and the door still leads to an enemy, even when a better door appears; when only another door does, it takes that one; the moment it can get at an enemy (a key it is given included: a door it can open is no door in its way) it lets the door go, its orders, its leader and its route cleared, and the hand-out of the same tick gives it that enemy. This keep is asked at the top of its rounds and after every act, so a bot in the middle of a swing lets go too, and of the door rules it alone lets a door go: one act in five a bot with no orders runs its random act, which one time in 80 throws its foe away for a fresh search of the foes near it; a bot holding a door does not (its draw of 80 is made as before, but the fresh search and its cloak rolls are not), so it never drops its door there and is never handed another door for having stepped aside. What gives any bot a new foe still gives a bot holding a door one: a swing or a shot at the door that passes through it onto a fighter makes that fighter its striker's foe, a bot struck by a new attacker takes the attacker, a yell gives the yeller's friends near it the yeller's attacker, and a bot that shoots, within 100 px of its door (or on a map of more than 200 bodies), takes an enemy within 100 px of it, nearer than the door, that it cannot get at even with every door open (walled in), by the chase's near branch, which a melee bot holding a door no longer takes. Every judgment still sees the held door as shut, so the enemy behind it stays out of reach until the door falls or opens. Monsters shut in a room break their door as the player's teammates outside do: no rule asks whose side a bot is on. A door keeps its 5,000 hit points, so under blows it mostly held for longer than two minutes, as measured before Gameplay Fixes BM; the key stays the fast way. Nothing is stored for the rule: the door a bot holds is its foe, which a snapshot carries. A player's fighter, a tower and a guard at its post are never handed a door. Limits: before Gameplay Fixes BM a swing or a shot at the door took the clash roll, each roll letting it through 6 times in 10, and a shot rolled again on each step its box met the door, so a shot could strike the room behind (the struck fighter was its striker's foe for a round, Gameplay Fixes BJ let it go, and the door was handed again): measured before BM on the classic campaigns, 50,596 of the 53,813 shots bots fired at the door they held met it and 21,019 flew through it, about 4 in 10, and 796 of those then struck a fighter, 229 of the 422 swings met it and 133 passed it, about 6 in 10, and the same door was handed again within 10 ticks of a fighter foe the bot's own blow had struck 769 times (1,190 times of a fighter foe taken any way); with BM a door stops every swing and shot that meets it; a crowd at a one-cell doorway strikes the door one bot at a time; a swing or a shot can strike the door beside the one it aimed at (a door next to a door: at the pad 172 swings and 2,549 shots did on the classic campaigns); a fighter whose weapon is wider than the doorway lands nothing on a door set in a wall (the cleric: the wall cells beside a one-cell door refuse its 20 px glow, as they refuse a player's cleric's); a fighter wider than the doorway is handed no such door, since it could not pass it even open (the medium slime, the two beasts); a melee bot with no route to its door (a body wider than a cell at one door of a two-door doorway) takes the old walk and strikes the door seldom; a bot that holds the key of a door behind a crowd of its own side pressed against that door is held off it (the crowd breaks the door instead); a door a level script or a mod named a bot's foe is let go like any other when the bot can get at an enemy or the door leads to none; a replay recorded with the setting on before this fix parts from its recording at the first door handed. Open, for the maintainer to rule: an archer holding a door lets it go when it can get at an enemy and is handed it again within 10 ticks, 57 times on the classic campaigns before Gameplay Fixes BM, all on Gladiator 7 and 11 (on the two traced, the enemy was one only a locked door kept the archer from on foot and its shot reached from where it stood, and the door was handed again when that enemy stepped out of the shot's line; the other 55 were not traced), and 41 times with it, all on Gladiator 7; the alternative is that a bot keeps its door while the only enemy it gets at is one its shot alone reaches. Measured on Gladiator and The Tryxian Chronicles (twenty seeds of each level, 600 ticks, the setting on), in a measuring build of the game before Gameplay Fixes BM that switches the door rules off one by one: 2,854 of the levels' bots and 34 of the crew's were handed a door, 1,134 doors in all, and bots held a door for 1,302,984 bot-ticks (one tick of one bot); the doors they held took 29,981 blows and lost 1,435,547 hit points, other doors, struck while a bot held one, 10,723 blows and 468,977 hit points; 24 of the 6,680 doors fell to blows by tick 600 (none without this rule) and 3 were opened with a key (10 without it); no blow fell on a held door that led to no enemy; a bot holding a door that could get at an enemy let the door go on the same tick 249 times and on the next 240 times, never later; and its random act's one-in-80 came 170 times while it held a door, each a time it kept the door. On Gladiator 13, 36 and 37 played to tick 1,800 (twenty seeds), 648 doors were handed: 125 fell to blows by tick 1,800, a median of 848 ticks after the door was first handed, and 30 were opened with a key; 357 held for two minutes or more after they were first handed (16 of them fell later), 109 fell to blows sooner, and 152 were first handed less than two minutes before the end, so before Gameplay Fixes BM a door mostly held for longer than two minutes (see [Balance](#balance)). On a trial build of 2026-11-24, before the rule was finished, a staged room of twelve orcs behind a door of a third side, four crew bots outside (twenty seeds, 1,800 ticks), showed every bot of both sides handed the door on the first tick, a closet's door beside the crew taking no blow, and every crew bot letting its door go one tick after an enemy it could walk to appeared; that room was measured again with the finished rules on 2026-11-26, below. Measured on 2026-11-26, before Gameplay Fixes BM, with melee bots walking into their door and every bot keeping its door through its random act, in the same room in the unit tests' world, where every damage draw answers its least (the least a blow can do): the door fell in 6 runs of 20 (ticks 1,141 to 1,771), to the barbarian alone in 13 of 20 (ticks 1,359 to 1,587) and to the twelve orcs alone in none (on average 1,713 of its 5,000 hit points off by tick 1,800: one orc at a time strikes it from the doorway); over those 60 runs a bot holding a door drew its random act's one-in-80 97 times, each a time it kept its door; with one fighter of each family alone outside and the orcs inside at their posts (six seeds of 1,800 ticks) the door fell to the soldier in 5 runs of 6 and to the fire elemental, the thief, the orc captain and the barbarian in 6 of 6, an orc took 1,498 of its hit points on average, a small slime 145 and a faerie 370 (their blows are light, and a small slime swings about once in 36 ticks against an orc's once in 9: its swing is its whole 28-frame animation and its pause between swings counts down only after it), the cleric none, and the medium slime, the two beasts and the ghost were never handed it. |
+| BM | A door always stops what meets it | A door is a weapon-order body, and two hostile weapon-order bodies that meet pass each other on 6 rolls in 10 (`rng(10) > 3`), the original game's roll: a shot or a swing that meets an enemy door passes through it 6 times in 10, the roll drawn before its box is compared with the door's, once for each 32-pixel map cell of its box that holds the door (most doors are filed in two or four), and a shot rolls again on each step its box meets the door, so a shot that passes can strike the fighter behind the door. A quiet question about a pad (the bot rules' pad questions) passes a door, and asked the strict way takes the roll as lost. With the setting on before this fix only the line check's test weapon met a door without the roll (Gameplay Fixes BF); what was measured at the doors bots held then is in the BL row. | With the setting on a live enemy door is offered no roll, whoever meets it, and nothing is drawn for it: the box test decides, so a door whose box a shot in flight, a swing's or a shot's pad, a quiet question or a returning knife's probe meets stops it, every time. An arrow fired at a locked door strikes it, a swing at it lands, and nobody behind it is hit through it. The line check's test weapon and the real shot meet a door the same way, so the check and the shot agree (Gameplay Fixes BF's exception for the test weapon is this rule now). A quiet question about a pad answers at a door what the swing meets there: a door on the pad is in the way of the plain question as of the strict one, so the bot rules that ask a pad (fixes AV, AS, AA and BH) say no as before. A melee-only bot that faces its foe, in its ATTACK order (fix BC) or the chase's near branch (fix BB), swings only at a foe's body on its pad, and an enemy door there that is not its foe is none (a bot leaves a door alone, fix BF), so it steps at the door as it did before this fix: its bump starts no swing, and a door it holds the key to opens to its step. A door that is its foe is swung at. A struck door takes the blow as before, one damage draw a blow; a door filed in two or four map cells is struck once a step. The wave family (ENERGY WAVE: flying, immortal, no-collide) does not pass a door: each strike wears the wave by the damage it deals, and when its hit points run out it becomes the next of its three stages (WAVE, WAVE2, WAVE3), so one wave strikes a door a few times over its life, not on every act. A returning knife still flies through a door untouched, but its probe strikes every enemy door the knife crosses, on each step it meets it, and quarters the knife's damage each time. Left as they are: a side's own door, which its side walks through and its weapons pass on both settings (the friendly pass comes before the roll; without it a side's own shot would open its own door, since a door its side meets is not locked to it); a grown tree and an enemy shot in flight, which still take the roll; a door's 5,000 hit points; and a guard's pass of a door (Gameplay Fixes BG asks no such question). Measured on Gladiator and The Tryxian Chronicles (twenty seeds of each level, 600 ticks, the setting on), in a measuring build of the game with this fix that switches it off (with it off it plays seed for seed as the game before it) and can give doors more hit points: no shot or swing passed an enemy door, at any door health measured; of the shots bots fired at the door they held 48,705 met it and none flew through it, against 21,019 of 50,596 before this fix, 796 of which then struck a fighter; of their swings 130 met it and none passed it, against 133 of 229; of the weapons in play 52,058 met an enemy door and none passed one, against 13,219 of 54,904, 1,013 of which then struck a fighter; and the same door was handed again within 10 ticks of a fighter foe 43 times, against 1,190. Doors fall sooner: on Gladiator 13, 36 and 37 played to tick 1,800 (twenty seeds) a door bots were handed that fell to blows fell a median of 664 ticks (54.2 s) after its first blow, against 994 (81.1 s) before this fix, and 175 such doors fell by tick 1,800, against 125; 302 held for two minutes or more after they were first handed and 169 fell sooner, against 357 and 109, so a door still mostly holds for longer than two minutes; on the whole of both campaigns 74 of the 6,680 doors fell to blows by tick 600, against 24; and the staged room of the BL row lost its door in 20 runs of 20 (ticks 455 to 1,422), against 6. A door keeps its 5,000 hit points; with doors given 7,500, 10,000 or 12,500 the same median read 873.5 ticks (71.3 s), 1,007 (82.2 s) and 1,143.5 (93.3 s), readings for the maintainer to choose from. The levels: Gladiator reads 113.95 survivors per run of the campaign against 116.90 before this fix (m -2.95, se 2.36), The Tryxian Chronicles 39.50 against 39.85 (-0.35, 0.29), and no level moved by two errors (see [Balance](#balance)). Limits: a side's own door still lets its own side's weapons through (536 weapons met one, 225 of which struck a fighter later in their flight; 545 and 204 before this fix); a melee-only bot whose pad holds an enemy door that is not its foe and an enemy fighter as well swings at neither and steps (asked 4 times on the classic campaigns, each a ghost on Gladiator 45 that then moved; 49 times before this fix), and 71 of the 92 swings and shots whose pad met an enemy door and an enemy fighter struck the door, 69 of them the measuring crews' seated fighters' (72 of 166 before this fix, when 53 struck the shooter's foe), while in a staged corner, every placement where such a bot's pad meets both (7,616 placements, twenty streams of 300 ticks), it landed 3,879,214 blows on its foe and 125,278 on the door, against 3,649,406 and 285,783 before this fix, and nothing on its foe in no run; the wave family and the returning knife as said above. Open, for the maintainer to rule: the archers that let a door go and take it back (the BL row) did so 41 times, all on Gladiator 7, against 57. With the setting off the roll stays at a door, as in the classic game. |
 
 TELEPORT, REVEAL, CLOAK and ENERGY WAVE are unchanged as casts (their bot
 rules are in [Bots](#bots)): each does something whenever it is cast
@@ -927,24 +927,25 @@ Fixes X to BM, in play:
   shooter's chase near its door still give it a new foe, as they give any
   bot one. Monsters shut in a room do this as much as the crew outside. A
   door keeps its 5,000 hit points, so under blows it mostly held for
-  longer than two minutes (measured before Gameplay Fixes BM, when a
-  shot or a swing could pass through it). Nothing is stored: the held door is the bot's
-  foe, which a snapshot carries. A player's fighter, a tower and a guard
-  at its post are never handed a door. Before Gameplay Fixes BM a swing or
-  a shot at the door passed through it on six rolls in ten (with BM a door
-  stops every one that meets it); a crowd at a one-cell doorway
+  longer than two minutes (measured before Gameplay Fixes BM, when a shot
+  or a swing could pass through it). Nothing is stored: the held door is
+  the bot's foe, which a snapshot carries. A player's fighter, a tower and
+  a guard at its post are never handed a door. Before Gameplay Fixes BM a
+  swing or a shot at the door passed through it on six rolls in ten (with
+  BM a door stops every one that meets it); a crowd at a one-cell doorway
   strikes it one bot at a time, a swing can strike the door beside it, a
   fighter whose weapon is wider than the doorway (the cleric) lands
   nothing on a door set in a wall, a melee bot with no route to its door
   takes the old walk, a bot holding the key of a door behind a crowd of
   its own side pressed against that door is held off it, and a door a
   script named a bot's foe is let go like any other. With the setting off
-  nothing is asked, so no setting-off golden moves. Measured the same way:
-  2,888 bots were handed 1,134 doors, 24 doors fell to blows by tick 600,
-  a bot that could get at an enemy let its door go on that tick or the
-  next, and on Gladiator 7 and 11 archers let their door go and took it
-  again within 10 ticks 57 times, which is open, for the maintainer to
-  rule (see [Balance](#balance)).
+  nothing is asked, so no setting-off golden moves. Measured the same way,
+  before Gameplay Fixes BM: 2,888 bots were handed 1,134 doors, 24 doors
+  fell to blows by tick 600, a bot that could get at an enemy let its door
+  go on that tick or the next, and on Gladiator 7 and 11 archers let their
+  door go and took it again within 10 ticks 57 times (41 times with BM,
+  all on Gladiator 7), which is open, for the maintainer to rule (see
+  [Balance](#balance)).
 - **BM.** A door is a weapon-order body, and the original game lets two
   hostile weapon-order bodies that meet pass each other on 6 rolls in 10,
   so a shot or a swing passed through a door it could not open more often
@@ -961,17 +962,27 @@ Fixes X to BM, in play:
   question about a pad answers at a door what the swing meets: the bot
   rules that ask a pad say no as before, and a melee-only bot that faces
   its foe, in its ATTACK order or the chase's near branch, swings only at
-  a foe's body on its pad: an enemy door there that is not its foe is
-  none (a bot leaves a door alone, BF), so it steps at the door as before,
-  and a door it holds the key to opens to its step. A door in two or four
-  map cells is struck once a step. The wave family does not pass a door
-  (each strike wears it, and it becomes its next stage when it is worn
-  out); a returning knife's probe strikes every enemy door the knife
-  crosses. A side's own door, a grown tree and a shot in flight
-  are as before (the first is passed by its own side's weapons, the other
-  two on the roll), a door keeps its 5,000 hit points, and a guard's pass
-  of a door (BG) asks no such question. With the setting off the roll
-  stays, so no setting-off golden moves.
+  a foe's body on its pad: an enemy door there that is not its foe is none
+  (a bot leaves a door alone, BF), so it steps at the door as before, and
+  a door it holds the key to opens to its step. A door in two or four map
+  cells is struck once a step. The wave family does not pass a door (each
+  strike wears it, and it becomes its next stage when it is worn out); a
+  returning knife's probe strikes every enemy door the knife crosses. A
+  side's own door, a grown tree and a shot in flight are as before (the
+  first is passed by its own side's weapons, the other two on the roll), a
+  door keeps its 5,000 hit points, and a guard's pass of a door (BG) asks
+  no such question. Measured on the classic campaigns (twenty seeds, 600
+  ticks): no shot or swing passed an enemy door, where before this fix
+  21,019 of the 50,596 shots and 133 of the 229 swings that met the door
+  their bot held passed it; doors fall sooner (on Gladiator 13, 36 and 37
+  played to tick 1,800 a median of 664 ticks, 54.2 s, from the first blow
+  to the fall, against 994, 81.1 s; 74 doors fell to blows by tick 600
+  against 24); a door keeps its 5,000 hit points, and that median at
+  7,500, 10,000 and 12,500 (873.5, 1,007 and 1,143.5 ticks) is for the
+  maintainer to choose from; Gladiator reads 113.95 survivors per run
+  against 116.90 and no level moved by two errors (see
+  [Balance](#balance)). With the setting off the roll stays, so no
+  setting-off golden moves.
 
 ## Refusals at a glance
 
@@ -4277,16 +4288,17 @@ bot cannot open is a wall to it; BJ, a bot treats an enemy that only a
 locked door keeps it from as if it were not there; BK, a bot that holds
 the key to a door on its way walks its route into the door; and BL, a bot
 with no enemy it can get at breaks down the locked door in its way. They
-were measured on the finished game with the setting on and off, and with
-the setting on in a measuring build of it, never committed, that switches
-the four rules off one by one, the last first. With all four switched off
-it plays seed for seed as the game before them (the game of the paragraph
-above, with Gameplay Fixes BF, BG and BH); with BI alone, with BI and BJ,
-and with BI, BJ and BK it plays seed for seed as the game read when each
-rule was added; and counting changes nothing (with every rule the counted
-runs read the finished game's rows seed for seed). A sixth point keeps all
-four rules but a bot that fights only hand to hand no longer walks into
-the door it holds.
+were measured, before Gameplay Fixes BM (below), on the game with the four
+rules finished, with the setting on and off, and with the setting on in a
+measuring build of it, never committed, that switches the four rules off
+one by one, the last first. With all four switched off it plays seed for
+seed as the game before them (the game of the paragraph above, with
+Gameplay Fixes BF, BG and BH); with BI alone, with BI and BJ, and with BI,
+BJ and BK it plays seed for seed as the game read when each rule was
+added; and counting changes nothing (with every rule the counted runs read
+the finished game's rows seed for seed). A sixth point keeps all four
+rules but a bot that fights only hand to hand no longer walks into the
+door it holds.
 
 With the calibration suites: Westlands, The Long Season and the Tower
 read, with either setting, what they read before the four rules, seed for
@@ -4316,66 +4328,68 @@ up to 20 ticks, counted a little differently from the paragraph above,
 since here a stay also ends where the door changes and the crew's seats,
 which nobody drives, are not counted: the game before the four rules reads
 10,241 stays and 830 longer than 60 ticks with the crew's bots, against
-10,422 and 840 there; the levels' bots are every bot but the crew's):
+10,422 and 840 there; the levels' bots are every bot but the crew's; the
+last column, every rule and Gameplay Fixes BM, was measured on 2026-11-29
+in a measuring build of the game with BM, below):
 
-| count | before the four rules (with BF, BG and BH) | BI | BI and BJ | BI, BJ and BK | all four | all four, no walk into a held door |
-|---|---|---|---|---|---|---|
-| the levels' bots' stays at a locked door longer than 60 ticks | 826 | 152 | 66 | 66 | 65 | 65 |
-| ... the ticks those stays span | 180,723 | 13,617 | 6,060 | 6,061 | 5,943 | 5,943 |
-| bot-ticks one of the levels' bots stood pressed at a locked door, its foe beyond it | 210,419 | 45,381 | 12,966 | 12,929 | 13,198 | 13,258 |
-| bot-ticks a locked door refused any step of one of the levels' bots, a door holder's at its own door included | 233,215 | 66,753 | 44,392 | 44,376 | 52,927 | 53,275 |
-| walks an ally's push queued into a door the pushed bot cannot open | 127,611 | 0 | 0 | 0 | 0 | 0 |
-| enemies let go that only a locked door kept the bot from | 0 | 0 | 3,303 | 3,303 | 3,474 | 3,436 |
-| FIRE ARROWS cast with only such enemies in its scan | 504 | 524 | 0 | 0 | 0 | 0 |
-| re-plans the key holder's rule changed | 0 | 0 | 0 | 35 | 57 | 40 |
-| bots handed a door | 0 | 0 | 0 | 0 | 2,888 | 2,891 |
-| bot-ticks holding a door | 0 | 0 | 0 | 0 | 1,302,984 | 1,312,234 |
-| blows on the door a bot held | 0 | 0 | 0 | 0 | 29,981 | 29,931 |
-| doors broken by blows by tick 600 (of 6,680) | 0 | 0 | 0 | 0 | 24 | 23 |
-| doors opened with a key by tick 600 | 2 | 23 | 10 | 10 | 3 | 3 |
-| Gladiator, crew survivors per run of the campaign | 116.65 | 117.50 | 115.00 | 115.00 | 116.90 | 114.70 |
-| The Tryxian Chronicles, the same | 38.65 | 39.00 | 39.60 | 39.60 | 39.85 | 39.85 |
+| count | before the four rules (with BF, BG and BH) | BI | BI and BJ | BI, BJ and BK | all four | all four, no walk into a held door | all four and BM |
+|---|---|---|---|---|---|---|---|
+| the levels' bots' stays at a locked door longer than 60 ticks | 826 | 152 | 66 | 66 | 65 | 65 | 74 |
+| ... the ticks those stays span | 180,723 | 13,617 | 6,060 | 6,061 | 5,943 | 5,943 | 6,812 |
+| bot-ticks one of the levels' bots stood pressed at a locked door, its foe beyond it | 210,419 | 45,381 | 12,966 | 12,929 | 13,198 | 13,258 | 15,577 |
+| bot-ticks a locked door refused any step of one of the levels' bots, a door holder's at its own door included | 233,215 | 66,753 | 44,392 | 44,376 | 52,927 | 53,275 | 56,364 |
+| walks an ally's push queued into a door the pushed bot cannot open | 127,611 | 0 | 0 | 0 | 0 | 0 | 0 |
+| enemies let go that only a locked door kept the bot from | 0 | 0 | 3,303 | 3,303 | 3,474 | 3,436 | 1,765 |
+| FIRE ARROWS cast with only such enemies in its scan | 504 | 524 | 0 | 0 | 0 | 0 | 0 |
+| re-plans the key holder's rule changed | 0 | 0 | 0 | 35 | 57 | 40 | 135 |
+| bots handed a door | 0 | 0 | 0 | 0 | 2,888 | 2,891 | 2,835 |
+| bot-ticks holding a door | 0 | 0 | 0 | 0 | 1,302,984 | 1,312,234 | 1,249,674 |
+| blows on the door a bot held | 0 | 0 | 0 | 0 | 29,981 | 29,931 | 48,765 |
+| doors broken by blows by tick 600 (of 6,680) | 0 | 0 | 0 | 0 | 24 | 23 | 74 |
+| doors opened with a key by tick 600 | 2 | 23 | 10 | 10 | 3 | 3 | 3 |
+| Gladiator, crew survivors per run of the campaign | 116.65 | 117.50 | 115.00 | 115.00 | 116.90 | 114.70 | 113.95 |
+| The Tryxian Chronicles, the same | 38.65 | 39.00 | 39.60 | 39.60 | 39.85 | 39.85 | 39.50 |
 
 The levels. On the twenty seeds, against the game before the four rules,
-Gladiator reads 116.65 survivors per run of the campaign and now 116.90 (m
-0.25, se 1.95), The Tryxian Chronicles 38.65 and 39.85 (1.20, 0.39). Two
-levels moved by two errors or more: Gladiator 37 5.60 to 2.75 (-2.85,
-0.76, fell at two errors on twenty seeds) and Tryxian 103 6.70 to 7.40
-(0.70, 0.27, rose by two errors); between the points Gladiator 24 rose
-with BI and fell with BJ, Tryxian 103 rose with BJ and Gladiator 13 rose
-with BL, each by two errors on twenty seeds, and BK moved no row. Twenty
-seeds move by more than a survivor from a change of the shared random
-draws alone, so those four levels were read again on 200 further seeds
-(1000 to 1199), at every point: Gladiator 37 reads 5.62, 4.73, 3.65, 3.65
-and 3.70 (BI -0.90 (0.16), BJ -1.08 (0.23), BL 0.05 (0.25); all four -1.93
-(0.21)): as a trace of the level found, eleven fighters of another side in
-the crew's own room let go of an enemy two locked doors away and come at
-the crew, which is the rule working; Gladiator 13 3.13, 3.17, 1.59, 1.59
-and 3.38 (BJ -1.57 (0.23), BL 1.79 (0.25); all four 0.26 (0.26), back; why
-was not traced: on the twenty seeds its hostiles standing at tick 600 read
-1,076 with BI, 1,359 with BJ as well and 1,043 with every rule, summed
-over the battles, and with BL its locked-in bots are handed their doors);
-Gladiator 24 6.12, 6.32, 5.43, 5.43 and 5.53 (BI 0.20 (0.15), which twenty
-seeds called a rise, BJ -0.89 (0.22); all four -0.60 (0.21), two errors
-under, less than the measure can prove; why was not traced either: on the
-twenty seeds BJ let go there of 1,234 enemies that only a locked door kept
-a bot from, the levels' bots' bot-ticks pressed at a locked door read
-15,852, 1,199, 195, 195 and 96, and its hostiles standing at tick 600
-1,417 with BI and 1,216 with BJ as well, summed over the battles); and
-Tryxian 103 6.78, 6.83, 6.71, 6.71 and 6.71 (all four -0.07 (0.11), back:
-its twenty-seed rise is the seeds' draw, while the Tryxian sum's rise of
-1.20 was read on the twenty seeds only). The walk into a held door changes
-none of the four on the 200 seeds (Gladiator 13 -0.04 (0.25)); what it
-does on the twenty seeds and to tick 1,800 is in its bullet below. Against
-the game before these fixes, with every rule, Gladiator reads 116.90
-against 127.40 (m -10.50, se 4.23) and The Tryxian Chronicles 39.85
-against 44.45 (-4.60, 1.44); on the twenty seeds these fell at two errors:
-Gladiator 14 (4.45 to 2.95), 18 (6.25 to 4.30), 37 (4.45 to 2.75) and 45
-(6.60 to 5.35), Tryxian 105 (2.10 to 0.55) and 111 (3.95 to 0.15); these
-rose by two errors: Gladiator 8 (3.15 to 4.30), 22 (3.15 to 4.70) and 40
-(2.70 to 4.15). Gladiator 7 and 13 are no longer in the first list and
-Gladiator 37 and 45 are new in it, Gladiator 22 new in the second. Nothing
-is eased.
+Gladiator reads 116.65 survivors per run of the campaign and with them,
+before Gameplay Fixes BM, 116.90 (m 0.25, se 1.95), The Tryxian Chronicles
+38.65 and 39.85 (1.20, 0.39). Two levels moved by two errors or more:
+Gladiator 37 5.60 to 2.75 (-2.85, 0.76, fell at two errors on twenty
+seeds) and Tryxian 103 6.70 to 7.40 (0.70, 0.27, rose by two errors);
+between the points Gladiator 24 rose with BI and fell with BJ, Tryxian 103
+rose with BJ and Gladiator 13 rose with BL, each by two errors on twenty
+seeds, and BK moved no row. Twenty seeds move by more than a survivor from
+a change of the shared random draws alone, so those four levels were read
+again on 200 further seeds (1000 to 1199), at every point: Gladiator 37
+reads 5.62, 4.73, 3.65, 3.65 and 3.70 (BI -0.90 (0.16), BJ -1.08 (0.23),
+BL 0.05 (0.25); all four -1.93 (0.21)): as a trace of the level found,
+eleven fighters of another side in the crew's own room let go of an enemy
+two locked doors away and come at the crew, which is the rule working;
+Gladiator 13 3.13, 3.17, 1.59, 1.59 and 3.38 (BJ -1.57 (0.23), BL 1.79
+(0.25); all four 0.26 (0.26), back; why was not traced: on the twenty
+seeds its hostiles standing at tick 600 read 1,076 with BI, 1,359 with BJ
+as well and 1,043 with every rule, summed over the battles, and with BL
+its locked-in bots are handed their doors); Gladiator 24 6.12, 6.32, 5.43,
+5.43 and 5.53 (BI 0.20 (0.15), which twenty seeds called a rise, BJ -0.89
+(0.22); all four -0.60 (0.21), two errors under, less than the measure can
+prove; why was not traced either: on the twenty seeds BJ let go there of
+1,234 enemies that only a locked door kept a bot from, the levels' bots'
+bot-ticks pressed at a locked door read 15,852, 1,199, 195, 195 and 96,
+and its hostiles standing at tick 600 1,417 with BI and 1,216 with BJ as
+well, summed over the battles); and Tryxian 103 6.78, 6.83, 6.71, 6.71 and
+6.71 (all four -0.07 (0.11), back: its twenty-seed rise is the seeds'
+draw, while the Tryxian sum's rise of 1.20 was read on the twenty seeds
+only). The walk into a held door changes none of the four on the 200 seeds
+(Gladiator 13 -0.04 (0.25)); what it does on the twenty seeds and to tick
+1,800 is in its bullet below. Against the game before these fixes, with
+every rule and before Gameplay Fixes BM, Gladiator read 116.90 against
+127.40 (m -10.50, se 4.23) and The Tryxian Chronicles 39.85 against 44.45
+(-4.60, 1.44); on the twenty seeds these fell at two errors: Gladiator 14
+(4.45 to 2.95), 18 (6.25 to 4.30), 37 (4.45 to 2.75) and 45 (6.60 to
+5.35), Tryxian 105 (2.10 to 0.55) and 111 (3.95 to 0.15); these rose by
+two errors: Gladiator 8 (3.15 to 4.30), 22 (3.15 to 4.70) and 40 (2.70 to
+4.15). Gladiator 7 and 13 are no longer in the first list and Gladiator 37
+and 45 are new in it, Gladiator 22 new in the second. Nothing is eased.
 
 Gladiator 13, 36 and 37 played to tick 1,800 (twenty seeds; crew survivors
 at ticks 600, 1,200 and 1,800): Gladiator 13 reads 2.15, 1.00 and 0.80
@@ -4393,7 +4407,8 @@ Over the three levels 648 doors were handed: 125 fell to blows by tick
 for two minutes or more after they were first handed (341 still standing
 at tick 1,800 and 16 that fell later), 109 fell to blows sooner, and 152
 still standing had been first handed less than two minutes before the end,
-so a door mostly holds for longer than two minutes.
+so before Gameplay Fixes BM a door mostly held for longer than two
+minutes.
 
 - Doors as foes, with every rule: 2,854 of the levels' bots and 34 of the
   crew's bots were handed a door (1,377 hand-outs by the bot's own
@@ -4486,33 +4501,136 @@ so a door mostly holds for longer than two minutes.
   (Gladiator 13 52 against 123; by the levels' bots 68 against 114), and a
   key holder kept off its door by its own side on 1,847 bot-ticks against
   765.
-- Limits, each with its number: a bot can still be seen pressed at a
-  locked door while its foe stands beyond it: with every rule 65 stays
-  longer than 60 ticks are left of the levels' bots' 826 before the four
-  rules, 45 of them on Tryxian 103, where no door is handed at any point,
-  and 13,198 pressed bot-ticks of 210,419; what holds those bots there was
-  not traced (the ATTACK order's step presses a bot at a door as at a
-  wall, #582, which is one way it happens); a shot or a swing at a door
-  passed through it on the clash roll until Gameplay Fixes BM (above); a crowd at a one-cell
-  doorway strikes the door one bot at a time (the staged room of twelve
-  orcs in the BL row, not counted here); a key holder behind its own side
-  pressed against the door is held off it (above); a fighter whose weapon
-  is wider than the doorway lands nothing on a door set in a wall (the 92
-  clerics handed a door landed 12 blows on it, 285 hit points); a swing or
-  a shot can strike the door beside the one aimed at, at its pad (172
-  swings and 2,549 shots; 10,400 shots in all struck another door than the
-  one held, the rest later in their flight); a teleporter is not a way
-  round (not counted); a door a script names a bot's foe is let go like
-  any other (no stock level names one); a key holder whose foe stands on a
-  cell its kind of fighter cannot stand on walks as for a far foe (not
-  counted); and a replay recorded with the setting on before these fixes
-  parts from its recording at the first enemy let go or door handed.
+- Limits, each with its number: before Gameplay Fixes BM a bot could still
+  be seen pressed at a locked door while its foe stood beyond it: with
+  every rule 65 stays longer than 60 ticks were left of the levels' bots'
+  826 before the four rules, 45 of them on Tryxian 103, where no door is
+  handed at any point, and 13,198 pressed bot-ticks of 210,419; what holds
+  those bots there was not traced (the ATTACK order's step presses a bot
+  at a door as at a wall, #582, which is one way it happens); a shot or a
+  swing at a door passed through it on the clash roll until Gameplay Fixes
+  BM (above); a crowd at a one-cell doorway strikes the door one bot at a
+  time (the staged room of twelve orcs in the BL row, not counted here); a
+  key holder behind its own side pressed against the door is held off it
+  (above); a fighter whose weapon is wider than the doorway lands nothing
+  on a door set in a wall (the 92 clerics handed a door landed 12 blows on
+  it, 285 hit points); a swing or a shot can strike the door beside the
+  one aimed at, at its pad (172 swings and 2,549 shots; 10,400 shots in
+  all struck another door than the one held, the rest later in their
+  flight); a teleporter is not a way round (not counted); a door a script
+  names a bot's foe is let go like any other (no stock level names one); a
+  key holder whose foe stands on a cell its kind of fighter cannot stand
+  on walks as for a far foe (not counted); and a replay recorded with the
+  setting on before these fixes parts from its recording at the first
+  enemy let go or door handed.
 - The cost: the classic campaigns' measure run (twenty seeds, uncounted)
   with every rule took 213.0, 207.6 and 207.0 seconds against 274.4, 270.8
   and 271.5 with the four rules switched off in the same build, run in
   turn on a box whose load read 10.87 to 50.51: 0.769 of the time, so the
   rules make it faster (Gameplay Fixes BI runs no route search that could
   only fail).
+
+**A door always stops what meets it, BM (2026-11-29).** Gameplay Fixes BM
+answers the maintainer's ruling of 2026-11-29 ([Rulings
+(2026-11-16)](#rulings-2026-11-16), entry 9). It was measured on the game
+with it, with the setting on, in a measuring build of that game, never
+committed, that switches BM off and can give every door more hit points
+than its 5,000. With BM switched off it plays seed for seed as the game
+before it (the classic campaigns' rows, the column "all four" of the table
+above, the long runs and the staged room), and counting changes nothing
+(with BM on and doors at 5,000 hit points the counted runs read the game's
+rows seed for seed). With the calibration suites the game with BM reads
+every suite as before it with the setting off, seed for seed; with the
+setting on Westlands, The Long Season and the Tower read as before (they
+place no door), Imaginations reads the same survivors on all its forty
+seeds (one damage figure moved: The Castle of Gold, seed 106, 177 taken
+where 125 were), and level play's casters with two or more specials pool
+226 against 213 before BM (the floor is 180). On Gladiator and The Tryxian
+Chronicles, twenty seeds of each level, 600 ticks, the setting on (the
+column "all four and BM" of the table above):
+
+- Nothing passes a door. Of the shots bots fired at the door they held,
+  48,705 met it and none flew through it (before BM 21,019 of 50,596 flew
+  through it and 796 of those then struck a fighter); of their swings 130
+  met it and none passed it (133 of 229 before); of every weapon in play
+  (a shot or a swing a fighter started, or one a special made), 52,058 met
+  a live enemy door and none passed one (13,219 of 54,904 before, 1,013 of
+  which then struck a fighter). Each of those counts reads 0 at every door
+  health measured. The same door was handed again within 10 ticks of a
+  fighter foe 43 times (6 after a blow of the bot's struck that fighter, 3
+  after that fighter struck the bot, 34 other), against 1,190 (769, 369
+  and 52) before BM. In the table, enemies let go that only a locked door
+  kept the bot from read 1,765 against 3,474, and re-plans the key
+  holder's rule changed 135 against 57; neither was traced further.
+- How long a door holds. On Gladiator 13, 36 and 37 played to tick 1,800
+  (twenty seeds) 637 doors were handed: 175 fell to blows by tick 1,800
+  (125 of 648 before BM), a median of 664 ticks (54.2 s) after their first
+  blow, against 994 (81.1 s), the quarter points 441.5 and 924.5 ticks
+  against 740 and 1,308, the shortest and the longest 220 and 1,739
+  against 350 and 1,774, and a median of 707 ticks after they were first
+  handed, against 848; 26 were opened with a key (30 before); 302 held for
+  two minutes or more after they were first handed (6 of them fell later),
+  169 fell to blows sooner, and 140 were first handed less than two
+  minutes before the end (357, 16, 109 and 152 before), so a door still
+  mostly holds for longer than two minutes. On the whole of both campaigns
+  74 of the 6,680 doors fell to blows by tick 600 (24 before) and 3 were
+  opened with a key (3). The staged room of the BL row, in the unit tests'
+  world, loses its door in 20 runs of 20, between ticks 455 and 1,422 (6
+  of 20 before, between 1,141 and 1,771), as the trial build of 2026-11-25
+  with no roll at a held door read. A door keeps its 5,000 hit points;
+  measured in the same build with doors given 7,500, 10,000 or 12,500, the
+  median from the first blow to the fall reads 873.5 ticks (71.3 s), 1,007
+  (82.2 s) and 1,143.5 (93.3 s), readings for the maintainer to choose
+  from.
+- Standing at a locked door: the levels' bots' stays longer than 60 ticks
+  read 74 against 65 before BM, and their bot-ticks pressed at a locked
+  door with the foe beyond it 15,577 against 13,198; why they rose was not
+  traced.
+- The levels, on the twenty seeds: Gladiator reads 113.95 survivors per
+  run of the campaign against 116.90 before BM (m -2.95, se 2.36), The
+  Tryxian Chronicles 39.50 against 39.85 (-0.35, 0.29). No level moved by
+  two errors or more, so none was read again on further seeds. Six
+  Gladiator levels read lower by less than two errors, 8 (4.30 to 3.75),
+  11 (3.90 to 3.00), 18 (4.30 to 4.00), 22 (4.70 to 3.60), 23 (1.70 to
+  1.30) and 36 (3.60 to 2.45), and Gladiator 37 rose 2.75 to 3.95 (1.20,
+  0.69, 1.7 errors); the crew's damage taken moved on 20 of the 50 levels.
+  Nothing is eased.
+- The archers that let a door go and take it back (open, for the
+  maintainer to rule; "Letting go" above): with BM 41 times within 10
+  ticks, all on Gladiator 7 (archers 19 and 57 at door 108, on 14 of its
+  20 seeds), against 57 (47 on Gladiator 7 and 10 on Gladiator 11), each
+  let go because the archer could get at an enemy; what changed the count
+  was not traced (every roll BM takes away at a door is a draw no longer
+  made, so both levels play differently from the first such roll on).
+  Beside them, with BM, an archer on Gladiator 22 took its door back once,
+  and on Tryxian 115, on one seed, the bots holding one door let it go
+  because no enemy was shut away from them any more and were handed it
+  again, 15 bots from tick 517 to 518 and 16 from tick 550 to 554; traced
+  for one of them: its one enemy shut away by the door left its foe
+  candidates on one tick and another entered them on the next; why was not
+  traced.
+- Limits, each with its number: a side's own door still lets its own
+  side's weapons through, the classic friendly pass (536 weapons met their
+  own side's door, 225 of which struck a fighter later in their flight;
+  545 and 204 before BM); a door and an enemy on one pad: a melee-only bot
+  whose pad holds an enemy door that is not its foe and an enemy fighter
+  as well swings at neither and steps (4 times on the classic campaigns,
+  each a ghost on Gladiator 45 that then moved; 49 before BM, when 9 swung
+  and 40 asked in their weapon's pause and started nothing), no melee-only
+  bot's swing met both, and the longest run a melee-only bot stood with
+  its foe's body on its pad, starting no swing and not moving, read 83
+  ticks (6.8 s) before BM and with it, with no door on its pad; of the 92
+  swings and shots by anyone whose pad met an enemy door and an enemy
+  fighter, 71 struck the door (69 of them the measuring crews' seated
+  fighters'), 5 the shooter's foe and 16 were stopped by terrain at the
+  pad (before BM 72, 53, another fighter 10 and 31, of 166); in a staged
+  corner, every placement where such a bot's pad meets both (7,616
+  placements, twenty streams of 300 ticks each), it landed 3,879,214 blows
+  on its foe and 125,278 on the door, against 3,649,406 and 285,783 before
+  BM, and landed nothing on its foe in no run (BM as first built, without
+  the pad question's door term: 3,187,344 and 987,722, and nothing on its
+  foe in 4,072 runs); the wave family and the returning knife as the BM
+  row says, not counted here.
 
 ## The scene tests
 
@@ -5493,43 +5611,49 @@ door on 2026-11-24, and whether a door stops every shot on 2026-11-29
    and until his answer of 2026-11-29 (entry 9) the clash roll was kept,
    each roll letting a weapon through 6 times in 10, and a shot rolled
    again on each step its box met the door: measured before Gameplay Fixes
-   BM, with every rule 21,019 of the 50,596 shots that met the
-   door their bot held flew through it, about 4 in 10, and 796 of them
-   then struck a fighter, and 133 of the 229 swings that met it passed it;
-   on a trial build, 2026-11-25, with no clash roll at the door a bot
-   holds, for its shots and its swings, a staged room's door fell on 20
-   seeds of 20 (between ticks 455 and 1,422), against 9 of 20 with the
-   roll on that build (6 of 20 with the four door rules finished). A second question
-   is open, for him to rule: on Gladiator 7 and 11 archers holding a door
-   let it go when they could get at an enemy and took it again within 10
-   ticks 57 times (on the two traced, the enemy was one only the archer's
-   shot reached, and it stepped out of the shot's line); the alternative
-   is that a bot keeps its door while the only enemy it gets at is one its
-   shot alone reaches. Measured on the game with the four door rules,
-   before Gameplay Fixes BM (see [Balance](#balance)): the levels' bots' stays at a locked door longer
-   than 60 ticks read 826 before the four rules, 152 with BI, 66 with BJ
-   as well, 66 with BK and 65 with every rule; 2,888 bots were handed
-   1,134 doors, 24 doors fell to blows by tick 600, and a bot that could
-   get at an enemy let its door go on that tick or the next.
+   BM, with every rule 21,019 of the 50,596 shots that met the door their
+   bot held flew through it, about 4 in 10, and 796 of them then struck a
+   fighter, and 133 of the 229 swings that met it passed it; on a trial
+   build, 2026-11-25, with no clash roll at the door a bot holds, for its
+   shots and its swings, a staged room's door fell on 20 seeds of 20
+   (between ticks 455 and 1,422), against 9 of 20 with the roll on that
+   build (6 of 20 with the four door rules finished). A second question is
+   open, for him to rule: on Gladiator 7 and 11 archers holding a door let
+   it go when they could get at an enemy and took it again within 10 ticks
+   57 times before Gameplay Fixes BM (on the two traced, the enemy was one
+   only the archer's shot reached, and it stepped out of the shot's line)
+   and 41 times with it, all on Gladiator 7; the alternative is that a bot
+   keeps its door while the only enemy it gets at is one its shot alone
+   reaches. Measured on the game with the four door rules, before Gameplay
+   Fixes BM (see [Balance](#balance)): the levels' bots' stays at a locked
+   door longer than 60 ticks read 826 before the four rules, 152 with BI,
+   66 with BJ as well, 66 with BK and 65 with every rule; 2,888 bots were
+   handed 1,134 doors, 24 doors fell to blows by tick 600, and a bot that
+   could get at an enemy let its door go on that tick or the next.
 
 9. **A door always stops what meets it (2026-11-29): Gameplay Fixes BM.**
-   Asked whether a locked door should always stop a shot or a swing
-   (entry 8), the maintainer asked on 2026-11-29 whether doors have always
-   let shots through. He was told yes: the roll is in the original 2002
-   source (two hostile weapon-order bodies that meet pass each other on 6
-   rolls in 10, and a door is such a body); measured at the doors bots
-   were breaking, about 4 shots in 10 flew clean through; and if a door
-   always stopped a hit, nothing would fly through and doors would fall
-   faster. He answered: "i see. Let's have doors block all shots, yeah."
-   Built for it, behind the setting and in both games: with the setting on
-   a live enemy door is offered no roll, whoever meets it, and nothing is
-   drawn for it, so a door whose box a shot, a swing's pad, a quiet
-   question or a returning knife's probe meets stops it, every time. The
-   rule is one statement, the first of the clash roll's
-   (`passes_on_the_clash` in `src/gameplay/obmap.cpp`), and Gameplay Fixes
-   BF's own exception for the line check's test weapon is folded into it.
-   With the setting off the roll stays. Choices made in this work on the
-   way, for him to overrule, each with its alternative:
+   Asked whether a locked door should always stop a shot or a swing (entry
+   8), the maintainer asked on 2026-11-29 whether doors have always let
+   shots through. He was told yes: the roll is in the original 2002 source
+   (two hostile weapon-order bodies that meet pass each other on 6 rolls
+   in 10, and a door is such a body); measured at the doors bots were
+   breaking, about 4 shots in 10 flew clean through; and if a door always
+   stopped a hit, nothing would fly through and doors would fall faster.
+   He answered: "i see. Let's have doors block all shots, yeah." Built for
+   it, behind the setting and in both games: with the setting on a live
+   enemy door is offered no roll, whoever meets it, and nothing is drawn
+   for it, so a door whose box a shot, a swing's pad, a quiet question or
+   a returning knife's probe meets stops it, every time. The rule is one
+   statement, the first of the clash roll's (`passes_on_the_clash` in
+   `src/gameplay/obmap.cpp`), and Gameplay Fixes BF's own exception for
+   the line check's test weapon is folded into it. With the setting off
+   the roll stays. Measured with it (see [Balance](#balance)): no shot or
+   swing passed an enemy door on the classic campaigns, where before it
+   21,019 of the 50,596 shots and 133 of the 229 swings that met the door
+   their bot held passed it; and a door that fell to blows on Gladiator
+   13, 36 and 37 played to tick 1,800 fell a median of 664 ticks (54.2 s)
+   after its first blow, against 994 (81.1 s) before it. Choices made in
+   this work on the way, for him to overrule, each with its alternative:
    - a side's own door is left as it is: its side walks through it and its
      weapons pass it, on both settings (the alternative, a door that stops
      its own side's weapons too, cannot be had by dropping that pass: a
@@ -5539,6 +5663,11 @@ door on 2026-11-24, and whether a door stops every shot on 2026-11-29
    - a door keeps its 5,000 hit points: he was told that doors fall faster
      once every blow lands, and that for doors to hold as they did their
      hit points would have to rise; he has not answered that part;
+     measured since, with doors given 7,500, 10,000 or 12,500 hit points
+     the median from a door's first blow to its fall reads 873.5 ticks
+     (71.3 s), 1,007 (82.2 s) and 1,143.5 (93.3 s), against 664 (54.2 s)
+     at 5,000 and 994 (81.1 s) before the rule, readings for him to choose
+     from, and the game keeps 5,000 until he does;
    - a quiet question about a pad answers at a door what the swing meets
      there, since at a door no roll is left for the two to differ on (the
      alternative: the quiet question keeps passing a door, and a bot
