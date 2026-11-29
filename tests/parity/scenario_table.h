@@ -13227,9 +13227,7 @@ inline constexpr Mutation kMut_orc_bot_route_door_fence_fixes_scen99 = {
 // this seed the orc gets round the fence's left end and strikes the soldier (97 hp at tick 150).
 // With the setting on (Gameplay Fixes BI) the shove also asks whether a door the pushed bot cannot
 // open meets its step: at the fence it does, the shove is refused and each bot keeps its own ATTACK
-// order; the captain stays at the fence, and neither bot reaches the soldier by tick 150 (since
-// Gameplay Fixes BM blows land on the fence's door at (192, 256) on ticks 111, 120, 129 and 138;
-// none fells it). The budget
+// order; the captain stays at the fence, and neither bot reaches the soldier by tick 150. The budget
 // B = 150. The classic row's pin turns the setting on for the whole row (no shove at the fence, the
 // soldier untouched); the setting-on row's pin lets the shove ask the terrain alone (the captain is
 // shoved along the fence and round it and the soldier is struck, 94 hp).
@@ -14112,7 +14110,7 @@ inline constexpr Mutation kMut_orc_bot_two_rings_fixes_scen99 = {
 // one test of whether a door bars a walker, which the body map's door arm asks too, holds the key.
 // Classic, the orc steps at the soldier against the ring's top doors and opens two of them (six
 // stand at tick 80); with the setting on (Gameplay Fixes BK: no door bars it, so it walks to the
-// soldier) it opens two and strikes the soldier. Either way at least one door is gone, the fact of
+// soldier) it opens three and strikes the soldier. Either way at least one door is gone, the fact of
 // this pair on both settings. The budget B = 80. Both rows' pin has the door test forget the keys,
 // so no door opens.
 inline constexpr SpawnSpec kFamilySpawns_orc_bot_keyed_door_scen99[] = {
@@ -14145,7 +14143,7 @@ inline constexpr FactPredicate kFacts_orc_bot_keyed_door_fixes_scen99[] = {
     pred::TickReached(80),
     pred::WalkerFamilyCount(FAMILY_ORC, 1, 1),
     pred::WeaponFamilyCount(FAMILY_DOOR, 0, 7,
-        "consequence: the orc holds the key of every ring door, and a door opens when its step meets it: at least one door is gone by tick 80 (on this seed two)"),
+        "consequence: the orc holds the key of every ring door, and a door opens when its step meets it: at least one door is gone by tick 80 (on this seed three)"),
     // intended_diff: the rule decides that the key opens a door the orc's step meets, not how many its steps meet by the budget, so the band runs from every door gone to one gone; commit 3d9dcdcd8
     pred::WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 100, 11999,
         "consequence: with the setting on no door bars the key holder, which walks in and strikes the soldier by tick 80"),
@@ -14618,7 +14616,7 @@ inline constexpr Mutation kMut_archer_arrows_at_door_fixes_scen99 = {
     "src/gameplay/obmap.cpp", 486,
     "if (w->is_door() && og::sim::session_gameplay_fixes() != 0)",
     "if (w->is_door() && og::sim::session_gameplay_fixes() != 0 && false)",
-    "The door takes the clash roll again with the setting on, as before Gameplay Fixes BM: on this seed the first arrow wins it and strikes the tower on tick 8 and the second on tick 15, so WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 13000, 13000) reads 120 hp."
+    "The door takes the clash roll again with the setting on (the line check's test weapon with it): on this seed the first arrow wins it and strikes the tower on tick 8 and the second on tick 15, so WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 13000, 13000) reads 120 hp."
 };
 
 // --- orc_swings_at_door (fix BM: a door always stops what meets it, a swing) ---
