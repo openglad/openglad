@@ -163,6 +163,16 @@ class walker : public og::sim::SimEntity
 		// fire_pad_answer(weapon_family, weapons_block) == PadAnswer::Clear.
 		[[nodiscard]] bool fire_pad_clear(std::int32_t weapon_family = -1,
 		                                  bool weapons_block = false);
+		// With the Gameplay Fixes setting on: does a live enemy door that is not
+		// this walker's foe stand on fire()'s pad (for the current weapon)? Since
+		// Gameplay Fixes BM such a door stops the quiet pad question as it stops
+		// the swing, so statistics::foe_on_pad asks this too: a bot leaves a door
+		// alone (Gameplay Fixes BF). Asked with the detached weapon of
+		// fire_pad_answer, which holds no key, through the doors-only question
+		// (GameWorld::door_bars_at): a door the walker holds the key to counts.
+		// False with the setting off and for a walker that cannot ask its pad.
+		// No entity, no draw, nothing eaten or opened.
+		[[nodiscard]] bool door_on_pad();
 		// Room on fire()'s pad (for the current weapon, or weapon_family) for a
 		// summon of this walker's own of (body_order, body_family), standing
 		// where the weapon stands (the druid's SUMMON FAERIE): the cast's own

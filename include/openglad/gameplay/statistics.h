@@ -143,8 +143,10 @@ class statistics
 		// refuses) asks whether a foe's body stands on its weapon's pad.
 		void near_swing(bool faced, short xdelta, short ydelta);
 		// A foe's body stands on this bot's weapon pad: the one place a melee-only bot's swing
-		// can land (walker::fire_pad_answer: quiet, no draw, nothing built). walk_to_foe's near
-		// branch (fix BB) and the ATTACK order (fix BC) ask it. Defined at the end of stats.cpp.
+		// can land (walker::fire_pad_answer: quiet, no draw, nothing built). With the setting on
+		// an enemy door on the pad that is not the bot's foe is no foe's body (walker::door_on_pad;
+		// Gameplay Fixes BM and BF): the bot steps at it. walk_to_foe's near branch (fix BB) and
+		// the ATTACK order (fix BC) ask it. Defined at the end of stats.cpp.
 		[[nodiscard]] bool foe_on_pad() const;
 		// The ATTACK order's round when the shot is refused for the bot's facing, or because the
 		// bot is melee-only with its foe inside its weapon's reach. Classic: it faces the foe (the

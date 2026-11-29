@@ -1927,3 +1927,30 @@ bool GameWorld::door_bars_at(short x, short y, walker* w, int floor)
     const obmap::DoorsOnly only{floor};
     return myobmap->query_list(w, x, y, /*quiet=*/true, /*weapons_block=*/true, &only) == 0;
 }
+
+// Gameplay Fixes BM, for statistics::foe_on_pad (walker.h): a live enemy door that is not this
+// walker's foe on fire()'s pad. The doors-only question above, asked with the detached weapon that
+// fire_pad_answer asks with (walker::pad_probe: owned by this walker, on its side and floor, holding
+// no key), its foe set to this walker's foe, which that question leaves out. Appended at the end of
+// the file so the parity pins above stay on their lines.
+bool walker::door_on_pad()
+{
+    // rule: Gameplay Fixes BM: with the setting off no door is asked about here; foe_on_pad, asked
+    //   only with the setting on, then reads the pad's own answer alone, as before.
+    // tests: SemAi5.an_enemy_door_on_a_melee_attackers_pad_is_stepped_at_not_swung_at
+    if (og::sim::session_gameplay_fixes() == 0)
+        return false;
+    weap probe(WeaponProfileProbeTag{});
+    short px = 0, py = 0;
+    // plumbing: a walker that cannot ask its pad (walker::pad_probe's rule) meets no door on it
+    if (!pad_probe(probe, -1, px, py))
+        return false;
+    probe.set_foe(foe());
+    // rule: Gameplay Fixes BM: a live enemy door whose box meets the pad's, other than this walker's
+    //   own foe, answers yes whatever key the walker holds (the probe holds none: a door the walker
+    //   can open is opened by its step, never by its swing); a door of its own side, a dead door, the
+    //   walker's foe and every other body answer no. Nothing is drawn, eaten or opened.
+    // tests: SemAi5.an_enemy_door_on_a_melee_attackers_pad_is_stepped_at_not_swung_at
+    // tests: SemAi4.a_melee_only_chaser_swings_from_the_near_branch_only_at_a_body_on_its_pad
+    return current_game->world->door_bars_at(px, py, &probe, floor());
+}

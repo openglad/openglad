@@ -2645,12 +2645,12 @@ bool statistics::keep_turn(short aim)
 // so the parity pins above never shift.
 bool statistics::foe_on_pad() const
 {
-	// rule: A melee-only bot's blow can land only on a foe's body standing on its weapon's pad
-	//   (own-team bodies, terrain and a clear pad are all "no").
+	// rule: A melee-only bot's blow can land only on a foe's body standing on its weapon's pad (own-team
+	//   bodies, terrain, a clear pad and, Gameplay Fixes BM and BF, an enemy door not its foe are "no").
 	// tests: SemAi4.a_melee_only_chaser_swings_from_the_near_branch_only_at_a_body_on_its_pad
 	// tests: SemAi5.a_faced_melee_only_attacker_swings_at_a_body_on_its_pad_with_the_setting_on
-	// tests: SemAi5.a_wall_or_an_ally_on_the_pad_is_stepped_at_not_swung_at
-	return controller_->fire_pad_answer() == walker::PadAnswer::Body;
+	// tests: SemAi5.a_wall_or_an_ally_on_the_pad_is_stepped_at_not_swung_at, SemAi5.an_enemy_door_on_a_melee_attackers_pad_is_stepped_at_not_swung_at
+	return controller_->fire_pad_answer() == walker::PadAnswer::Body && !controller_->door_on_pad();
 }
 
 // Gameplay Fixes BC (#447): the ATTACK order's round when its shot is refused

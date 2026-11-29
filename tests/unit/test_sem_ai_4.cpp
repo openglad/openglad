@@ -908,32 +908,49 @@ TEST_F(SemAi4, a_chaser_facing_its_foe_within_100_px_swings_only_with_the_settin
 // foe a team-0 soldier due south; a SEARCH(9) queued, re-plan due. On both
 // settings the short circuit wipes the order, queues ATTACK(30 + rng(25), 1,
 // 1) (the draws: rng(300), the cadence rng(10), the duration pinned to 7:
-// 37), the orc keeps its foe, does not move and ends facing down. Three
+// 37), the orc keeps its foe, does not move and ends facing down. Four
 // scenes, the staging asked first (fire_pad_answer: quiet, no draw):
 //  * on the pad: the soldier at (320,337), a 1 px gap: the pad of a 16x16
 //    body facing down starts at y 337, so the soldier's body is on it;
 //  * a wall on the pad: tile (20,21) walled (x 320-335, y 336-351), the
 //    soldier at (320,352) beyond it;
-//  * two tiles off: the soldier at (320,368) (the issue's own case).
+//  * two tiles off: the soldier at (320,368) (the issue's own case);
+//  * an enemy door on the pad: a team-0 door at (320,337), the soldier 1 px
+//    below it; the door stands alone in open ground, so the soldier is no foe
+//    only a locked door keeps the orc from. With the setting on the pad
+//    answers Body at the door (Gameplay Fixes BM), but a door that is not the
+//    orc's foe is no foe's body (walker::door_on_pad, Gameplay Fixes BF).
 // Setting off: the classic turn steps the orc a notch to DOWN_RIGHT and
 // init_fire only turns it back: no swing in any scene. Setting on: the orc
 // already faces its foe, asks its pad and swings (busy charged the orc's fire
-// delay, the attack animation runs) only with a body on it; the pad question
-// draws nothing, so the stream is the same three draws in every case.
+// delay, the attack animation runs) only with a foe's body on it; the pad
+// question draws nothing, so the stream is the same three draws in every case.
 TEST_F(SemAi4, a_melee_only_chaser_swings_from_the_near_branch_only_at_a_body_on_its_pad)
 {
-    enum class Scene { OnPad, WallOnPad, TwoTilesOff };
+    enum class Scene { OnPad, WallOnPad, TwoTilesOff, DoorOnPad };
     const std::uint32_t s = state_where({{300, kNonZero}, {10, kAny}, {25, 7}});
     for (short fixes : {short{0}, short{1}}) {
-        for (Scene sc : {Scene::OnPad, Scene::WallOnPad, Scene::TwoTilesOff}) {
-            const char* scene = sc == Scene::OnPad       ? "on the pad"
-                                : sc == Scene::WallOnPad ? "a wall on the pad"
-                                                         : "two tiles off";
+        for (Scene sc : {Scene::OnPad, Scene::WallOnPad, Scene::TwoTilesOff, Scene::DoorOnPad}) {
+            const char* scene = sc == Scene::OnPad         ? "on the pad"
+                                : sc == Scene::WallOnPad   ? "a wall on the pad"
+                                : sc == Scene::TwoTilesOff ? "two tiles off"
+                                                           : "an enemy door on the pad";
             SCOPED_TRACE(std::string(fixes ? "Gameplay Fixes on, " : "Gameplay Fixes off, ") + scene);
             fresh_world(fixes);
             if (sc == Scene::WallOnPad)
                 tile(20, 21, PIX_H_WALL1);
-            const short soldier_y = sc == Scene::OnPad ? 337 : sc == Scene::WallOnPad ? 352 : 368;
+            walker* door = nullptr;
+            if (sc == Scene::DoorOnPad) {
+                door = world().add_ob(Order::Weapon, FAMILY_DOOR);
+                ASSERT_NE(nullptr, door);
+                door->set_team_num(0);
+                door->set_act_type(ACT_SIT);
+                place(door, 320, 337);
+            }
+            const short soldier_y = sc == Scene::OnPad         ? 337
+                                    : sc == Scene::WallOnPad   ? 352
+                                    : sc == Scene::TwoTilesOff ? 368
+                                                               : static_cast<short>(337 + door->sizey() + 1);
             walker* orc = living_at(FAMILY_ORC, 1, 320, 320);
             walker* soldier = living_at(FAMILY_SOLDIER, 0, 320, soldier_y);
             ASSERT_TRUE(orc && soldier);
@@ -941,8 +958,12 @@ TEST_F(SemAi4, a_melee_only_chaser_swings_from_the_near_branch_only_at_a_body_on
             face(orc, FACE_DOWN);
             const walker::PadAnswer staged = sc == Scene::OnPad       ? walker::PadAnswer::Body
                                              : sc == Scene::WallOnPad ? walker::PadAnswer::Terrain
+                                             : sc == Scene::DoorOnPad && fixes ? walker::PadAnswer::Body
                                                                       : walker::PadAnswer::Clear;
             ASSERT_TRUE(staged == orc->fire_pad_answer()) << "the staging: what stands on the orc's pad";
+            if (sc == Scene::DoorOnPad) {
+                EXPECT_EQ(fixes != 0, orc->door_on_pad()) << "an enemy door that is not its foe on the pad";
+            }
             orc->set_foe(soldier);
             orc->stats()->add_command(COMMAND_SEARCH, 9, 0, 0);
             orc->set_path_check_counter(0);
