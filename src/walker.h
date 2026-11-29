@@ -105,14 +105,15 @@ class walker : public pixieN
 		// (the grid refuses it: a wall, the map edge, a tree's crown or trunk
 		// for a weapon that neither flies nor walks the forest; every weapon
 		// crosses water); 2 a body (an enemy living or a generator, which
-		// fire() would strike in melee); 3 no probe (a non-living caster, or a
-		// weapon the loader cannot make); 4 an enemy weapon-order body (a
-		// weapon in flight, a door, a grown tree), asked strictly
-		// (weapons_block; port of the current game's b5e29f3c, Gameplay Fixes
-		// AV, #451). Own-team bodies pass, as the weapon
-		// passes them; an enemy door, tree or weapon in flight is passed by a
-		// weapon probe too (obmap.cpp's weapon-vs-weapon arm) and answers
-		// clear, though the loud fire() blocks on it 4 times in 10. weapon -1
+		// fire() would strike in melee, and with the setting on an enemy door,
+		// Gameplay Fixes BM); 3 no probe (a non-living caster, or a weapon the
+		// loader cannot make); 4 an enemy weapon in flight or grown tree (with
+		// the setting off a door too), asked strictly (weapons_block; port of
+		// the current game's b5e29f3c, Gameplay Fixes AV, #451). Own-team
+		// bodies pass, as the weapon passes them; an enemy tree or weapon in
+		// flight (with the setting off a door too) is passed by a weapon probe
+		// (obmap.cpp's weapon-vs-weapon arm) and answers clear, though the
+		// loud fire() blocks on it 4 times in 10. weapon -1
 		// probes current_weapon; a cast that swaps a weapon in for its fire()
 		// (the archer's EXPLODING BOLT) passes its family. No walker made, no
 		// draw, nothing eaten or opened. A bot gate's question. (port of the

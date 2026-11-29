@@ -419,8 +419,9 @@ static inline walker *bg_rush_strikes(walker *self, int steps)
 // weapon that does not walk the forest) or a foe's body there
 // (walker::fire_pad_clear, the same spot and the same weapon rules, asked
 // quietly). Every weapon crosses water. A body of the caster's own team
-// passes, as the weapon passes it; a door, a grown tree or a weapon in
-// flight on the pad is passed by the weapon probe too. weapon -1 probes the
+// passes, as the weapon passes it; a grown tree or a weapon in flight on the
+// pad is passed by the weapon probe too, and a door with the setting off (on,
+// a door is a no: Gameplay Fixes BM). weapon -1 probes the
 // current weapon; a cast that fires another one passes its family.
 // Since the port of the current game's 025dc1bc (Gameplay Fixes BH, #590) no
 // gate asks this: every gate that asks a pad asks bg_pad_clear_of_weapons.
@@ -430,8 +431,10 @@ static inline bool bg_pad_clear(walker *self, short weapon = -1)
 }
 
 // port of the current game's b5e29f3c (Gameplay Fixes AV, #451): the pad is clear and no enemy
-// weapon-order body (a weapon in flight, a door, a grown tree) stands on it: fire() meets one
-// on 4 rolls in 10, a roll a gate may not draw. The elf's volleys and BARRAGE (Gameplay Fixes
+// weapon-order body (a weapon in flight, a door, a grown tree) stands on it: fire() meets a
+// weapon in flight or a grown tree (with the setting off a door too) on 4 rolls in 10, a roll
+// a gate may not draw, and with the setting on a door always (Gameplay Fixes BM). The elf's
+// volleys and BARRAGE (Gameplay Fixes
 // AS) ask it; since the port of the current game's 025dc1bc (Gameplay Fixes BH, #590) so do
 // EXPLODING BOLT, ENERGY WAVE, GROW TREE and the barbarian's throws, and bg_summon_pad_clear
 // asks the same strict probe

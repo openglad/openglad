@@ -25,10 +25,10 @@ bool debug_draw_obmap = false;
 // draw, no treasure eaten, no door opened, no collide()); see query_list in
 // obmap.h. Every caller but obmap::query_list(..., true) is loud.
 // weapons_block (with quiet): the weapon-vs-weapon miss roll is taken as
-// lost, so an enemy weapon-order body on the box (a weapon in flight, a door,
-// a grown tree) is met as the loud probe meets it on 4 rolls in 10. A bot
-// gate's strict pad question (port of the current game's b5e29f3c, Gameplay
-// Fixes AV, #451). A loud probe ignores it.
+// lost, so an enemy weapon in flight or grown tree on the box (with the
+// setting off a door too) is met as the loud probe meets it on 4 rolls in 10.
+// A bot gate's strict pad question (port of the current game's b5e29f3c,
+// Gameplay Fixes AV, #451). A loud probe ignores it.
 short ob_pass_check(short x, short y, walker  *ob, const std::list<walker*>& pile, bool quiet = false, bool weapons_block = false);
 //#define XRES GRID_SIZE
 //#define YRES GRID_SIZE
@@ -281,9 +281,9 @@ short ob_pass_check(short x, short y, walker  *ob, const std::list<walker*>& pil
             // Allow weapons to sometimes 'miss' opposing team's weapons
             // (a quiet probe never rolls: an enemy weapon in flight passes it)
             // port of the current game's b5e29f3c (Gameplay Fixes AV, #451): asked with weapons_block, a quiet probe takes the roll as lost
-            // port of the current game's e205957c6 (Gameplay Fixes BF): the line check's test weapon (screen::slit_open_for, named only while a check flies with the setting on) is offered no roll at a live enemy door and draws nothing for it: it goes on to the box test, so a door its box meets stops it; a grown tree or a shot in flight still rolls for it, and the shot itself still rolls at a door
+            // port of the current game's d51a995e1 (Gameplay Fixes BM): with the setting on a live enemy door is offered no roll by anything that meets it (a shot in flight, the pad of a swing or a shot, a quiet probe lenient or strict, the line check's test weapon, a returning knife's probe, a wave) and draws nothing: it goes on to the box test, so a door its box meets stops it; a grown tree or a shot in flight still rolls, and with the setting off a door rolls too. It takes the place of the port of the current game's e205957c6 (Gameplay Fixes BF), which spared only the line check's test weapon (screen::slit_open_for) the roll at a door
             // port of the current game's 3d9dcdcd8: a detached weapon (walker::detached, a test weapon flown loudly) passes every other enemy weapon-order body without a roll, as a quiet probe does, and draws nothing; no detached weapon was ever flown loudly before it
-            else if(targetorder == ORDER_WEAPON && myorder == ORDER_WEAPON && (quiet ? !weapons_block : (!(w->query_family() == FAMILY_DOOR && ob == myscreen->slit_open_for) && (ob->detached || random(10) > 3))))
+            else if(targetorder == ORDER_WEAPON && myorder == ORDER_WEAPON && !(myscreen->gameplay_fixes && w->is_door()) && (quiet ? !weapons_block : (ob->detached || random(10) > 3)))
                 continue;
             // Weapons never hit treasure
             else if(targetorder == ORDER_TREASURE && myorder == ORDER_WEAPON)

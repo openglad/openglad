@@ -5934,7 +5934,8 @@ void walker::weapon_pad(walker *weapon, short *px, short *py, short dir)
 
 // The pad fire() would place a weapon on, probed quietly: the same spot
 // (weapon_pad), the same weapon rules (own-team bodies pass; an enemy living
-// or a generator blocks; an enemy door, tree or weapon in flight passes a
+// or a generator blocks, and with the setting on an enemy door, Gameplay
+// Fixes BM; an enemy tree or weapon in flight, and off a door, passes a
 // quiet weapon probe, the weapon-vs-weapon arm coming before the door arm),
 // no walker made, no draw (an arrow slit is passable at the pad's distance),
 // nothing eaten or opened. The grid half is asked first, then the bodies, as
@@ -5961,7 +5962,8 @@ short walker::fire_pad_answer(short weapon, bool weapons_block)
 	if (!myscreen->query_object_passable(px, py, &probe, true))
 		return 2;
 	// port of the current game's b5e29f3c (Gameplay Fixes AV, #451): asked strictly, an enemy
-	// weapon-order body on the pad is in the way: fire() meets it on 4 rolls in 10
+	// weapon in flight or grown tree on the pad (setting off, a door too) is in the way: fire()
+	// meets it on 4 rolls in 10 (a door, setting on: 2, above, Gameplay Fixes BM)
 	if (weapons_block && !myscreen->query_object_passable(px, py, &probe, true, true))
 		return 4;
 	return 0;
@@ -6079,7 +6081,8 @@ short walker::flight_step()
 // questions about one are absent here.
 // Gameplay Fixes BF (port of the current game's e205957c6): an enemy door on
 // the shot's path refuses the check, as a wall does, unless it is the
-// shooter's foe. The test weapon meets that door without the clash roll.
+// shooter's foe. The test weapon meets that door as the shot does (Gameplay
+// Fixes BM, port of the current game's d51a995e1).
 // With every_door_stops (port of the current game's 3d9dcdcd8) every live
 // enemy door refuses it, the shooter's foe included.
 short walker::line_check_flight(walker* weapon, FireCheckDenial* denial, bool every_door_stops)
@@ -6088,8 +6091,8 @@ short walker::line_check_flight(walker* weapon, FireCheckDenial* denial, bool ev
 		return -1;
 	short lands = 0;
 	FireCheckDenial why = FireCheckDenial::RayMiss;
-	// The same mark has ob_pass_check meet a live enemy door without the
-	// clash roll (fix BF).
+	// A live enemy door stops it with no clash roll, as it stops the shot
+	// (Gameplay Fixes BM).
 	myscreen->slit_open_for = weapon;
 	// Gameplay Fixes BF: what stopped the test weapon (its collide_ob, which
 	// the door arm of ob_pass_check records) is a live enemy door that is not
