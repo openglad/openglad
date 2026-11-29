@@ -1477,6 +1477,91 @@ TEST_F(SemAi5, a_wall_or_an_ally_on_the_pad_is_stepped_at_not_swung_at)
     }
 }
 
+// Gameplay Fixes BM (a door always stops what meets it) and the ATTACK order of fix BC: the pad
+// question statistics::foe_on_pad asks (walker::fire_pad_answer, quiet) answers at an enemy door
+// what the swing meets there. A team-1 orc (melee only) at (320,320) facing RIGHT, holding its
+// foe, a team-0 soldier beyond a team-0 door that stands 1 px off the orc's right side, the
+// door's box on the orc's pad and the soldier's not (asserted), the soldier inside the rock's
+// reach (refused NoRanged, asked in a twin world); the door stands alone in open ground, so the
+// soldier is no foe only a locked door keeps the orc from. One round of the ATTACK order:
+//  Setting on: the pad answers Body (with the setting on before this fix a quiet weapon probe
+//    passed every enemy weapon-order body and the pad answered Clear, so the orc stepped at the
+//    door), so the orc swings (busy charged, the attack animation) and does not move; its swing
+//    (walker::fire, as the end of the animation calls it) then lands on the door: the door loses
+//    hit points, the soldier none, and no rock leaves the pad.
+//  Setting off: the pad answers Clear and the orc only faces (the guard-standoff fix): busy 0,
+//    the walk animation, not moved.
+// Both: the stream after the round is the line check's waver alone.
+TEST_F(SemAi5, a_door_on_a_melee_attackers_pad_is_swung_at_with_the_setting_on)
+{
+    const auto door_scene = [this](short fixes, walker** door) {
+        Scene sc;
+        fresh_world(fixes);
+        sc.bot = living_at(FAMILY_ORC, 1, 320, 320);
+        if (sc.bot == nullptr)
+            return sc;
+        *door = world().add_ob(Order::Weapon, FAMILY_DOOR);
+        if (*door == nullptr)
+            return sc;
+        (*door)->set_team_num(0);
+        (*door)->set_act_type(ACT_SIT);
+        place(*door, static_cast<short>(320 + sc.bot->sizex() + 1), 320);
+        sc.soldier = living_at(FAMILY_SOLDIER, 0, static_cast<short>((*door)->xpos() + (*door)->sizex() + 1), 320);
+        if (sc.soldier == nullptr)
+            return sc;
+        face(sc.bot, FACE_RIGHT);
+        sc.bot->set_foe(sc.soldier);
+        return sc;
+    };
+    for (short fixes : {short{0}, short{1}}) {
+        SCOPED_TRACE(setting(fixes));
+        walker* twin_door = nullptr;
+        Scene twin = door_scene(fixes, &twin_door);
+        ASSERT_TRUE(twin.bot && twin.soldier && twin_door);
+        ASSERT_TRUE(refusal(twin.bot, 1, 0) == walker::FireCheckDenial::NoRanged)
+            << "the staging: refused as melee only, the foe in reach";
+
+        walker* door = nullptr;
+        Scene sc = door_scene(fixes, &door);
+        ASSERT_TRUE(sc.bot && sc.soldier && door);
+        walker* orc = sc.bot;
+        const short ox = orc->xpos();
+        const short oy = orc->ypos();
+        const Aim aim = order_aim(orc, sc.soldier);
+        ASSERT_EQ(1, aim.dx) << "the staging: the order aims RIGHT";
+        ASSERT_EQ(0, aim.dy);
+        ASSERT_EQ(FACE_RIGHT, orc->curdir()) << "the staging: the orc already faces its foe";
+        ASSERT_EQ(0, orc->is_friendly(door)) << "the staging: an enemy door";
+        ASSERT_EQ(0u, orc->keys()) << "the staging: the orc holds no key";
+        ASSERT_TRUE(box_meets(pad_box(orc), door)) << "the staging: the door stands on the orc's pad";
+        ASSERT_FALSE(box_meets(pad_box(orc), sc.soldier)) << "the staging: the soldier does not";
+        EXPECT_TRUE(orc->fire_pad_answer() == (fixes ? walker::PadAnswer::Body : walker::PadAnswer::Clear))
+            << (fixes ? "the pad question meets the door as the swing does" : "classic: a quiet weapon probe passes the door");
+        hold_attack(orc);
+        const std::uint32_t waver = waver_bound_of(orc);
+        ASSERT_GT(waver, 0u);
+        const std::uint32_t s = world().rng_.state_;
+
+        EXPECT_EQ(1, orc->stats()->do_command());
+
+        EXPECT_EQ(state_after(s, {waver}), world().rng_.state_) << "the line check's waver; the round draws nothing else";
+        EXPECT_EQ(ox, orc->xpos()) << "not moved";
+        EXPECT_EQ(oy, orc->ypos()) << "not moved";
+        if (fixes) {
+            EXPECT_FLOAT_EQ(orc->fire_frequency(), orc->busy()) << "the swing started: the fire delay is charged";
+            EXPECT_EQ(ANI_ATTACK, orc->ani_type()) << "the swing started: the attack animation runs";
+            const float door_whole = door->stats()->hitpoints();
+            const float soldier_whole = sc.soldier->stats()->hitpoints();
+            EXPECT_EQ(nullptr, orc->fire()) << "no rock leaves the pad";
+            EXPECT_LT(door->stats()->hitpoints(), door_whole) << "the swing lands on the door";
+            EXPECT_FLOAT_EQ(soldier_whole, sc.soldier->stats()->hitpoints()) << "and not on the soldier";
+        } else {
+            EXPECT_FLOAT_EQ(0.0f, orc->busy()) << "the classic round only faces: no swing";
+            EXPECT_EQ(ANI_WALK, orc->ani_type());
+        }
+    }
+}
+
 // Gameplay Fixes BC (#447), the floor term of statistics::attack_face_or_fight
 // (#447's rule of floors: a flyer never changes floors); both settings. Two
 // floors; a team-1 ghost (melee only) at (320,320) on floor 0 facing RIGHT,

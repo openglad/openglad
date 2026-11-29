@@ -687,20 +687,20 @@ end
 -- The pad fire() would place the caster's weapon on is clear: the weapon would fly
 -- instead of meeting a wall, the map edge, a tree it cannot cross, a foe's body or a
 -- generator there (walker:fire_pad_clear, the same spot and weapon rules, asked
--- quietly). A body of the caster's own team passes, as the weapon passes it; so does
--- an enemy door, tree or weapon in flight, which the loud fire() meets on 4 rolls in
--- 10. Since Gameplay Fixes BH every rule of the core pack that asks a pad asks it the
--- strict way (pad_clear_of_weapons, summon_pad_clear), which takes that roll as lost, so
--- its yes is a cast that leaves. `weapon`, optional: the weapon family the cast fires when
--- it is not the current one (EXPLODING BOLT's core:fire_arrow); a gate never does the swap.
+-- quietly). A body of the caster's own team passes; so does an enemy grown tree or
+-- shot in flight, and with the setting off an enemy door (on, a door is a no: Gameplay
+-- Fixes BM), which fire() meets on 4 rolls in 10. Since fix BH every core rule that asks
+-- a pad asks it the strict way (pad_clear_of_weapons, summon_pad_clear), which takes that
+-- roll as lost, so its yes is a cast that leaves. `weapon`, optional: the weapon family
+-- the cast fires when not the current one (EXPLODING BOLT's); a gate never does the swap.
 function M.pad_clear(self, weapon)
   return self:fire_pad_clear(weapon)
 end
 
--- pad_clear's question with an enemy weapon-order body on the pad in the way
--- too (Gameplay Fixes AV): a weapon in flight, a door or a grown tree, which
--- the quiet probe passes and fire() meets on 4 rolls in 10. A rule may not
--- draw that roll, so it takes it as lost (walker:fire_pad_clear with
+-- pad_clear's question with an enemy weapon in flight or grown tree on the pad
+-- in the way too (fix AV; setting off, a door too, and on a door is a no to both
+-- questions, BM), which the quiet probe passes and fire() meets on 4 rolls in 10.
+-- A rule may not draw that roll, so it takes it as lost (fire_pad_clear with
 -- weapons_block). Own-team bodies still pass. Draws nothing.
 function M.pad_clear_of_weapons(self, weapon)
   -- rule: The strict pad question is clear only when fire() would launch on any clash roll: no

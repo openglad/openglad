@@ -15,18 +15,25 @@
 // Every scene is headless: an open field of grass 1024 px a side (GRID_SIZE
 // 16), bodies placed in pixels, the sim stream (GameWorld::rng_) pinned to a
 // state whose draws are known. A weapon's numbers (its step, its line of
-// sight, its box) are read from a weapon the game builds, never typed.
+// sight, its box) are read from a weapon the game builds, never typed. The
+// tests of Gameplay Fixes BM (a door always stops what meets it) sit beside
+// those of BF: a shot, a swing and a wave at an enemy door, a door filed in
+// two and four collision cells, a side's own door and a grown tree.
 
 #include <gtest/gtest.h>
 
 #include "../test_family_hook_dispatch.h"
 #include "../test_game_world_fixture.h"
+#include "../test_sim_random_scope.h"
 #include "unit_pack_store_guard.h"
 
+#include <openglad/core/combat_math.h>
 #include <openglad/core/constants.h>
+#include <openglad/core/irandom.h>
 #include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/event.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/key_mask.h>
 #include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/sim_event_log.h>
@@ -391,15 +398,171 @@ protected:
         return false;
     }
 
-    // A door of `team` at (x, y), in the family's own box, sitting as a level's door sits.
-    walker* door_at(unsigned char team, short x, short y)
+    // A weapon-order body of `family` (a door, a grown tree) and `team` at (x, y), in the
+    // family's own box, sitting as a level's scenery sits.
+    walker* body_at(int family, unsigned char team, short x, short y)
     {
-        walker* d = world().add_ob(Order::Weapon, FAMILY_DOOR);
+        walker* d = world().add_ob(Order::Weapon, family);
         if (d == nullptr)
             return nullptr;
         d->set_team_num(team);
         d->set_act_type(ACT_SIT);
         return place(d, x, y, d->sizex(), d->sizey());
+    }
+
+    // A door of `team` at (x, y), in the family's own box, sitting as a level's door sits.
+    walker* door_at(unsigned char team, short x, short y) { return body_at(FAMILY_DOOR, team, x, y); }
+
+    // ---- Gameplay Fixes BM: a door always stops what meets it ----
+
+    // The twenty streams of the door suites: the classic campaigns' seeds (42, 1337, 2025 and 1
+    // to 17), each set as the sim stream's state.
+    static constexpr std::uint32_t kStreams[20] = {42, 1337, 2025, 1, 2,  3,  4,  5,  6,  7,
+                                                   8,  9,    10,   11, 12, 13, 14, 15, 16, 17};
+
+    // A blow's damage draw (walker::attack: compute_base_damage draws next(floor(sqrt(d)))), and
+    // the hit points that blow takes from a body of `armor` when the draw answers `draw`: the
+    // game's own arithmetic (compute_base_damage, compute_damage_reduction, damage_to_hit_points).
+    static std::uint32_t damage_bound(float d)
+    {
+        return static_cast<std::uint32_t>(std::floor(std::sqrt(d)));
+    }
+    // What the blow's damage draw answers here: walker_combat.cpp's combat_rng asks the test
+    // context's override first, and TestGameWorld installs one (a FixedRandom, which keeps no
+    // state, so asking it here changes nothing), so the draw is that override's and the sim
+    // stream does not move for it.
+    static std::uint32_t blow_draw(float d)
+    {
+        IRandom* o = gameplay_rng_override();
+        EXPECT_NE(nullptr, o) << "the staging: the test context answers the blow's damage draw";
+        return o != nullptr ? o->next(damage_bound(d)) : 0u;
+    }
+
+    // Records the bound of every draw of the sim stream (GameWorld::rng_) while it is installed
+    // (ScopedSimRandom), and answers each as the stream itself would from the state it was given
+    // (the game's LCG), so a recorded run is the run that stream gives.
+    struct RecordedStream : IRandom
+    {
+        std::uint32_t state = 0;
+        std::vector<std::uint32_t> bounds;
+        explicit RecordedStream(std::uint32_t s) : state(s) {}
+        std::uint32_t next(std::uint32_t max_exclusive) override
+        {
+            bounds.push_back(max_exclusive);
+            state = state * 1103515245u + 12345u;
+            return (state >> 16) % max_exclusive;
+        }
+    };
+    static short blow_loss(float d, std::uint32_t draw, float armor)
+    {
+        FixedRandom r(draw);
+        const float base = compute_base_damage(d, r);
+        const float after = base - compute_damage_reduction(base, armor);
+        return damage_to_hit_points(after < 0.0f ? 0.0f : after);
+    }
+
+    // The draws a stream gives, one by one, as the game's sim stream gives them.
+    struct Stream
+    {
+        og::sim::SimRandom r;
+        explicit Stream(std::uint32_t state) : r(state) {}
+        std::uint32_t next(std::uint32_t bound) { return r.next(bound); }
+        std::uint32_t state() const { return r.state_; }
+    };
+
+    // For every waver the draw can give a shot of plan p (facing UP), the first flight box over
+    // `door`'s collision cell meets the door, and no box before it meets `body` (or none).
+    void every_waver_meets_the_door_first(const ShotPlan& p, const walker* door, const walker* body)
+    {
+        const int dc = door->xpos() / kObCell;
+        const int dr = door->ypos() / kObCell;
+        for (std::uint32_t d = 0; d < p.waver_bound; ++d) {
+            ShotPlan aim = p;
+            aim.lx = static_cast<float>(static_cast<std::int32_t>(d) - static_cast<std::int32_t>(p.waver_zero));
+            bool met = false;
+            for (const Box& b : flown_boxes(aim)) {
+                if (body != nullptr) {
+                    ASSERT_FALSE(box_meets(b, aim.sx, aim.sy, body)) << "the staging: waver " << aim.lx << ", the body before the door";
+                }
+                if (covers_cell(b, aim.sx, aim.sy, dc, dr)) {
+                    met = box_meets(b, aim.sx, aim.sy, door);
+                    break;
+                }
+            }
+            ASSERT_TRUE(met) << "the staging: waver " << aim.lx << ", the first box over the door's cell meets it";
+        }
+    }
+
+    // The first `n` stream states, counting up from 1, whose first draw (the waver of plan p)
+    // answers a waver of 0.
+    static std::vector<std::uint32_t> straight_streams(const ShotPlan& p, int n)
+    {
+        std::vector<std::uint32_t> out;
+        for (std::uint32_t seed = 1; static_cast<int>(out.size()) < n; ++seed) {
+            og::sim::SimRandom probe(seed);
+            if (probe.next(p.waver_bound) == p.waver_zero)
+                out.push_back(seed);
+        }
+        return out;
+    }
+
+    // A real arrow's flight with the setting off, worked out from its boxes (waver 0, plan p
+    // facing UP): after the waver, each flight box that covers `door`'s one collision cell draws
+    // the clash roll before its box test (obmap.cpp), and a lost roll (3 or less) stops the
+    // arrow on the door when the boxes meet; a box that meets `body` stops it there (a living
+    // takes no roll). Which it meets first (or null), and the stream after the rolls.
+    struct FlightRun
+    {
+        const walker* met = nullptr;
+        std::uint32_t after = 0;
+    };
+    static FlightRun classic_flight(const ShotPlan& p, std::uint32_t state, const walker* door, const walker* body)
+    {
+        FlightRun out;
+        og::sim::SimRandom r(state);
+        (void)r.next(p.waver_bound);
+        const int dc = door->xpos() / kObCell;
+        const int dr = door->ypos() / kObCell;
+        for (const Box& b : flown_boxes(p)) {
+            if (covers_cell(b, p.sx, p.sy, dc, dr) && r.next(10) <= 3 && box_meets(b, p.sx, p.sy, door)) {
+                out.met = door;
+                break;
+            }
+            if (body != nullptr && box_meets(b, p.sx, p.sy, body)) {
+                out.met = body;
+                break;
+            }
+        }
+        out.after = r.state_;
+        return out;
+    }
+
+    // fire() from the stream `state`, then the shot acts until it ends (as weap::act does each
+    // tick); the shot (dead, still listed) and its damage as it left the pad.
+    // The bound of every draw of the sim stream it made, in order, and the stream is left where
+    // those draws leave it.
+    struct Fired
+    {
+        walker* shot = nullptr;
+        float damage = 0.0f;
+        std::vector<std::uint32_t> draws;
+    };
+    Fired fire_from(walker* shooter, std::uint32_t state, int max_acts)
+    {
+        Fired f;
+        RecordedStream r(state);
+        {
+            ScopedSimRandom guard(&r);
+            f.shot = shooter->fire();
+            if (f.shot != nullptr) {
+                f.damage = f.shot->damage();
+                for (int a = 0; !f.shot->dead() && a < max_acts; ++a)
+                    f.shot->act();
+            }
+        }
+        f.draws = r.bounds;
+        world().rng_.state_ = r.state;
+        return f;
     }
 
     // Where a body of (bw, bh) stands across the flight of a shooter facing UP (the heading
@@ -524,7 +687,8 @@ protected:
         return a;
     }
 
-    // The door tests' line, for a shooter facing UP with plan p: a door of `door_team` across
+    // The door tests' line, for a shooter facing UP with plan p: a door of `door_team` (or a
+    // body of `door_family`: a grown tree) across
     // the flight at up_line_spot's first spot (in one collision cell, beyond the pad's cells,
     // met by the first flight box over its cell), and, when body_family is not -1, a sitting
     // 16 x 16 hostile of that family on the line beyond the door's cell: at the first height
@@ -532,12 +696,12 @@ protected:
     // the door's cell and one of its cells. Each fact is asserted here; the caller asserts
     // the reach.
     void stage_door_line(walker* shooter, const ShotPlan& p, unsigned char door_team, int body_family,
-                         walker*& door, walker*& body)
+                         walker*& door, walker*& body, int door_family = FAMILY_DOOR)
     {
-        door = door_at(door_team, 8, 8);
+        door = body_at(door_family, door_team, 8, 8);
         body = nullptr;
         ASSERT_NE(nullptr, door);
-        ASSERT_EQ(Order::Weapon, door->query_order()) << "the staging: a door is a weapon-order body";
+        ASSERT_EQ(Order::Weapon, door->query_order()) << "the staging: a door (or a tree) is a weapon-order body";
         const LineSpot s = up_line_spot(p, door->sizex(), door->sizey(), 0);
         ASSERT_GE(s.k, 0) << "the staging: a spot for the door on the flight";
         place(door, s.x, s.y, door->sizex(), door->sizey());
@@ -1798,8 +1962,8 @@ TEST_F(SemLineCheck, an_arrow_slit_is_open_to_the_check_and_the_shot_takes_its_g
 
 // ---------------------------------------------------------------------------
 // A shooter does not fire at a door (walker_movement.cpp
-// walker::line_check_flight, obmap.cpp's weapon-against-weapon arm,
-// GameWorld::is_line_check_probe: Gameplay Fixes BF)
+// walker::line_check_flight: Gameplay Fixes BF), and a door always stops what
+// meets it (obmap.cpp's weapon-against-weapon arm: Gameplay Fixes BM)
 // ---------------------------------------------------------------------------
 
 // Gameplay Fixes BF, the flight. An archer facing up on a field 160 tiles
@@ -2087,14 +2251,41 @@ TEST_F(SemLineCheck, a_door_behind_the_foe_changes_nothing)
 
 // A door of the shooter's own side on the line is flown through, on both
 // settings: obmap.cpp lets a weapon pass its own side before any clash roll,
-// and Gameplay Fixes BF changes nothing there. An archer facing up, its own
-// team's door at the door spot of stage_door_line and a hostile soldier beyond
-// it, met by a flight box and by a classic spot's box (asserted there). The
-// first clash roll lost and every roll won: the check passes on the soldier
-// (its test weapon stopped by the soldier) and the stream after is the waver
-// alone.
+// and neither Gameplay Fixes BF nor BM changes anything there. An archer facing
+// up, its own team's door at the door spot of stage_door_line and a hostile
+// soldier beyond it, met by a flight box and by a classic spot's box (asserted
+// there). The first clash roll lost and every roll won: the check passes on the
+// soldier (its test weapon stopped by the soldier) and the stream after is the
+// waver alone. Then a real arrow (waver 0) at its own side's door with nothing
+// behind it, on the same two streams: it flies through the door and ends beyond
+// it, the door is alive and whole, and the stream after is the waver alone.
 TEST_F(SemLineCheck, an_own_team_door_is_flown_through)
 {
+    for (short fixes : {short{0}, short{1}}) {
+        for (bool lost : {true, false}) {
+            SCOPED_TRACE(std::string("a real arrow, ") + (fixes ? "Gameplay Fixes on, " : "Gameplay Fixes off, ") +
+                         (lost ? "the first clash roll lost" : "every clash roll won"));
+            walker* archer = up_archer(fixes);
+            ASSERT_NE(nullptr, archer);
+            const ShotPlan p = plan_of(archer, FACE_UP);
+            ASSERT_GT(p.los, 1);
+            walker* door = nullptr;
+            walker* none = nullptr;
+            ASSERT_NO_FATAL_FAILURE(stage_door_line(archer, p, 0, -1, door, none));
+            ASSERT_EQ(archer->team_num(), door->team_num()) << "the staging: the archer's own side's door";
+            const float whole = door->stats()->hitpoints();
+            const std::uint32_t state =
+                lost ? state_where_then(p.waver_bound, p.waver_zero, 10, 1, [](std::uint32_t r) { return r <= 3; })
+                     : state_where_then(p.waver_bound, p.waver_zero, 10, 8, [](std::uint32_t r) { return r > 3; });
+            const Fired f = fire_from(archer, state, 4 * p.los);
+            ASSERT_NE(nullptr, f.shot) << "the staging: the arrow leaves the pad";
+            ASSERT_TRUE(f.shot->dead()) << "the staging: the arrow ends inside its range";
+            EXPECT_LT(f.shot->ypos() + f.shot->sizey(), door->ypos()) << "the arrow flies through its own door";
+            EXPECT_EQ(0, door->dead()) << "the door is not opened";
+            EXPECT_FLOAT_EQ(whole, door->stats()->hitpoints()) << "and is whole";
+            EXPECT_EQ(state_after(state, {p.waver_bound}), world().rng_.state_) << "the waver alone: nothing drawn for an own door";
+        }
+    }
     for (short fixes : {short{0}, short{1}}) {
         for (bool lost : {true, false}) {
             SCOPED_TRACE(std::string(fixes ? "Gameplay Fixes on, " : "Gameplay Fixes off, ") +
@@ -2124,15 +2315,152 @@ TEST_F(SemLineCheck, an_own_team_door_is_flown_through)
     }
 }
 
-// Gameplay Fixes BF changes the check and not the shot. An archer facing up
-// fires a real arrow (waver 0) at an enemy door on the line, at the door spot
-// of stage_door_line, nothing behind it; the arrow acts until it ends (as
-// weap::act does each tick). The arrow takes the clash roll at each step whose
-// box covers the door's cell (the count is derived from its boxes). On both
-// settings: the first roll lost, the arrow is stopped by the door and the door
-// loses hit points; every roll won, the arrow flies through it, ends beyond the
-// door, and the door's hit points are whole.
-TEST_F(SemLineCheck, the_shot_itself_still_takes_the_clash_roll_at_a_door)
+// Gameplay Fixes BM, a door always stops what meets it: the shot itself (Gameplay
+// Fixes BF changed only the check). An archer facing up fires a real arrow at an
+// enemy door on the line, at the door spot of stage_door_line, nothing behind
+// it; the arrow acts until it ends (as weap::act does each tick). Setting on, on
+// each of the twenty streams kStreams, whatever waver it draws (for every waver
+// the first flight box over the door's cell meets the door, asserted): the arrow
+// is stopped by the door and dies there, the door loses exactly one blow of the
+// arrow's damage (blow_draw: the draw the test context answers), and the sim
+// stream's draws are the classic lost run's without its clash roll (the waver,
+// then what the blow draws): the door draws no clash roll. Setting off, the
+// classic roll at each step whose box covers the door's cell (the count derived
+// from the boxes), waver 0: the first roll lost, the arrow is stopped by the
+// door and the door loses one blow, its draws the waver, that one roll and the
+// blow's; every roll won, the arrow flies through it, ends beyond the door, the
+// door's hit points are whole, and it drew one roll for each box over the cell.
+TEST_F(SemLineCheck, a_shot_at_an_enemy_door_strikes_it_on_every_stream_with_the_setting_on)
+{
+    // The classic half first: what the arrow's run draws after its roll at the door when that
+    // roll is lost (the blow and what follows it) is the reference for the setting-on half.
+    std::vector<std::uint32_t> after_the_roll;
+    for (bool lost : {true, false}) {
+        SCOPED_TRACE(std::string("Gameplay Fixes off, ") + (lost ? "the first clash roll lost" : "every clash roll won"));
+        walker* archer = up_archer(0);
+        ASSERT_NE(nullptr, archer);
+        const ShotPlan p = plan_of(archer, FACE_UP);
+        ASSERT_GT(p.los, 1);
+        walker* door = nullptr;
+        walker* none = nullptr;
+        ASSERT_NO_FATAL_FAILURE(stage_door_line(archer, p, 1, -1, door, none));
+        const int dc = door->xpos() / kObCell;
+        const int dr = door->ypos() / kObCell;
+        int covering = 0;
+        for (const Box& b : flown_boxes(p))
+            if (covers_cell(b, p.sx, p.sy, dc, dr))
+                ++covering;
+        ASSERT_GE(covering, 1);
+        const float whole = door->stats()->hitpoints();
+        ASSERT_GT(whole, 0.0f) << "the staging: the door's hit points";
+        const std::uint32_t state =
+            lost ? state_where_then(p.waver_bound, p.waver_zero, 10, 1, [](std::uint32_t r) { return r <= 3; })
+                 : state_where_then(p.waver_bound, p.waver_zero, 10, covering, [](std::uint32_t r) { return r > 3; });
+        const Fired f = fire_from(archer, state, 4 * p.los);
+        ASSERT_NE(nullptr, f.shot) << "the staging: the arrow leaves the pad";
+        ASSERT_TRUE(f.shot->dead()) << "the staging: the arrow ends inside its range";
+        if (lost) {
+            EXPECT_FLOAT_EQ(whole - static_cast<float>(blow_loss(f.damage, blow_draw(f.damage), door->stats()->armor())),
+                            door->stats()->hitpoints())
+                << "the lost roll: the door takes the arrow's blow";
+            EXPECT_GT(f.shot->ypos(), door->ypos()) << "the arrow ended at the door";
+            ASSERT_GE(f.draws.size(), 2u) << testing::PrintToString(f.draws);
+            EXPECT_EQ(p.waver_bound, f.draws[0]) << "the waver";
+            EXPECT_EQ(10u, f.draws[1]) << "then the one clash roll at the door";
+            after_the_roll.assign(f.draws.begin() + 2, f.draws.end());
+        } else {
+            EXPECT_FLOAT_EQ(whole, door->stats()->hitpoints()) << "every roll won: the arrow flies through the door";
+            EXPECT_LT(f.shot->ypos() + f.shot->sizey(), door->ypos()) << "and ends beyond it";
+            EXPECT_EQ(static_cast<long>(covering), std::count(f.draws.begin(), f.draws.end(), 10u))
+                << "one clash roll for each flight box over the door's cell: " << testing::PrintToString(f.draws);
+        }
+    }
+    std::vector<std::uint32_t> want_on;
+    for (const std::uint32_t seed : kStreams) {
+        SCOPED_TRACE("Gameplay Fixes on, stream " + std::to_string(seed));
+        walker* archer = up_archer(1);
+        ASSERT_NE(nullptr, archer);
+        const ShotPlan p = plan_of(archer, FACE_UP);
+        ASSERT_GT(p.los, 1);
+        if (want_on.empty()) {
+            want_on.push_back(p.waver_bound);
+            want_on.insert(want_on.end(), after_the_roll.begin(), after_the_roll.end());
+        }
+        walker* door = nullptr;
+        walker* none = nullptr;
+        ASSERT_NO_FATAL_FAILURE(stage_door_line(archer, p, 1, -1, door, none));
+        ASSERT_NO_FATAL_FAILURE(every_waver_meets_the_door_first(p, door, nullptr));
+        const float whole = door->stats()->hitpoints();
+        ASSERT_GT(whole, 0.0f) << "the staging: the door's hit points";
+        const Fired f = fire_from(archer, seed, 4 * p.los);
+        ASSERT_NE(nullptr, f.shot) << "the staging: the arrow leaves the pad";
+        EXPECT_TRUE(f.shot->dead()) << "the arrow is spent on the door";
+        EXPECT_GT(f.shot->ypos(), door->ypos()) << "the arrow ended at the door, not beyond it";
+        EXPECT_FLOAT_EQ(whole - static_cast<float>(blow_loss(f.damage, blow_draw(f.damage), door->stats()->armor())),
+                        door->stats()->hitpoints())
+            << "the door takes exactly one blow";
+        EXPECT_EQ(want_on, f.draws) << "the classic run's draws without its clash roll: the waver, then the blow's";
+        EXPECT_EQ(0, std::count(f.draws.begin(), f.draws.end(), 10u)) << "no clash roll at the door";
+        EXPECT_EQ(0, door->dead());
+    }
+}
+
+// Gameplay Fixes BM: the line check and the shot now agree at a door. The staging of
+// a_door_on_the_shots_path_refuses_the_check_with_the_setting_on (an archer facing up, an
+// enemy door on the line, a hostile soldier beyond it, the soldier its foe), the setting on;
+// for every waver the first flight box over the door's cell meets the door and no box before
+// it meets the soldier (asserted). On each of the twenty streams kStreams: the check is refused
+// at the door (WallBlocked, its test weapon stopped by the door, the waver alone drawn), and
+// the same shot fired anyway from the same stream strikes the door: the door loses one blow,
+// the soldier's hit points are whole, the arrow is spent at the door. (og::reach's judging
+// flight stops at every door as before:
+// SemReach.the_judging_flight_passes_a_tree_without_a_draw_and_stops_at_every_door.)
+TEST_F(SemLineCheck, a_shot_the_check_refuses_at_a_door_strikes_that_door_when_fired)
+{
+    for (const std::uint32_t seed : kStreams) {
+        SCOPED_TRACE("stream " + std::to_string(seed));
+        walker* archer = up_archer(1);
+        ASSERT_NE(nullptr, archer);
+        const ShotPlan p = plan_of(archer, FACE_UP);
+        ASSERT_GT(p.los, 1);
+        walker* door = nullptr;
+        walker* soldier = nullptr;
+        ASSERT_NO_FATAL_FAILURE(stage_door_line(archer, p, 1, FAMILY_SOLDIER, door, soldier));
+        ASSERT_NO_FATAL_FAILURE(every_waver_meets_the_door_first(p, door, soldier));
+        archer->set_foe(soldier);
+        ASSERT_LE(archer->distance_to_ob(soldier), p.reach) << "the staging: inside the reach gate";
+        world().rng_.state_ = seed;
+        Denial why = Denial::NoFoe;
+        EXPECT_FALSE(ask(archer, 0, -1, &why)) << "the check is refused at the door";
+        EXPECT_EQ(Denial::WallBlocked, why);
+        const walker* probe = last_probe(archer);
+        ASSERT_NE(nullptr, probe);
+        EXPECT_EQ(door, probe->collide_ob()) << "its test weapon was stopped by the door";
+        EXPECT_EQ(state_after(seed, {p.waver_bound}), world().rng_.state_) << "the waver alone";
+        drop_dead_weapons();
+        const float door_whole = door->stats()->hitpoints();
+        const float soldier_whole = soldier->stats()->hitpoints();
+        const Fired f = fire_from(archer, seed, 4 * p.los);
+        ASSERT_NE(nullptr, f.shot) << "the staging: the arrow leaves the pad";
+        EXPECT_TRUE(f.shot->dead()) << "the arrow is spent";
+        EXPECT_FLOAT_EQ(door_whole - static_cast<float>(blow_loss(f.damage, blow_draw(f.damage), door->stats()->armor())),
+                        door->stats()->hitpoints())
+            << "the shot strikes the door the check was refused at";
+        EXPECT_EQ(0, std::count(f.draws.begin(), f.draws.end(), 10u)) << "no clash roll at the door: " << testing::PrintToString(f.draws);
+        EXPECT_FLOAT_EQ(soldier_whole, soldier->stats()->hitpoints()) << "and not the soldier beyond it";
+        EXPECT_GT(f.shot->ypos(), door->ypos()) << "the arrow ended at the door";
+    }
+}
+
+// Gameplay Fixes BM covers doors and nothing else: a grown tree still takes the clash roll
+// with the setting on, as on the classic game. The staging of
+// a_shot_at_an_enemy_door_strikes_it_on_every_stream_with_the_setting_on with an enemy grown
+// tree (weapon order, FAMILY_TREE, its own box, one collision cell) in the door's place, waver
+// 0. Both settings: on the stream whose first roll is lost the arrow is stopped by the tree and
+// the tree loses one blow; on the stream whose rolls are all won (one for each flight box over
+// the tree's cell) the arrow flies through it, ends beyond it, the tree's hit points are whole,
+// and the stream after is the waver and those rolls.
+TEST_F(SemLineCheck, a_grown_tree_still_takes_the_clash_roll_with_the_setting_on)
 {
     for (short fixes : {short{0}, short{1}}) {
         for (bool lost : {true, false}) {
@@ -2142,34 +2470,227 @@ TEST_F(SemLineCheck, the_shot_itself_still_takes_the_clash_roll_at_a_door)
             ASSERT_NE(nullptr, archer);
             const ShotPlan p = plan_of(archer, FACE_UP);
             ASSERT_GT(p.los, 1);
-            walker* door = nullptr;
+            walker* tree = nullptr;
             walker* none = nullptr;
-            ASSERT_NO_FATAL_FAILURE(stage_door_line(archer, p, 1, -1, door, none));
-            const int dc = door->xpos() / kObCell;
-            const int dr = door->ypos() / kObCell;
+            ASSERT_NO_FATAL_FAILURE(stage_door_line(archer, p, 1, -1, tree, none, FAMILY_TREE));
+            ASSERT_EQ(FAMILY_TREE, tree->family()) << "the staging: a grown tree";
+            const int tc = tree->xpos() / kObCell;
+            const int tr = tree->ypos() / kObCell;
             int covering = 0;
             for (const Box& b : flown_boxes(p))
-                if (covers_cell(b, p.sx, p.sy, dc, dr))
+                if (covers_cell(b, p.sx, p.sy, tc, tr))
                     ++covering;
             ASSERT_GE(covering, 1);
-            const float whole = door->stats()->hitpoints();
-            ASSERT_GT(whole, 0.0f) << "the staging: the door's hit points";
-            world().rng_.state_ =
+            const float whole = tree->stats()->hitpoints();
+            ASSERT_GT(whole, 0.0f) << "the staging: the tree's hit points";
+            const std::uint32_t state =
                 lost ? state_where_then(p.waver_bound, p.waver_zero, 10, 1, [](std::uint32_t r) { return r <= 3; })
                      : state_where_then(p.waver_bound, p.waver_zero, 10, covering, [](std::uint32_t r) { return r > 3; });
-            walker* shot = archer->fire();
-            ASSERT_NE(nullptr, shot) << "the staging: the arrow leaves the pad";
-            for (int a = 0; !shot->dead() && a < 4 * p.los; ++a)
-                shot->act();
-            ASSERT_TRUE(shot->dead()) << "the staging: the arrow ends inside its range";
+            const Fired f = fire_from(archer, state, 4 * p.los);
+            ASSERT_NE(nullptr, f.shot) << "the staging: the arrow leaves the pad";
+            ASSERT_TRUE(f.shot->dead()) << "the staging: the arrow ends inside its range";
             if (lost) {
-                EXPECT_LT(door->stats()->hitpoints(), whole) << "the lost roll: the door takes the arrow";
-                EXPECT_GT(shot->ypos(), door->ypos()) << "the arrow ended at the door";
+                EXPECT_LT(tree->stats()->hitpoints(), whole) << "the lost roll: the tree takes the arrow";
+                EXPECT_GT(f.shot->ypos(), tree->ypos()) << "the arrow ended at the tree";
             } else {
-                EXPECT_FLOAT_EQ(whole, door->stats()->hitpoints()) << "every roll won: the arrow flies through the door";
-                EXPECT_LT(shot->ypos() + shot->sizey(), door->ypos()) << "and ends beyond it";
+                EXPECT_FLOAT_EQ(whole, tree->stats()->hitpoints()) << "every roll won: the arrow flies through the tree";
+                EXPECT_LT(f.shot->ypos() + f.shot->sizey(), tree->ypos()) << "and ends beyond it";
+                Stream s(state);
+                (void)s.next(p.waver_bound);
+                for (int i = 0; i < covering; ++i)
+                    (void)s.next(10);
+                EXPECT_EQ(s.state(), world().rng_.state_) << "the waver and one clash roll for each box over the tree's cell";
             }
         }
+    }
+}
+
+// Gameplay Fixes BM: nobody behind an enemy door is hit through it. The staging of
+// a_shot_the_check_refuses_at_a_door_strikes_that_door_when_fired (an archer facing up, an
+// enemy door on the line, a hostile soldier sitting beyond it) with no flight box that covers
+// the door's cell meeting the soldier (asserted), so the soldier is met only past the door.
+// Twenty arrows, each fired from its own fresh staging on one of the first twenty streams whose
+// waver is 0 (straight_streams). Setting on: every arrow strikes the door and the soldier
+// loses nothing. Setting off, on the same streams: each arrow's flight is worked out from its
+// boxes (classic_flight: a roll at each box over the door's cell); the soldier is struck on
+// exactly the streams where the arrow wins every roll at the door, which is at least one of
+// the twenty (asserted on the computation), and the door is struck on the others.
+TEST_F(SemLineCheck, nobody_behind_an_enemy_door_is_hit_through_it_with_the_setting_on)
+{
+    for (short fixes : {short{0}, short{1}}) {
+        SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
+        int soldier_struck = 0;
+        int soldier_struck_by_the_rolls = 0;
+        std::vector<std::uint32_t> streams;
+        for (int i = 0; i < 20; ++i) {
+            walker* archer = up_archer(fixes);
+            ASSERT_NE(nullptr, archer);
+            const ShotPlan p = plan_of(archer, FACE_UP);
+            ASSERT_GT(p.los, 1);
+            if (streams.empty())
+                streams = straight_streams(p, 20);
+            const std::uint32_t seed = streams[static_cast<std::size_t>(i)];
+            SCOPED_TRACE("stream " + std::to_string(seed));
+            walker* door = nullptr;
+            walker* soldier = nullptr;
+            ASSERT_NO_FATAL_FAILURE(stage_door_line(archer, p, 1, FAMILY_SOLDIER, door, soldier));
+            const int dc = door->xpos() / kObCell;
+            const int dr = door->ypos() / kObCell;
+            bool soldier_met = false;
+            for (const Box& b : flown_boxes(p)) {
+                ASSERT_FALSE(covers_cell(b, p.sx, p.sy, dc, dr) && box_meets(b, p.sx, p.sy, soldier))
+                    << "the staging: no box over the door's cell meets the soldier";
+                soldier_met = soldier_met || box_meets(b, p.sx, p.sy, soldier);
+            }
+            ASSERT_TRUE(soldier_met) << "the staging: the flight meets the soldier past the door";
+            const float door_whole = door->stats()->hitpoints();
+            const float soldier_whole = soldier->stats()->hitpoints();
+            const FlightRun classic = classic_flight(p, seed, door, soldier);
+            const Fired f = fire_from(archer, seed, 4 * p.los);
+            ASSERT_NE(nullptr, f.shot) << "the staging: the arrow leaves the pad";
+            ASSERT_TRUE(f.shot->dead()) << "the staging: the arrow ends inside its range";
+            const bool struck = soldier->stats()->hitpoints() < soldier_whole;
+            soldier_struck += struck ? 1 : 0;
+            if (fixes) {
+                EXPECT_FALSE(struck) << "nobody behind the door is hit";
+                EXPECT_LT(door->stats()->hitpoints(), door_whole) << "the arrow strikes the door";
+            } else {
+                soldier_struck_by_the_rolls += classic.met == soldier ? 1 : 0;
+                EXPECT_EQ(classic.met == soldier, struck) << "classic: the soldier is struck when every roll at the door is won";
+                EXPECT_EQ(classic.met == door, door->stats()->hitpoints() < door_whole)
+                    << "classic: the door is struck when a roll is lost";
+            }
+        }
+        if (fixes) {
+            EXPECT_EQ(0, soldier_struck) << "no arrow of the twenty reaches the soldier";
+        } else {
+            ASSERT_GE(soldier_struck_by_the_rolls, 1) << "the staging: the classic rolls let at least one arrow through";
+            EXPECT_EQ(soldier_struck_by_the_rolls, soldier_struck) << "classic: arrows that reach the soldier";
+            RecordProperty("classic_arrows_through_the_door_of_20", soldier_struck);
+        }
+    }
+}
+
+// Gameplay Fixes BM: the wave family (FLYING, IMMORTAL, NO_COLLIDE, PHANTOM: ENERGY WAVE) does
+// not pass an enemy door. A mage facing up (the archer's place of up_archer) whose current weapon
+// is the WAVE; a wave it builds, pointed straight up from its pad (aimed_shot: no waver, already
+// facing up); an enemy door straight above the pad, its bottom row on the pad's top row, so the
+// wave's first step's box meets it (asserted). The wave acts (as weap::act does each tick).
+// Setting on, on the twenty streams kStreams: through the wave's first stage (WAVE, until its
+// range runs out and its death makes it a WAVE2, weapon_wave.lua) its box never enters the
+// door's (the obmap's test), and the door loses hit points (an IMMORTAL weapon survives its
+// strike and stays). Setting off, on the stream whose clash rolls on its first step (one for each
+// collision cell of the step's box that holds the door) are all won: after that step its box is
+// inside the door's. The strikes on the door and the hit points it loses over the first stage and
+// over the wave's whole life (all three stages, at most 600 acts), on the twenty streams and both
+// settings, are the test's recorded properties, not asserted: what an ENERGY WAVE does at a door
+// beyond not passing it is reported, not pinned.
+TEST_F(SemLineCheck, an_energy_wave_does_not_pass_an_enemy_door_with_the_setting_on)
+{
+    struct Life
+    {
+        bool entered = false;
+        int strikes = 0;
+        float loss = 0.0f;
+        int life_strikes = 0;
+        float life_loss = 0.0f;
+    };
+    const auto stage = [&](short fixes, walker*& wave, walker*& door) {
+        fresh_world(fixes, 64, 160);
+        walker* mage = living_at(FAMILY_MAGE, 0, 512, 2304);
+        ASSERT_NE(nullptr, mage);
+        face(mage, FACE_UP);
+        mage->set_current_weapon(FAMILY_WAVE);
+        const ShotPlan p = plan_of(mage, FACE_UP);
+        ASSERT_GT(p.los, 1);
+        door = door_at(1, p.pad_x, static_cast<short>(p.pad_y - 16));
+        ASSERT_NE(nullptr, door);
+        ASSERT_EQ(16, door->sizey()) << "the staging: the door's box";
+        wave = aimed_shot(mage, FACE_UP, p.pad_x, p.pad_y);
+        ASSERT_NE(nullptr, wave);
+        ASSERT_EQ(FAMILY_WAVE, wave->family()) << "the staging: the mage's wave";
+        ASSERT_TRUE(wave->stats()->query_bit_flags(BIT_IMMORTAL)) << "the staging: the wave is immortal";
+        ASSERT_TRUE(wave->stats()->query_bit_flags(BIT_NO_COLLIDE)) << "the staging: and no-collide";
+        ASSERT_FALSE(meets(wave, wave->xpos(), wave->ypos(), door)) << "the staging: the wave starts clear of the door";
+        ASSERT_TRUE(meets(wave, wave->xpos(), static_cast<float>(wave->ypos()) - wave->stepsize(), door))
+            << "the staging: its first step's box meets the door";
+    };
+    const auto fly = [&](walker* wave, const walker* door) {
+        Life l;
+        const std::uint32_t id = wave->entity_id();
+        for (int a = 0; a < 600; ++a) {
+            walker* w = world().find_by_id(id);
+            if (w == nullptr || w->dead())
+                break;
+            const bool first = w->family() == FAMILY_WAVE;
+            const float before = door->stats()->hitpoints();
+            w->act();
+            const float lost = before - door->stats()->hitpoints();
+            if (lost > 0.0f) {
+                ++l.life_strikes;
+                l.life_loss += lost;
+                if (first) {
+                    ++l.strikes;
+                    l.loss += lost;
+                }
+            }
+            if (first && w->family() == FAMILY_WAVE && meets(w, w->xpos(), w->ypos(), door))
+                l.entered = true;
+        }
+        return l;
+    };
+    for (short fixes : {short{1}, short{0}}) {
+        int strikes = 0;
+        int life_strikes = 0;
+        float loss = 0.0f;
+        float life_loss = 0.0f;
+        for (const std::uint32_t seed : kStreams) {
+            SCOPED_TRACE(std::string(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off") + ", stream " + std::to_string(seed));
+            walker* wave = nullptr;
+            walker* door = nullptr;
+            ASSERT_NO_FATAL_FAILURE(stage(fixes, wave, door));
+            world().rng_.state_ = seed;
+            const float whole = door->stats()->hitpoints();
+            const Life l = fly(wave, door);
+            if (fixes) {
+                EXPECT_FALSE(l.entered) << "the wave does not enter the door";
+                EXPECT_LT(door->stats()->hitpoints(), whole) << "it strikes the door";
+                EXPECT_GE(l.strikes, 1) << "in its first stage";
+            }
+            strikes += l.strikes;
+            loss += l.loss;
+            life_strikes += l.life_strikes;
+            life_loss += l.life_loss;
+        }
+        const std::string tag = fixes ? "on" : "off";
+        RecordProperty("wave_first_stage_strikes_" + tag, strikes);
+        RecordProperty("wave_first_stage_door_loss_" + tag, static_cast<int>(loss));
+        RecordProperty("wave_life_strikes_" + tag, life_strikes);
+        RecordProperty("wave_life_door_loss_" + tag, static_cast<int>(life_loss));
+    }
+    {
+        SCOPED_TRACE("Gameplay Fixes off, the first step's clash rolls won");
+        walker* wave = nullptr;
+        walker* door = nullptr;
+        ASSERT_NO_FATAL_FAILURE(stage(0, wave, door));
+        const Box step{wave->xpos(), static_cast<int>(static_cast<float>(wave->ypos()) - wave->stepsize())};
+        int cells = 0;
+        for (int c = door->xpos() / kObCell; c <= (door->xpos() + door->sizex()) / kObCell; ++c)
+            for (int r = door->ypos() / kObCell; r <= (door->ypos() + door->sizey()) / kObCell; ++r)
+                cells += covers_cell(step, wave->sizex(), wave->sizey(), c, r) ? 1 : 0;
+        ASSERT_GE(cells, 1) << "the staging: the step's box covers a cell that holds the door";
+        std::uint32_t won = 1;
+        for (;; ++won) {
+            og::sim::SimRandom probe(won);
+            bool all = true;
+            for (int i = 0; i < cells && all; ++i)
+                all = probe.next(10) > 3;
+            if (all)
+                break;
+        }
+        world().rng_.state_ = won;
+        wave->act();
+        EXPECT_TRUE(meets(wave, wave->xpos(), wave->ypos(), door)) << "classic: on won rolls the wave enters the door";
     }
 }
 
@@ -2304,11 +2825,12 @@ TEST_F(SemLineCheck, a_refused_check_at_a_door_tells_no_one_a_key_is_needed)
 }
 
 // Gameplay Fixes BF: a shot that strays into a door does not open the foe
-// exception. The staging of the_shot_itself_still_takes_the_clash_roll_at_a_door
+// exception. The staging of a_shot_at_an_enemy_door_strikes_it_on_every_stream_with_the_setting_on
 // with a hostile soldier beyond the door (stage_door_line), the soldier the
 // archer's foe. Setting on: the check is refused at the door (WallBlocked).
 // Both settings: one real arrow, on the stream whose first clash roll at the
-// door is lost, strikes the door. Setting off: walker::attack makes the door
+// door is lost (with the setting on there is no roll: Gameplay Fixes BM),
+// strikes the door. Setting off: walker::attack makes the door
 // the archer's foe (classic), so the archer then shoots at the door. Setting
 // on: a blow on a door names no foe, so the archer still holds the soldier,
 // and the same check is refused at the door again (WallBlocked, its test
@@ -2571,6 +3093,121 @@ protected:
         return p;
     }
 
+    // ---- Gameplay Fixes BM: the swing ----
+
+    // An orc bot facing up and an enemy door of team 1 at (dx, dy) in the family's own box,
+    // the orc placed (the first place from straight below the door outward) where its weapon's
+    // pad (walker::weapon_pad, fire()'s pad) meets the door and covers every collision cell the
+    // door is filed in (obmap::add files a body in every cell from x / 32 to (x + sizex) / 32,
+    // and the same for y), its own box clear of the door; all asserted. `piles` is the number of
+    // those cells: the cells of the pad's box that hold the door, each of which the classic
+    // swing rolls for (obmap::query_list asks every cell of the pad's box).
+    struct SwingScene
+    {
+        walker* orc = nullptr;
+        walker* door = nullptr;
+        ShotPlan p;
+        int piles = 0;
+    };
+    void swing_at_door(short fixes, short dx, short dy, SwingScene& sc)
+    {
+        fresh_world(fixes);
+        sc.door = door_at(1, dx, dy);
+        ASSERT_NE(nullptr, sc.door);
+        sc.orc = living_at(FAMILY_ORC, 0, 8, 8);
+        ASSERT_NE(nullptr, sc.orc);
+        face(sc.orc, FACE_UP);
+        const walker* d = sc.door;
+        const int c0 = d->xpos() / kObCell, c1 = (d->xpos() + d->sizex()) / kObCell;
+        const int r0 = d->ypos() / kObCell, r1 = (d->ypos() + d->sizey()) / kObCell;
+        sc.piles = (c1 - c0 + 1) * (r1 - r0 + 1);
+        bool found = false;
+        for (int oy = d->ypos() + d->sizey(); oy <= d->ypos() + d->sizey() + 16 && !found; ++oy)
+            for (int off = 0; off <= 24 && !found; ++off)
+                for (const int sign : {1, -1}) {
+                    const int ox = d->xpos() + (d->sizex() - sc.orc->sizex()) / 2 + sign * off;
+                    place(sc.orc, static_cast<short>(ox), static_cast<short>(oy), sc.orc->sizex(), sc.orc->sizey());
+                    face(sc.orc, FACE_UP);
+                    sc.p = plan_of(sc.orc, FACE_UP);
+                    const Box pad{sc.p.pad_x, sc.p.pad_y};
+                    bool all = box_meets(pad, sc.p.sx, sc.p.sy, d) && !meets(sc.orc, sc.orc->xpos(), sc.orc->ypos(), d);
+                    for (int c = c0; c <= c1 && all; ++c)
+                        for (int r = r0; r <= r1 && all; ++r)
+                            all = covers_cell(pad, sc.p.sx, sc.p.sy, c, r);
+                    if (all) {
+                        found = true;
+                        break;
+                    }
+                }
+        ASSERT_TRUE(found) << "the staging: a place for the orc whose pad meets the door and covers its cells";
+        ASSERT_EQ(0u, sc.orc->keys()) << "the staging: the orc holds no key";
+        ASSERT_GT(sc.orc->damage(), 0.0f) << "the staging: the orc's blow has damage";
+    }
+
+    // `n` swings from `state` as the rule gives them, with the sim stream's draws they make:
+    // each draws its waver; with the setting on its blow lands; off, the swing draws one clash
+    // roll (bound 10) for each of the `piles` cells until one is lost (3 or less), and a lost
+    // roll lands the blow, while a swing whose rolls are all won lands nothing. A blow that lands
+    // spawns its hit flash, whose look is a draw of 3 from the cosmetic stream (the sim stream in
+    // this world: walker::do_hit_effects); its damage draw is the test context's (blow_draw).
+    // The blows that land, the door's loss, the draws in order and the stream after.
+    struct Swings
+    {
+        int blows = 0;
+        float loss = 0.0f;
+        std::vector<std::uint32_t> draws;
+        std::uint32_t after = 0;
+    };
+    static Swings swings_by_the_rule(bool fixes, std::uint32_t state, int n, const SwingScene& sc)
+    {
+        Swings out;
+        Stream s(state);
+        const float d = sc.orc->damage();
+        const float armor = sc.door->stats()->armor();
+        for (int i = 0; i < n; ++i) {
+            out.draws.push_back(sc.p.waver_bound);
+            (void)s.next(sc.p.waver_bound);
+            bool lands = fixes;
+            for (int k = 0; !fixes && k < sc.piles && !lands; ++k) {
+                out.draws.push_back(10);
+                lands = s.next(10) <= 3;
+            }
+            if (lands) {
+                ++out.blows;
+                out.loss += static_cast<float>(blow_loss(d, blow_draw(d), armor));
+                out.draws.push_back(3);
+                (void)s.next(3);
+            }
+        }
+        out.after = s.state();
+        return out;
+    }
+
+    // `n` swings of the orc (walker::fire, as the end of its attack animation calls it) from the
+    // stream `state`; the swings that took hit points from the door, and the sim stream's draws
+    // (left where they leave it).
+    struct Swung
+    {
+        int blows = 0;
+        std::vector<std::uint32_t> draws;
+    };
+    Swung swing(const SwingScene& sc, std::uint32_t state, int n)
+    {
+        Swung out;
+        RecordedStream r(state);
+        {
+            ScopedSimRandom guard(&r);
+            for (int i = 0; i < n; ++i) {
+                const float before = sc.door->stats()->hitpoints();
+                EXPECT_EQ(nullptr, sc.orc->fire()) << "a melee-only orc launches nothing";
+                out.blows += sc.door->stats()->hitpoints() < before ? 1 : 0;
+            }
+        }
+        out.draws = r.bounds;
+        world().rng_.state_ = r.state;
+        return out;
+    }
+
     // The walker of the bump tests at an enemy door of team 1 (the family's own box) straight
     // above it, both asserted.
     void orc_at_door(short fixes, walker*& orc, walker*& door)
@@ -2769,8 +3406,9 @@ TEST_F(SemBotDoor, a_bot_with_the_key_opens_the_door_it_walks_into)
 // foe, which the foe exception lets it shoot and swing at. The archer, facing
 // up, fires a real arrow (waver 0) at an enemy door on the line (the door spot
 // of stage_door_line), on the stream whose first clash roll at the door is
-// lost, so the arrow strikes the door: on both settings the door loses hit
-// points (the blow itself is unchanged). (a) The archer holds no foe: setting
+// lost (with the setting on the door draws no roll and stops the arrow on any
+// stream, Gameplay Fixes BM), so the arrow strikes the door: on both settings
+// the door loses hit points (the blow itself is unchanged). (a) The archer holds no foe: setting
 // off, the blow makes the door its foe (classic); setting on, it still holds
 // none. (b) Its foe is an orc that sits beyond the door: off, its foe is then
 // the door; on, still the orc. (c) The door already is its foe (a level script
@@ -2980,6 +3618,85 @@ TEST_F(SemBotDoor, a_guard_at_its_post_whose_foe_is_behind_a_door_never_attacks_
         } else {
             EXPECT_TRUE(d == nullptr || d->dead() != 0 || d->stats()->hitpoints() < door_whole)
                 << "classic: the archer wears the door down";
+        }
+    }
+}
+
+// Gameplay Fixes BM, a door always stops what meets it: the swing. An orc bot facing up whose
+// weapon's pad meets an enemy door filed in one collision cell, the orc clear of it
+// (swing_at_door). Five swings (walker::fire, as the end of the attack animation calls it) on
+// each of the twenty streams kStreams. Setting on: all five blows land on the door, the door
+// loses exactly those five blows and the sim stream's draws are, swing by swing, its waver and
+// its blow's hit flash (swings_by_the_rule): no clash roll. Setting off, the classic swing on
+// the same streams: each draws its waver and one clash roll at the door's cell, a lost roll
+// lands the blow and a won one lands nothing (the melee-only orc's weapon goes to waste); the
+// blows, the door's loss and the draws are those the rule gives, and over the twenty streams
+// fewer than all the swings land (asserted on the computation, so the two halves differ).
+TEST_F(SemBotDoor, every_swing_at_an_enemy_door_lands_with_the_setting_on)
+{
+    constexpr int kSwings = 5;
+    for (short fixes : {short{0}, short{1}}) {
+        int classic_blows = 0;
+        for (const std::uint32_t seed : kStreams) {
+            SCOPED_TRACE(std::string(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off") + ", stream " + std::to_string(seed));
+            SwingScene sc;
+            ASSERT_NO_FATAL_FAILURE(swing_at_door(fixes, 320, 288, sc));
+            ASSERT_EQ(1, sc.piles) << "the staging: the door is filed in one cell";
+            const float whole = sc.door->stats()->hitpoints();
+            const Swings want = swings_by_the_rule(fixes != 0, seed, kSwings, sc);
+            const Swung got = swing(sc, seed, kSwings);
+            EXPECT_EQ(want.blows, got.blows) << "the blows that land";
+            if (fixes) {
+                EXPECT_EQ(kSwings, got.blows) << "every swing lands on the door";
+            }
+            EXPECT_FLOAT_EQ(whole - want.loss, sc.door->stats()->hitpoints()) << "the door loses exactly those blows";
+            EXPECT_EQ(want.draws, got.draws) << (fixes ? "each swing's waver and its blow's flash: no clash roll"
+                                                       : "the wavers, the clash rolls and the flashes");
+            EXPECT_EQ(want.after, world().rng_.state_);
+            classic_blows += want.blows;
+        }
+        if (!fixes) {
+            ASSERT_LT(classic_blows, kSwings * 20) << "the staging: the classic rolls let some swings land nothing";
+        }
+    }
+}
+
+// Gameplay Fixes BM: a door filed in two collision cells (an odd tile column) and one filed in
+// four (an odd tile column and row), each met by an orc's pad that covers every cell the door is
+// filed in (swing_at_door). Five swings on each of the twenty streams kStreams. Setting on: one
+// blow a swing, five in all, the door's loss exactly theirs, and the draws the wavers and the
+// blows' flashes alone: the door draws no clash roll in any of its cells. Setting off, the
+// classic swing: up to one clash roll for each cell (two or four) until one is lost; the blows,
+// the loss and the draws are those swings_by_the_rule gives.
+TEST_F(SemBotDoor, a_door_in_two_or_four_piles_takes_one_blow_a_swing_and_no_clash_draw)
+{
+    constexpr int kSwings = 5;
+    struct Spot
+    {
+        short x;
+        short y;
+        int piles;
+    };
+    for (const Spot at : {Spot{336, 288, 2}, Spot{336, 304, 4}}) {
+        for (short fixes : {short{0}, short{1}}) {
+            for (const std::uint32_t seed : kStreams) {
+                SCOPED_TRACE(std::to_string(at.piles) + " cells, " + (fixes ? "Gameplay Fixes on" : "Gameplay Fixes off") +
+                             ", stream " + std::to_string(seed));
+                SwingScene sc;
+                ASSERT_NO_FATAL_FAILURE(swing_at_door(fixes, at.x, at.y, sc));
+                ASSERT_EQ(at.piles, sc.piles) << "the staging: the cells the door is filed in";
+                const float whole = sc.door->stats()->hitpoints();
+                const Swings want = swings_by_the_rule(fixes != 0, seed, kSwings, sc);
+                const Swung got = swing(sc, seed, kSwings);
+                EXPECT_EQ(want.blows, got.blows) << "the blows that land";
+                if (fixes) {
+                    EXPECT_EQ(kSwings, got.blows) << "one blow a swing";
+                }
+                EXPECT_FLOAT_EQ(whole - want.loss, sc.door->stats()->hitpoints()) << "the door loses exactly those blows";
+                EXPECT_EQ(want.draws, got.draws) << (fixes ? "each swing's waver and its blow's flash: no clash roll"
+                                                           : "the wavers, a roll for each cell until one is lost, the flashes");
+                EXPECT_EQ(want.after, world().rng_.state_);
+            }
         }
     }
 }

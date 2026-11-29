@@ -646,6 +646,116 @@ TEST_F(QuietProbe, a_strict_pad_probe_takes_the_clash_roll_as_lost)
     EXPECT_EQ(py / 32, 340 / 32);
 }
 
+// Gameplay Fixes BM, a door always stops what meets it: a quiet probe meets an
+// enemy door as the loud probe does. An elf (team 1, 16x16 at 320,320, heading
+// RIGHT) whose rock's pad (x 337, weapon_pad) an enemy level-2 door (team 2,
+// 16x16) holds. Setting on: the lenient pad answer is Body and so is the strict
+// one (the door blocks before the strict question is asked), fire_pad_clear is
+// false both ways, the Lua doors answer "body", "body", false and false, and
+// G.pad_clear and G.pad_clear_of_weapons are false; a real rock of the elf's on
+// the pad, asked quietly, is blocked, and asked loudly from a stream whose clash
+// roll would be won (next(10) = 9) is blocked too and draws nothing; none of the
+// quiet questions changes the world (WorldState: lists, events, the stream, the
+// door alive). fire() then lands its blow on the door, and the sim stream's
+// draws are its waver and the blow's hit flash (a draw of 3 from the cosmetic
+// stream, the sim stream in this world; the blow's damage draw is the test
+// context's): no clash roll. Setting off, as before: lenient Clear,
+// strict Weapon, and the loud rock on that stream passes the door after its
+// one clash roll.
+TEST_F(QuietProbe, a_quiet_probe_meets_an_enemy_door_as_the_loud_one_does_with_the_setting_on)
+{
+    using PA = walker::PadAnswer;
+    struct Scripted : IRandom
+    {
+        std::vector<std::uint32_t> values;
+        std::vector<std::uint32_t> bounds;
+        std::uint32_t next(std::uint32_t max_exclusive) override
+        {
+            bounds.push_back(max_exclusive);
+            const std::uint32_t v = bounds.size() <= values.size() ? values[bounds.size() - 1] : 0u;
+            return v % max_exclusive;
+        }
+    };
+    const std::pair<short, short> rock_box = body_box(Order::Weapon, FAMILY_ROCK);
+    ASSERT_EQ((std::pair<short, short>{6, 6}), rock_box);
+    for (short fixes : {short{0}, short{1}}) {
+        SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
+        short px = 0, py = 0;
+        walker* elf = nullptr;
+        walker* door = nullptr;
+        const auto build = [&]() {
+            fresh_world();
+            world().gameplay_fixes = fixes;
+            elf = living_at(FAMILY_ELF, 1, 320, 320);
+            ASSERT_NE(nullptr, elf);
+            elf->set_current_weapon(FAMILY_ROCK);
+            elf->set_lastx(1.0f);
+            elf->set_lasty(0.0f);
+            walker probe(walker::WeaponProfileProbeTag{});
+            probe.set_sizex(rock_box.first);
+            probe.set_sizey(rock_box.second);
+            elf->weapon_pad(probe, px, py);
+            door = weapon_at(FAMILY_DOOR, 2, px, 320, 16, 16);
+            ASSERT_NE(nullptr, door);
+            door->stats()->set_level(2);
+        };
+        ASSERT_NO_FATAL_FAILURE(build());
+        ASSERT_EQ(337, px) << "the staging: the pad one pixel right of the elf";
+        ASSERT_EQ(0u, elf->keys()) << "the staging: the elf holds no key";
+        const float whole = door->stats()->hitpoints();
+        world().rng_.state_ = 4242u;
+        const WorldState before = state(elf, {door});
+        EXPECT_EQ(fixes ? PA::Body : PA::Clear, elf->fire_pad_answer()) << "the lenient question";
+        EXPECT_EQ(fixes ? PA::Body : PA::Weapon, elf->fire_pad_answer(-1, true)) << "the strict question";
+        EXPECT_EQ(!fixes, elf->fire_pad_clear());
+        EXPECT_FALSE(elf->fire_pad_clear(-1, true));
+        Answers a = lua(elf,
+                        "    og.log('answer', self:fire_pad_answer())\n"
+                        "    og.log('strict', self:fire_pad_answer(nil, true))\n"
+                        "    og.log('lenient', G.pad_clear(self) and 1 or 0)\n"
+                        "    og.log('gate', G.pad_clear_of_weapons(self) and 1 or 0)\n");
+        EXPECT_EQ(fixes ? "body" : "clear", a["answer"]) << last_error();
+        EXPECT_EQ(fixes ? "body" : "weapon", a["strict"]);
+        EXPECT_EQ(fixes ? "0" : "1", a["lenient"]);
+        EXPECT_EQ("0", a["gate"]);
+        walker* rock = weapon_at(FAMILY_ROCK, 1, px, py, rock_box.first, rock_box.second);
+        ASSERT_NE(nullptr, rock);
+        rock->set_owner(elf);
+        const WorldState with_rock = state(elf, {door});
+        EXPECT_EQ(!fixes, world().query_object_passable(px, py, rock, 0, true)) << "the quiet rock";
+        EXPECT_EQ(with_rock, state(elf, {door})) << "the quiet questions change nothing";
+        EXPECT_EQ(before.rng, world().rng_.state_) << "and draw nothing";
+        EXPECT_EQ(0, door->dead());
+        const std::uint32_t won = state_where_draws_are({10}, {9});
+        world().rng_.state_ = won;
+        EXPECT_EQ(!fixes, world().query_passable(px, py, rock)) << "the loud rock on a stream whose roll is won";
+        og::sim::SimRandom after_roll(won);
+        (void)after_roll.next(10);
+        EXPECT_EQ(fixes ? won : after_roll.state_, world().rng_.state_)
+            << (fixes ? "the loud probe draws nothing at the door" : "the loud probe's one clash roll");
+        EXPECT_FLOAT_EQ(whole, door->stats()->hitpoints()) << "a probe takes nothing from the door";
+        if (fixes) {
+            ASSERT_NO_FATAL_FAILURE(build());
+            Scripted scripted;
+            scripted.values = {0u, 0u};
+            walker* launched = nullptr;
+            {
+                ScopedSimRandom guard(&scripted);
+                launched = elf->fire();
+            }
+            EXPECT_EQ(nullptr, launched) << "no rock leaves: the door holds the pad";
+            walker* rock_made = elf->create_weapon();
+            ASSERT_NE(nullptr, rock_made);
+            const auto waver_bound = static_cast<std::uint32_t>(
+                static_cast<signed char>(std::clamp(rock_made->stepsize() / 2, 0.0f, 127.0f)) + 1);
+            world().remove_ob(rock_made);
+            EXPECT_EQ((std::vector<std::uint32_t>{waver_bound, 3u}), scripted.bounds)
+                << "the waver and the blow's flash, no clash roll: " << testing::PrintToString(scripted.bounds);
+            EXPECT_LT(door->stats()->hitpoints(), whole) << "the blow lands on the door";
+        }
+    }
+}
+
 // The arrow slit: a living is refused either way; a weapon with an owner is
 // the shooter-distance gamble, which a quiet probe never rolls (it passes).
 // At the pad's distance the loud gamble's bound is 0 or 1, so the loud

@@ -661,10 +661,11 @@ public:
     std::uint32_t tick_count_ = 0;
     og::sim::SimRandom rng_;
     // While walker::line_check_flight flies its test weapon (Gameplay Fixes BD) this names that
-    // weapon, and two answers differ for it: query_grid_passable takes an arrow slit as open and
-    // draws nothing, as it does for a quiet question (fix BD), and ob_pass_check meets a live
-    // enemy door without the clash roll, so the door stops it and nothing is drawn (fix BF). Null
-    // at every other time; never saved, never sent. The old game's field has the same name.
+    // weapon, and one answer differs for it: query_grid_passable takes an arrow slit as open and
+    // draws nothing, as it does for a quiet question (fix BD). (A live enemy door stops it without
+    // the clash roll as it stops every weapon with the setting on, Gameplay Fixes BM, so no mark
+    // is needed for that.) Null at every other time; never saved, never sent. The old game's field
+    // has the same name.
     const walker* slit_open_for = nullptr;
     // While living::check_special asks a bot's cast rule (its family's check_special_ai, through
     // living::cast_rule) this names that bot, and find_foes_in_range, asked by it, leaves out of its
@@ -688,13 +689,6 @@ public:
         GameWorld& world_;
         const walker* before_;
     };
-    // Whether `w` is the test weapon line_check_flight is flying now (slit_open_for); false for
-    // null. The door rule of Gameplay Fixes BF asks this.
-    [[nodiscard]] bool is_line_check_probe(const walker* w) const
-    {
-        return w != nullptr && w == slit_open_for;
-    }
-
     // Game state flags written in-place by tick().
     short level_done = 0;
     bool game_ended = false;

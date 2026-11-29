@@ -23,7 +23,7 @@
 #include <openglad/gameplay/key_mask.h>
 #include <openglad/core/util.h>
 #include <openglad/core/constants.h>
-#include <openglad/core/util.h>
+#include <openglad/gameplay/families/specials_view.h>
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -34,10 +34,10 @@
 // quiet: the probe asks the loud call's question and changes nothing (no
 // draw, no treasure eaten, no door opened, no collide()); see query_list in
 // obmap.h. Every caller but obmap::query_list(..., true) is loud.
-// weapons_block (with quiet): the weapon-vs-weapon miss roll is taken as
-// lost, so an enemy weapon-order body on the box (a weapon in flight, a door,
-// a grown tree) is met as the loud probe meets it on 4 rolls in 10. A bot
-// gate's strict pad question (Gameplay Fixes AV). A loud probe ignores it.
+// weapons_block (with quiet): the weapon-vs-weapon miss roll is taken as lost,
+// so an enemy weapon in flight or grown tree on the box (with the setting off a
+// door too) is met as the loud probe meets it on 4 rolls in 10. A bot gate's
+// strict pad question (Gameplay Fixes AV). A loud probe ignores it.
 // doors_only: og::reach's doors-only question (obmap::DoorsOnly).
 short ob_pass_check(short x, short y, walker* ob, const std::list<walker*>& pile, const obmap* map, bool quiet = false, bool weapons_block = false, bool doors_only = false);
 
@@ -472,19 +472,25 @@ void obmap::forget_untracked(short x, short y, int floor, const GameWorld& world
 // it meets, before any box test? The clash roll's rules, in one place.
 static bool passes_on_the_clash(const walker* ob, const walker* w, bool quiet, bool weapons_block)
 {
+    // rule: Gameplay Fixes BM, a door always stops what meets it: with the setting on a live enemy
+    //   door is offered no roll and nothing is drawn for it, whoever asks (a shot in flight, the
+    //   pad of a swing or a shot, a quiet probe lenient or strict, the line check's test weapon and
+    //   og::reach's, a returning knife's probe, a wave): the box test decides, so a door its box
+    //   meets stops it. A grown tree and a shot in flight still roll; off, a door rolls too.
+    // tests: SemLineCheck.a_shot_at_an_enemy_door_strikes_it_on_every_stream_with_the_setting_on, SemBotDoor.every_swing_at_an_enemy_door_lands_with_the_setting_on
+    // tests: SemBotDoor.a_door_in_two_or_four_piles_takes_one_blow_a_swing_and_no_clash_draw, QuietProbe.a_quiet_probe_meets_an_enemy_door_as_the_loud_one_does_with_the_setting_on
+    // tests: SemLineCheck.a_shot_the_check_refuses_at_a_door_strikes_that_door_when_fired, SemLineCheck.an_energy_wave_does_not_pass_an_enemy_door_with_the_setting_on
+    // tests: SemKnifeBack.a_returning_knife_strikes_an_enemy_door_it_crosses_with_the_setting_on, SemLineCheck.nobody_behind_an_enemy_door_is_hit_through_it_with_the_setting_on
+    // tests: SemLineCheck.a_door_on_the_shots_path_refuses_the_check_with_the_setting_on, SemReach.the_judging_flight_passes_a_tree_without_a_draw_and_stops_at_every_door
+    // tests: SemLineCheck.a_grown_tree_still_takes_the_clash_roll_with_the_setting_on, SemAi5.a_door_on_a_melee_attackers_pad_is_swung_at_with_the_setting_on, parity:tower_foe_behind_door_fixes_scen99
+    if (w->is_door() && og::sim::session_gameplay_fixes() != 0)
+        return false;
     // rule: A quiet probe never rolls: it passes, or asked with weapons_block (a bot gate's strict
     //   pad, Gameplay Fixes AV) it takes the roll as lost and goes on to the box test; no draw.
     // tests: QuietProbe.an_enemy_weapon_in_flight_passes_a_quiet_probe_without_a_draw
     // tests: QuietProbe.a_strict_pad_probe_takes_the_clash_roll_as_lost
     if (quiet)
         return !weapons_block;
-    // rule: Gameplay Fixes BF: the line check's test weapon (GameWorld::is_line_check_probe) is
-    //   offered no roll at a live enemy door and draws nothing for it: it goes on to the box test.
-    //   The test weapon of og::reach's shot term is one (line_check_flight names it).
-    // tests: SemLineCheck.a_door_on_the_shots_path_refuses_the_check_with_the_setting_on, parity:tower_foe_behind_door_fixes_scen99
-    // tests: SemReach.the_judging_flight_passes_a_tree_without_a_draw_and_stops_at_every_door
-    if (w->family() == FAMILY_DOOR && current_game->world->is_line_check_probe(ob))
-        return false;
     // rule: og::reach: any dormant weapon passes every other enemy weapon-order body (a grown
     //   tree, a shot in flight) without a roll, as a quiet probe does, and draws nothing. The only
     //   dormant weapon ever flown loudly is the shot term's detached test weapon (built with
@@ -497,7 +503,7 @@ static bool passes_on_the_clash(const walker* ob, const walker* w, bool quiet, b
     // rule: Two hostile projectiles meeting usually fly through each other: 6 in 10 times
     //   (rng.next(10) > 3) they pass, 4 in 10 they collide.
     // tests: SemAi2.hostile_projectiles_pass_each_other_on_a_roll_of_four_to_nine
-    // tests: SemLineCheck.the_shot_itself_still_takes_the_clash_roll_at_a_door
+    // tests: SemLineCheck.a_shot_at_an_enemy_door_strikes_it_on_every_stream_with_the_setting_on, SemLineCheck.a_grown_tree_still_takes_the_clash_roll_with_the_setting_on
     return current_game->world->rng_.next(10) > 3;
 }
 
@@ -571,21 +577,15 @@ short ob_pass_check(short x, short y, walker* ob, const std::list<walker*>& pile
                 //   pass, 4 in 10 they collide; a quiet probe never rolls and always passes; asked
                 //   with weapons_block (a bot gate's strict pad, Gameplay Fixes AV) the quiet probe
                 //   takes the roll as lost and goes on to the box test, still drawing nothing.
-                //   Gameplay Fixes BF: the line check's test weapon (GameWorld::is_line_check_probe,
-                //   named only while a check flies with the setting on) is offered no roll at a live
-                //   enemy door and draws nothing for it: it goes on to the box test, so a door its
-                //   box meets stops it. A grown tree or a shot in flight still rolls for it, and the
-                //   shot itself still rolls at a door. og::reach: a detached test weapon (the
-                //   reach judgment's) meets a door the same way and passes every other enemy
-                //   weapon-order body without a roll (passes_on_the_clash).
-                // tests: SemReach.the_judging_flight_passes_a_tree_without_a_draw_and_stops_at_every_door
-                // tests: QuietProbe.an_enemy_weapon_in_flight_passes_a_quiet_probe_without_a_draw
-                // tests: SemAi2.hostile_projectiles_pass_each_other_on_a_roll_of_four_to_nine
-                // tests: QuietProbe.a_strict_pad_probe_takes_the_clash_roll_as_lost
+                //   Gameplay Fixes BM: with the setting on a live enemy door is offered no roll by
+                //   any of them and draws nothing: it goes on to the box test, so a door its box
+                //   meets stops it. og::reach: a detached test weapon (the reach judgment's) passes
+                //   every other enemy weapon-order body without a roll (passes_on_the_clash).
+                // tests: SemReach.the_judging_flight_passes_a_tree_without_a_draw_and_stops_at_every_door, SemAi2.hostile_projectiles_pass_each_other_on_a_roll_of_four_to_nine
+                // tests: QuietProbe.an_enemy_weapon_in_flight_passes_a_quiet_probe_without_a_draw, QuietProbe.a_strict_pad_probe_takes_the_clash_roll_as_lost
                 // tests: SemLineCheck.a_door_on_the_shots_path_refuses_the_check_with_the_setting_on, parity:tower_foe_behind_door_fixes_scen99
-                // tests: SemLineCheck.a_door_on_the_pad_refuses_the_check_with_the_setting_on
-                // tests: SemLineCheck.an_enemy_weapon_on_the_line_is_met_on_its_clash_roll_with_the_setting_on
-                // tests: SemLineCheck.the_shot_itself_still_takes_the_clash_roll_at_a_door
+                // tests: SemLineCheck.a_door_on_the_pad_refuses_the_check_with_the_setting_on, SemLineCheck.an_enemy_weapon_on_the_line_is_met_on_its_clash_roll_with_the_setting_on
+                // tests: SemLineCheck.a_shot_at_an_enemy_door_strikes_it_on_every_stream_with_the_setting_on, QuietProbe.a_quiet_probe_meets_an_enemy_door_as_the_loud_one_does_with_the_setting_on
                 continue;
             // Weapons never hit treasure
             else if(targetorder == Order::Treasure && myorder == Order::Weapon)  // rule: Projectiles never hit or pick

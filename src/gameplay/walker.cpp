@@ -3993,8 +3993,8 @@ void walker::weapon_pad(const walker& weapon, short& px, short& py, short dir)
 
 // The pad fire() would place a weapon on, probed quietly: the same spot
 // (weapon_pad), the same weapon rules (own-team bodies pass; an enemy living
-// or a generator blocks; an enemy door, tree or weapon in flight passes a
-// quiet weapon probe, the weapon-vs-weapon arm coming before the door arm),
+// or a generator blocks, and with the setting on an enemy door; an enemy tree
+// or weapon in flight, and off a door, passes a quiet weapon probe),
 // no entity, no draw (an arrow slit is passable at the pad's distance),
 // nothing eaten or opened. The grid half is asked first, then the bodies, as
 // the loud query_passable asks them. A bot gate's question.
@@ -4011,13 +4011,13 @@ walker::PadAnswer walker::fire_pad_answer(std::int32_t weapon_family, bool weapo
 		return PadAnswer::NoProbe;
 	// rule: Would the shot fly: the pad fire() would use (weapon_pad) is asked, quietly (nothing
 	//   eaten, opened, drawn or announced), first against terrain, then against bodies under the
-	//   weapon's own rules (own-team bodies pass; an enemy living or generator blocks; enemy doors,
-	//   trees and weapons in flight pass a weapon probe; an arrow slit passes at pad distance). A
+	//   weapon's own rules (own-team bodies pass; an enemy living or generator blocks, and an enemy
+	//   door with the setting on, BM; trees and shots in flight pass; so does a slit at the pad). A
 	//   negative family means 'my current weapon'. Bot payoff gates (gates.lua pad_clear_of_weapons
 	//   and summon_pad_clear, Gameplay Fixes V, AV, BH) refuse casts whose pad is blocked.
 	// tests: QuietProbe.fire_pad_answer_names_what_the_pad_holds
 	// tests: QuietProbe.fire_pad_clear_takes_a_weapon_family
-	// tests: QuietProbe.fire_pad_clear_leaves_the_world_alone
+	// tests: QuietProbe.fire_pad_clear_leaves_the_world_alone, QuietProbe.a_quiet_probe_meets_an_enemy_door_as_the_loud_one_does_with_the_setting_on
 	// tests: QuietProbe.an_arrow_slit_passes_a_quiet_weapon_probe_and_draws_nothing
 	// tests: GameplayFixesElf.a_volley_at_a_wall_spends_nothing_with_the_setting_on
 	if (!current_game->world->query_grid_passable(px, py, &probe, floor(), /*quiet=*/true))
@@ -4025,9 +4025,9 @@ walker::PadAnswer walker::fire_pad_answer(std::int32_t weapon_family, bool weapo
 	if (!current_game->world->query_object_passable(px, py, &probe, floor(), /*quiet=*/true))
 		return PadAnswer::Body;
 	// rule: Gameplay Fixes AV (#451): asked with weapons_block, a pad whose box meets an enemy
-	//   weapon-order body (a weapon in flight, a door, a grown tree) answers 'weapon': the loud
-	//   fire() meets it on 4 rolls in 10 (obmap.cpp, the clash roll), a roll a gate may not draw,
-	//   so the strict question takes the roll as lost. Own-team bodies still pass. Draws nothing.
+	//   weapon in flight or grown tree (setting off, a door too) answers 'weapon': fire() meets it
+	//   on 4 rolls in 10 (obmap.cpp), a roll a gate may not draw, so the strict question takes it as
+	//   lost (a door, setting on: 'body', above). Own-team bodies still pass. Draws nothing.
 	// tests: QuietProbe.a_strict_pad_probe_takes_the_clash_roll_as_lost
 	// tests: QuietProbe.fire_pad_answer_names_what_the_pad_holds
 	if (weapons_block &&

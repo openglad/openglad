@@ -31,9 +31,11 @@
 #include <openglad/gameplay/families/family_registries.h>
 #include <openglad/gameplay/families/family_string_ids.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/kit_state.h>
 #include <openglad/gameplay/living.h>
+#include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/script/pack_scripts.h>
 #include <openglad/gameplay/script/script_host.h>
 #include <openglad/gameplay/sim_event_log.h>
@@ -535,6 +537,79 @@ TEST(SemKnifeBack, a_returning_knife_cuts_what_it_passes_and_quarters_its_damage
         EXPECT_FLOAT_EQ(200.0f, bystander->stats()->hitpoints())
             << "clear: no attack";
         EXPECT_FLOAT_EQ(200.0f, s.thrower->stats()->hitpoints());
+    }
+    EXPECT_EQ(0u, guard.count()) << guard.message();
+}
+
+// effect_knife_back.lua:45 and Gameplay Fixes BM (a door always stops what meets it): a
+// returning knife's probe strikes an enemy door it crosses with the setting on. The blade of
+// KnifeScene (team 0, damage 40, flying home left at 5 px a step) with an enemy door (team 1,
+// 16x16, filed in one collision cell) whose box the first step's probe box meets (asserted);
+// one act. Setting on, on every stream (the first draw lost and won): the probe strikes the door
+// (it loses the blow of a damage-40 knife, the damage draw answered by the test context, as in
+// a_returning_knife_cuts_what_it_passes_and_quarters_its_damage), the blade's damage is quartered
+// (40 -> 10), the blade flies on, and the sim stream's one draw is the blow's hit flash (a draw
+// of 3 from the cosmetic stream, the sim stream in this world): no clash roll. Setting off, on
+// the stream whose one clash roll is won: the door is whole, the damage holds at 40 and the
+// stream after is that roll; on the stream whose roll is lost the door takes the blow, after the
+// roll and the flash, as before.
+// Break: the BM statement of obmap.cpp's passes_on_the_clash made to answer as before (the door
+// rolls): the setting-on half on the won stream reds.
+TEST(SemKnifeBack, a_returning_knife_strikes_an_enemy_door_it_crosses_with_the_setting_on)
+{
+    og::test::ScopedHookFailureGuard guard;
+    for (short fixes : {short{0}, short{1}}) {
+        for (bool lost : {true, false}) {
+            SCOPED_TRACE(std::string(fixes ? "Gameplay Fixes on, " : "Gameplay Fixes off, ") +
+                         (lost ? "the clash roll lost" : "the clash roll won"));
+            KnifeScene s(100, 100, 160, 100, 0);
+            ASSERT_NE(nullptr, s.blade);
+            s.tw.world().gameplay_fixes = fixes;
+            walker* door = s.tw.world().add_ob(Order::Weapon, FAMILY_DOOR);
+            ASSERT_NE(nullptr, door);
+            door->set_team_num(1);
+            door->set_act_type(ACT_SIT);
+            door->setxy(143, 96);
+            ASSERT_EQ(door->xpos() / 32, (door->xpos() + door->sizex()) / 32) << "the staging: one cell";
+            ASSERT_EQ(door->ypos() / 32, (door->ypos() + door->sizey()) / 32) << "the staging: one cell";
+            const std::pair<short, short> knife = {6, 6};
+            const short probe_x = static_cast<short>(s.blade->xpos() - 5);
+            ASSERT_NE(0, ::collide(probe_x, s.blade->ypos(), knife.first, knife.second, door->xpos(), door->ypos(),
+                                   door->sizex(), door->sizey()))
+                << "the staging: the first step's probe meets the door";
+            int shared = 0;  // the probe box's collision cells that hold the door: one roll each, classic
+            for (int c = probe_x / 32; c <= (probe_x + knife.first) / 32; ++c)
+                for (int r = s.blade->ypos() / 32; r <= (s.blade->ypos() + knife.second) / 32; ++r)
+                    shared += (c == door->xpos() / 32 && r == door->ypos() / 32) ? 1 : 0;
+            ASSERT_EQ(1, shared) << "the staging: one cell of the probe's box holds the door";
+            const float whole = door->stats()->hitpoints();
+            const std::uint32_t state = state_where_draws_are({10}, {lost ? 0u : 9u});
+            s.tw.world().rng_.state_ = state;
+            ASSERT_TRUE(s.act());
+            og::sim::SimRandom r(state);
+            const bool strikes = fixes != 0 || lost;
+            if (!fixes)
+                (void)r.next(10);
+            if (strikes) {
+                IRandom* context = gameplay_rng_override();
+                ASSERT_NE(nullptr, context) << "the staging: the test context answers the blow's damage draw";
+                FixedRandom draw(context->next(static_cast<std::uint32_t>(std::floor(std::sqrt(40.0f)))));
+                (void)r.next(3);
+                const float base = compute_base_damage(40.0f, draw);
+                const short want = damage_to_hit_points(base - compute_damage_reduction(base, door->stats()->armor()));
+                ASSERT_GT(want, 0);
+                EXPECT_FLOAT_EQ(whole - static_cast<float>(want), door->stats()->hitpoints())
+                    << "the probe strikes the door at the knife's damage";
+                EXPECT_FLOAT_EQ(10.0f, s.blade->damage()) << "and the knife's damage is quartered";
+            } else {
+                EXPECT_FLOAT_EQ(whole, door->stats()->hitpoints()) << "classic: the won roll lets the probe through";
+                EXPECT_FLOAT_EQ(40.0f, s.blade->damage()) << "classic: the damage holds";
+            }
+            EXPECT_EQ(r.state_, s.tw.world().rng_.state_)
+                << (fixes ? "the blow's flash alone: no clash roll" : "the clash roll (and on a lost roll the blow's flash)");
+            EXPECT_EQ(0, s.blade->dead()) << "the blade flies on home";
+            EXPECT_EQ(0, door->dead()) << "the door stands";
+        }
     }
     EXPECT_EQ(0u, guard.count()) << guard.message();
 }

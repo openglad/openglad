@@ -2748,9 +2748,12 @@ TEST_F(SemBotReach, a_chaser_lets_its_foe_go_on_the_round_after_the_foe_passes_i
 // whose end it holds the door; by the draws, within the 600 ticks). With the wall cell (20,14) an
 // arrow slit (PIX_WALL_ARROW_GRASS) between the two archers at x 320, each of those two holds the
 // other only by its shot (asserted: Exit::Shot both ways), so it gets at an enemy and is handed no
-// door: for 600 ticks each stands where it was put (a bot kept only by its shot takes no step) and
-// holds no door, and each shoots (a shot of its own is in flight after some tick); after tick 1 every
-// other bot holds the door. Setting off, the plain door: the archers shoot (a shot in flight).
+// door: on every tick of the 600 at whose end the door stands each stands where it was put (a bot
+// kept only by its shot takes no step) and holds no door, and each shoots while the door stands (a
+// shot of its own is in flight after such a tick); after tick 1 every other bot holds the door.
+// Once the door falls to the blows of the bots that hold it (with Gameplay Fixes BM every blow at
+// it lands), the enemy beyond is no longer door-shut and the shot's rule no longer holds the two.
+// Setting off, the plain door: the archers shoot (a shot in flight).
 // Fails when broken: the quick search, the full scan or the keep taking a door-shut foe (with the
 // plain wall a bot holds a bot of the other side after tick 1); og::reach's shot exit left out (the
 // slit archers let each other go, are handed the door and walk to it).
@@ -2790,16 +2793,20 @@ TEST_F(SemBotReach, archers_behind_a_door_shoot_only_through_an_arrow_slit_and_n
             bool in2_shot = false, ca2_shot = false, any_shot = false;
             std::vector<bool> shot_at_door(archers.size(), false);
             std::vector<std::vector<std::uint32_t>> arrows(archers.size());
+            int door_fell = 0;
             for (int tick = 1; tick <= 600; ++tick) {
                 world().tick();
+                const bool stands = world().find_by_id(door_id) != nullptr && world().find_by_id(door_id)->dead() == 0;
+                if (!stands && door_fell == 0)
+                    door_fell = tick;
                 any_shot = any_shot || weapons_owned_by(all) > 0;
-                in2_shot = in2_shot || weapons_owned_by({in2}) > 0;
-                ca2_shot = ca2_shot || weapons_owned_by({ca2}) > 0;
+                in2_shot = in2_shot || (stands && weapons_owned_by({in2}) > 0);
+                ca2_shot = ca2_shot || (stands && weapons_owned_by({ca2}) > 0);
                 if (!fixes)
                     continue;
                 for (std::size_t i = 0; i < all.size(); ++i) {
                     const bool paired = slit && std::find(slit_pair.begin(), slit_pair.end(), all[i]) != slit_pair.end();
-                    if (paired) {
+                    if (paired && stands) {
                         ASSERT_EQ(spot[i].first, all[i]->xpos()) << "tick " << tick << ", bot " << i;
                         ASSERT_EQ(spot[i].second, all[i]->ypos()) << "tick " << tick << ", bot " << i;
                         ASSERT_FALSE(all[i]->foe() != nullptr && all[i]->foe()->is_door()) << "tick " << tick << ", bot " << i;
@@ -2818,11 +2825,13 @@ TEST_F(SemBotReach, archers_behind_a_door_shoot_only_through_an_arrow_slit_and_n
                             shot_at_door[i] = shot_at_door[i] || (door_stands && archers[i]->foe() == door);
                         }
             }
+            if (slit)
+                RecordProperty("slit_door_fell_at_tick", door_fell);
             if (!fixes) {
                 EXPECT_TRUE(any_shot) << "classic: the archers shoot through the door";
             } else if (slit) {
-                EXPECT_TRUE(in2_shot) << "the archer inside shoots through the slit";
-                EXPECT_TRUE(ca2_shot) << "the crew's archer shoots through the slit";
+                EXPECT_TRUE(in2_shot) << "the archer inside shoots through the slit while the door stands";
+                EXPECT_TRUE(ca2_shot) << "the crew's archer shoots through the slit while the door stands";
             } else {
                 for (std::size_t i = 0; i < archers.size(); ++i)
                     EXPECT_TRUE(shot_at_door[i]) << "archer " << i << " shoots at the door";

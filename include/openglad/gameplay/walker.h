@@ -142,20 +142,21 @@ class walker : public og::sim::SimEntity
 		// water); Body (a body a weapon probe meets and fire()
 		// would strike in melee: an enemy living or a generator); NoProbe (a
 		// non-living caster, or a weapon the loader cannot make). Own-team
-		// bodies pass, as the weapon passes them; an enemy door, tree or weapon
-		// in flight is passed by a weapon probe too (obmap.cpp's
-		// weapon-vs-weapon arm) and answers Clear, though the loud fire() blocks
-		// on it 4 times in 10. weapon_family -1 probes current_weapon(); a cast
+		// bodies pass, as the weapon passes them; an enemy tree or weapon in
+		// flight (with the setting off a door too) is passed by a weapon probe
+		// (obmap.cpp's weapon-vs-weapon arm) and answers Clear, though fire()
+		// blocks on it 4 times in 10. weapon_family -1 probes current_weapon(); a cast
 		// that swaps a weapon in for its fire() (the archer's EXPLODING BOLT)
 		// passes its family. The soldier's, cleric's and archmage's weapon
 		// hooks leave the box alone, so the pad is fire()'s for them too; the
 		// soldier's out-of-blades veto (its on_fire_weapon) is the one refusal
 		// the probe cannot see, and no gate asks the soldier's pad.
 		// No entity made, no draw, nothing eaten or opened. A bot gate's question.
-		// With weapons_block, an enemy weapon-order body on the pad (a weapon in
-		// flight, a door, a grown tree), which the lenient probe passes and the
-		// loud fire() meets on 4 rolls in 10, answers Weapon: the strict question
-		// takes the clash roll as lost, still drawing nothing (Gameplay Fixes AV).
+		// With weapons_block, an enemy weapon in flight or grown tree on the pad
+		// (setting off, a door too), which the lenient probe passes and fire()
+		// meets on 4 rolls in 10, answers Weapon: the strict question takes the
+		// clash roll as lost, still drawing nothing (Gameplay Fixes AV). With the
+		// setting on an enemy door on the pad stops both questions: Body (BM).
 		enum class PadAnswer : std::uint8_t { Clear, Terrain, Body, NoProbe, Weapon };
 		[[nodiscard]] PadAnswer fire_pad_answer(std::int32_t weapon_family = -1,
 		                                        bool weapons_block = false);

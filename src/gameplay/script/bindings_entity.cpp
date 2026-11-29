@@ -3932,9 +3932,11 @@ std::int32_t pad_weapon_family(lua_State* L, lua_Integer weapon_family)
 // fire() launch this living's weapon (the current one, or weapon_family)
 // instead of meeting something on its pad? The pad probed quietly with a
 // detached weapon (walker::fire_pad_clear): no entity, no draw, nothing eaten
-// or opened. With weapons_block, an enemy weapon in flight, door or grown tree
-// on the pad is in the way too (fix AV: fire() meets one on 4 rolls in 10, a
-// roll the question may not draw). A bot gate's question.
+// or opened. With weapons_block, an enemy weapon in flight or grown tree on the
+// pad (setting off, a door too) is in the way too (fix AV: fire() meets one on
+// 4 rolls in 10, a roll the question may not draw). With the setting on an
+// enemy door on the pad is in the way of both questions (Gameplay Fixes BM: a
+// door stops every weapon). A bot gate's question.
 int m_fire_pad_clear(lua_State* L)
 {
     const lua_Integer weapon_family = luaL_optinteger(L, 2, -1);
@@ -3955,8 +3957,9 @@ int m_fire_pad_clear(lua_State* L)
 // "terrain" | "body" | "weapon" | "none" — what that pad holds
 // (walker::fire_pad_answer): "terrain" a wall, the map edge or other ground
 // the weapon cannot cross; "body" an enemy living or a generator fire() would
-// strike; "weapon" (asked with weapons_block only) an enemy weapon in flight,
-// door or grown tree, which fire() meets on 4 rolls in 10; "none" a
+// strike, and with the setting on an enemy door (Gameplay Fixes BM); "weapon"
+// (asked with weapons_block only) an enemy weapon in flight or grown tree, and
+// with the setting off a door, which fire() meets on 4 rolls in 10; "none" a
 // non-living or a weapon the loader cannot make. The same probe as
 // fire_pad_clear: no draw.
 int m_fire_pad_answer(lua_State* L)

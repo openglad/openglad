@@ -766,7 +766,7 @@ walker::FlightStep walker::flight_step()
 // Gameplay Fixes BD (#538): fire_check's ray, flown the way the shot flies (walker.h); the classic
 // loop's spots, 0, 1, 3, 6 ... steps out, step over bodies and one-tile walls. Gameplay Fixes BF:
 // an enemy door on the shot's path refuses the check, as a wall does, unless it is the shooter's
-// foe. The test weapon meets that door without the clash roll. Appended below the parity pins.
+// foe. The test weapon meets that door as the shot does (Gameplay Fixes BM). Below the pins.
 std::optional<bool> walker::line_check_flight(walker* weapon, const walker* ignored_foe,
                                               FireCheckDenial* denial, bool every_door_stops)
 {
@@ -779,7 +779,7 @@ std::optional<bool> walker::line_check_flight(walker* weapon, const walker* igno
     GameWorld& world = *current_game->world;
     // From the pad on the check takes an arrow slit as open and draws nothing for it: the shot
     // itself takes the slit's gamble (GameWorld::slit_open_for, read where the gamble is rolled).
-    // The same mark has ob_pass_check meet a live enemy door without the clash roll (fix BF).
+    // A live enemy door stops it with no clash roll, as it stops the shot (Gameplay Fixes BM).
     world.slit_open_for = weapon;
     const auto answer = [&](bool lands, FireCheckDenial why) {
         world.slit_open_for = nullptr;
