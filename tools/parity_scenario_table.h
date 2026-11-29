@@ -14542,6 +14542,133 @@ inline constexpr Mutation kMut_archer_bot_random_act_keeps_door_fixes_scen99 = {
     "The random act no longer keeps a held door: on tick 43 its one-in-80 searches afresh (the seat's cloak rolls), finds no foe and the idle decision hands the archer the same door; no shot starts that tick and its next leaves on tick 46, so WeaponFamilyCount(FAMILY_ARROW, 1, 1) reads 0."
 };
 
+// --- archer_arrows_at_door (fix BM: a door always stops what meets it, a shot) ---
+// The player archer (16x16) at (192, 176), a closed team-2 door (16x16) at (192, 128) straight above
+// it, filed in the one 32 px pile (6, 4), and a hostile level-1 TOWER1 (25x29, 130 hp) at (187, 99)
+// right above the door, its bottom row one pixel from the door's top: nothing but the door stands
+// between the archer and the tower, and no key opens a team-2 door. A spawned walker faces DOWN but
+// heads UP: UP on tick 0 turns the seat to face UP without a step, and FIRE held from tick 1 shoots
+// an arrow along its heading at every fire delay, its bow on ticks 5 and 12 within the budget. fire()
+// puts the 7x7 arrow on the pad one pixel above the archer, centred: (196, 168). Its step is the
+// table's 8 scaled by 362/256, 11.3125 px, and its waver w (drawn in fire(): rng(6) - 2, so -2 to 3)
+// moves it w px across on each step. Its first act only turns it; its first two steps end at y 156
+// and 145 (box rows 146 to 150 after the body map's one-pixel shrink, clear of the door's 129 to
+// 142), and its third at y 134 (rows 135 to 139, x 190 to 205 for every waver): on the door, whatever
+// the waver. Classic, the arrow meets the door on the clash roll (rng(10) > 3 passes); a roll it wins
+// lets it through, and its next step (y 122, rows 123 to 127, x 188 to 208) meets the tower (rows 100
+// to 126, x 188 to 210) for every waver, so it strikes the tower. On this seed (0, the first from 0 at
+// which an arrow reaches the tower within the budget) the first arrow loses its roll and strikes the
+// door, and the second wins it and strikes the tower on tick 15 (its score change): the tower is
+// struck and alive at the end of tick 15. The tower is a bot whose pad (y 129) lies on the door: its
+// own shots at the archer take the roll there too, and on this seed each loses it, so its three blows
+// land on the door (the clangs on ticks 4, 9 and 14) and no shot of its leaves.
+// With the setting on (Gameplay Fixes BM) the door draws no roll and stops every arrow its box meets:
+// both arrows strike the door. Nothing else can reach the tower: the archer's pad is 41 px below it,
+// and the tower's own line check is refused at the door (Gameplay Fixes BF), so it shoots nothing.
+// The tower keeps its 130 hp. The budget B = 16, the end of the tick on which the classic row's arrow
+// strikes the tower. The classic row's pin turns BM on with the setting off (both of its arrows
+// strike the door and the tower keeps its 130 hp); the setting-on row's pin gives the door its roll
+// back with the setting on (on this seed the first arrow then wins it and strikes the tower on tick
+// 8, and the second on tick 15).
+inline constexpr InputEvent kInputs_archer_arrows_at_door[] = {
+    {  0, 0, K_UP },     // the seat turns to face UP, its heading, without a step
+    {  1, 0, K_FIRE },   // held to the end: an arrow at every fire delay
+};
+inline constexpr SpawnSpec kFamilySpawns_archer_arrows_at_door_scen99[] = {
+    { FAMILY_TOWER1,  1, kOrderLiving, 187,  99, 0, 0 },   // hostile level-1 tower right above the door, the fighter behind it
+    { FAMILY_DOOR,    2, kOrderWeapon, 192, 128, 0, 0 },   // a closed door in one pile, between the archer and the tower; team 2, so no key opens it
+    { FAMILY_ARCHER,  0, kOrderLiving, 192, 176, 0, 0 },   // the player LAST, straight below the door
+};
+inline constexpr FactPredicate kFacts_archer_arrows_at_door_scen99[] = {
+    pred::TickReached(16),
+    pred::WalkerFamilyCount(FAMILY_ARCHER, 1, 1),
+    pred::WalkerFamilyCount(FAMILY_TOWER1, 1, 1),
+    pred::WeaponFamilyCount(FAMILY_DOOR, 1, 1,
+        "anchor: the door stands between the archer and the tower"),
+    pred::WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 100, 12999,
+        "consequence: classic, an arrow at the door takes the clash roll, and on this seed the second arrow flies through the door and strikes the tower on tick 15; the tower is alive"),
+    // rng_drift: the rule decides that an arrow flies through by the budget, not how many do or what each takes, so the band runs from alive to one hit point short of full; commit d51a995e1
+};
+inline constexpr Mutation kMut_archer_arrows_at_door_scen99 = {
+    "src/gameplay/obmap.cpp", 486,
+    "if (w->is_door() && og::sim::session_gameplay_fixes() != 0)",
+    "if (w->is_door() && og::sim::session_gameplay_fixes() == 0)",
+    "Gameplay Fixes BM plays with the setting off: the door draws no roll and stops both of the classic row's arrows, so the tower keeps its 130 hp and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 100, 12999) fails."
+};
+inline constexpr FactPredicate kFacts_archer_arrows_at_door_fixes_scen99[] = {
+    pred::TickReached(16),
+    pred::WalkerFamilyCount(FAMILY_ARCHER, 1, 1),
+    pred::WalkerFamilyCount(FAMILY_TOWER1, 1, 1),
+    pred::WeaponFamilyCount(FAMILY_DOOR, 1, 1,
+        "anchor: the door stands between the archer and the tower"),
+    pred::WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 13000, 13000,
+        "consequence: with the setting on every arrow that meets the door strikes it: nothing flies through, and the tower behind the door keeps its 130 hp"),
+};
+inline constexpr Mutation kMut_archer_arrows_at_door_fixes_scen99 = {
+    "src/gameplay/obmap.cpp", 486,
+    "if (w->is_door() && og::sim::session_gameplay_fixes() != 0)",
+    "if (w->is_door() && og::sim::session_gameplay_fixes() != 0 && false)",
+    "The door takes the clash roll again with the setting on, as before Gameplay Fixes BM: on this seed the first arrow wins it and strikes the tower on tick 8 and the second on tick 15, so WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 13000, 13000) reads 120 hp."
+};
+
+// --- orc_swings_at_door (fix BM: a door always stops what meets it, a swing) ---
+// The player orc (16x16, melee only) at (192, 144), a closed team-2 door (16x16) at (192, 128) right
+// above it, the door's bottom row touching the orc's top, the door filed in the one 32 px pile
+// (6, 4), and a hostile TOWER1 far off at (560, 440), beyond every arrow's reach, which holds the
+// level open; no key opens a team-2 door. UP on tick 0 turns the seat to face UP without a step (a
+// spawned walker faces DOWN but heads UP), and FIRE held from tick 1 swings at every fire delay:
+// fire() puts the 6x6 rock on the pad one pixel above the orc, centred, at (197, 137), inside the
+// door's box, so every swing's pad meets the door, and the swings come on ticks 5, 14 and 23 (the
+// orc's attack animation and its fire delay of 7, alike on both settings). A blow that lands clangs;
+// a melee-only orc whose pad is clear throws its weapon away without a sound. Nothing else sounds:
+// the tower is beyond reach and a door does nothing. Classic, each swing meets the door on the clash
+// roll (rng(10) > 3 passes): on this seed (0, the first from 0 at which a swing passes the door
+// within the budget) the swings of ticks 5 and 14 lose it and land, and the swing of tick 23 wins it
+// and passes the door: two clangs. With the setting on (Gameplay Fixes BM) the door draws no roll and
+// every swing lands: three clangs. The budget B = 24, the end of the third swing's tick. The dump
+// carries no door's hit points, and a door has 5,000 of them against an orc's blow of 21 to 24, so no
+// fall of the door can be staged in a short run: the clangs count the blows. The classic row's pin
+// turns BM on with the setting off (its three swings then land); the setting-on row's pin gives the
+// door its roll back with the setting on (on this seed the swing of tick 23 then passes, as in the
+// classic row).
+inline constexpr InputEvent kInputs_orc_swings_at_door[] = {
+    {  0, 0, K_UP },     // the seat turns to face UP, its heading, without a step
+    {  1, 0, K_FIRE },   // held to the end: a swing at every fire delay
+};
+inline constexpr SpawnSpec kFamilySpawns_orc_swings_at_door_scen99[] = {
+    { FAMILY_TOWER1,  1, kOrderLiving, 560, 440, 0, 0 },   // hostile, far beyond every arrow's reach: holds the level open
+    { FAMILY_DOOR,    2, kOrderWeapon, 192, 128, 0, 0 },   // a closed door in one pile, right above the orc; team 2, so no key opens it
+    { FAMILY_ORC,     0, kOrderLiving, 192, 144, 0, 0 },   // the player LAST, a melee-only orc right below the door
+};
+inline constexpr FactPredicate kFacts_orc_swings_at_door_scen99[] = {
+    pred::TickReached(24),
+    pred::WalkerFamilyCount(FAMILY_ORC, 1, 1),
+    pred::WeaponFamilyCount(FAMILY_DOOR, 1, 1,
+        "anchor: the door stands above the orc"),
+    pred::EventKindExactly(/*play_sound*/1, 2,
+        "consequence: classic, each swing at the door takes the clash roll; on this seed the swings of ticks 5 and 14 land and clang, and the swing of tick 23 passes the door and is thrown away: two clangs"),
+};
+inline constexpr Mutation kMut_orc_swings_at_door_scen99 = {
+    "src/gameplay/obmap.cpp", 486,
+    "if (w->is_door() && og::sim::session_gameplay_fixes() != 0)",
+    "if (w->is_door() && og::sim::session_gameplay_fixes() == 0)",
+    "Gameplay Fixes BM plays with the setting off: the door draws no roll and all three of the classic row's swings land and clang, so EventKindExactly(play_sound, 2) reads 3."
+};
+inline constexpr FactPredicate kFacts_orc_swings_at_door_fixes_scen99[] = {
+    pred::TickReached(24),
+    pred::WalkerFamilyCount(FAMILY_ORC, 1, 1),
+    pred::WeaponFamilyCount(FAMILY_DOOR, 1, 1,
+        "anchor: the door stands above the orc"),
+    pred::EventKindExactly(/*play_sound*/1, 3,
+        "consequence: with the setting on every swing at the door lands: the swings of ticks 5, 14 and 23 each strike the door and clang"),
+};
+inline constexpr Mutation kMut_orc_swings_at_door_fixes_scen99 = {
+    "src/gameplay/obmap.cpp", 486,
+    "if (w->is_door() && og::sim::session_gameplay_fixes() != 0)",
+    "if (w->is_door() && og::sim::session_gameplay_fixes() != 0 && false)",
+    "The door takes the clash roll again with the setting on, as before Gameplay Fixes BM: on this seed the swing of tick 23 wins it and passes the door, so EventKindExactly(play_sound, 3) reads 2."
+};
+
 inline constexpr ScenarioSpec kScenarios[] = {
     { "ai_idle_wander_scen9301",
       "scen/scen1.fss", 0x00000001u,
@@ -18109,6 +18236,34 @@ inline constexpr ScenarioSpec kScenarios[] = {
       0, false, true, Exercises::None,
       kFacts_archer_bot_random_act_keeps_door_fixes_scen99, std::size(kFacts_archer_bot_random_act_keeps_door_fixes_scen99),
       kMut_archer_bot_random_act_keeps_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+    { "archer_arrows_at_door_scen99", "scen/scen1.fss", 0x00000000u,
+      kInputs_archer_arrows_at_door, std::size(kInputs_archer_arrows_at_door), 16,
+      CompareMode::SemanticParity, false,
+      kFamilySpawns_archer_arrows_at_door_scen99, std::size(kFamilySpawns_archer_arrows_at_door_scen99),
+      0, false, true, Exercises::None,
+      kFacts_archer_arrows_at_door_scen99, std::size(kFacts_archer_arrows_at_door_scen99),
+      kMut_archer_arrows_at_door_scen99 },
+    { "archer_arrows_at_door_fixes_scen99", "scen/scen1.fss", 0x00000000u,
+      kInputs_archer_arrows_at_door, std::size(kInputs_archer_arrows_at_door), 16,
+      CompareMode::SemanticParity, false,
+      kFamilySpawns_archer_arrows_at_door_scen99, std::size(kFamilySpawns_archer_arrows_at_door_scen99),
+      0, false, true, Exercises::None,
+      kFacts_archer_arrows_at_door_fixes_scen99, std::size(kFacts_archer_arrows_at_door_fixes_scen99),
+      kMut_archer_arrows_at_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+    { "orc_swings_at_door_scen99", "scen/scen1.fss", 0x00000000u,
+      kInputs_orc_swings_at_door, std::size(kInputs_orc_swings_at_door), 24,
+      CompareMode::SemanticParity, false,
+      kFamilySpawns_orc_swings_at_door_scen99, std::size(kFamilySpawns_orc_swings_at_door_scen99),
+      0, false, true, Exercises::None,
+      kFacts_orc_swings_at_door_scen99, std::size(kFacts_orc_swings_at_door_scen99),
+      kMut_orc_swings_at_door_scen99 },
+    { "orc_swings_at_door_fixes_scen99", "scen/scen1.fss", 0x00000000u,
+      kInputs_orc_swings_at_door, std::size(kInputs_orc_swings_at_door), 24,
+      CompareMode::SemanticParity, false,
+      kFamilySpawns_orc_swings_at_door_scen99, std::size(kFamilySpawns_orc_swings_at_door_scen99),
+      0, false, true, Exercises::None,
+      kFacts_orc_swings_at_door_fixes_scen99, std::size(kFacts_orc_swings_at_door_fixes_scen99),
+      kMut_orc_swings_at_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
 };
 
 inline constexpr std::size_t kScenarioCount = std::size(kScenarios);
