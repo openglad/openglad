@@ -121,6 +121,16 @@ class walker : public pixieN
 		short fire_pad_answer(short weapon = -1, bool weapons_block = false);
 		// fire_pad_answer(weapon, weapons_block) == 0
 		bool fire_pad_clear(short weapon = -1, bool weapons_block = false);
+		// A foe's body on fire()'s pad (fire_pad_answer 2), the one place a
+		// melee-only bot's swing can land: the near branch's swing (Gameplay
+		// Fixes BB) and the ATTACK order's fight (BC) ask it. With the setting
+		// on a live enemy door on the pad that is not this walker's foe is no
+		// foe's body, whatever key the walker holds: since Gameplay Fixes BM a
+		// door stops the quiet pad question, and a bot leaves a door alone
+		// (Gameplay Fixes BF), so it steps at the door. Quiet, no draw. (port of
+		// the current game's statistics::foe_on_pad and walker::door_on_pad,
+		// edb5afd0a)
+		bool foe_on_pad();
 		// port of the current game's bf79ee0f (Gameplay Fixes AR, #435): room on fire()'s pad for a summon of this walker's own
 		bool pad_room(char order, char family, short weapon = -1);
 		// Gameplay Fixes AD (port of the current game's 55596283): true while

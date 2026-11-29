@@ -6725,3 +6725,25 @@ walker *keeps_door(walker *w, walker *held)
 		return NULL;
 	return lr.held_leads ? held : lr.door;
 }
+
+// port of the current game's edb5afd0a (Gameplay Fixes BM, a door always stops what meets
+// it): statistics::foe_on_pad and walker::door_on_pad (walker.h). With the setting on, the
+// doors-only box question (obmap::door_bars_at) is asked for fire()'s pad with the detached
+// weapon fire_pad_answer asks with, built the same way (owned by this walker, on its side),
+// with no key and this walker's foe left out: a live enemy door there answers "no foe's body".
+bool walker::foe_on_pad()
+{
+	if (fire_pad_answer() != 2)
+		return false;
+	if (!myscreen->gameplay_fixes)
+		return true;
+	short fam = (short) current_weapon;
+	loader *ld = myscreen->level_data.myloader;
+	walker probe(ld->graphics[PIX(ORDER_WEAPON, fam)], true);  // fire_pad_answer made it just now
+	ld->set_walker(&probe, ORDER_WEAPON, fam);
+	probe.owner = this;          // the chain create_weapon gives it: is_friendly reads it
+	probe.team_num = team_num;
+	short px = 0, py = 0;
+	weapon_pad(&probe, &px, &py);
+	return !myscreen->level_data.myobmap->door_bars_at(&probe, px, py, foe, 0);
+}

@@ -520,9 +520,9 @@ short statistics::do_command()
 						controller->face_delta(deltax, deltay);
 						if (fights)
 						{
-							// one rule with the near branch's swing (fire_pad_answer() == 2
-							// there too): a foe's body on the pad
-							if (controller->fire_pad_answer() == 2)
+							// one rule with the near branch's swing (foe_on_pad() there
+							// too): a foe's body on the pad, and no door (Gameplay Fixes BM)
+							if (controller->foe_on_pad())
 								controller->init_fire();
 							else
 								controller->walkstep(deltax, deltay);
@@ -1372,8 +1372,8 @@ bool statistics::walk_to_foe()
 				// line check (fire_check: the foe in the weapon's reach, the magic,
 				// the facing, the ray to a body); a melee-only bot (BIT_NO_RANGED),
 				// which that check always refuses, asks whether a foe's body stands
-				// on its weapon's pad (fire_pad_answer 2, a body: quiet, no draw,
-				// no walker made), the one place its swing can land. Off, the classic
+				// on its weapon's pad (foe_on_pad: quiet, no draw, no walker made,
+				// and an enemy door not its foe is none), the one place its swing can land. Off, the classic
 				// turn and the unasked init_fire, in the classic order.
 				{
 					short aim = controller->facing(xdelta, ydelta);
@@ -1389,10 +1389,10 @@ bool statistics::walk_to_foe()
 						short ux = 0, uy = 0;
 						facing_step_delta((char) controller->curdir, ux, uy);
 						controller->face_delta(ux, uy);
-						// a foe's body on the pad (fire_pad_answer() == 2): one
-						// rule with COMMAND_ATTACK's fight (Gameplay Fixes BC)
+						// a foe's body on the pad (foe_on_pad()): one rule
+						// with COMMAND_ATTACK's fight (Gameplay Fixes BC)
 						if (query_bit_flags(BIT_NO_RANGED)
-						        ? controller->fire_pad_answer() == 2
+						        ? controller->foe_on_pad()
 						        : controller->fire_check((short) xdelta, (short) ydelta))
 							controller->init_fire();
 					}
