@@ -266,10 +266,12 @@ with Linux, Windows and macOS archives named by platform, so
 Master pipelines queue without cancelling earlier pushes. PRs validate native
 packages and web previews; other branch pushes cannot publish releases.
 
-The Windows ZIP includes the recursively discovered non-system DLLs for both
-executables. Before upload, CI extracts the ZIP, runs both programs with the
-build tools removed from `PATH`, and verifies that removing a required DLL
-makes those launches fail. Desktop archives include the core class pack.
+The Windows ZIP is built with GCC in MSYS2's UCRT64 environment, so it runs on
+the Universal C Runtime that is part of Windows 10 and 11. It includes the
+recursively discovered non-system DLLs for both executables. Before upload, CI
+extracts the ZIP, runs both programs with the build tools removed from `PATH`,
+and verifies that removing a required DLL makes those launches fail. Desktop
+archives include the core class pack.
 
 A build that git cannot place (a source tarball with no git, a repository with no
 commit, a checkout with no `origin/master`, a shallow clone) cannot tell that its
