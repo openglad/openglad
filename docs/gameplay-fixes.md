@@ -1628,13 +1628,19 @@ The parity goldens are captures from the old game (branch
   and no golden of an earlier row moved. Then the door that always stops
   what meets it (BM), whose rows came before its port: the table mirror
   `1976ce0e` (its two pairs, below; nothing else moved), two new goldens,
-  both with the setting off. The old game does not have BM yet, so the
-  two setting-on twins of those pairs have no golden, and seventeen
-  setting-on goldens of the door rows, which recorded the clash roll at a
-  door, differ from this game's run of the same row.
-  `1976ce0e` is the commit the goldens are captured from: 448 of 448
+  both with the setting off; then `c0a55bbf` (BM), which moved setting-on
+  rows alone: the two setting-on twins of those pairs, captured there,
+  became goldens, and seventeen setting-on rows of the door rules, which
+  had recorded the clash roll at a door, were captured again there (BM's
+  row below); then the table mirror `dcb37f7b`, at which five setting-on
+  rows of the door rules whose pins BM had left with no fact to flip state
+  their own rule again (see [Rulings (2026-11-16)](#rulings-2026-11-16),
+  entry 9; one recaptured, the setting-on twin of
+  `archer_bot_random_act_keeps_door`, on a seed of its own). No setting-off
+  golden moved.
+  `dcb37f7b` is the commit the goldens are captured from: 450 of 450
   goldens `cmp` equal to a full capture there, and every capture there
-  but those nineteen `cmp`s equal to this game's run of the same row.
+  `cmp`s equal to this game's run of the same row.
   `tests/parity/golden/DRIFT_LEDGER.md` records each one.
 
 The rows with the setting on, by fix:
@@ -1678,12 +1684,12 @@ The rows with the setting on, by fix:
 | BE | `orc_refused_shot_turn_fixes_scen99` (a new arena, with its setting-off twin), and the rows below that it moves |
 | BF | `tower_foe_behind_door_fixes_scen99` (a new arena, with its setting-off twin), and the row below that it moves; for the bump and the blow, `orc_bot_bumps_door_fixes_scen99` and `tower_blow_names_door_fixes_scen99` (two new arenas, each with its setting-off twin: see below) |
 | BG | `cleric_shield_door_tree_fixes_scen99` and `soldier_boomerang_door_tree_fixes_scen99` (two new arenas, each with its setting-off twin: see below) |
-| BH | `druid_bot_grow_tree_tree_pad_fixes_scen99`, `barbarian_bot_boulder_tree_pad_fixes_scen99`, `mage_bot_wave_door_pad_fixes_scen99` and `archer_bot_bolt_door_pad_fixes_scen99` (four new arenas, each with its setting-off twin: see below; SUMMON FAERIE has none) |
-| BI | `orc_bot_route_door_fence_fixes_scen99` (a bot's route goes round a fence of doors it cannot open, where the classic route runs through it) and `orc_bots_shove_at_door_fence_fixes_scen99` (an ally pressed against the fence is not shoved along it), two new arenas, each with its setting-off twin; captured from the old game at `2612051c`, after the port (`6cfc0683`) |
-| BJ | `orc_bot_foe_in_door_ring_fixes_scen99` (the foe search passes a ringed enemy over), `orc_bot_handed_foe_let_go_fixes_scen99` (a ringed enemy a knife handed the bot is let go at its next round), `orc_bot_near_ring_crowded_fixes_scen99` (on a crowded map the near branch counts no ringed enemy), `archer_bot_shot_past_door_fence_fixes_scen99` (an archer shut in a pen holds its foe by a shot through a gap and takes no step), `soldier_bot_outside_ring_fixes_scen99` (the shot term reads a soldier's reach without its weapon hook) `archer_bot_ring_no_cast_fixes_scen99` (the ring rule of FIRE ARROWS counts no ringed enemy) and `orc_bot_room_opens_fixes_scen99` (a bot that held the door in its way takes the enemy in the room in the tick a key opens the room's door, acting after the key holder), seven new arenas, each with its setting-off twin; captured from the old game at `2612051c`, after the port (`1a898038`; five of the twins also need BL's) |
-| BK | `orc_bot_keyed_at_wall_fixes_scen99` (a bot holding the key of the one door its key opens walks round the ring to it instead of pushing at the near doors), a new arena with its setting-off twin; and `orc_bot_keyed_door_scen99` with `orc_bot_keyed_door_fixes_scen99`, the key test the door rules share, whose fact (a door the key holder's step meets opens) holds on both settings; captured from the old game at `2612051c`, after the port (`45530591`; both twins also need BL's, which first moves their orc) |
-| BL | `orc_bot_breaks_ring_door_fixes_scen99` (a bot that gets at no enemy is handed the ring's door and strikes it), `orc_bot_lets_door_go_fixes_scen99` (it lets the door go when an enemy walks out of its pen), `orc_bot_two_rings_fixes_scen99` (the door behind which an enemy is reached through the fewest doors is handed, not the nearer one), and for the walk of a melee bot into the door it holds, `orc_bot_routes_to_held_door_fixes_scen99` (it plans its route into the door within 100 px), `orc_bot_handed_door_replans_fixes_scen99` (it re-plans at once when a door is handed), `orc_bot_held_door_start_cell_fixes_scen99` and `orc_bot_hops_into_held_door_fixes_scen99` (from beside the door, its corner inside the door's cell, it steps from its start cell into the door), and `archer_bot_random_act_keeps_door_fixes_scen99` (a bot that shoots keeps the door it holds through its random act's one-in-80 and starts its shot at the door on that act), eight new arenas, each with its setting-off twin; captured from the old game at `2612051c`, after the port (`2612051c`) |
-| BM | `archer_arrows_at_door_fixes_scen99` (the player's arrows at an enemy door with an enemy tower right behind it: every arrow strikes the door and the tower is not hit, where with the setting off an arrow wins the clash roll, flies through and strikes the tower) and `orc_swings_at_door_fixes_scen99` (the player's orc swings three times at an enemy door: every swing lands and clangs, where with the setting off a swing wins the roll and passes the door), two new arenas, each with its setting-off twin; the setting-off twins captured from the old game at `1976ce0e` |
+| BH | `druid_bot_grow_tree_tree_pad_fixes_scen99`, `barbarian_bot_boulder_tree_pad_fixes_scen99`, `mage_bot_wave_door_pad_fixes_scen99` and `archer_bot_bolt_door_pad_fixes_scen99` (four new arenas, each with its setting-off twin: see below; SUMMON FAERIE has none; since BM the pins of the two door rows take the pad question out of the rule: see [Rulings (2026-11-16)](#rulings-2026-11-16), entry 9) |
+| BI | `orc_bot_route_door_fence_fixes_scen99` (a bot's route goes round a fence of doors it cannot open, where the classic route runs through it) and `orc_bots_shove_at_door_fence_fixes_scen99` (an ally pressed against the fence is not shoved along it), two new arenas, each with its setting-off twin; captured from the old game at `2612051c`, after the port (`6cfc0683`), and `orc_bots_shove_at_door_fence_fixes_scen99` again at `c0a55bbf`, after BM's port |
+| BJ | `orc_bot_foe_in_door_ring_fixes_scen99` (the foe search passes a ringed enemy over), `orc_bot_handed_foe_let_go_fixes_scen99` (a ringed enemy a knife handed the bot is let go at its next round), `orc_bot_near_ring_crowded_fixes_scen99` (on a crowded map the near branch counts no ringed enemy), `archer_bot_shot_past_door_fence_fixes_scen99` (an archer shut in a pen holds its foe by a shot through a gap and takes no step), `soldier_bot_outside_ring_fixes_scen99` (the shot term reads a soldier's reach without its weapon hook) `archer_bot_ring_no_cast_fixes_scen99` (the ring rule of FIRE ARROWS counts no ringed enemy) and `orc_bot_room_opens_fixes_scen99` (a bot that held the door in its way takes the enemy in the room in the tick a key opens the room's door, acting after the key holder), seven new arenas, each with its setting-off twin; captured from the old game at `2612051c`, after the port (`1a898038`; five of the twins also need BL's), and five of the twins (all but those of `orc_bot_handed_foe_let_go` and `orc_bot_room_opens`) again at `c0a55bbf`, after BM's port |
+| BK | `orc_bot_keyed_at_wall_fixes_scen99` (a bot holding the key of the one door its key opens walks round the ring to it instead of pushing at the near doors), a new arena with its setting-off twin; and `orc_bot_keyed_door_scen99` with `orc_bot_keyed_door_fixes_scen99`, the key test the door rules share, whose fact (a door the key holder's step meets opens) holds on both settings; captured from the old game at `2612051c`, after the port (`45530591`; both twins also need BL's, which first moves their orc), and both twins again at `c0a55bbf`, after BM's port |
+| BL | `orc_bot_breaks_ring_door_fixes_scen99` (a bot that gets at no enemy is handed the ring's door and strikes it), `orc_bot_lets_door_go_fixes_scen99` (it lets the door go when an enemy walks out of its pen), `orc_bot_two_rings_fixes_scen99` (the door behind which an enemy is reached through the fewest doors is handed, not the nearer one), and for the walk of a melee bot into the door it holds, `orc_bot_routes_to_held_door_fixes_scen99` (it plans its route into the door within 100 px), `orc_bot_handed_door_replans_fixes_scen99` (it re-plans at once when a door is handed), `orc_bot_held_door_start_cell_fixes_scen99` and `orc_bot_hops_into_held_door_fixes_scen99` (from beside the door, its corner inside the door's cell, it steps from its start cell into the door), and `archer_bot_random_act_keeps_door_fixes_scen99` (a bot that shoots keeps the door it holds through its random act's one-in-80 and starts its shot at the door on that act), eight new arenas, each with its setting-off twin; captured from the old game at `2612051c`, after the port (`2612051c`), and seven of the twins (all but that of `orc_bot_handed_door_replans`) again at `c0a55bbf`, after BM's port; the setting-on twin of `archer_bot_random_act_keeps_door` has a seed of its own since BM (captured at `dcb37f7b`), and the facts of the twins of `orc_bot_held_door_start_cell` and `orc_bot_hops_into_held_door` count the blows that now all land: see [Rulings (2026-11-16)](#rulings-2026-11-16), entry 9 |
+| BM | `archer_arrows_at_door_fixes_scen99` (the player's arrows at an enemy door with an enemy tower right behind it: every arrow strikes the door and the tower is not hit, where with the setting off an arrow wins the clash roll, flies through and strikes the tower) and `orc_swings_at_door_fixes_scen99` (the player's orc swings three times at an enemy door: every swing lands and clangs, where with the setting off a swing wins the roll and passes the door), two new arenas, each with its setting-off twin; the setting-off twins captured from the old game at `1976ce0e` and the setting-on twins at `c0a55bbf`, after the port; the port also moved seventeen setting-on rows of fixes V, BF, BI, BJ, BK and BL, which had recorded the clash roll at a door (`soldier_bot_charge_door`, `tower_blow_names_door`, `orc_bots_shove_at_door_fence`, `orc_bot_foe_in_door_ring`, `orc_bot_near_ring_crowded`, `archer_bot_shot_past_door_fence`, `soldier_bot_outside_ring`, `archer_bot_ring_no_cast`, `orc_bot_keyed_at_wall`, `orc_bot_keyed_door`, `orc_bot_breaks_ring_door`, `orc_bot_lets_door_go`, `orc_bot_two_rings`, `orc_bot_routes_to_held_door`, `orc_bot_held_door_start_cell`, `orc_bot_hops_into_held_door` and `archer_bot_random_act_keeps_door`, each `_fixes_scen99`), each captured again there |
 
 Fix AE has no row with the setting on (with it on a struck bot answers by
 fix R, and no row reaches a seat-driven archmage's hit response); its proof
@@ -2102,7 +2108,7 @@ barbarian's hammer and the mage's fireball pass the body on their clash rolls, s
 and a wave rides; the archer's fire arrow loses a clash roll, so its blow lands on the door and clangs. With the setting
 on each rule asks the pad the strict way and holds the cast, and nothing sounds. The classic rows' pins turn the
 family's fixed rule on with the setting off (the archer's through the combinator its classic gate shares,
-`G.with_classic`); the setting-on rows' pins ask the plain pad question again. SUMMON FAERIE has no row: its faerie's
+`G.with_classic`); the setting-on rows' pins ask the plain pad question again (the two door rows' pins, since Gameplay Fixes BM made the plain question say no at a door too, take the pad question out of the rule instead, at the table mirror `dcb37f7b`: see [Rulings (2026-11-16)](#rulings-2026-11-16), entry 9). SUMMON FAERIE has no row: its faerie's
 room (fix AR) says no to every enemy door, grown tree or shot in flight the strict pad says no to, its faerie standing
 on the bolt's spot in a box of the bolt's size, so no recording can tell the two questions apart there; the strict half
 of `G.summon_pad_clear` is shown by `BotGatesLib.summon_pad_clear_asks_the_weapons_pad_the_strict_way`. All eight rows
@@ -5534,7 +5540,26 @@ door on 2026-11-24, and whether a door stops every shot on 2026-11-29
      returning knife flies through a door untouched, but its probe strikes
      every enemy door the knife crosses, on each step it meets it,
      quartering the knife's damage each time (the alternatives: a wave
-     that ends at the door, a knife whose probe passes a door).
+     that ends at the door, a knife whose probe passes a door);
+   - five setting-on recordings of the door rules no longer told their rule
+     from the line their pin breaks once a door stopped what met it, and
+     each states its own rule again, by the rules of entry 1, at the old
+     game's table mirror `dcb37f7b`: the pins of
+     `mage_bot_wave_door_pad_fixes_scen99` and
+     `archer_bot_bolt_door_pad_fixes_scen99` (fix BH) asked the plain pad
+     question for the strict one, which since BM also says no at a door,
+     and now take the pad question out of the rule, so the cast goes ahead
+     and its weapon strikes the door on its pad;
+     `orc_bot_held_door_start_cell_fixes_scen99` and
+     `orc_bot_hops_into_held_door_fixes_scen99` (fix BL) counted one blow
+     where every swing now lands, and now count at least five of their six
+     blows by tick 50 (the pin's orc lands four) and at least two of their
+     three by tick 30 (the pin's orc lands one);
+     `archer_bot_random_act_keeps_door_fixes_scen99` (fix BL), whose archer
+     on seed 272 no longer reaches its random act while it holds its door,
+     has a seed of its own, 3983, the first from 0 at which its fact flips
+     under its pin with the rule's shot the sooner one (its setting-off
+     twin keeps seed 272).
 
 ## Out of scope
 

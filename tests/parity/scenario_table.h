@@ -12727,9 +12727,10 @@ inline constexpr Mutation kMut_orc_bot_bumps_door_fixes_scen99 = {
 // DOWN on tick 0 turns the heading down (a tower's walk only turns it) and
 // FIRE on tick 1 shoots one arrow: the bow sounds on tick 1, the arrow stands
 // on the pad (182, 130) on tick 2 and at (184, 141) on tick 3, and its next
-// step meets the door on the clash roll; on this seed (0, the first from 0
-// at which the seat's arrow strikes the door) it strikes it (the hit mark at
-// (184, 149)). SWITCH on tick 6 hands the seat to the soldier, which presses
+// step meets the door, with the setting off on the clash roll; on this seed
+// (0, the first from 0 at which the seat's arrow strikes the door) it strikes
+// it (the hit mark at (184, 149)), and with the setting on (Gameplay Fixes
+// BM) it strikes it on any seed. SWITCH on tick 6 hands the seat to the soldier, which presses
 // nothing; from then on the tower is a bot with the act type it was spawned
 // with, and a tower cannot walk, so it bumps nothing. Classic, the blow made
 // the door its owner's foe (walker::attack), so the bot fights its foe: it
@@ -13020,7 +13021,8 @@ inline constexpr Mutation kMut_barbarian_bot_boulder_tree_pad_fixes_scen99 = {
 // open) at (120, 160), heading UP at spawn, so the fireball ENERGY WAVE rides
 // on is placed on the 8x8 pad (124, 151). A closed enemy door (team 2, so no
 // key opens it) stands on the pad at (120, 140): a still weapon-order body,
-// which the plain pad question passes and fire() meets on its clash rolls.
+// which with the setting off the plain pad question passes and fire() meets
+// on its clash rolls (on, Gameplay Fixes BM, a door stops both every time).
 // The 16x16 door meets the pad after collide()'s 1 px shrink and touches
 // neither body. Four TOWER1 of the player's team stand within 110 px, so the
 // classic gate ("fewer than one or more than three foes within 110 px") says
@@ -13031,13 +13033,13 @@ inline constexpr Mutation kMut_barbarian_bot_boulder_tree_pad_fixes_scen99 = {
 // makes the mage roll ENERGY WAVE on tick 0. The classic mage casts: on this
 // seed the fireball's clash rolls against the door go its way, so it leaves
 // (SOUND_BLAST), and the wave takes its place and rides on. With the setting
-// on (Gameplay Fixes BH) the rule asks the pad the strict way, takes the clash
-// roll as lost, says no and holds; the roll takes the bot's ordinary act (fix
-// W), which sounds nothing in the budget, and no tower shoots by then on this
-// seed. The budget is mage_bot_wave_pad_body's, 3. The classic row's pin turns
-// the mage's fixed rule on with the setting off (its mage then holds the
-// cast); the setting-on row's asks the plain pad question again (its mage then
-// casts as the classic one does).
+// on (Gameplay Fixes BH) the rule asks the pad the strict way, finds the door,
+// says no and holds; the roll takes the bot's ordinary act (fix W), which
+// sounds nothing in the budget, and no tower shoots by then on this seed. The
+// budget is mage_bot_wave_pad_body's, 3. The classic row's pin turns the
+// mage's fixed rule on with the setting off (its mage then holds the cast);
+// the setting-on row's takes the pad question out of the rule (its mage then
+// casts, and its fireball strikes the door on the pad, Gameplay Fixes BM).
 inline constexpr SpawnSpec kFamilySpawns_mage_bot_wave_door_pad_scen99[] = {
     { FAMILY_DOOR,    2, kOrderWeapon, 120, 140, 0, 0 },           // a closed enemy door on the fireball's pad; team 2, so no key opens it
     { FAMILY_TOWER1,  0, kOrderLiving, 115, 110, 0, 0 },           // the nearest foe, faced, past the door: 55 px corner to corner
@@ -13070,19 +13072,19 @@ inline constexpr FactPredicate kFacts_mage_bot_wave_door_pad_fixes_scen99[] = {
     pred::WalkerFamilyCount(FAMILY_MAGE, 1, 1),
     pred::WeaponFamilyCount(FAMILY_DOOR, 1, 1,
         "anchor: the door stands on the fireball's pad"),
-    // negative_assertion: nothing sounds with the setting on; the pin asks the plain pad question again and the fireball's sound returns (0 -> 1).
+    // negative_assertion: nothing sounds with the setting on; the pin takes the pad question out of the rule and the fireball's blow on the door clangs (0 -> 1).
     pred::EventKindExactly(/*play_sound*/1, 0,
-        "consequence: with the setting on the rule asks the fireball's pad the strict way, finds the enemy door, takes the clash roll as lost and holds ENERGY WAVE; the bot's ordinary act sounds nothing in the budget"),
+        "consequence: with the setting on the rule asks the fireball's pad the strict way, finds the enemy door and holds ENERGY WAVE; the bot's ordinary act sounds nothing in the budget"),
     pred::WeaponFamilyCount(FAMILY_WAVE, 0, 0),
-    // negative_assertion: no wave rides with the setting on; the pin lets the cast make one (0 -> 1).
+    // negative_assertion: no wave rides with the setting on; under the pin the fireball strikes the door on its pad and no wave is made either.
     pred::WeaponFamilyCount(FAMILY_FIREBALL, 0, 0),
     // negative_assertion: no fireball on either value.
 };
 inline constexpr Mutation kMut_mage_bot_wave_door_pad_fixes_scen99 = {
     "packs/core/families/living-03-mage.lua", 120,
-    "G.pad_clear_of_weapons(self)",
-    "G.pad_clear(self)",
-    "The rule asks the plain pad question again, as before Gameplay Fixes BH, and it passes the enemy door: the rule says yes and the mage casts as the classic one does, so EventKindExactly(play_sound, 0) reads 1 and WeaponFamilyCount(FAMILY_WAVE, 0, 0) reads 1."
+    "and G.pad_clear_of_weapons(self)",
+    "and true",
+    "The rule asks no pad question, so it says yes and the mage casts ENERGY WAVE; its fireball meets the enemy door on its pad, which stops it with the setting on (Gameplay Fixes BM), and fire() lands a blow on the door that clangs, so EventKindExactly(play_sound, 0) reads 1. (The plain pad question, the rule before Gameplay Fixes BH, also says no at a door since BM, so it cannot stand in for the rule's absence here.)"
 };
 
 // --- archer_bot_bolt_door_pad (fix BH, #590: EXPLODING BOLT wants the fire arrow's pad clear of an enemy door) ---
@@ -13090,8 +13092,9 @@ inline constexpr Mutation kMut_mage_bot_wave_door_pad_fixes_scen99 = {
 // druid_bot_grow_tree_tree_pad: a hostile level-7 archer bot at (120, 160),
 // heading UP at spawn, so the fire arrow EXPLODING BOLT fires is placed on
 // the 9x9 pad (123, 150). A closed enemy door (team 2, so no key opens it)
-// stands on the pad at (120, 140): a still weapon-order body, which the
-// plain pad question passes and fire() meets on its clash rolls. The 16x16
+// stands on the pad at (120, 140): a still weapon-order body, which with the
+// setting off the plain pad question passes and fire() meets on its clash
+// rolls (on, Gameplay Fixes BM, a door stops both every time). The 16x16
 // door meets the pad after collide()'s 1 px shrink and touches neither body.
 // The TOWER1 of the player's team at (115, 110) is past it: the archer's foe
 // (the classic gate's search, a foe within 130 px, takes it), faced, inside
@@ -13105,12 +13108,13 @@ inline constexpr Mutation kMut_mage_bot_wave_door_pad_fixes_scen99 = {
 // seed the fire arrow loses a clash roll against the door, so fire() lands
 // a blow on the door (one clang) and the cast refuses COULD NOT FIRE; no fire
 // arrow flies. With the setting on (Gameplay Fixes BH) the rule asks the pad
-// the strict way, takes the clash roll as lost, says no and holds; the roll
-// takes the bot's ordinary act (fix W), which sounds nothing in the budget.
+// the strict way, finds the door, says no and holds; the roll takes the
+// bot's ordinary act (fix W), which sounds nothing in the budget.
 // The budget is the other pad rows', 3. The classic row's pin lets every
 // fixed rule that runs behind its classic gate answer with the setting off
-// (its archer then holds the cast); the setting-on row's asks the plain pad
-// question again (its archer then casts as the classic one does).
+// (its archer then holds the cast); the setting-on row's takes the pad
+// question out of the rule (its archer then casts, and its fire arrow strikes
+// the door on the pad, Gameplay Fixes BM).
 inline constexpr SpawnSpec kFamilySpawns_archer_bot_bolt_door_pad_scen99[] = {
     { FAMILY_DOOR,    2, kOrderWeapon, 120, 140, 0, 0 },           // a closed enemy door on the fire arrow's pad; team 2, so no key opens it
     { FAMILY_TOWER1,  0, kOrderLiving, 115, 110, 0, 0 },           // the foe past the door: faced, 55 px corner to corner, outside the 43 px blast
@@ -13138,17 +13142,17 @@ inline constexpr FactPredicate kFacts_archer_bot_bolt_door_pad_fixes_scen99[] = 
     pred::WalkerFamilyCount(FAMILY_ARCHER, 1, 1),
     pred::WeaponFamilyCount(FAMILY_DOOR, 1, 1,
         "anchor: the door stands on the fire arrow's pad"),
-    // negative_assertion: nothing sounds with the setting on; the pin asks the plain pad question again and the blow on the door returns (0 -> 1).
+    // negative_assertion: nothing sounds with the setting on; the pin takes the pad question out of the rule and the fire arrow's blow on the door clangs (0 -> 1).
     pred::EventKindExactly(/*play_sound*/1, 0,
-        "consequence: with the setting on the rule asks the fire arrow's pad the strict way, finds the enemy door, takes the clash roll as lost and holds EXPLODING BOLT; the bot's ordinary act sounds nothing in the budget"),
+        "consequence: with the setting on the rule asks the fire arrow's pad the strict way, finds the enemy door and holds EXPLODING BOLT; the bot's ordinary act sounds nothing in the budget"),
     pred::WeaponFamilyCount(FAMILY_FIRE_ARROW, 0, 0),
     // negative_assertion: no fire arrow on either value.
 };
 inline constexpr Mutation kMut_archer_bot_bolt_door_pad_fixes_scen99 = {
     "packs/core/families/living-02-archer.lua", 198,
-    "G.pad_clear_of_weapons(self, WEAPON_FIRE_ARROW)",
-    "G.pad_clear(self, WEAPON_FIRE_ARROW)",
-    "The rule asks the plain pad question again, as before Gameplay Fixes BH, and it passes the enemy door: the rule says yes and the archer casts as the classic one does, its fire arrow meeting the door on this seed and the blow clanging, so EventKindExactly(play_sound, 0) reads 1."
+    "and G.pad_clear_of_weapons(self, WEAPON_FIRE_ARROW)",
+    "and true",
+    "The rule asks no pad question, so it says yes and the archer casts EXPLODING BOLT; its fire arrow meets the enemy door on its pad, which stops it with the setting on (Gameplay Fixes BM), and fire() lands a blow on the door that clangs, so EventKindExactly(play_sound, 0) reads 1. (The plain pad question, the rule before Gameplay Fixes BH, also says no at a door since BM, so it cannot stand in for the rule's absence here.)"
 };
 
 // --- orc_bot_route_door_fence (fix BI: a door a bot cannot open is a wall to it, the route) ---
@@ -13223,7 +13227,9 @@ inline constexpr Mutation kMut_orc_bot_route_door_fence_fixes_scen99 = {
 // this seed the orc gets round the fence's left end and strikes the soldier (97 hp at tick 150).
 // With the setting on (Gameplay Fixes BI) the shove also asks whether a door the pushed bot cannot
 // open meets its step: at the fence it does, the shove is refused and each bot keeps its own ATTACK
-// order; the captain stays at the fence, and neither bot reaches the soldier by tick 150. The budget
+// order; the captain stays at the fence, and neither bot reaches the soldier by tick 150 (since
+// Gameplay Fixes BM blows land on the fence's door at (192, 256) on ticks 111, 120, 129 and 138;
+// none fells it). The budget
 // B = 150. The classic row's pin turns the setting on for the whole row (no shove at the fence, the
 // soldier untouched); the setting-on row's pin lets the shove ask the terrain alone (the captain is
 // shoved along the fence and round it and the soldier is struck, 94 hp).
@@ -13277,10 +13283,11 @@ inline constexpr Mutation kMut_orc_bots_shove_at_door_fence_fixes_scen99 = {
 // ringed orc, and the orc walks to the ring and stays at it; the soldier is never struck. With the
 // setting on (Gameplay Fixes BJ) a foe only a locked door keeps the bot from (it walks to no cell
 // beside it with the doors shut, it would with them open, and an orc has no shot) is passed over by
-// the foe searches, so the orc takes the soldier, walks to it and strikes it (32 hp at tick 80). The
+// the foe searches, so the orc takes the soldier, walks to it and strikes it (34 hp at tick 80). The
 // ringed orc is shut out too: it is handed the ring's top door (Gameplay Fixes BL) and strikes it
-// from inside, its blows landing on ticks 8, 53 and 71 (three of the row's sounds; the other four,
-// from tick 39, are the orc's blows on the soldier), and no door falls in the budget. The budget
+// from inside, every blow landing since Gameplay Fixes BM, on ticks 8, 17, 26, 35, 44, 53, 62 and
+// 71 (eight of the row's twelve sounds; the other four, from tick 39, are the orc's blows on the
+// soldier), and no door falls in the budget. The budget
 // B = 80. The classic row's pin turns the setting on for the whole row; the setting-on row's pin has
 // the door question answer no (the classic searches).
 inline constexpr SpawnSpec kFamilySpawns_orc_bot_foe_in_door_ring_scen99[] = {
@@ -13308,7 +13315,7 @@ inline constexpr Mutation kMut_orc_bot_foe_in_door_ring_scen99 = {
     "src/gameplay/specials_view.cpp", 165,
     "return current_game->world->gameplay_fixes;",
     "return 1;",
-    "The setting's one session test (og::sim::session_gameplay_fixes, which every gate of Gameplay Fixes BI, BJ, BK and BL asks) answers on with the setting off, so the classic row plays as its setting-on twin: the orc passes the ringed orc over and strikes the soldier, so WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 32 hp."
+    "The setting's one session test (og::sim::session_gameplay_fixes, which every gate of Gameplay Fixes BI, BJ, BK and BL asks) answers on with the setting off, so the classic row plays as its setting-on twin: the orc passes the ringed orc over and strikes the soldier, so WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 34 hp."
 };
 inline constexpr FactPredicate kFacts_orc_bot_foe_in_door_ring_fixes_scen99[] = {
     pred::TickReached(80),
@@ -13654,7 +13661,7 @@ inline constexpr Mutation kMut_orc_bot_near_ring_crowded_fixes_scen99 = {
     "src/gameplay/stats.cpp", 2044,
     "if (foes_not_door_shut(foelist) > 0)",
     "if (howmany > 0)",
-    "The near branch counts every foe it finds again, the ringed slime among them: each re-plan opens an ATTACK order at the soldier, whose steps get past the fence, and the orc strikes the soldier, so WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 75 hp."
+    "The near branch counts every foe it finds again, the ringed slime among them: each re-plan opens an ATTACK order at the soldier, whose steps get past the fence, and the orc strikes the soldier, so WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 78 hp."
 };
 
 // --- archer_bot_shot_past_door_fence (fix BJ: an enemy only a locked door keeps a bot from is not there, the shot term) ---
@@ -13668,7 +13675,8 @@ inline constexpr Mutation kMut_orc_bot_near_ring_crowded_fixes_scen99 = {
 // classic line check passes on the doors beside the gap, its arrows strike them (and it shuffles a
 // pixel), and the soldier is never hit. With the setting on (Gameplay Fixes BJ) a foe kept only by the
 // shot is faced and shot at, and the archer takes no step: it shoots through the gap from its spawn
-// spot and hits the soldier (98 hp at tick 60). The budget B = 60. The classic row's pin turns the
+// spot and hits the soldier (112 hp at tick 60; since Gameplay Fixes BM an arrow that meets a door
+// beside the gap strikes it). The budget B = 60. The classic row's pin turns the
 // setting on for the whole row; the setting-on row's pin drops the shot term, so the soldier is
 // door-shut and the archer, which gets at no enemy, is handed its pen's top door at (203, 192) on
 // tick 0 (Gameplay Fixes BL) and shoots at it: its arrows strike that door and the one beside it,
@@ -13700,7 +13708,7 @@ inline constexpr Mutation kMut_archer_bot_shot_past_door_fence_scen99 = {
     "src/gameplay/specials_view.cpp", 165,
     "return current_game->world->gameplay_fixes;",
     "return 1;",
-    "The setting's one session test (og::sim::session_gameplay_fixes, which every gate of Gameplay Fixes BI, BJ, BK and BL asks) answers on with the setting off, so the classic row plays as its setting-on twin: the archer holds the soldier by its shot and shoots through the gap, so WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 98 hp."
+    "The setting's one session test (og::sim::session_gameplay_fixes, which every gate of Gameplay Fixes BI, BJ, BK and BL asks) answers on with the setting off, so the classic row plays as its setting-on twin: the archer holds the soldier by its shot and shoots through the gap, so WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 107 hp."
 };
 inline constexpr FactPredicate kFacts_archer_bot_shot_past_door_fence_fixes_scen99[] = {
     pred::TickReached(60),
@@ -13846,7 +13854,7 @@ inline constexpr Mutation kMut_archer_bot_ring_no_cast_fixes_scen99 = {
 // straight at the soldier, against the ring's top doors, which its key does not open; it never gets
 // in. With the setting on (Gameplay Fixes BK) the orc walks to the soldier only through the door its
 // key opens (with no key it would not): the near branch is not taken, its route runs round the ring
-// to the bottom door, its step meets the door and opens it, and it strikes the soldier inside (31 hp
+// to the bottom door, its step meets the door and opens it, and it strikes the soldier inside (34 hp
 // at tick 120). The budget B = 120. The classic row's pin turns the setting on for the whole row; the
 // setting-on row's pin has the key question answer no (the near branch, as before).
 inline constexpr SpawnSpec kFamilySpawns_orc_bot_keyed_at_wall_scen99[] = {
@@ -13874,7 +13882,7 @@ inline constexpr Mutation kMut_orc_bot_keyed_at_wall_scen99 = {
     "src/gameplay/specials_view.cpp", 165,
     "return current_game->world->gameplay_fixes;",
     "return 1;",
-    "The setting's one session test (og::sim::session_gameplay_fixes, which every gate of Gameplay Fixes BI, BJ, BK and BL asks) answers on with the setting off, so the classic row plays as its setting-on twin: the orc walks round to the door its key opens, opens it and strikes the soldier, so WeaponFamilyCount(FAMILY_DOOR, 8, 8) reads 7 and WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 31 hp."
+    "The setting's one session test (og::sim::session_gameplay_fixes, which every gate of Gameplay Fixes BI, BJ, BK and BL asks) answers on with the setting off, so the classic row plays as its setting-on twin: the orc walks round to the door its key opens, opens it and strikes the soldier, so WeaponFamilyCount(FAMILY_DOOR, 8, 8) reads 7 and WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 34 hp."
 };
 inline constexpr FactPredicate kFacts_orc_bot_keyed_at_wall_fixes_scen99[] = {
     pred::TickReached(120),
@@ -13957,7 +13965,7 @@ inline constexpr Mutation kMut_orc_bot_breaks_ring_door_fixes_scen99 = {
 // ring's right door, and goes to break it. The seat walks right from tick 10 to tick 24, out of its
 // pen through its own door, and stands in the open at (372, 192): the bot can get at it now, so the
 // keep lets the ring's door go and the hand-out of the same tick gives it the soldier, which it
-// walks to and strikes (28 hp at tick 120). Classic, the bot holds the nearer foe, the ringed orc,
+// walks to and strikes (78 hp at tick 120). Classic, the bot holds the nearer foe, the ringed orc,
 // from the start and stays at the ring: the soldier is never struck. The budget B = 120. The classic
 // row's pin turns the setting on for the whole row; the setting-on row's pin has the keep keep the
 // door, so the bot stays at the ring.
@@ -13998,7 +14006,7 @@ inline constexpr Mutation kMut_orc_bot_lets_door_go_scen99 = {
     "src/gameplay/specials_view.cpp", 165,
     "return current_game->world->gameplay_fixes;",
     "return 1;",
-    "The setting's one session test (og::sim::session_gameplay_fixes, which every gate of Gameplay Fixes BI, BJ, BK and BL asks) answers on with the setting off, so the classic row plays as its setting-on twin: the bot breaks the ring's door until the soldier walks out of its pen, lets the door go and strikes the soldier, so WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 28 hp."
+    "The setting's one session test (og::sim::session_gameplay_fixes, which every gate of Gameplay Fixes BI, BJ, BK and BL asks) answers on with the setting off, so the classic row plays as its setting-on twin: the bot breaks the ring's door until the soldier walks out of its pen, lets the door go and strikes the soldier, so WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 78 hp."
 };
 inline constexpr FactPredicate kFacts_orc_bot_lets_door_go_fixes_scen99[] = {
     pred::TickReached(120),
@@ -14079,7 +14087,7 @@ inline constexpr Mutation kMut_orc_bot_two_rings_scen99 = {
     "src/gameplay/specials_view.cpp", 165,
     "return current_game->world->gameplay_fixes;",
     "return 1;",
-    "The setting's one session test (og::sim::session_gameplay_fixes, which every gate of Gameplay Fixes BI, BJ, BK and BL asks) answers on with the setting off, so the classic row plays as its setting-on twin: the bot goes to the single ring's left side (289, 240), so WalkerPositionMoved(FAMILY_ORC, 0, 250) fails."
+    "The setting's one session test (og::sim::session_gameplay_fixes, which every gate of Gameplay Fixes BI, BJ, BK and BL asks) answers on with the setting off, so the classic row plays as its setting-on twin: the bot goes to the single ring's left side (289, 237), so WalkerPositionMoved(FAMILY_ORC, 0, 250) fails."
 };
 inline constexpr FactPredicate kFacts_orc_bot_two_rings_fixes_scen99[] = {
     pred::TickReached(100),
@@ -14104,7 +14112,7 @@ inline constexpr Mutation kMut_orc_bot_two_rings_fixes_scen99 = {
 // one test of whether a door bars a walker, which the body map's door arm asks too, holds the key.
 // Classic, the orc steps at the soldier against the ring's top doors and opens two of them (six
 // stand at tick 80); with the setting on (Gameplay Fixes BK: no door bars it, so it walks to the
-// soldier) it opens three and strikes the soldier. Either way at least one door is gone, the fact of
+// soldier) it opens two and strikes the soldier. Either way at least one door is gone, the fact of
 // this pair on both settings. The budget B = 80. Both rows' pin has the door test forget the keys,
 // so no door opens.
 inline constexpr SpawnSpec kFamilySpawns_orc_bot_keyed_door_scen99[] = {
@@ -14137,7 +14145,7 @@ inline constexpr FactPredicate kFacts_orc_bot_keyed_door_fixes_scen99[] = {
     pred::TickReached(80),
     pred::WalkerFamilyCount(FAMILY_ORC, 1, 1),
     pred::WeaponFamilyCount(FAMILY_DOOR, 0, 7,
-        "consequence: the orc holds the key of every ring door, and a door opens when its step meets it: at least one door is gone by tick 80 (on this seed three)"),
+        "consequence: the orc holds the key of every ring door, and a door opens when its step meets it: at least one door is gone by tick 80 (on this seed two)"),
     // intended_diff: the rule decides that the key opens a door the orc's step meets, not how many its steps meet by the budget, so the band runs from every door gone to one gone; commit 3d9dcdcd8
     pred::WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 100, 11999,
         "consequence: with the setting on no door bars the key holder, which walks in and strikes the soldier by tick 80"),
@@ -14280,11 +14288,11 @@ inline constexpr Mutation kMut_orc_bot_handed_door_replans_fixes_scen99 = {
 // at no enemy and is handed that door (Gameplay Fixes BL); its route is its start cell, then the
 // door's cell. The follower counts the node on its start cell as reached (its corner's cell is the
 // door's), and from a corner inside the door's cell it takes the hop from its start cell into the
-// door, so its step meets the door and its bump swings: on this seed its blows clang on ticks 21,
-// 30, 39 and 48. Classic, the orc holds the soldier and stands in its ATTACK order (#447): nothing
+// door, so its step meets the door and its bump swings, and every swing lands (Gameplay Fixes BM):
+// on this seed its blows clang on ticks 4, 12, 21, 30, 38 and 46. Classic, the orc holds the soldier and stands in its ATTACK order (#447): nothing
 // sounds by tick 50. The budget B = 50. The classic row's pin turns the setting on for the whole row;
 // the setting-on row's pin drops the start-cell node's rule, so the orc first walks back to its start
-// cell, away from the door, and lands one blow by tick 50.
+// cell, away from the door, and its blows clang from tick 15, on ticks 15, 24, 39 and 48.
 inline constexpr SpawnSpec kFamilySpawns_orc_bot_held_door_start_cell_scen99[] = {
     { FAMILY_DOOR,    3, kOrderWeapon, 176, 176, 0, 0 },   // a ring of eight team-3 doors round cell (12, 12)
     { FAMILY_DOOR,    3, kOrderWeapon, 192, 176, 0, 0 },
@@ -14304,27 +14312,27 @@ inline constexpr FactPredicate kFacts_orc_bot_held_door_start_cell_scen99[] = {
         "anchor: the ring of eight doors stands"),
     pred::EventKindExactly(/*play_sound*/1, 0,
         "consequence: the classic orc holds the soldier and stands in its ATTACK order beside the ring (#447): no blow lands and nothing sounds by tick 50"),
-    // negative_assertion: nothing sounds classic; the pin hands the orc its door and its blows clang (0 -> 4).
+    // negative_assertion: nothing sounds classic; the pin hands the orc its door and its blows clang (0 -> 6).
 };
 inline constexpr Mutation kMut_orc_bot_held_door_start_cell_scen99 = {
     "src/gameplay/specials_view.cpp", 165,
     "return current_game->world->gameplay_fixes;",
     "return 1;",
-    "The setting's one session test (og::sim::session_gameplay_fixes, which every gate of Gameplay Fixes BI, BJ, BK and BL asks) answers on with the setting off, so the classic row plays as its setting-on twin: the orc is handed the right door and its blows clang on ticks 21, 30, 39 and 48, so EventKindExactly(play_sound, 0) reads 4."
+    "The setting's one session test (og::sim::session_gameplay_fixes, which every gate of Gameplay Fixes BI, BJ, BK and BL asks) answers on with the setting off, so the classic row plays as its setting-on twin: the orc is handed the right door and its blows clang on ticks 4, 12, 21, 30, 38 and 46, so EventKindExactly(play_sound, 0) reads 6."
 };
 inline constexpr FactPredicate kFacts_orc_bot_held_door_start_cell_fixes_scen99[] = {
     pred::TickReached(50),
     pred::WalkerFamilyCount(FAMILY_ORC, 1, 1),
     pred::WeaponFamilyCount(FAMILY_DOOR, 8, 8,
         "anchor: the ring of eight doors stands"),
-    pred::EventKindAtLeast(/*play_sound*/1, 3,
-        "consequence: with the setting on the orc right of its door takes the hop from its start cell into the door each time, and on this seed its blows clang on ticks 21, 30, 39 and 48"),
+    pred::EventKindAtLeast(/*play_sound*/1, 5,
+        "consequence: with the setting on the orc right of its door takes the hop from its start cell into the door from its first chase, and every swing lands (Gameplay Fixes BM): on this seed its blows clang on ticks 4, 12, 21, 30, 38 and 46, six; the pin's orc walks back to its start cell first and lands four"),
 };
 inline constexpr Mutation kMut_orc_bot_held_door_start_cell_fixes_scen99 = {
     "src/gameplay/walker_pathing.cpp", 159,
     "if ((dx != 0 || dy != 0) && on_from)",
     "if (false && on_from)",
-    "A node on the start cell is no longer reached from a corner in the door's cell: the orc first walks back to its start cell and its blows clang once by tick 50, so EventKindAtLeast(play_sound, 3) reads 1."
+    "A node on the start cell is no longer reached from a corner in the door's cell: the orc first walks back to its start cell and its blows clang from tick 15, on ticks 15, 24, 39 and 48, so EventKindAtLeast(play_sound, 5) reads 4."
 };
 
 // --- orc_bot_hops_into_held_door (fix BL: a melee bot walks into the door it holds, the hop into the door) ---
@@ -14332,11 +14340,12 @@ inline constexpr Mutation kMut_orc_bot_held_door_start_cell_fixes_scen99 = {
 // ring's right door, its corner one pixel inside the door's cell. With the setting on it is handed
 // the door (Gameplay Fixes BL), and the door's own cell, the last node of its route, is not reached
 // while the door stands: from a corner inside it the step is the hop from the start cell into the
-// door's cell, which meets the door, and its bump swings; on this seed its first blow clangs on tick
-// 21. Classic, the orc stands in its ATTACK order (#447): nothing sounds by tick 30. The budget
+// door's cell, which meets the door, and its bump swings, every swing landing (Gameplay Fixes BM): on
+// this seed its blows clang on ticks 4, 12 and 21. Classic, the orc stands in its ATTACK order (#447): nothing sounds by tick 30. The budget
 // B = 30. The classic row's pin turns the setting on for the whole row; the setting-on row's pin has
-// the door's node count as reached when the orc's corner stands in it: no node is left, the orc
-// takes no step into the door, and nothing clangs.
+// the door's node count as reached when the orc's corner stands in it: no node is left and the orc
+// takes no step into its door; it walks down beside the ring, its one blow lands on the ring's
+// bottom-right door on tick 8, and it walks on (226, 225 at the end).
 inline constexpr FactPredicate kFacts_orc_bot_hops_into_held_door_scen99[] = {
     pred::TickReached(30),
     pred::WalkerFamilyCount(FAMILY_ORC, 1, 1),
@@ -14344,27 +14353,27 @@ inline constexpr FactPredicate kFacts_orc_bot_hops_into_held_door_scen99[] = {
         "anchor: the ring of eight doors stands"),
     pred::EventKindExactly(/*play_sound*/1, 0,
         "consequence: the classic orc holds the soldier and stands in its ATTACK order beside the ring (#447): nothing sounds by tick 30"),
-    // negative_assertion: nothing sounds classic; the pin hands the orc its door and its first blow clangs on tick 21 (0 -> 1).
+    // negative_assertion: nothing sounds classic; the pin hands the orc its door and its blows clang on ticks 4, 12 and 21 (0 -> 3).
 };
 inline constexpr Mutation kMut_orc_bot_hops_into_held_door_scen99 = {
     "src/gameplay/specials_view.cpp", 165,
     "return current_game->world->gameplay_fixes;",
     "return 1;",
-    "The setting's one session test (og::sim::session_gameplay_fixes, which every gate of Gameplay Fixes BI, BJ, BK and BL asks) answers on with the setting off, so the classic row plays as its setting-on twin: the orc is handed the right door and its first blow clangs on tick 21, so EventKindExactly(play_sound, 0) reads 1."
+    "The setting's one session test (og::sim::session_gameplay_fixes, which every gate of Gameplay Fixes BI, BJ, BK and BL asks) answers on with the setting off, so the classic row plays as its setting-on twin: the orc is handed the right door and its blows clang on ticks 4, 12 and 21, so EventKindExactly(play_sound, 0) reads 3."
 };
 inline constexpr FactPredicate kFacts_orc_bot_hops_into_held_door_fixes_scen99[] = {
     pred::TickReached(30),
     pred::WalkerFamilyCount(FAMILY_ORC, 1, 1),
     pred::WeaponFamilyCount(FAMILY_DOOR, 8, 8,
         "anchor: the ring of eight doors stands"),
-    pred::EventKindAtLeast(/*play_sound*/1, 1,
-        "consequence: with the setting on the orc takes the hop from its start cell into the door it holds, its bump swings at it, and on this seed the first blow clangs on tick 21"),
+    pred::EventKindAtLeast(/*play_sound*/1, 2,
+        "consequence: with the setting on the orc takes the hop from its start cell into the door it holds at each swing, its bump swings at it, and every swing lands (Gameplay Fixes BM): on this seed its blows clang on ticks 4, 12 and 21, three; the pin's orc walks off and lands one"),
 };
 inline constexpr Mutation kMut_orc_bot_hops_into_held_door_fixes_scen99 = {
     "src/gameplay/walker_pathing.cpp", 168,
     "if (dx == 0 && dy == 0 && std::next(node) == path_to_foe.end() &&",
     "if (false && dx == 0 && dy == 0 && std::next(node) == path_to_foe.end() &&",
-    "The door's node counts as reached when the orc's corner stands in it: no node is left, no step meets the door and nothing clangs by tick 30, so EventKindAtLeast(play_sound, 1) reads 0."
+    "The door's node counts as reached when the orc's corner stands in it: no node is left and no step meets its door: the orc walks down beside the ring, its one blow lands on the ring's bottom-right door on tick 8, so EventKindAtLeast(play_sound, 2) reads 1."
 };
 
 // --- orc_bot_room_opens (fix BJ: an enemy only a locked door keeps a bot from is not there, the door that opens) ---
@@ -14465,17 +14474,18 @@ inline constexpr Mutation kMut_orc_bot_room_opens_fixes_scen99 = {
 // open, and the judging flight stops at every door), and the archer gets at no enemy: on tick 0 it is
 // handed the ring's top-middle door at (192, 160) (Gameplay Fixes BL: one door to enter, the nearest
 // corner cell) and shoots at it from where its line check passes (the real line check passes on the
-// door that is the shooter's foe), walking down to (192, 110) by tick 21. On tick 43 the FIRE order it
-// had queued is dropped (its line check, its waver drawn 0, refuses the shot) and the act goes on to
-// its coins, which send it to its random act, whose draw of 80 is 0. On this seed (272, the first from
-// 0 on which that draw is 0 on the act of a door holder whose pause is over: on seeds 74, 78 and 150 it
-// comes earlier, while the archer's pause still runs, so the act queues its FIRE but starts no shot)
-// the act, with the rule, goes on with its door as its foe: the door is in its firing box and its line
-// check passes, so it starts its shot at once and queues a FIRE; the arrow leaves two ticks later, on
-// tick 45 (the archer's attack animation), and is the only arrow in flight at the end of tick 45. With
-// the random act's keep term dropped (the pin), the act of tick 43 searches afresh for a foe near it
-// (six cloak rolls for the seat), finds none it can get at, and the idle decision hands it the same
-// door again: no shot starts on tick 43, and its next, started on tick 44, leaves on tick 46. Classic,
+// door that is the shooter's foe). The row was staged on seed 272, the first from 0 on which, before
+// Gameplay Fixes BM, the archer's random act drew its one-in-80 on the act of a door holder whose
+// pause was over. Since Gameplay Fixes BM every arrow at the door strikes it and the archer's draws moved:
+// on seed 272 the twin's archer no longer reaches its random act, so the setting-on twin has a seed of
+// its own, 3983, the first from 0 at which the twin's fact flips under its pin with the rule's shot
+// the sooner one: on tick 41 its random act draws the one-in-80, and the act, with the rule, goes on
+// with its door as its foe; its arrow leaves on tick 45 and is the only arrow in flight at the end of
+// tick 45. With the random act's keep term dropped (the pin), the act of tick 41 searches afresh for
+// a foe near it (the cloaked seat's rolls) and finds none it can get at, and no arrow leaves by the
+// end of tick 45. (On the five earlier seeds at which the fact flips, 782, 1534, 1876, 1900 and 2704,
+// the pin's shots come no later than the rule's, so the flip does not come from the shot the rule's
+// act starts.) Classic,
 // no rule hands a bot a door: the archer's foe is the seat, which it drops on ticks 1 and 4 (the seat
 // is cloaked), so it wanders (on this seed straight down), meets the ring's top row on tick 19, where
 // its bump strikes the top door (4 hit points off on tick 21) and the classic blow makes the door its
@@ -14523,7 +14533,7 @@ inline constexpr Mutation kMut_archer_bot_random_act_keeps_door_scen99 = {
     "src/gameplay/specials_view.cpp", 165,
     "return current_game->world->gameplay_fixes;",
     "return 1;",
-    "The setting's one session test (og::sim::session_gameplay_fixes, which every gate of Gameplay Fixes BI, BJ, BK and BL asks) answers on with the setting off, so the door rules play in the classic row: the archer is handed doors of the ring and does not walk along its top row, ending at (192, 145), so WalkerPositionMoved(FAMILY_ARCHER, 230, 140) fails."
+    "The setting's one session test (og::sim::session_gameplay_fixes, which every gate of Gameplay Fixes BI, BJ, BK and BL asks) answers on with the setting off, so the door rules play in the classic row: the archer is handed doors of the ring and does not walk along its top row, ending at (200, 138), so WalkerPositionMoved(FAMILY_ARCHER, 230, 140) fails."
 };
 inline constexpr FactPredicate kFacts_archer_bot_random_act_keeps_door_fixes_scen99[] = {
     pred::TickReached(46),
@@ -14533,13 +14543,13 @@ inline constexpr FactPredicate kFacts_archer_bot_random_act_keeps_door_fixes_sce
     pred::WalkerOfOrderFamilyAlive(FAMILY_INVIS_POTION, kOrderTreasure, 0, 0),
     // negative_assertion: the seat takes the potion on its tick-0 step and is cloaked; an untouched potion is alive.
     pred::WeaponFamilyCount(FAMILY_ARROW, 1, 1,
-        "consequence: with the setting on the archer keeps the door it holds through its random act's one-in-80 on tick 43: the act goes on with the door as its foe and starts its shot, whose arrow leaves on tick 45 and is the one arrow in flight"),
+        "consequence: with the setting on the archer keeps the door it holds through its random act's one-in-80 on tick 41: the act goes on with the door as its foe, and its arrow leaves on tick 45 and is the one arrow in flight"),
 };
 inline constexpr Mutation kMut_archer_bot_random_act_keeps_door_fixes_scen99 = {
     "src/gameplay/living.cpp", 1069,
     "if ((!current_game->world->rng_.next(80) && !stats_->keep_asked_of(*this)) || (!foe()))",
     "if ((!current_game->world->rng_.next(80)) || (!foe()))",
-    "The random act no longer keeps a held door: on tick 43 its one-in-80 searches afresh (the seat's cloak rolls), finds no foe and the idle decision hands the archer the same door; no shot starts that tick and its next leaves on tick 46, so WeaponFamilyCount(FAMILY_ARROW, 1, 1) reads 0."
+    "The random act no longer keeps a held door: on tick 41 its one-in-80 searches afresh (the cloaked seat's rolls) and finds no foe it gets at; no arrow leaves by the end of tick 45, so WeaponFamilyCount(FAMILY_ARROW, 1, 1) reads 0."
 };
 
 // --- archer_arrows_at_door (fix BM: a door always stops what meets it, a shot) ---
@@ -18229,7 +18239,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       0, false, true, Exercises::None,
       kFacts_archer_bot_random_act_keeps_door_scen99, std::size(kFacts_archer_bot_random_act_keeps_door_scen99),
       kMut_archer_bot_random_act_keeps_door_scen99 },
-    { "archer_bot_random_act_keeps_door_fixes_scen99", "scen/scen1.fss", 0x00000110u,
+    { "archer_bot_random_act_keeps_door_fixes_scen99", "scen/scen1.fss", 0x00000F8Fu,
       kInputs_archer_bot_random_act_keeps_door, std::size(kInputs_archer_bot_random_act_keeps_door), 46,
       CompareMode::SemanticParity, false,
       kFamilySpawns_archer_bot_random_act_keeps_door_scen99, std::size(kFamilySpawns_archer_bot_random_act_keeps_door_scen99),
