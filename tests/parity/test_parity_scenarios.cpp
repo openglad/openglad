@@ -701,6 +701,8 @@ OG_PARITY_TEST(archer_arrows_at_door_scen99)
 OG_PARITY_TEST(archer_arrows_at_door_fixes_scen99)
 OG_PARITY_TEST(orc_swings_at_door_scen99)
 OG_PARITY_TEST(orc_swings_at_door_fixes_scen99)
+OG_PARITY_TEST(archer_arrow_door_hit_points_scen99)
+OG_PARITY_TEST(archer_arrow_door_hit_points_fixes_scen99)
 
 #undef OG_PARITY_TEST
 

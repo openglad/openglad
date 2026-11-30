@@ -14677,6 +14677,68 @@ inline constexpr Mutation kMut_orc_swings_at_door_fixes_scen99 = {
     "The door takes the clash roll again with the setting on, as before Gameplay Fixes BM: on this seed the swing of tick 23 wins it and passes the door, so EventKindExactly(play_sound, 3) reads 2."
 };
 
+// --- archer_arrow_door_hit_points (fix BN: a door has 7,500 hit points) ---
+// The player archer (16x16) at level 69 at (192, 176), a closed team-2 door (16x16) at (192, 128)
+// straight above it, filed in the one 32 px pile (6, 4), and a hostile TOWER1 far off at (560, 440),
+// beyond every arrow's reach, which holds the level open; no key opens a team-2 door. UP on tick 0
+// turns the seat to face UP without a step (a spawned walker faces DOWN but heads UP), and FIRE held
+// from tick 1 shoots an arrow along its heading at every fire delay: its bow on tick 5 (the next one
+// comes on tick 12, after the budget). The arrow flies as in archer_arrows_at_door, and its third
+// step, on tick 8, meets the door whatever its waver. A shot's damage is the arrow's 5 scaled by
+// (level + 3) / 4 and, for a fighter with no hero record (a spawned seat has none), by its level:
+// 5 x 72 / 4 x 69 = 6,210. Its blow takes 6,210 - sqrt(6,210) / 2 + rng(78) hit points, 6,171 to
+// 6,248 whatever the damage draw (a door has no armour): more than a door's classic 5,000 and less
+// than the 7,500 of Gameplay Fixes BN, so the one arrow fells a classic door and never a door of
+// 7,500. Classic, the arrow meets the door on the clash roll (rng(10) > 3 passes): on this seed (0,
+// the first from 0 at which the first arrow loses its roll) it lands on tick 8 and the door falls,
+// so no door stands at the end of tick 8. With the setting on the door is created with 7,500 hit
+// points (Gameplay Fixes BN), the arrow strikes it on tick 8 with no roll (Gameplay Fixes BM), and
+// the door stands with 1,252 to 1,329 left. Both rows show the arrow's hit mark at the door. The
+// budget B = 8, the end of the tick on which the arrow strikes the door. The dump carries no door's
+// hit points, so the pair reads them by the door's fall. The classic row's pin turns BN on with the
+// setting off (the door is created with 7,500 and stands); the setting-on row's pin gives the door
+// the table's 5,000 with the setting on (the arrow fells it on tick 8).
+inline constexpr InputEvent kInputs_archer_arrow_door_hit_points[] = {
+    {  0, 0, K_UP },     // the seat turns to face UP, its heading, without a step
+    {  1, 0, K_FIRE },   // held to the end: an arrow at every fire delay
+};
+inline constexpr SpawnSpec kFamilySpawns_archer_arrow_door_hit_points_scen99[] = {
+    { FAMILY_TOWER1,  1, kOrderLiving, 560, 440, 0, 0 },          // hostile, far beyond every arrow's reach: holds the level open
+    { FAMILY_DOOR,    2, kOrderWeapon, 192, 128, 0, 0 },          // a closed door in one pile, straight above the archer; team 2, so no key opens it
+    { FAMILY_ARCHER,  0, kOrderLiving, 192, 176, 0, 0, 69, 0 },   // the player LAST, level 69: one arrow takes 6,171 to 6,248 hit points
+};
+inline constexpr FactPredicate kFacts_archer_arrow_door_hit_points_scen99[] = {
+    pred::TickReached(8),
+    pred::WalkerFamilyCount(FAMILY_ARCHER, 1, 1),
+    pred::WalkerFamilyCount(FAMILY_TOWER1, 1, 1),
+    pred::WalkerOfOrderFamilyAlive(FAMILY_HIT, kOrderFX, 1, 1,
+        "anchor: the arrow lands on the door on tick 8, its hit mark"),
+    pred::WeaponFamilyCount(FAMILY_DOOR, 0, 0,
+        "consequence: classic, a door has 5,000 hit points: the level-69 archer's arrow, which on this seed loses its clash roll and lands on tick 8, takes 6,171 to 6,248 of them, and the door falls"),
+    // negative_assertion: the classic door falls to the one arrow; the pin gives it 7,500 hit points with the setting off, and it stands.
+};
+inline constexpr Mutation kMut_archer_arrow_door_hit_points_scen99 = {
+    "src/gameplay/walker_movement.cpp", 932,
+    "return is_door_kind(order, family) && og::sim::session_gameplay_fixes() != 0 ? kDoorHitpointsWithGameplayFixes",
+    "return is_door_kind(order, family) && og::sim::session_gameplay_fixes() == 0 ? kDoorHitpointsWithGameplayFixes",
+    "Gameplay Fixes BN plays with the setting off: the door is created with 7,500 hit points, the arrow's 6,171 to 6,248 leave it standing, so WeaponFamilyCount(FAMILY_DOOR, 0, 0) reads 1."
+};
+inline constexpr FactPredicate kFacts_archer_arrow_door_hit_points_fixes_scen99[] = {
+    pred::TickReached(8),
+    pred::WalkerFamilyCount(FAMILY_ARCHER, 1, 1),
+    pred::WalkerFamilyCount(FAMILY_TOWER1, 1, 1),
+    pred::WalkerOfOrderFamilyAlive(FAMILY_HIT, kOrderFX, 1, 1,
+        "anchor: the arrow strikes the door on tick 8, its hit mark"),
+    pred::WeaponFamilyCount(FAMILY_DOOR, 1, 1,
+        "consequence: with the setting on a door has 7,500 hit points: the level-69 archer's arrow strikes it on tick 8 and takes 6,171 to 6,248 of them, and the door stands"),
+};
+inline constexpr Mutation kMut_archer_arrow_door_hit_points_fixes_scen99 = {
+    "src/gameplay/walker_movement.cpp", 932,
+    "return is_door_kind(order, family) && og::sim::session_gameplay_fixes() != 0 ? kDoorHitpointsWithGameplayFixes",
+    "return is_door_kind(order, family) && og::sim::session_gameplay_fixes() != 0 && false ? kDoorHitpointsWithGameplayFixes",
+    "A door is created with the table's 5,000 hit points with the setting on, as before Gameplay Fixes BN: the arrow fells it on tick 8, so WeaponFamilyCount(FAMILY_DOOR, 1, 1) reads 0."
+};
+
 inline constexpr ScenarioSpec kScenarios[] = {
     { "ai_idle_wander_scen9301",
       "scen/scen1.fss", 0x00000001u,
@@ -18272,6 +18334,20 @@ inline constexpr ScenarioSpec kScenarios[] = {
       0, false, true, Exercises::None,
       kFacts_orc_swings_at_door_fixes_scen99, std::size(kFacts_orc_swings_at_door_fixes_scen99),
       kMut_orc_swings_at_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+    { "archer_arrow_door_hit_points_scen99", "scen/scen1.fss", 0x00000000u,
+      kInputs_archer_arrow_door_hit_points, std::size(kInputs_archer_arrow_door_hit_points), 8,
+      CompareMode::SemanticParity, false,
+      kFamilySpawns_archer_arrow_door_hit_points_scen99, std::size(kFamilySpawns_archer_arrow_door_hit_points_scen99),
+      0, false, true, Exercises::None,
+      kFacts_archer_arrow_door_hit_points_scen99, std::size(kFacts_archer_arrow_door_hit_points_scen99),
+      kMut_archer_arrow_door_hit_points_scen99 },
+    { "archer_arrow_door_hit_points_fixes_scen99", "scen/scen1.fss", 0x00000000u,
+      kInputs_archer_arrow_door_hit_points, std::size(kInputs_archer_arrow_door_hit_points), 8,
+      CompareMode::SemanticParity, false,
+      kFamilySpawns_archer_arrow_door_hit_points_scen99, std::size(kFamilySpawns_archer_arrow_door_hit_points_scen99),
+      0, false, true, Exercises::None,
+      kFacts_archer_arrow_door_hit_points_fixes_scen99, std::size(kFacts_archer_arrow_door_hit_points_fixes_scen99),
+      kMut_archer_arrow_door_hit_points_fixes_scen99, {}, 1, nullptr, 0, 1 },
 };
 
 inline constexpr std::size_t kScenarioCount = std::size(kScenarios);

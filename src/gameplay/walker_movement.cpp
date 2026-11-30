@@ -925,7 +925,7 @@ float walker::created_hitpoints(Order order, int family, float table_hp) noexcep
     //   with it off, and for every other walker on both settings, with the family table's value
     //   (a door's is the classic 5,000).
     // tests: SemBotDoor.a_door_is_created_with_7500_hit_points_with_the_setting_on_and_5000_off
-    // tests: SemBotDoor.a_door_falls_on_the_blow_its_hit_points_give_on_each_setting
+    // tests: SemBotDoor.a_door_falls_on_the_blow_its_hit_points_give_on_each_setting, parity:archer_arrow_door_hit_points_scen99, parity:archer_arrow_door_hit_points_fixes_scen99
     // tests: SemBotDoor.a_door_standing_when_the_setting_changes_keeps_its_hit_points
     // tests: SemBotDoor.a_door_given_hit_points_after_it_is_created_keeps_them
     // tests: HeadlessServerRuntimeTest.a_played_levels_doors_have_7500_hit_points_with_the_setting_on_and_5000_off
