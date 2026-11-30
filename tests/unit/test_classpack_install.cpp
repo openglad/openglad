@@ -2528,7 +2528,7 @@ TEST(ClasspackInstall, declared_hp_reaches_every_non_living_order)
 // ruled on 2026-11-30 that a pack (a mod) that declares its own hit points for
 // the door's family keeps them, in two messages: "let's allow mods to
 // override" and "oh, as in: this should be transparent to the mod; it should
-// 'just work'". So a declared `hp` is the door's on both settings, with or
+// "just work"". So a declared `hp` is the door's on both settings, with or
 // without art of the pack's own, and a pack that declares none changes
 // nothing. Each case goes through the real install path (the declaration
 // pass, then install_classpack_data), builds a loader after the install (as a
@@ -2808,6 +2808,54 @@ TEST(ClasspackInstall, the_shipped_bone_wall_and_war_banner_keep_their_hit_point
             created_with(ldr, Order::Weapon, FAMILY_DOOR, fixes);
         EXPECT_FLOAT_EQ(door_want, door.hp) << "the door's hit points";
         EXPECT_FLOAT_EQ(door_want, door.max) << "the door's maximum";
+    }
+}
+
+// The game keeps its loaders across a change of packs and rebuilds their
+// tables with reload_graphics(). The record of which hit points a pack
+// declared is rebuilt with the table: one loader built while a pack declares
+// 6,000 for the door creates doors with 6,000 on both settings, and once that
+// pack is gone and the same loader has reloaded, its doors have Gameplay Fixes
+// BN's 7,500 with the setting on and the classic 5,000 with it off again.
+TEST(ClasspackInstall, a_reloaded_loader_forgets_the_door_hit_points_of_a_pack_that_is_gone)
+{
+    std::unique_ptr<loader> ldr;
+    {
+        ModSlotGuard mods;
+        RegistrySnapshotGuard pins;
+        ASSERT_NO_FATAL_FAILURE(install_door_override(", hp = 6000"));
+        ASSERT_FLOAT_EQ(6000.0f, get_weapon_family_descriptor(FAMILY_DOOR)->hp)
+            << "the staging: the descriptor holds the declaration";
+        ldr = std::make_unique<loader>(EntityFactory{});
+        for (const short fixes : {short{0}, short{1}}) {
+            SCOPED_TRACE(fixes ? "pack mounted, Gameplay Fixes on"
+                               : "pack mounted, Gameplay Fixes off");
+            const CreatedHitpoints door =
+                created_with(*ldr, Order::Weapon, FAMILY_DOOR, fixes);
+            EXPECT_FLOAT_EQ(6000.0f, door.hp) << "the declared hit points";
+            EXPECT_FLOAT_EQ(6000.0f, door.max) << "and the same maximum";
+        }
+    }
+    ASSERT_FLOAT_EQ(0.0f, get_weapon_family_descriptor(FAMILY_DOOR)->hp)
+        << "the staging: the pack is gone, the door's family declares nothing";
+    ASSERT_FLOAT_EQ(6000.0f,
+                    ldr->hitpoints[static_cast<std::size_t>(
+                        loader::slot_for(Order::Weapon, FAMILY_DOOR))])
+        << "the staging: until it reloads the loader still holds the pack's";
+
+    ldr->reload_graphics();
+    ASSERT_FLOAT_EQ(5000.0f,
+                    ldr->hitpoints[static_cast<std::size_t>(
+                        loader::slot_for(Order::Weapon, FAMILY_DOOR))])
+        << "the staging: the reload wrote the family table's row again";
+    for (const short fixes : {short{0}, short{1}}) {
+        SCOPED_TRACE(fixes ? "pack gone, reloaded, Gameplay Fixes on"
+                           : "pack gone, reloaded, Gameplay Fixes off");
+        const float want = fixes ? 7500.0f : 5000.0f;
+        const CreatedHitpoints door =
+            created_with(*ldr, Order::Weapon, FAMILY_DOOR, fixes);
+        EXPECT_FLOAT_EQ(want, door.hp) << "the door's hit points";
+        EXPECT_FLOAT_EQ(want, door.max) << "the door's maximum";
     }
 }
 

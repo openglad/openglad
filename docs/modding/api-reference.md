@@ -1550,10 +1550,12 @@ campaign archives, and the declared product-C++ `R"LUA(` chunks
   path, and the frame sidecar is resolved with whichever prefix opened the
   PNG — so a pack's `.json` always sits beside its own `.png` and can
   neither shadow nor be shadowed by anything under `pix/`.
-- **Pack families of the four non-living orders get only art and motion from
-  their descriptor.** Hitpoints, act type, stepsize, damage and line of
-  sight for weapons/effects/treasures/generators come from the loader's
-  `EntityDef` table, which pins core ids only; a mod weapon therefore starts
-  at zero for all of them and must set what it needs on the entity after
+- **Pack families of the four non-living orders get only art, motion and
+  hit points from their descriptor.** A declared `hp` is the family's base
+  hit points, with or without art (the `hp` key above). Act type, stepsize,
+  damage and line of sight for weapons/effects/treasures/generators come
+  from the loader's `EntityDef` table, which pins core ids only; a mod
+  weapon therefore starts at zero for all of them, and for its hit points
+  when it declares no `hp`, and must set what it needs on the entity after
   spawning it. Living families do not have this gap — their loader stats
   come from the declaration's `combat` block.

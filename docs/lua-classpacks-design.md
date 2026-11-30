@@ -741,13 +741,16 @@ cleanly. A pack may instead pin an existing slot explicitly to patch or
 replace that family.
 
 The consequence: **for the four non-living orders, a pack family gets only
-what its declaration holds — the sprite and, when it ships one, its animation
-table.** Hitpoints, act type, stepsize, damage and line of sight for
-weapons/effects/treasures/generators come from the loader's `EntityDef`
-table, which pins core ids only, so a mod weapon starts at zero for all of
-them and has to set what it needs on the entity after spawning it. Living
-families have no such gap: their loader stats come from the `combat`
-block.
+what its declaration holds: the sprite, its animation table when it ships
+one, and the hit points it declares.** Of the loader's own numbers only
+the hit points come from a declaration: a declared `hp` is the family's
+base hit points, with or without art (the `hp` paragraph above). Act type,
+stepsize, damage and line of sight for weapons, effects, treasures and
+generators come from the loader's `EntityDef` table, which pins core ids
+only, so a mod weapon starts at zero for all of them, and for its hit
+points when it declares no `hp`, and has to set what it needs on the
+entity after spawning it. Living families have no such gap: their loader
+stats come from the `combat` block.
 
 ## 5. Identity: string ids, wire bytes, palette
 
