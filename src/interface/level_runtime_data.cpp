@@ -276,7 +276,8 @@ void replace_loaded_world_state(LevelRuntimeData* level, GameWorld& loaded_world
     // file's scratch world is never authoritative for a session rule (it
     // would hand every loaded level the classic kits, or the classic bugs).
     // The post-load re-sync from the session save puts the session's values
-    // back.
+    // back. (The scratch world is handed the session world's gameplay_fixes
+    // for the load, LevelRuntimeData::load, never the other way round.)
     dst.respawn = std::move(loaded_world.respawn);
     dst.mode = loaded_world.mode;
     dst.current_scenario = loaded_world.current_scenario;
@@ -810,6 +811,12 @@ bool LevelRuntimeData::load()
     ScopedLoadWorldRngOverride load_rng_binding(&world().rng_);
     GameWorld loaded_world(world().rng_.state_);
     loaded_world.id = world().id;
+    // The level's objects are created in this scratch world, and current_game->world points at
+    // it while they are (world_binding below), so a rule read when a walker is created reads the
+    // setting here: Gameplay Fixes BN gives a door 7,500 hit points with the setting on. The
+    // scratch world takes the setting of the world it is loading for; replace_loaded_world_state
+    // still never copies it back (the session's world keeps its own).
+    loaded_world.gameplay_fixes = world().gameplay_fixes;
     wire_world_entity_services(&loaded_world, this, hooks_);
     world_binding.bind(&loaded_world);
 

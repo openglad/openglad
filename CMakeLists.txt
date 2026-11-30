@@ -581,7 +581,7 @@ og_add_shell_check_target(check_parity_companion_refs
 # Python-driven repo checks: resolve the interpreter at configure time.
 #
 # These targets used to spell the interpreter as a bare `python3` resolved
-# from PATH at build time. MSYS2/mingw64 has no `python3` name, so on the
+# from PATH at build time. MSYS2's shell has no `python3` name, so on the
 # Windows CI runner the og_gameplay build dependency below died with "no such
 # file or directory" before compiling anything. find_package resolves a
 # concrete interpreter path once, at configure time (consulting the registry
@@ -897,7 +897,7 @@ if(NOT EMSCRIPTEN)
     # has to be caught at build time instead. The dependency needs both a
     # Python 3 interpreter and git (the lint's file list is `git ls-files`;
     # OG_PY_GIT_ENV hands the script the configure-time git, which is what
-    # lets this run on the MSYS2/mingw64 CI runner — registry-native Python
+    # lets this run on the MSYS2 (Windows) CI runner — registry-native Python
     # there cannot resolve the bare name "git" from the msys2 PATH). A
     # machine genuinely lacking either tool still builds the game, and the
     # authoritative full lint keeps running where the coverage gate runs

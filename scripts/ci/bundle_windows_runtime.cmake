@@ -1,5 +1,6 @@
 # Run with -DPACKAGE_DIR=<staged openglad directory> and
-# -DDEPENDENCY_DIR=<MSYS2 mingw64/bin directory> before creating the archive.
+# -DDEPENDENCY_DIR=<bin directory of the MSYS2 environment the build used>
+# before creating the archive.
 cmake_minimum_required(VERSION 3.25)
 if(POLICY CMP0207)
   cmake_policy(SET CMP0207 NEW)
