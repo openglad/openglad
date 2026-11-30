@@ -3700,3 +3700,126 @@ TEST_F(SemBotDoor, a_door_in_two_or_four_piles_takes_one_blow_a_swing_and_no_cla
         }
     }
 }
+
+// Gameplay Fixes BN, a door has 7,500 hit points. A door created in a world (as a level's door
+// and a scene's door are: GameWorld::add_ob, through the loader) has 7,500 hit points and a
+// maximum of 7,500 with the setting on, and the family table's classic 5,000 and 5,000 with it
+// off. Nothing else is created otherwise: a grown tree (a weapon-order body like a door) and a
+// golem (a living whose family number is a door's, walker::is_door_kind) have the same hit points
+// and maximum on both settings.
+TEST_F(SemBotDoor, a_door_is_created_with_7500_hit_points_with_the_setting_on_and_5000_off)
+{
+    float tree[2] = {0.0f, 0.0f};
+    float golem[2] = {0.0f, 0.0f};
+    for (short fixes : {short{0}, short{1}}) {
+        SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
+        fresh_world(fixes);
+        const walker* door = world().add_ob(Order::Weapon, FAMILY_DOOR);
+        ASSERT_NE(nullptr, door);
+        ASSERT_TRUE(door->is_door()) << "the staging: a door";
+        const float want = fixes ? 7500.0f : 5000.0f;
+        EXPECT_FLOAT_EQ(want, door->stats()->hitpoints()) << "the door's hit points";
+        EXPECT_FLOAT_EQ(want, door->stats()->max_hitpoints()) << "the door's maximum";
+        const walker* t = world().add_ob(Order::Weapon, FAMILY_TREE);
+        const walker* g = world().add_ob(Order::Living, FAMILY_GOLEM);
+        ASSERT_NE(nullptr, t);
+        ASSERT_NE(nullptr, g);
+        ASSERT_FALSE(t->is_door()) << "the staging: a grown tree is no door";
+        ASSERT_FALSE(g->is_door()) << "the staging: a golem is no door";
+        EXPECT_FLOAT_EQ(t->stats()->hitpoints(), t->stats()->max_hitpoints()) << "the tree is whole";
+        EXPECT_FLOAT_EQ(g->stats()->hitpoints(), g->stats()->max_hitpoints()) << "the golem is whole";
+        tree[fixes] = t->stats()->hitpoints();
+        golem[fixes] = g->stats()->hitpoints();
+    }
+    EXPECT_FLOAT_EQ(tree[0], tree[1]) << "a grown tree's hit points do not change with the setting";
+    EXPECT_FLOAT_EQ(golem[0], golem[1]) << "a golem's hit points do not change with the setting";
+    EXPECT_GT(tree[1], 0.0f);
+    EXPECT_NE(7500.0f, golem[1]) << "a golem is not given a door's hit points";
+}
+
+// Gameplay Fixes BN: the blows that fell a door. A level-4 soldier of team 0 whose blow's damage
+// is set to 1,024 strikes a stock enemy door of team 1 (door_at) with walker::attack, one blow at a
+// time. Each blow takes the hit points the game's arithmetic gives (blow_loss: 1,024 less half its
+// square root, 1,008, its damage draw answered by the test context, the door's armor 0; asserted
+// on the first blow), and a door dies on the blow that leaves it at 0 or less (walker::attack).
+// So it falls on blow ceil(7,500 / 1,008) = 8 with the setting on and ceil(5,000 / 1,008) = 5
+// with it off: after one blow fewer it stands, with exactly the hit points those blows leave.
+TEST_F(SemBotDoor, a_door_falls_on_the_blow_its_hit_points_give_on_each_setting)
+{
+    constexpr float kDamage = 1024.0f;
+    for (short fixes : {short{0}, short{1}}) {
+        SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
+        fresh_world(fixes);
+        walker* door = door_at(1, 320, 288);
+        ASSERT_NE(nullptr, door);
+        walker* soldier = living_at(FAMILY_SOLDIER, 0, 320, 320);
+        ASSERT_NE(nullptr, soldier);
+        soldier->set_damage(kDamage);
+        const float created = fixes ? 7500.0f : 5000.0f;
+        const short per = blow_loss(kDamage, blow_draw(kDamage), door->stats()->armor());
+        ASSERT_EQ(1008, per) << "the staging: each blow takes 1,008 hit points";
+        const int blows = static_cast<int>(std::ceil(created / static_cast<float>(per)));
+        EXPECT_EQ(fixes ? 8 : 5, blows) << "the arithmetic";
+        for (int b = 1; b < blows; ++b) {
+            ASSERT_TRUE(soldier->attack(door)) << "blow " << b << " lands";
+            ASSERT_EQ(0, door->dead()) << "the door stands after blow " << b;
+            EXPECT_FLOAT_EQ(created - static_cast<float>(b * per), door->stats()->hitpoints()) << "after blow " << b;
+        }
+        ASSERT_TRUE(soldier->attack(door)) << "the last blow lands";
+        EXPECT_NE(0, door->dead()) << "the door falls on blow " << blows << " and not one blow sooner";
+    }
+}
+
+// Gameplay Fixes BN is read once, when a door is created: a door given hit points after it is
+// created keeps them on both settings, as the staged doors of the door scenes are given theirs.
+// A stock enemy door of team 1 (door_at), given a maximum of 50,000 and 41,234 hit points, then
+// thirty world ticks: its hit points and its maximum are still 41,234 and 50,000, on both
+// settings.
+TEST_F(SemBotDoor, a_door_given_hit_points_after_it_is_created_keeps_them)
+{
+    constexpr int kTicks = 30;
+    for (short fixes : {short{0}, short{1}}) {
+        SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
+        fresh_world(fixes);
+        walker* door = door_at(1, 320, 288);
+        ASSERT_NE(nullptr, door);
+        const std::uint32_t id = door->entity_id();
+        door->stats()->set_max_hitpoints(50000.0f);
+        door->stats()->set_hitpoints(41234.0f);
+        for (int t = 0; t < kTicks; ++t)
+            world().tick();
+        const walker* d = world().find_by_id(id);
+        ASSERT_NE(nullptr, d) << "the staging: the door stands";
+        EXPECT_FLOAT_EQ(41234.0f, d->stats()->hitpoints()) << "the hit points it was given";
+        EXPECT_FLOAT_EQ(50000.0f, d->stats()->max_hitpoints()) << "the maximum it was given";
+    }
+}
+
+// Gameplay Fixes BN: a door standing when the setting changes keeps its hit points. A stock enemy
+// door of team 1 is created with the setting on (7,500) or off (5,000); then the setting is
+// turned the other way and the world ticks thirty times: the door still has the hit points and
+// the maximum it was created with. A door created after the change has the new setting's.
+TEST_F(SemBotDoor, a_door_standing_when_the_setting_changes_keeps_its_hit_points)
+{
+    constexpr int kTicks = 30;
+    for (short fixes : {short{0}, short{1}}) {
+        SCOPED_TRACE(fixes ? "created with Gameplay Fixes on" : "created with Gameplay Fixes off");
+        fresh_world(fixes);
+        walker* door = door_at(1, 320, 288);
+        ASSERT_NE(nullptr, door);
+        const std::uint32_t id = door->entity_id();
+        const float created = fixes ? 7500.0f : 5000.0f;
+        const float other = fixes ? 5000.0f : 7500.0f;
+        ASSERT_FLOAT_EQ(created, door->stats()->hitpoints()) << "the staging: the door as it was created";
+        world().gameplay_fixes = static_cast<short>(fixes ? 0 : 1);
+        for (int t = 0; t < kTicks; ++t)
+            world().tick();
+        const walker* d = world().find_by_id(id);
+        ASSERT_NE(nullptr, d) << "the staging: the door stands";
+        EXPECT_FLOAT_EQ(created, d->stats()->hitpoints()) << "the door keeps the hit points it was created with";
+        EXPECT_FLOAT_EQ(created, d->stats()->max_hitpoints()) << "and its maximum";
+        const walker* later = door_at(1, 400, 288);
+        ASSERT_NE(nullptr, later);
+        EXPECT_FLOAT_EQ(other, later->stats()->hitpoints()) << "a door created after the change has the new setting's";
+    }
+}

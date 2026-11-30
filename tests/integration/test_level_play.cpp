@@ -563,15 +563,13 @@ Play play_level(std::uint32_t seed)
 {
     Play p;
     p.seed = seed;
-    LoadedWestlandsLevel fx(kLevel, seed);
+    // Both settings are written before the level loads, as a played level's
+    // are (westlands_fixture::LoadedWestlandsLevel).
+    LoadedWestlandsLevel fx(kLevel, seed, westlands_fixture::calibration_settings());
     p.loaded = fx.loaded;
     if (!fx.loaded)
         return p;
     GameWorld& world = fx.world();
-    world.new_specials =
-        westlands_fixture::calibration_setting("OG_CALIBRATION_NEW_SPECIALS");
-    world.gameplay_fixes =
-        westlands_fixture::calibration_setting("OG_CALIBRATION_GAMEPLAY_FIXES");
     const std::vector<walker*> crew =
         westlands_fixture::deploy_crew(fx.level, world, kCrew, kCrewLevel);
     p.crew_deployed = crew.size();

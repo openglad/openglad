@@ -110,14 +110,14 @@ FloorBattle battle_at_600(std::uint32_t run_seed, int floor_number,
     if (!og::tower::generate_tower_floor_to_user_dir(run_seed, floor_number)
              .written)
         return out;
-    LoadedWestlandsLevel fx(og::kTowerGateLevel + floor_number, 42u);
+    // The suite plays the shipped default (both on); OG_CALIBRATION_<NAME>=0
+    // measures the classic value (westlands_sim_fixture.h). The settings are
+    // written before the level loads, as a played level's are.
+    LoadedWestlandsLevel fx(og::kTowerGateLevel + floor_number, 42u,
+                            westlands_fixture::calibration_settings());
     if (!fx.loaded)
         return out;
     GameWorld& world = fx.world();
-    // The suite plays the shipped default (both on); OG_CALIBRATION_<NAME>=0
-    // measures the classic value (westlands_sim_fixture.h).
-    world.new_specials = westlands_fixture::calibration_setting("OG_CALIBRATION_NEW_SPECIALS");
-    world.gameplay_fixes = westlands_fixture::calibration_setting("OG_CALIBRATION_GAMEPLAY_FIXES");
     std::vector<walker*> crew = deploy_crew(
         fx.level, world,
         {FAMILY_SOLDIER, FAMILY_SOLDIER, FAMILY_SOLDIER, FAMILY_SOLDIER,

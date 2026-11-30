@@ -892,10 +892,43 @@ std::optional<bool> walker::line_check_flight(walker* weapon, const walker* igno
 // blow that names a foe (walker::attack). Appended below the parity pins.
 bool walker::is_door() const
 {
+    // The walker's own order and family, asked of the one test below.
+    return is_door_kind(query_order(), family());
+}
+
+// The same question of an order and a family, asked before a walker of them exists: the loader
+// asks it as it creates a walker (created_hitpoints below, Gameplay Fixes BN).
+bool walker::is_door_kind(Order order, int family) noexcept
+{
     // rule: A door is a body of weapon order and the door's family; a golem, whose family
     //   number is a door's, is a living and no door.
     // tests: SemLineCheck.a_golem_on_the_line_still_passes_the_check_though_its_family_number_is_a_doors
     // tests: SemBotDoor.a_bot_still_swings_at_a_tree_and_at_a_fighter_it_walks_into
     // tests: SemBotDoor.a_blow_on_a_fighter_or_a_tree_still_makes_it_the_owners_foe
-    return query_order() == Order::Weapon && family() == FAMILY_DOOR;
+    // tests: SemBotDoor.a_door_is_created_with_7500_hit_points_with_the_setting_on_and_5000_off
+    return order == Order::Weapon && family == FAMILY_DOOR;
+}
+
+// Gameplay Fixes BN, a door has 7,500 hit points. Since Gameplay Fixes BM every blow that meets a
+// door lands on it, so a door with the classic 5,000 hit points falls about one and a half times
+// as often as before; the maintainer raised a door's hit points to 7,500 with the setting on
+// (2026-11-30). The loader asks this where it gives a created walker its hit points
+// (loader::create_walker_owned), so the setting is read once, when the door is created: a door
+// already standing keeps its hit points when the setting changes, and a door whose hit points are
+// set after it is created (a scene's staged door, a snapshot's door) keeps what it is given.
+constexpr float kDoorHitpointsWithGameplayFixes = 7500.0f;
+
+float walker::created_hitpoints(Order order, int family, float table_hp) noexcept
+{
+    // rule: Gameplay Fixes BN, a door has 7,500 hit points: with the setting on a door (weapon
+    //   order and the door's family) is created with 7,500 hit points and a maximum of 7,500;
+    //   with it off, and for every other walker on both settings, with the family table's value
+    //   (a door's is the classic 5,000).
+    // tests: SemBotDoor.a_door_is_created_with_7500_hit_points_with_the_setting_on_and_5000_off
+    // tests: SemBotDoor.a_door_falls_on_the_blow_its_hit_points_give_on_each_setting
+    // tests: SemBotDoor.a_door_standing_when_the_setting_changes_keeps_its_hit_points
+    // tests: SemBotDoor.a_door_given_hit_points_after_it_is_created_keeps_them
+    // tests: HeadlessServerRuntimeTest.a_played_levels_doors_have_7500_hit_points_with_the_setting_on_and_5000_off
+    return is_door_kind(order, family) && og::sim::session_gameplay_fixes() != 0 ? kDoorHitpointsWithGameplayFixes
+                                                                                 : table_hp;
 }

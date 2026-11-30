@@ -137,6 +137,14 @@ protected:
     }
 };
 
+// The two session settings a battle plays, written on the world before its
+// level loads (LoadedWestlandsLevel below).
+struct SessionSettings
+{
+    short new_specials = 0;
+    short gameplay_fixes = 0;
+};
+
 struct LoadedWestlandsLevel
 {
     LevelRuntimeData level;
@@ -147,10 +155,22 @@ struct LoadedWestlandsLevel
     bool loaded = false;
 
     explicit LoadedWestlandsLevel(int id, std::uint32_t seed = 0)
+        : LoadedWestlandsLevel(id, seed, SessionSettings{})
+    {
+    }
+
+    // The settings are written on the world BEFORE the level loads, as the
+    // text client and every played host write them (the SDL game and the
+    // dedicated server sync the world from the save first), so a rule read
+    // when a level's walker is created reads them: Gameplay Fixes BN gives
+    // a level's doors 7,500 hit points with the setting on.
+    LoadedWestlandsLevel(int id, std::uint32_t seed, SessionSettings settings)
         : level(id, true, &sim_hooks())
         , gameplay(level, save, events, cfg)
     {
         level.world().rng_.state_ = seed;
+        level.world().new_specials = settings.new_specials;
+        level.world().gameplay_fixes = settings.gameplay_fixes;
         level.set_sim_context(&save, &events, &cfg);
         gc.rng = &level.world().rng_;
         push_test_context(&gc);
@@ -268,6 +288,13 @@ inline short calibration_setting(const char* name)
     return (v != nullptr && v[0] == '0') ? 0 : 1;
 }
 
+// Both settings of a calibration battle, for LoadedWestlandsLevel.
+inline SessionSettings calibration_settings()
+{
+    return SessionSettings{calibration_setting("OG_CALIBRATION_NEW_SPECIALS"),
+                           calibration_setting("OG_CALIBRATION_GAMEPLAY_FIXES")};
+}
+
 // The seeds of a many-seed measuring run: OG_CALIBRATION_SEEDS holds
 // comma-separated numbers ("42,1337,2025,1,2"), and each calibration
 // suite's measure mode plays every one of them (the Tower: layout seeds)
@@ -359,12 +386,10 @@ inline CurveBattle mixed_crew_battle(int level_id, int crew_level,
                                      std::uint32_t seed, int ticks)
 {
     CurveBattle out;
-    LoadedWestlandsLevel fx(level_id, seed);
+    LoadedWestlandsLevel fx(level_id, seed, calibration_settings());
     if (!fx.loaded)
         return out;
     GameWorld& world = fx.world();
-    world.new_specials = calibration_setting("OG_CALIBRATION_NEW_SPECIALS");
-    world.gameplay_fixes = calibration_setting("OG_CALIBRATION_GAMEPLAY_FIXES");
     std::vector<walker*> crew = deploy_crew(
         fx.level, world, {FAMILY_SOLDIER, FAMILY_SOLDIER, FAMILY_SOLDIER,
                           FAMILY_SOLDIER, FAMILY_ELF, FAMILY_ARCHER,

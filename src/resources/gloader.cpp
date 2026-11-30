@@ -789,8 +789,8 @@ std::unique_ptr<walker> loader::create_walker_owned(Order order,
 	ob->set_data(pix);
 	ob->set_direct_frame(0);
 
-	ob->stats()->set_hitpoints(hitpoints[static_cast<std::size_t>(idx)]);
-	ob->stats()->set_max_hitpoints(hitpoints[static_cast<std::size_t>(idx)]);
+	const float created_hp = walker::created_hitpoints(order, family, hitpoints[static_cast<std::size_t>(idx)]); // the table's, but a door's with Gameplay Fixes BN
+	ob->stats()->set_hitpoints(created_hp); ob->stats()->set_max_hitpoints(created_hp); // one line: pinned line numbers below must not shift
 	ob->stats()->set_special_cost(0, 0); // shouldn't be used
 	ob->stats()->set_weapon_cost(1); // default value
 
