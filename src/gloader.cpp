@@ -826,6 +826,13 @@ walker  *loader::create_walker(char order,
 
 	ob->stats->hitpoints = hitpoints[PIX(order, family)];
 	ob->stats->max_hitpoints = hitpoints[PIX(order, family)];
+	// Port of the current game's b75230c02, Gameplay Fixes BN: with the setting on a door is created
+	// with 7,500 hit points and a maximum of 7,500; the table keeps the classic 5,000. Asked of the
+	// order and family given here (set_walker below has not set them yet), once, when the door is
+	// created. The door test comes first: callers that make a living may pass no screen, and every
+	// caller that makes a door passes the game's.
+	if (order == ORDER_WEAPON && family == FAMILY_DOOR && myscreen->gameplay_fixes)
+		ob->stats->hitpoints = ob->stats->max_hitpoints = 7500;
 	ob->stats->special_cost[0] = 0; // shouldn't be used
 	ob->stats->weapon_cost = 1; // default value
 
