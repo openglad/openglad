@@ -39,6 +39,7 @@
 #include <openglad/gameplay/families/family_string_ids.h>
 #include <openglad/gameplay/families/effect_family_descriptor.h>
 #include <openglad/gameplay/families/generator_family_descriptor.h>
+#include <openglad/gameplay/families/specials_view.h>
 #include <openglad/gameplay/script/family_decl.h>
 #include <openglad/gameplay/script/family_hooks.h>
 #include <openglad/gameplay/script/family_tuning.h>
@@ -2516,6 +2517,298 @@ TEST(ClasspackInstall, declared_hp_reaches_every_non_living_order)
     EXPECT_EQ(0.0f, ld.hitpoints[static_cast<std::size_t>(
                         loader::slot_for(Order::Weapon, kFirstAutoWeaponId + 1))])
         << "an undeclared hp leaves the loader row at zero";
+}
+
+// ---------------------------------------------------------------------------
+// A pack's own hit points for the door, on both settings of Gameplay Fixes
+// ---------------------------------------------------------------------------
+//
+// Gameplay Fixes BN, a door has 7,500 hit points: with the setting on a door
+// is created with 7,500, with it off with the classic 5,000. The maintainer
+// ruled on 2026-11-30 that a pack (a mod) that declares its own hit points for
+// the door's family keeps them, in two messages: "let's allow mods to
+// override" and "oh, as in: this should be transparent to the mod; it should
+// 'just work'". So a declared `hp` is the door's on both settings, with or
+// without art of the pack's own, and a pack that declares none changes
+// nothing. Each case goes through the real install path (the declaration
+// pass, then install_classpack_data), builds a loader after the install (as a
+// mount's reload does), and creates the door the way a level's door is
+// created: GameWorld::add_ob on a world wired to that loader, the setting
+// written on the world first.
+
+namespace {
+
+// The hit points and the maximum a created walker has.
+struct CreatedHitpoints {
+    float hp = -1.0f;
+    float max = -1.0f;
+};
+
+// Creates one walker of `order` and `family` with GameWorld::add_ob on a fresh
+// world wired to `ldr`, the Gameplay Fixes setting `fixes` written on the
+// world first, and reads its hit points and its maximum.
+CreatedHitpoints created_with(loader& ldr, Order order, int family, short fixes)
+{
+    TestGameWorld tw;
+    GameWorld& world = tw.world();
+    wire_world_to(ldr, world);
+    world.gameplay_fixes = fixes;
+    EXPECT_EQ(fixes, og::sim::session_gameplay_fixes())
+        << "the staging: the simulation reads this world's setting";
+    const walker* const w = world.add_ob(order, family);
+    if (w == nullptr) {
+        ADD_FAILURE() << "the staging: order " << static_cast<int>(order)
+                      << ", family " << family << " was not created";
+        return {};
+    }
+    return {w->stats()->hitpoints(), w->stats()->max_hitpoints()};
+}
+
+// Declares one override of the door's own family, by its wire id (18) and its
+// id (core:door), with `keys` added, and installs it. fire_sound = 42 marks
+// the install: the door's slot holds that sound only if the declaration
+// landed (a door never fires, so the sound changes nothing a test reads).
+void install_door_override(const std::string& keys)
+{
+    ClasspackData data;
+    declare_or_die("og.family('weapon', { id = 'core:door', wire_id = 18,\n"
+                   "                      fire_sound = 42" +
+                       keys + " })\n",
+                   data, "doormod");
+    ASSERT_EQ(1, og::resources::install_classpack_data(std::move(data)));
+    const WeaponFamilyDescriptor* door =
+        get_weapon_family_descriptor(FAMILY_DOOR);
+    ASSERT_NE(nullptr, door);
+    ASSERT_EQ(42, door->fire_sound)
+        << "the staging: the declaration landed on the door's slot";
+    ASSERT_STREQ("core:door", door->declared_id);
+}
+
+} // namespace
+
+// A pack declares hit points for the door: 4,000 (under the classic 5,000),
+// 9,000 (over Gameplay Fixes BN's 7,500) and exactly 5,000, each once with no
+// art of the pack's own and once with its own door art (sprite = 'door.png').
+// A created door has the declared hit points, and the same maximum, with the
+// setting on and with it off.
+TEST(ClasspackInstall, a_door_has_the_hit_points_its_pack_declares_on_both_settings)
+{
+    const std::pair<const char*, const char*> forms[] = {
+        {"hp alone", ""},
+        {"hp and the pack's own door art", ", sprite = 'door.png'"},
+    };
+    for (const int declared : {4000, 9000, 5000}) {
+        for (const auto& [form, art] : forms) {
+            SCOPED_TRACE(std::to_string(declared) + " declared, " + form);
+            ModSlotGuard mods;
+            RegistrySnapshotGuard pins;
+            ASSERT_NO_FATAL_FAILURE(install_door_override(
+                ", hp = " + std::to_string(declared) + art));
+            const WeaponFamilyDescriptor* d =
+                get_weapon_family_descriptor(FAMILY_DOOR);
+            ASSERT_FLOAT_EQ(static_cast<float>(declared), d->hp)
+                << "the staging: the descriptor holds the declaration";
+            if (art[0] != '\0') {
+                ASSERT_STREQ("door.png", d->pix_filename)
+                    << "the staging: the pack's own art";
+            } else {
+                ASSERT_EQ(nullptr, d->pix_filename)
+                    << "the staging: no art of the pack's own";
+            }
+            loader ldr{EntityFactory{}};
+            for (const short fixes : {short{0}, short{1}}) {
+                SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
+                const CreatedHitpoints door =
+                    created_with(ldr, Order::Weapon, FAMILY_DOOR, fixes);
+                EXPECT_FLOAT_EQ(static_cast<float>(declared), door.hp)
+                    << "the door's hit points";
+                EXPECT_FLOAT_EQ(static_cast<float>(declared), door.max)
+                    << "the door's maximum";
+            }
+        }
+    }
+}
+
+// A pack overrides the door's family and declares no hit points: the key left
+// out, or hp = 0 (the declaration's "keep the engine's"), each with and
+// without its own door art. A created door has Gameplay Fixes BN's 7,500 with
+// the setting on and the classic 5,000 with it off, as with no pack: a pack
+// that says nothing about hp changes nothing.
+TEST(ClasspackInstall, a_door_whose_pack_declares_no_hit_points_has_7500_with_the_setting_on_and_5000_off)
+{
+    const std::pair<const char*, const char*> forms[] = {
+        {"no hp key", ""},
+        {"hp = 0", ", hp = 0"},
+        {"no hp key, the pack's own door art", ", sprite = 'door.png'"},
+        {"hp = 0, the pack's own door art", ", hp = 0, sprite = 'door.png'"},
+    };
+    for (const auto& [form, keys] : forms) {
+        SCOPED_TRACE(form);
+        ModSlotGuard mods;
+        RegistrySnapshotGuard pins;
+        ASSERT_NO_FATAL_FAILURE(install_door_override(keys));
+        ASSERT_FLOAT_EQ(0.0f, get_weapon_family_descriptor(FAMILY_DOOR)->hp)
+            << "the staging: no hit points declared";
+        loader ldr{EntityFactory{}};
+        for (const short fixes : {short{0}, short{1}}) {
+            SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
+            const float want = fixes ? 7500.0f : 5000.0f;
+            const CreatedHitpoints door =
+                created_with(ldr, Order::Weapon, FAMILY_DOOR, fixes);
+            EXPECT_FLOAT_EQ(want, door.hp) << "the door's hit points";
+            EXPECT_FLOAT_EQ(want, door.max) << "the door's maximum";
+        }
+    }
+}
+
+// "Declared" is a fact the loader records, not a comparison of values: a pack
+// that declares exactly the classic 5,000 for the door keeps 5,000 with the
+// setting on, and one that declares exactly Gameplay Fixes BN's 7,500 keeps
+// 7,500 with it off.
+TEST(ClasspackInstall, a_door_declared_at_5000_or_7500_keeps_it_whatever_the_setting)
+{
+    for (const int declared : {5000, 7500}) {
+        SCOPED_TRACE(std::to_string(declared) + " declared");
+        ModSlotGuard mods;
+        RegistrySnapshotGuard pins;
+        ASSERT_NO_FATAL_FAILURE(
+            install_door_override(", hp = " + std::to_string(declared)));
+        ASSERT_FLOAT_EQ(static_cast<float>(declared),
+                        get_weapon_family_descriptor(FAMILY_DOOR)->hp)
+            << "the staging: the descriptor holds the declaration";
+        loader ldr{EntityFactory{}};
+        for (const short fixes : {short{0}, short{1}}) {
+            SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
+            const CreatedHitpoints door =
+                created_with(ldr, Order::Weapon, FAMILY_DOOR, fixes);
+            EXPECT_FLOAT_EQ(static_cast<float>(declared), door.hp)
+                << "the door's hit points";
+            EXPECT_FLOAT_EQ(static_cast<float>(declared), door.max)
+                << "the door's maximum";
+        }
+    }
+}
+
+// A pack's declared hit points install whether or not the pack ships art of
+// its own: an override of the door (6,000) and of the grown tree (80; the
+// classic row's is 50), neither with a sprite, gives a created door and tree
+// those hit points on both settings. Only the hit points: each slot's art and
+// animation table stay the core's, byte for byte, as a loader built before
+// the install holds them.
+TEST(ClasspackInstall, declared_hit_points_install_without_art_and_leave_the_slots_art_as_it_was)
+{
+    ModSlotGuard mods;
+    RegistrySnapshotGuard pins;
+    const loader stock{EntityFactory{}};
+
+    ClasspackData data;
+    declare_or_die(
+        "og.family('weapon', { id = 'core:door', wire_id = 18, hp = 6000 })\n"
+        "og.family('weapon', { id = 'core:tree', wire_id = 4, hp = 80 })\n",
+        data, "doormod");
+    ASSERT_EQ(2, og::resources::install_classpack_data(std::move(data)));
+
+    struct Case {
+        int family;
+        float declared;
+        float classic;
+    };
+    const Case cases[] = {{FAMILY_DOOR, 6000.0f, 5000.0f},
+                          {FAMILY_TREE, 80.0f, 50.0f}};
+    for (const Case& c : cases) {
+        const WeaponFamilyDescriptor* d = get_weapon_family_descriptor(c.family);
+        ASSERT_NE(nullptr, d);
+        ASSERT_FLOAT_EQ(c.declared, d->hp)
+            << "the staging: family " << c.family << "'s declaration landed";
+        ASSERT_EQ(nullptr, d->pix_filename)
+            << "the staging: no art of the pack's own";
+        ASSERT_FLOAT_EQ(c.classic,
+                        stock.hitpoints[static_cast<std::size_t>(
+                            loader::slot_for(Order::Weapon, c.family))])
+            << "the staging: the core row";
+    }
+
+    loader ldr{EntityFactory{}};
+    for (const Case& c : cases) {
+        SCOPED_TRACE("family " + std::to_string(c.family));
+        for (const short fixes : {short{0}, short{1}}) {
+            SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
+            const CreatedHitpoints made =
+                created_with(ldr, Order::Weapon, c.family, fixes);
+            EXPECT_FLOAT_EQ(c.declared, made.hp) << "the declared hit points";
+            EXPECT_FLOAT_EQ(c.declared, made.max) << "and the same maximum";
+        }
+        const auto slot = static_cast<std::size_t>(
+            loader::slot_for(Order::Weapon, c.family));
+        const PixieData& was = stock.graphics[slot];
+        const PixieData& now = ldr.graphics[slot];
+        ASSERT_TRUE(was.valid());
+        ASSERT_TRUE(now.valid());
+        ASSERT_EQ(was.frames, now.frames);
+        ASSERT_EQ(was.w, now.w);
+        ASSERT_EQ(was.h, now.h);
+        const std::size_t bytes =
+            static_cast<std::size_t>(was.w) * was.h * was.frames;
+        EXPECT_TRUE(std::equal(was.data.get(), was.data.get() + bytes,
+                               now.data.get()))
+            << "the core's art, byte for byte";
+        ASSERT_NE(nullptr, stock.animations[slot]);
+        EXPECT_EQ(stock.animations[slot], ldr.animations[slot])
+            << "the core's animation table";
+        EXPECT_EQ(stock.animation_counts[slot], ldr.animation_counts[slot]);
+    }
+}
+
+// The shipped declarations of hit points for a non-living family are the
+// core pack's bone wall (40, weapon wire id 20) and war banner (120, wire id
+// 21), each with art of its own. With the committed core pack installed as
+// the game installs it, a created bone wall and war banner have those hit
+// points, and the same maximum, on both settings, and a door (the core pack
+// declares no hit points for it) has 7,500 with the setting on and 5,000
+// with it off.
+TEST(ClasspackInstall, the_shipped_bone_wall_and_war_banner_keep_their_hit_points_on_both_settings)
+{
+    ModSlotGuard mods;
+    RegistrySnapshotGuard pins;
+    ClasspackData data;
+    load_committed_core_pack(data);
+    if (::testing::Test::HasFatalFailure())
+        return;
+    ASSERT_EQ(og::resources::install_classpack_data(std::move(data)), 78);
+
+    struct Case {
+        int family;
+        const char* id;
+        const char* sprite;
+        float hp;
+    };
+    const Case shipped[] = {{20, "core:bone_wall", "bonewall.png", 40.0f},
+                            {21, "core:war_banner", "banner.png", 120.0f}};
+    for (const Case& c : shipped) {
+        const WeaponFamilyDescriptor* d = get_weapon_family_descriptor(c.family);
+        ASSERT_NE(nullptr, d);
+        ASSERT_STREQ(c.id, d->declared_id);
+        ASSERT_FLOAT_EQ(c.hp, d->hp) << "the staging: " << c.id << "'s declaration";
+        ASSERT_STREQ(c.sprite, d->pix_filename) << "the staging: its own art";
+    }
+    ASSERT_FLOAT_EQ(0.0f, get_weapon_family_descriptor(FAMILY_DOOR)->hp)
+        << "the staging: the core pack declares no hit points for the door";
+
+    loader ldr{EntityFactory{}};
+    for (const short fixes : {short{0}, short{1}}) {
+        SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
+        for (const Case& c : shipped) {
+            const CreatedHitpoints made =
+                created_with(ldr, Order::Weapon, c.family, fixes);
+            EXPECT_FLOAT_EQ(c.hp, made.hp) << c.id << "'s hit points";
+            EXPECT_FLOAT_EQ(c.hp, made.max) << c.id << "'s maximum";
+        }
+        const float door_want = fixes ? 7500.0f : 5000.0f;
+        const CreatedHitpoints door =
+            created_with(ldr, Order::Weapon, FAMILY_DOOR, fixes);
+        EXPECT_FLOAT_EQ(door_want, door.hp) << "the door's hit points";
+        EXPECT_FLOAT_EQ(door_want, door.max) << "the door's maximum";
+    }
 }
 
 namespace {

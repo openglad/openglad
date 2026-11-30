@@ -305,9 +305,12 @@ class walker : public og::sim::SimEntity
 		// The same test of an order and a family, before a walker of them exists.
 		[[nodiscard]] static bool is_door_kind(Order order, int family) noexcept;
 		// The hit points, and the maximum, the loader gives a walker of `order` and `family` as
-		// it creates it, `table_hp` being the family table's: the table's, but a door's 7,500
-		// with the Gameplay Fixes setting on (fix BN). Defined at the end of walker_movement.cpp.
-		[[nodiscard]] static float created_hitpoints(Order order, int family, float table_hp) noexcept;
+		// it creates it, `table_hp` being the family table's and `pack_declared` the loader's
+		// record that a class pack declared them: the table's, but a door's 7,500 with the
+		// Gameplay Fixes setting on (Gameplay Fixes BN, a door has 7,500 hit points) unless a
+		// pack declared the door's. Defined at the end of walker_movement.cpp.
+		[[nodiscard]] static float created_hitpoints(Order order, int family, float table_hp,
+		                                             bool pack_declared) noexcept;
 		bool query_next_to();
 		// Why a special() attempt produced nothing. Only the player-input
 		// path asks: a silent no-op there reads as a broken key, while the

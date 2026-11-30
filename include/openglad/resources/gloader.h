@@ -86,6 +86,13 @@ class loader
 		// (PIX(Living, 21) == PIX(Weapon, 0)) and silently aliases onto an
 		// unrelated core entry instead.
 		std::vector<float> hitpoints;
+		// Parallel to `hitpoints`: true where a class pack declared the slot's hit
+		// points (a non-living family's `hp`, written by install_pack_entity), false
+		// where the table's own row stands. The loader hands it to
+		// walker::created_hitpoints, so a door whose hit points a pack declared has
+		// them on both settings: Gameplay Fixes BN (a door has 7,500 hit points)
+		// gives a door 7,500 with the setting on only where no pack declared any.
+		std::vector<bool> hitpoints_declared;
 		std::vector<char> act_types;
 		std::vector<float> damage;
 		std::vector<float> fire_frequency;
@@ -113,6 +120,9 @@ class loader
 		// loader is stale (a campaign-switch flow missed its
 		// reload_graphics_if_stale() call). No-op in production builds.
 		void trace_if_sprites_stale() const;
+		// Empties `hitpoints` and `hitpoints_declared` (sizing the record to the
+		// table) before reload_graphics() writes them again.
+		void clear_hitpoints();
 
 		EntityFactory entity_factory_;
 		// The BLOOD/STAIN variants that effects/gore is NOT currently using,

@@ -909,26 +909,26 @@ bool walker::is_door_kind(Order order, int family) noexcept
     return order == Order::Weapon && family == FAMILY_DOOR;
 }
 
-// Gameplay Fixes BN, a door has 7,500 hit points. Since Gameplay Fixes BM every blow that meets a
-// door lands on it, so a door with the classic 5,000 hit points falls about one and a half times
-// as often as before; the maintainer raised a door's hit points to 7,500 with the setting on
-// (2026-11-30). The loader asks this where it gives a created walker its hit points
-// (loader::create_walker_owned), so the setting is read once, when the door is created: a door
-// already standing keeps its hit points when the setting changes, and a door whose hit points are
-// set after it is created (a scene's staged door, a snapshot's door) keeps what it is given.
+// Gameplay Fixes BN, a door has 7,500 hit points (the maintainer, 2026-11-30): since Gameplay Fixes BM
+// every blow that meets a door lands on it, and a door of the classic 5,000 fell about one and a half
+// times as often. The loader asks this as it gives a created walker its hit points, so the setting is
+// read once, when the door is created; a door given hit points after it is created keeps them.
 constexpr float kDoorHitpointsWithGameplayFixes = 7500.0f;
 
-float walker::created_hitpoints(Order order, int family, float table_hp) noexcept
+float walker::created_hitpoints(Order order, int family, float table_hp, bool pack_declared) noexcept
 {
-    // rule: Gameplay Fixes BN, a door has 7,500 hit points: with the setting on a door (weapon
-    //   order and the door's family) is created with 7,500 hit points and a maximum of 7,500;
-    //   with it off, and for every other walker on both settings, with the family table's value
-    //   (a door's is the classic 5,000).
+    // rule: Gameplay Fixes BN, a door has 7,500 hit points: with the setting on a door (weapon order
+    //   and the door's family) is created with 7,500 hit points and a maximum of 7,500, unless a class
+    //   pack declared the door's hit points (the loader's record): those are the door's on both
+    //   settings. With it off, and for every other walker on both settings, the family table's value.
     // tests: SemBotDoor.a_door_is_created_with_7500_hit_points_with_the_setting_on_and_5000_off
     // tests: SemBotDoor.a_door_falls_on_the_blow_its_hit_points_give_on_each_setting, parity:archer_arrow_door_hit_points_scen99, parity:archer_arrow_door_hit_points_fixes_scen99
-    // tests: SemBotDoor.a_door_standing_when_the_setting_changes_keeps_its_hit_points
-    // tests: SemBotDoor.a_door_given_hit_points_after_it_is_created_keeps_them
-    // tests: HeadlessServerRuntimeTest.a_played_levels_doors_have_7500_hit_points_with_the_setting_on_and_5000_off
+    // tests: SemBotDoor.a_door_standing_when_the_setting_changes_keeps_its_hit_points, SemBotDoor.a_door_given_hit_points_after_it_is_created_keeps_them
+    // tests: HeadlessServerRuntimeTest.a_played_levels_doors_have_7500_hit_points_with_the_setting_on_and_5000_off, ClasspackInstall.a_door_has_the_hit_points_its_pack_declares_on_both_settings
+    // tests: ClasspackInstall.a_door_whose_pack_declares_no_hit_points_has_7500_with_the_setting_on_and_5000_off, ClasspackInstall.a_door_declared_at_5000_or_7500_keeps_it_whatever_the_setting
+    // tests: ClasspackInstall.declared_hit_points_install_without_art_and_leave_the_slots_art_as_it_was, ClasspackInstall.the_shipped_bone_wall_and_war_banner_keep_their_hit_points_on_both_settings
+    if (pack_declared)
+        return table_hp;
     return is_door_kind(order, family) && og::sim::session_gameplay_fixes() != 0 ? kDoorHitpointsWithGameplayFixes
                                                                                  : table_hp;
 }

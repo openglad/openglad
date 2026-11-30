@@ -118,7 +118,10 @@ doc. Declare, bind, and ask the world from inside a hook.
 Non-living orders (`weapon`, `effect`/`fx`, `treasure`, `generator`) take an
 `hp` key for base hitpoints — they have no `stats` block of their own, and
 weapon HP is what gives shipped scenery its durability. Omit it (or declare
-`0`) to keep whatever the engine's row supplies.
+`0`) to keep whatever the engine's row supplies. A declared `hp` counts with
+or without art of the pack's own, and for the door (`core:door`, wire id 18)
+it is every door's hit points on both settings of Gameplay Fixes; with none
+declared a door has 5,000, or 7,500 with the setting on (Gameplay Fixes BN).
 
 Two weapon keys make a weapon family act as standing scenery (the New
 Specials bone wall and war banner use both):

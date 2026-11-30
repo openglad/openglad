@@ -497,8 +497,13 @@ declaring `0`) means "keep whatever the engine's own row supplies", so a pack
 that says nothing about `hp` changes nothing — including for a core family
 whose art it overrides.
 
-With the Gameplay Fixes setting on the engine creates every door with
-7,500 hit points, whatever its row says (Gameplay Fixes BN).
+A declared `hp` counts whether or not the pack ships art of its own for
+the family. For the door it is every door's hit points on both settings
+of Gameplay Fixes: declare it, and the engine creates each door with
+exactly that many and the same maximum, whatever the setting. Say nothing
+about `hp` and the engine's own number applies: the classic 5,000 with
+the setting off, and 7,500 with it on (Gameplay Fixes BN, a door has
+7,500 hit points). A pack does not need to know that the setting exists.
 
 `flags` install on living, weapon, and effect instances. `SWIMMING` has one
 narrow movement meaning: water (including shoreline variants) is passable.
