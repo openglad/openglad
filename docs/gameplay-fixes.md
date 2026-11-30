@@ -5894,16 +5894,28 @@ archer at a door does and how many hit points a door has on 2026-11-30
     113.95 at 5,000 and 116.90 before BM, and The Tryxian Chronicles
     39.50, against 39.50 and 39.85 (see [Balance](#balance)). For the
     second part, every change this work makes to doors, and to what a shot
-    or a swing does at a door, was checked to be behind the setting:
-    Gameplay Fixes BF, BG, BH, BI, BJ, BK, BL, BM and BN each read it
-    before they change anything, and with the setting off every recording
-    captured before this work plays byte for byte as it did and the
-    calibration suites read seed for seed as they did, but for the eased
-    levels' own rows (entry 3) and those of the levels with floors
-    (below). The changes this work makes to how bots choose and move are
-    behind the setting too (Gameplay Fixes BC, BD and BE), but one: the
-    flyer's own-floor foe (#512), which plays on both settings, only on a
-    level with floors (the old game has one floor); it is left as it is.
+    or a swing does at a door, was checked to be behind the setting, and
+    each of these reads it before it changes anything: Gameplay Fixes BF
+    (a bot leaves a door alone), BG (a guard passes a door or a grown tree
+    by), BH (a bot's cast wants its pad clear of a door, a grown tree and
+    a shot in flight), BI (a door a bot cannot open is a wall to it), BJ
+    (a bot treats an enemy that only a locked door keeps it from as if it
+    were not there), BK (a bot that holds the key to a door on its way
+    walks its route into the door), BL (a bot with no enemy it can get at
+    breaks down the locked door in its way), BM (a door always stops what
+    meets it) and BN (a door's 7,500 hit points). With the setting off
+    every recording captured before this work plays byte for byte as it
+    did and the calibration suites read seed for seed as they did, but for
+    the eased levels' own rows (entry 3) and those of the levels with
+    floors (below). The changes this work makes to how bots choose and
+    move are behind the setting too, Gameplay Fixes BC (a melee-only bot
+    in its ATTACK order swings at a foe on its weapon's pad or steps
+    toward it, instead of only facing it), BD (the line check a tower or a
+    shooting bot asks before it fires follows the shot's own flight) and
+    BE (a bot whose shot is refused while it looks away from its foe keeps
+    its turn toward the foe), but one: the flyer's own-floor foe (#512),
+    which plays on both settings, only on a level with floors (the old
+    game has one floor); it is left as it is.
 
 ## Out of scope
 
