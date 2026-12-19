@@ -1,6 +1,7 @@
 /* Deterministic error-path coverage for the production scenario reader and
  * writer.  Every physical artifact is restored after each scope so these
  * tests remain order-independent under repeated shuffled runs. */
+#include "../test_game_world_fixture.h"
 #include "../test_save_state_guard.h"
 
 #include <openglad/core/constants.h>
@@ -908,6 +909,151 @@ TEST_F(LevelFileIoCoverage,
     EXPECT_FALSE(classic_metadata.generated)
         << "a classic type byte must load as generated == false";
     EXPECT_EQ(SCEN_TYPE_CAN_EXIT, classic.type);
+}
+
+// One placed object of a hand-built level file.
+struct PlacedObject
+{
+    Order order;
+    int family;
+    std::int16_t x;
+    std::int16_t y;
+};
+
+// A whole level file in any format the loader reads (2 to 11), laid out field
+// by field as read_level_body consumes it. The game writes version 9 and
+// later only, so an older file can only be built by hand.
+std::vector<std::uint8_t> level_in_format(
+    std::uint8_t version, std::string_view grid,
+    const std::vector<PlacedObject>& objects)
+{
+    std::vector<std::uint8_t> bytes = {'F', 'S', 'S', version};
+    append_fixed(bytes, grid, 8);
+    if (version >= 6)
+        append_fixed(bytes, "Resave", 30);
+    if (version >= 5)
+        append_native(bytes, std::uint8_t{0}); // scenario type
+    if (version >= 8)
+        append_native(bytes, std::int16_t{7}); // par
+    if (version >= 9)
+        append_native(bytes, std::int16_t{321}); // time limit
+    append_native(bytes, static_cast<std::int16_t>(objects.size()));
+    for (const PlacedObject& object : objects)
+    {
+        append_native(bytes, static_cast<std::uint8_t>(object.order));
+        append_native(bytes, static_cast<std::uint8_t>(object.family));
+        append_native(bytes, object.x);
+        append_native(bytes, object.y);
+        append_native(bytes, std::uint8_t{1}); // team
+        append_native(bytes, std::uint8_t{0}); // facing
+        append_native(bytes, std::uint8_t{0}); // command
+        if (version >= 7)
+            append_native(bytes, std::int16_t{2}); // level
+        else if (version >= 3)
+            append_native(bytes, std::uint8_t{2}); // level
+        if (version >= 4)
+            append_fixed(bytes, "", 12); // name
+        bytes.resize(bytes.size() + (version == 2 ? 11u : 10u), 0); // reserved
+    }
+    if (version >= 3)
+        append_native(bytes, std::uint8_t{0}); // description line count
+    if (version >= 10)
+        append_native(bytes, std::uint8_t{1}); // floor count
+    if (version >= 11)
+        append_native(bytes, std::uint8_t{0}); // floor 0 carries no decor
+    return bytes;
+}
+
+// A level the loader accepts reaches its saved form in ONE save: load it,
+// save it, load that, save again, and the two saves are the same bytes. This
+// is the level-file fuzzer's property (tests/fuzz/fuzz_scenario.cpp), held
+// here for every format the loader reads. The nightly fuzzer found it false
+// for version 3 (six nights from 2026-12-05): that loader alone filed a
+// treasure at the front of the object list, the saved file (always version 9
+// or later) reloads it into the effects list, and the writer emits the lists
+// in a fixed order, so the second save moved every treasure behind the other
+// objects.
+TEST_F(LevelFileIoCoverage,
+       a_level_in_any_format_reaches_its_saved_form_in_one_save)
+{
+    const fs::path grid_png = user_ / "pix/lfioresv.png";
+    const fs::path source_fss = user_ / "scen/lfio_resave_source.fss";
+    const fs::path first_fss = user_ / "scen/lfio_resave_first.fss";
+    const fs::path second_fss = user_ / "scen/lfio_resave_second.fss";
+    ScopedFilesAbsent files({grid_png, source_fss, first_fss, second_fss});
+    ASSERT_TRUE(files.ready());
+
+    {
+        TestGameWorld grid_owner;
+        ASSERT_TRUE(write_pixie_png(grid_png.string().c_str(),
+                                    grid_owner.world().grid));
+    }
+
+    // The file interleaves the three lists the loader files objects into.
+    const std::vector<PlacedObject> placed = {
+        {Order::Living, FAMILY_SOLDIER, 64, 64},
+        {Order::Treasure, FAMILY_GOLD_BAR, 96, 64},
+        {Order::Weapon, FAMILY_DOOR, 128, 64},
+        {Order::Living, FAMILY_ARCHER, 160, 64},
+    };
+    // What the writer makes of them: object list, effects list, weapon list.
+    const std::vector<std::uint8_t> saved_orders = {
+        static_cast<std::uint8_t>(Order::Living),
+        static_cast<std::uint8_t>(Order::Living),
+        static_cast<std::uint8_t>(Order::Treasure),
+        static_cast<std::uint8_t>(Order::Weapon),
+    };
+    // A version 9 file: 'FSS' + version + grid 8 + title 30 + type 1 + par 2
+    // + time limit 2 + object count 2, then 33 bytes an object, then the
+    // description line count.
+    constexpr std::size_t kHeaderBytes = 49;
+    constexpr std::size_t kObjectBytes = 33;
+
+    for (std::uint8_t version = 2; version <= 11; ++version)
+    {
+        SCOPED_TRACE("level format version " + std::to_string(version));
+        ASSERT_TRUE(write_bytes(
+            source_fss, level_in_format(version, "lfioresv", placed)));
+
+        TestGameWorld loaded;
+        LevelFileMetadata metadata;
+        LevelFileIoError err = LevelFileIoError::SerializeFailed;
+        ASSERT_TRUE(og::data::load_level("lfio_resave_source.fss",
+                                         loaded.world(), metadata, &err));
+        ASSERT_EQ(LevelFileIoError::None, err);
+        EXPECT_EQ(2u, loaded.world().oblist.size());
+        EXPECT_EQ(1u, loaded.world().fxlist.size())
+            << "a treasure belongs to the effects list in every format";
+        EXPECT_EQ(1u, loaded.world().weaplist.size());
+
+        err = LevelFileIoError::SerializeFailed;
+        ASSERT_TRUE(og::data::save_level_scenario_file(
+            loaded.world(), "scen/lfio_resave_first.fss", metadata, &err));
+        ASSERT_EQ(LevelFileIoError::None, err);
+        const std::vector<std::uint8_t> first = read_bytes(first_fss);
+        ASSERT_EQ(kHeaderBytes + placed.size() * kObjectBytes + 1,
+                  first.size());
+        EXPECT_EQ(9, first[3]) << "a plain level saves as version 9";
+        std::vector<std::uint8_t> first_orders;
+        for (std::size_t i = 0; i < placed.size(); ++i)
+            first_orders.push_back(first[kHeaderBytes + i * kObjectBytes]);
+        EXPECT_EQ(saved_orders, first_orders);
+
+        TestGameWorld reloaded;
+        LevelFileMetadata reloaded_metadata;
+        err = LevelFileIoError::SerializeFailed;
+        ASSERT_TRUE(og::data::load_level("lfio_resave_first.fss",
+                                         reloaded.world(), reloaded_metadata,
+                                         &err));
+        ASSERT_EQ(LevelFileIoError::None, err);
+        err = LevelFileIoError::SerializeFailed;
+        ASSERT_TRUE(og::data::save_level_scenario_file(
+            reloaded.world(), "scen/lfio_resave_second.fss",
+            reloaded_metadata, &err));
+        ASSERT_EQ(LevelFileIoError::None, err);
+        EXPECT_EQ(first, read_bytes(second_fss))
+            << "saving a loaded level a second time must not move a byte";
+    }
 }
 
 } // namespace
