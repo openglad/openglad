@@ -1740,4 +1740,46 @@ TEST_F(HeadlessServerRuntimeTest,
         << "a joiner's InitialSetup must carry the belt";
 }
 
+// Gameplay Fixes BN, a door has 7,500 hit points, on a level loaded as the dedicated server loads
+// a played level: the lobby's save handed over with the setting on or off, then
+// load_headless_level_from_save, which syncs the world from the save before it loads the level
+// (the SDL game and the text client do the same). The Gladiator campaign's level 8 places doors
+// (asserted: at least one door stands on the loaded level). Every door has 7,500 hit points and a
+// maximum of 7,500 with the setting on, 5,000 and 5,000 with it off: the setting is known when the
+// level's doors are created (LevelRuntimeData::load hands it to the scratch world the level's
+// objects are created in).
+TEST_F(HeadlessServerRuntimeTest,
+       a_played_levels_doors_have_7500_hit_points_with_the_setting_on_and_5000_off)
+{
+    for (const short fixes : {short{0}, short{1}})
+    {
+        SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
+        level_data_.reset();
+        active_save_.reset();
+        checkpoint_save_.reset();
+        og::sim::LobbySaveDataEquivalent lobby_save;
+        lobby_save.current_campaign = "gladiator";
+        lobby_save.scen_num = 8;
+        lobby_save.numplayers = 1;
+        lobby_save.gameplay_fixes = fixes;
+        lobby_save.team_list = {make_slot(0u, 100, "Host Guy", FAMILY_SOLDIER, 0)};
+        ASSERT_NO_FATAL_FAILURE(initialize_from_lobby(lobby_save));
+        const GameWorld& world = level_data_->world();
+        ASSERT_EQ(8, world.id) << "the staging: the level";
+        ASSERT_EQ(fixes, world.gameplay_fixes) << "the staging: the world plays the save's setting";
+        const float want = fixes ? 7500.0f : 5000.0f;
+        int doors = 0;
+        for (const auto& entry : world.weaplist)
+        {
+            const walker* const w = entry.get();
+            if (w == nullptr || !w->is_door())
+                continue;
+            ++doors;
+            EXPECT_FLOAT_EQ(want, w->stats()->hitpoints()) << "door " << doors << "'s hit points";
+            EXPECT_FLOAT_EQ(want, w->stats()->max_hitpoints()) << "door " << doors << "'s maximum";
+        }
+        ASSERT_GE(doors, 1) << "the staging: the level places doors";
+    }
+}
+
 } // namespace

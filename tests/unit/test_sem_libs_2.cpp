@@ -31,9 +31,11 @@
 #include <openglad/gameplay/families/family_registries.h>
 #include <openglad/gameplay/families/family_string_ids.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/kit_state.h>
 #include <openglad/gameplay/living.h>
+#include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/script/pack_scripts.h>
 #include <openglad/gameplay/script/script_host.h>
 #include <openglad/gameplay/sim_event_log.h>
@@ -539,6 +541,79 @@ TEST(SemKnifeBack, a_returning_knife_cuts_what_it_passes_and_quarters_its_damage
     EXPECT_EQ(0u, guard.count()) << guard.message();
 }
 
+// effect_knife_back.lua:45 and Gameplay Fixes BM (a door always stops what meets it): a
+// returning knife's probe strikes an enemy door it crosses with the setting on. The blade of
+// KnifeScene (team 0, damage 40, flying home left at 5 px a step) with an enemy door (team 1,
+// 16x16, filed in one collision cell) whose box the first step's probe box meets (asserted);
+// one act. Setting on, on every stream (the first draw lost and won): the probe strikes the door
+// (it loses the blow of a damage-40 knife, the damage draw answered by the test context, as in
+// a_returning_knife_cuts_what_it_passes_and_quarters_its_damage), the blade's damage is quartered
+// (40 -> 10), the blade flies on, and the sim stream's one draw is the blow's hit flash (a draw
+// of 3 from the cosmetic stream, the sim stream in this world): no clash roll. Setting off, on
+// the stream whose one clash roll is won: the door is whole, the damage holds at 40 and the
+// stream after is that roll; on the stream whose roll is lost the door takes the blow, after the
+// roll and the flash, as before.
+// Break: the BM statement of obmap.cpp's passes_on_the_clash made to answer as before (the door
+// rolls): the setting-on half on the won stream reds.
+TEST(SemKnifeBack, a_returning_knife_strikes_an_enemy_door_it_crosses_with_the_setting_on)
+{
+    og::test::ScopedHookFailureGuard guard;
+    for (short fixes : {short{0}, short{1}}) {
+        for (bool lost : {true, false}) {
+            SCOPED_TRACE(std::string(fixes ? "Gameplay Fixes on, " : "Gameplay Fixes off, ") +
+                         (lost ? "the clash roll lost" : "the clash roll won"));
+            KnifeScene s(100, 100, 160, 100, 0);
+            ASSERT_NE(nullptr, s.blade);
+            s.tw.world().gameplay_fixes = fixes;
+            walker* door = s.tw.world().add_ob(Order::Weapon, FAMILY_DOOR);
+            ASSERT_NE(nullptr, door);
+            door->set_team_num(1);
+            door->set_act_type(ACT_SIT);
+            door->setxy(143, 96);
+            ASSERT_EQ(door->xpos() / 32, (door->xpos() + door->sizex()) / 32) << "the staging: one cell";
+            ASSERT_EQ(door->ypos() / 32, (door->ypos() + door->sizey()) / 32) << "the staging: one cell";
+            const std::pair<short, short> knife = {6, 6};
+            const short probe_x = static_cast<short>(s.blade->xpos() - 5);
+            ASSERT_NE(0, ::collide(probe_x, s.blade->ypos(), knife.first, knife.second, door->xpos(), door->ypos(),
+                                   door->sizex(), door->sizey()))
+                << "the staging: the first step's probe meets the door";
+            int shared = 0;  // the probe box's collision cells that hold the door: one roll each, classic
+            for (int c = probe_x / 32; c <= (probe_x + knife.first) / 32; ++c)
+                for (int r = s.blade->ypos() / 32; r <= (s.blade->ypos() + knife.second) / 32; ++r)
+                    shared += (c == door->xpos() / 32 && r == door->ypos() / 32) ? 1 : 0;
+            ASSERT_EQ(1, shared) << "the staging: one cell of the probe's box holds the door";
+            const float whole = door->stats()->hitpoints();
+            const std::uint32_t state = state_where_draws_are({10}, {lost ? 0u : 9u});
+            s.tw.world().rng_.state_ = state;
+            ASSERT_TRUE(s.act());
+            og::sim::SimRandom r(state);
+            const bool strikes = fixes != 0 || lost;
+            if (!fixes)
+                (void)r.next(10);
+            if (strikes) {
+                IRandom* context = gameplay_rng_override();
+                ASSERT_NE(nullptr, context) << "the staging: the test context answers the blow's damage draw";
+                FixedRandom draw(context->next(static_cast<std::uint32_t>(std::floor(std::sqrt(40.0f)))));
+                (void)r.next(3);
+                const float base = compute_base_damage(40.0f, draw);
+                const short want = damage_to_hit_points(base - compute_damage_reduction(base, door->stats()->armor()));
+                ASSERT_GT(want, 0);
+                EXPECT_FLOAT_EQ(whole - static_cast<float>(want), door->stats()->hitpoints())
+                    << "the probe strikes the door at the knife's damage";
+                EXPECT_FLOAT_EQ(10.0f, s.blade->damage()) << "and the knife's damage is quartered";
+            } else {
+                EXPECT_FLOAT_EQ(whole, door->stats()->hitpoints()) << "classic: the won roll lets the probe through";
+                EXPECT_FLOAT_EQ(40.0f, s.blade->damage()) << "classic: the damage holds";
+            }
+            EXPECT_EQ(r.state_, s.tw.world().rng_.state_)
+                << (fixes ? "the blow's flash alone: no clash roll" : "the clash roll (and on a lost roll the blow's flash)");
+            EXPECT_EQ(0, s.blade->dead()) << "the blade flies on home";
+            EXPECT_EQ(0, door->dead()) << "the door stands";
+        }
+    }
+    EXPECT_EQ(0u, guard.count()) << guard.message();
+}
+
 // ===========================================================================
 // effect_shield.lua — the magic shield and the boomerang (classic: effect.cpp
 // effect::act FAMILY_MAGIC_SHIELD / FAMILY_BOOMERANG in the old game: the same
@@ -650,7 +725,7 @@ TEST(SemShield, classic_a_boomerang_dies_with_its_thrower)
 // damage). On the next act the knife is gone and the guard has paid its 5
 // (95 hp); the wall and the banner stand at full health.
 //
-// RED (the scenery test dropped, `if not weapon:blocks_placement() then` ->
+// RED (the scenery test dropped, `if not gf.guard_passes_by(weapon) then` ->
 // `if true then` in effect_shield.lua guard_tail): Expected equality of these
 // values: 95.0f Which is: 95 fx->stats()->hitpoints() Which is: 77 (5 + 9 +
 // 9 paid); Value of: piece->dead() Actual: true Expected: false "family 5,
@@ -708,6 +783,100 @@ TEST(SemShield, a_guard_passes_a_foes_bone_wall_and_war_banner_by)
                                         << int(piece->family()) << ": passed by";
             EXPECT_FLOAT_EQ(120.0f, piece->stats()->hitpoints())
                 << "family " << family << ", weapon " << int(piece->family());
+        }
+    }
+    EXPECT_EQ(0u, guard.count()) << guard.message();
+}
+
+// Gameplay Fixes BG (#588). A guard destroys shots in flight; with the
+// setting on it passes an enemy door and an enemy grown tree by, as it
+// passes a bone wall or a war banner by: neither is destroyed and the guard
+// pays nothing for it. With the setting off the classic guard destroys both
+// at once, whatever their hit points, and pays their damage, as the old
+// game's guard does. For the magic shield and the boomerang, on both
+// settings: an owner soldier (team 0), its guard (100 hp) on its orbit spot
+// after one act, then on that spot six weapon-order bodies of team 1: an
+// arrow, a glow, a door (5,000 hp), a grown tree (50 hp), a bone wall and a
+// war banner, of damage 1, 2, 4, 8, 9 and 9. On the next act the arrow and
+// the glow are destroyed and the bone wall and the war banner stand, on
+// both settings; with the setting on the door and the tree stand with their
+// hit points whole and the guard has paid 1 + 2 (97 hp); with it off both
+// are destroyed and the guard has paid 1 + 2 + 4 + 8 (85 hp). The bone wall
+// and the war banner make this the setting-on half of
+// a_guard_passes_a_foes_bone_wall_and_war_banner_by, which runs with the
+// setting off.
+TEST(SemShield, a_guard_passes_an_enemy_door_and_a_grown_tree_by_with_the_setting_on)
+{
+    og::test::ScopedHookFailureGuard guard;
+    og::test::mount_core_pack();
+    struct Body {
+        const char* what;
+        int family;
+        float damage;
+        float hp;
+        bool passed_off;  // passed by with the setting off
+        bool passed_on;   // passed by with the setting on
+    };
+    const std::array<Body, 6> bodies = {{
+        {"an arrow", FAMILY_ARROW, 1.0f, 10.0f, false, false},
+        {"a glow", FAMILY_GLOW, 2.0f, 10.0f, false, false},
+        {"a door", FAMILY_DOOR, 4.0f, 5000.0f, false, true},
+        {"a grown tree", FAMILY_TREE, 8.0f, 50.0f, false, true},
+        {"a bone wall", weapon_family("core:bone_wall"), 9.0f, 120.0f, true, true},
+        {"a war banner", weapon_family("core:war_banner"), 9.0f, 120.0f, true, true},
+    }};
+    for (const int family : {int{FAMILY_MAGIC_SHIELD}, int{FAMILY_BOOMERANG}}) {
+        for (const short fixes : {short{0}, short{1}}) {
+            SCOPED_TRACE(testing::Message() << "guard family " << family << ", setting " << fixes);
+            TestGameWorld tw;
+            open_field(tw);
+            tw.world().gameplay_fixes = fixes;
+            walker* owner = add_living(tw, FAMILY_SOLDIER, 0, 300, 300);
+            ASSERT_NE(nullptr, owner);
+            walker* fx = add_guard_fx(tw, family, owner, 100);
+            ASSERT_NE(nullptr, fx);
+            // As in the bone wall's test: the guard is set back to the same
+            // drawcycle before the act that meets the bodies, so it lands
+            // where its first act put it.
+            fx->set_drawcycle(10);
+            ASSERT_TRUE(fx->act()) << "the staging: the orbit spot";
+            ASSERT_EQ(0, fx->dead());
+            ASSERT_FLOAT_EQ(100.0f, fx->stats()->hitpoints());
+            const short spot_x = fx->xpos();
+            const short spot_y = fx->ypos();
+            fx->set_drawcycle(10);
+            std::vector<walker*> placed;
+            for (const Body& b : bodies) {
+                walker* piece = tw.world().add_weap_ob(Order::Weapon, b.family);
+                ASSERT_NE(nullptr, piece) << b.what;
+                ASSERT_EQ(Order::Weapon, piece->query_order()) << b.what;
+                piece->set_team_num(1);
+                piece->setxy(spot_x, spot_y);
+                piece->set_damage(b.damage);
+                piece->stats()->set_max_hitpoints(b.hp);
+                piece->stats()->set_hitpoints(b.hp);
+                piece->set_act_type(ACT_SIT);
+                placed.push_back(piece);
+            }
+
+            ASSERT_TRUE(fx->act());
+            ASSERT_EQ(spot_x, fx->xpos()) << "the staging: the same orbit spot";
+            ASSERT_EQ(spot_y, fx->ypos());
+            ASSERT_EQ(0, fx->dead()) << "the staging: the guard survives its act";
+            const bool on = fixes != 0;
+            for (std::size_t i = 0; i < bodies.size(); ++i) {
+                const Body& b = bodies[i];
+                const bool passed = on ? b.passed_on : b.passed_off;
+                EXPECT_EQ(passed, placed[i]->dead() == 0)
+                    << b.what << (passed ? ": passed by" : ": destroyed");
+                if (passed) {
+                    EXPECT_FLOAT_EQ(b.hp, placed[i]->stats()->hitpoints())
+                        << b.what << ": its hit points whole";
+                }
+            }
+            EXPECT_FLOAT_EQ(on ? 97.0f : 85.0f, fx->stats()->hitpoints())
+                << (on ? "the guard paid the arrow's 1 and the glow's 2 only"
+                       : "classic: the guard paid the door's 4 and the tree's 8 too");
         }
     }
     EXPECT_EQ(0u, guard.count()) << guard.message();

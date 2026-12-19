@@ -710,6 +710,15 @@ TEST(IXWebSocketMessageCallback,
     ASSERT_EQ(1u, peers.size());
     const std::uint8_t payload = 0x5au;
     transport.send(peers.front(), &payload, 1u);
+    // The server counts the peer when ITS side of the handshake is done; the
+    // client turns Open a moment later, once it has read the server's reply,
+    // and sendBinary() answers false until then (IXWebSocket::sendMessage
+    // returns early while not connected). Under machine load the send below
+    // raced that moment. No callback is registered here (that is the test),
+    // so the socket itself is asked.
+    ASSERT_TRUE(wait_until([&] {
+        return socket.getReadyState() == ix::ReadyState::Open;
+    })) << "the client never opened";
     ASSERT_TRUE(socket.sendBinary("reply").success);
     const std::vector<og::sim::ReceivedMessage> reply =
         poll_until_messages(transport, 1u);

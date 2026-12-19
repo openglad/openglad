@@ -145,23 +145,29 @@ jobs:
         run: |
           brew install sdl3 ninja pkg-config physfs libzip libyaml zlib
 
+      # UCRT64, not MINGW64: MSYS2 has deprecated MINGW64 (the msvcrt.dll
+      # environment) and is emptying its package repository; PhysFS left it
+      # in November 2026 and this step died on "target not found" (#618).
+      # The package names below carry the environment, so they change with
+      # `msystem`; the build and package steps read the prefix from
+      # MINGW_PREFIX, which the MSYS2 shell sets from `msystem`.
       - name: Setup MSYS2 (Windows)
         if: matrix.platform == 'windows'
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: false
           install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-sdl3
-            mingw-w64-x86_64-physfs
-            mingw-w64-x86_64-libzip
-            mingw-w64-x86_64-libyaml
-            mingw-w64-x86_64-zlib
-            mingw-w64-x86_64-openssl
-            mingw-w64-x86_64-pkg-config
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-sdl3
+            mingw-w64-ucrt-x86_64-physfs
+            mingw-w64-ucrt-x86_64-libzip
+            mingw-w64-ucrt-x86_64-libyaml
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-pkgconf
             git
             p7zip
 
@@ -201,7 +207,7 @@ jobs:
             -DBUILD_TESTING=OFF \
             -DBUILD_EDITOR=ON \
             -DOPENGLAD_ON_MASTER=${{ github.event_name == 'pull_request' && 'OFF' || 'ON' }} \
-            -DOPENSSL_ROOT_DIR="$(cygpath -am /mingw64)"
+            -DOPENSSL_ROOT_DIR="$(cygpath -am "${MINGW_PREFIX:?}")"
 
           # About one build in three used to freeze for good right after a
           # static library linked and sit there until the job cap: a lint
@@ -255,7 +261,7 @@ jobs:
           cp build/openglad.exe build/openscen.exe staging/openglad/
           cmake \
             -DPACKAGE_DIR="$(cygpath -am staging/openglad)" \
-            -DDEPENDENCY_DIR="$(cygpath -am /mingw64/bin)" \
+            -DDEPENDENCY_DIR="$(cygpath -am "${MINGW_PREFIX:?}/bin")" \
             -P scripts/ci/bundle_windows_runtime.cmake
           cp -r pix cfg sound packs staging/openglad/
           # builtin/*.glad are BUILD outputs composed from campaigns/

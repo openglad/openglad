@@ -204,7 +204,7 @@ local function check_special_ai(self)
   -- tests: SemElf.an_unmapped_elf_slot_aims_like_mega_rocks
   local v = VOLLEYS[self:current_special()] or VOLLEYS[4]
   -- rule: Gameplay Fixes bot elf never casts when its rock's launch pad is blocked (wall, edge, or a foe body on the pad) even with a foe in flight; an ally on the pad does not block;
-  --   with fix AV an enemy weapon in flight, door or grown tree on the pad blocks too (fire() meets one on 4 rolls in 10, a roll the rule may not draw).
+  --   with fix AV an enemy weapon in flight, door or grown tree on the pad blocks too (fire() meets one on 4 rolls in 10, a roll the rule may not draw; with the setting on a door every time, fix BM).
   -- tests: GameplayFixesBots.elf_rocks_refuse_a_pad_on_a_wall
   -- tests: GameplayFixesBots.elf_rocks_refuse_a_pad_off_the_map
   -- tests: GameplayFixesBots.elf_rocks_refuse_a_foe_on_the_pad

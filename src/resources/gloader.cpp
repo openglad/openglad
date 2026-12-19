@@ -443,25 +443,25 @@ static void set_animation_slot(loader& l, int idx,
 	l.animation_counts[static_cast<std::size_t>(idx)] = anim_table_count(builtin_table);
 }
 
-// Installs one pack-claimed slot of a non-living order. The four non-living
-// descriptors carry no gameplay stats — hitpoints, act_type, stepsize and
-// damage live in the EntityDef table below, which pins the core ids only —
-// so a pack family gets exactly what its descriptor holds: the sprite and,
-// when it ships one, its own animation table.
+// Installs one pack-claimed slot of a non-living order: the hit points its
+// descriptor declares, art or no art, and `with_art` its sprite and its own
+// animation table. Its act_type, stepsize and damage stay the EntityDef rows.
 template <typename Descriptor>
 static void install_pack_entity(loader& l, Order order, int family,
-                                const Descriptor* d)
+                                const Descriptor* d, bool with_art)
 {
 	if (d == nullptr)
 		return;
 	const int idx = loader::slot_for(order, family);
+	// A declaration (> 0) is written and recorded; 0 keeps the EntityDef row.
+	if (d->hp > 0.0f) {
+		l.hitpoints[static_cast<std::size_t>(idx)] = d->hp;
+		l.hitpoints_declared[static_cast<std::size_t>(idx)] = true;
+	}
+	if (!with_art)
+		return;
 	if (d->pix_filename)
 		l.graphics[static_cast<std::size_t>(idx)] = read_pixie_file(d->pix_filename);
-	// 0 = "keep the EntityDef row", so a pack that declares nothing leaves core
-	// families byte-identical and a pack-shipped family keeps the 0 the tables
-	// were zeroed to. Only an explicit declaration writes here.
-	if (d->hp > 0.0f)
-		l.hitpoints[static_cast<std::size_t>(idx)] = d->hp;
 	set_animation_slot(l, idx, d->anim_table, d->anim_row_count, nullptr);
 }
 
@@ -508,7 +508,7 @@ loader::loader(EntityFactory entity_factory)
 
 void loader::reload_graphics()
 {
-	built_generation_ = og::resources::sprite_source_generation(); std::fill(std::begin(hitpoints), std::end(hitpoints), 0.0f); // one line: pinned line numbers below must not shift
+	built_generation_ = og::resources::sprite_source_generation(); clear_hitpoints(); // one line: pinned line numbers below must not shift
 
 	// Pack slots are entirely descriptor-driven, so a reload rebuilds them
 	// from nothing: unmounting a pack frees its registry slot, and the
@@ -668,10 +668,10 @@ void loader::reload_graphics()
 	// Pack-claimed families of the four non-living orders. Ids >=
 	// NUM_FAMILIES exist only while a class pack is mounted; a campaign pack
 	// may also reclaim a retired core slot (the modes pack ships its flag/
-	// waypoint treasures on wire ids 13/14), so sub-core slots install too —
-	// but only when the claiming descriptor ships its own art, keeping every
-	// legacy core slot byte-identical (no shipped core descriptor of these
-	// four orders declares a pix_filename).
+	// waypoint treasures on wire ids 13/14). Every claimed slot takes the hit
+	// points its descriptor declares; a sub-core slot takes art only when the
+	// claiming descriptor ships its own, keeping every legacy core slot's art
+	// byte-identical (none of their shipped descriptors has a pix_filename).
 	const auto claims_art = [](const auto* d) {
 		return d != nullptr && d->pix_filename != nullptr;
 	};
@@ -682,14 +682,14 @@ void loader::reload_graphics()
 		const auto* effect_d = get_effect_family_descriptor(i);
 		const auto* treasure_d = get_treasure_family_descriptor(i);
 		const auto* generator_d = get_generator_family_descriptor(i);
-		if (!core_slot || claims_art(weapon_d))
-			install_pack_entity(*this, Order::Weapon, i, weapon_d);
-		if (!core_slot || claims_art(effect_d))
-			install_pack_entity(*this, Order::FX, i, effect_d);
-		if (!core_slot || claims_art(treasure_d))
-			install_pack_entity(*this, Order::Treasure, i, treasure_d);
-		if (!core_slot || claims_art(generator_d))
-			install_pack_entity(*this, Order::Generator, i, generator_d);
+		install_pack_entity(*this, Order::Weapon, i, weapon_d,
+		                    !core_slot || claims_art(weapon_d));
+		install_pack_entity(*this, Order::FX, i, effect_d,
+		                    !core_slot || claims_art(effect_d));
+		install_pack_entity(*this, Order::Treasure, i, treasure_d,
+		                    !core_slot || claims_art(treasure_d));
+		install_pack_entity(*this, Order::Generator, i, generator_d,
+		                    !core_slot || claims_art(generator_d));
 	}
 
 	// Record each animation table's length (parallel to `animations`) so animate()
@@ -789,8 +789,8 @@ std::unique_ptr<walker> loader::create_walker_owned(Order order,
 	ob->set_data(pix);
 	ob->set_direct_frame(0);
 
-	ob->stats()->set_hitpoints(hitpoints[static_cast<std::size_t>(idx)]);
-	ob->stats()->set_max_hitpoints(hitpoints[static_cast<std::size_t>(idx)]);
+	const float created_hp = walker::created_hitpoints(order, family, hitpoints[static_cast<std::size_t>(idx)], hitpoints_declared[static_cast<std::size_t>(idx)]); // the table's, but a door's 7,500 with Gameplay Fixes BN unless a pack declared it
+	ob->stats()->set_hitpoints(created_hp); ob->stats()->set_max_hitpoints(created_hp); // one line: pinned line numbers below must not shift
 	ob->stats()->set_special_cost(0, 0); // shouldn't be used
 	ob->stats()->set_weapon_cost(1); // default value
 
@@ -1006,4 +1006,16 @@ void loader::trace_if_sprites_stale() const
 		      built_generation_, og::resources::sprite_source_generation());
 	}
 #endif
+}
+
+// The hit point table and its record of what a class pack declared, emptied
+// before reload_graphics() writes them again: the EntityDef rows, the livings'
+// own hit points and every pack declaration (install_pack_entity). Sizing the
+// record here keeps it parallel to the table. Appended at the bottom, after
+// the pinned lines, for the reason given above sync_gore_graphics; the call is
+// the one line of reload_graphics() that held the table's fill.
+void loader::clear_hitpoints()
+{
+	std::fill(std::begin(hitpoints), std::end(hitpoints), 0.0f);
+	hitpoints_declared.assign(hitpoints.size(), false);
 }

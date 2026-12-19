@@ -684,23 +684,23 @@ function M.rush_strikes(self, steps)
   return nil
 end
 
--- The pad fire() would place the caster's weapon on is clear: the weapon
--- would fly instead of meeting a wall, the map edge, a tree it cannot cross,
--- a foe's body or a generator there (walker:fire_pad_clear, the same spot and the
--- same weapon rules, asked quietly). A body of the caster's own team passes,
--- as the weapon passes it; so does an enemy door, tree or weapon in flight
--- (the weapon-vs-weapon arm: the loud fire() blocks on those 4 times in 10).
--- `weapon`, optional: the weapon family the cast fires when it is not the
--- current one (the archer's EXPLODING BOLT swaps in core:fire_arrow); a gate
--- may not do the cast's swap itself (nothing here writes a walker field).
+-- The pad fire() would place the caster's weapon on is clear: the weapon would fly
+-- instead of meeting a wall, the map edge, a tree it cannot cross, a foe's body or a
+-- generator there (walker:fire_pad_clear, the same spot and weapon rules, asked
+-- quietly). A body of the caster's own team passes; so does an enemy grown tree or
+-- shot in flight, and with the setting off an enemy door (on, a door is a no: Gameplay
+-- Fixes BM), which fire() meets on 4 rolls in 10. Since fix BH every core rule that asks
+-- a pad asks it the strict way (pad_clear_of_weapons, summon_pad_clear), which takes that
+-- roll as lost, so its yes is a cast that leaves. `weapon`, optional: the weapon family
+-- the cast fires when not the current one (EXPLODING BOLT's); a gate never does the swap.
 function M.pad_clear(self, weapon)
   return self:fire_pad_clear(weapon)
 end
 
--- pad_clear's question with an enemy weapon-order body on the pad in the way
--- too (Gameplay Fixes AV): a weapon in flight, a door or a grown tree, which
--- the quiet probe passes and fire() meets on 4 rolls in 10. A rule may not
--- draw that roll, so it takes it as lost (walker:fire_pad_clear with
+-- pad_clear's question with an enemy weapon in flight or grown tree on the pad
+-- in the way too (fix AV; setting off, a door too, and on a door is a no to both
+-- questions, BM), which the quiet probe passes and fire() meets on 4 rolls in 10.
+-- A rule may not draw that roll, so it takes it as lost (fire_pad_clear with
 -- weapons_block). Own-team bodies still pass. Draws nothing.
 function M.pad_clear_of_weapons(self, weapon)
   -- rule: The strict pad question is clear only when fire() would launch on any clash roll: no
@@ -712,18 +712,18 @@ function M.pad_clear_of_weapons(self, weapon)
 end
 
 -- A cast that fires its weapon and stands a summon where the weapon stands
--- (the druid's SUMMON FAERIE puts the faerie on the bolt's spot): the
--- weapon's pad is clear, and the summoned body, the caster's own, has room
--- there (walker:pad_room: the cast's own passability question, asked
--- quietly with a detached body of that family, never with the caster,
--- #423). `order` is an order word ("living"). Draws nothing.
+-- (the druid's SUMMON FAERIE puts the faerie on the bolt's spot): the weapon's
+-- pad is clear by the strict question (Gameplay Fixes BH), and the summoned
+-- body, the caster's own, has room there (walker:pad_room: the cast's own
+-- passability question, asked quietly with a detached body of that family,
+-- never with the caster, #423). `order` is an order word ("living"). Draws nothing.
 function M.summon_pad_clear(self, order, family, weapon)
   -- rule: A summon that stands where the caster's weapon stands pays only when the weapon's pad is
-  --   clear and the summoned body has room on it: an ally there passes the weapon but blocks the
-  --   body; asked with the body, never with the caster. Draws nothing.
-  -- tests: GameplayFixesBots.druid_faerie_refuses_a_pad_on_a_foe
-  -- tests: GameplayFixesBots.druid_faerie_wants_room_where_the_bolt_stands
-  if not self:fire_pad_clear(weapon) then
+  --   clear by the strict question (fix BH: no enemy door, grown tree or shot in flight on it) and the
+  --   summoned body has room on it (an ally passes the weapon but blocks the body); asked with the body, never with the caster. Draws nothing.
+  -- tests: GameplayFixesBots.druid_faerie_refuses_a_pad_on_a_foe, GameplayFixesBots.druid_faerie_wants_room_where_the_bolt_stands
+  -- tests: GameplayFixesBots.druid_faerie_wants_its_pad_clear_of_a_door_a_grown_tree_and_a_shot, BotGatesLib.summon_pad_clear_asks_the_weapons_pad_the_strict_way
+  if not self:fire_pad_clear(weapon, true) then
     return false
   end
   return self:pad_room(order, family, weapon)

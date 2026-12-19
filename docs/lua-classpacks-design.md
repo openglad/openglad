@@ -497,6 +497,14 @@ declaring `0`) means "keep whatever the engine's own row supplies", so a pack
 that says nothing about `hp` changes nothing — including for a core family
 whose art it overrides.
 
+A declared `hp` counts whether or not the pack ships art of its own for
+the family. For the door it is every door's hit points on both settings
+of Gameplay Fixes: declare it, and the engine creates each door with
+exactly that many and the same maximum, whatever the setting. Say nothing
+about `hp` and the engine's own number applies: the classic 5,000 with
+the setting off, and 7,500 with it on (Gameplay Fixes BN, a door has
+7,500 hit points). A pack does not need to know that the setting exists.
+
 `flags` install on living, weapon, and effect instances. `SWIMMING` has one
 narrow movement meaning: water (including shoreline variants) is passable.
 It does not confer height or bypass trees, lava, wall furniture, boulders, or
@@ -733,13 +741,16 @@ cleanly. A pack may instead pin an existing slot explicitly to patch or
 replace that family.
 
 The consequence: **for the four non-living orders, a pack family gets only
-what its declaration holds — the sprite and, when it ships one, its animation
-table.** Hitpoints, act type, stepsize, damage and line of sight for
-weapons/effects/treasures/generators come from the loader's `EntityDef`
-table, which pins core ids only, so a mod weapon starts at zero for all of
-them and has to set what it needs on the entity after spawning it. Living
-families have no such gap: their loader stats come from the `combat`
-block.
+what its declaration holds: the sprite, its animation table when it ships
+one, and the hit points it declares.** Of the loader's own numbers only
+the hit points come from a declaration: a declared `hp` is the family's
+base hit points, with or without art (the `hp` paragraph above). Act type,
+stepsize, damage and line of sight for weapons, effects, treasures and
+generators come from the loader's `EntityDef` table, which pins core ids
+only, so a mod weapon starts at zero for all of them, and for its hit
+points when it declares no `hp`, and has to set what it needs on the
+entity after spawning it. Living families have no such gap: their loader
+stats come from the `combat` block.
 
 ## 5. Identity: string ids, wire bytes, palette
 
