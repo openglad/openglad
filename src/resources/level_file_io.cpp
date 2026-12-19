@@ -276,15 +276,17 @@ bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
         std::array<char, 20> reserved{};
         READ_OR_FAIL(reserved.data(), static_cast<size_t>(reserved_width), 1);
 
+        // A treasure goes in the effects list in every version. The 2002
+        // version-3 loader alone put it at the top of the object list ("add
+        // to top of list"; version 4 had already gone back). No format the
+        // writer emits can say which list a treasure was in, so a version-3
+        // level came back from its first save with its treasures in the
+        // effects list and in another place in the file.
         walker* new_guy = nullptr;
         if (static_cast<Order>(temporder) == Order::Treasure)
         {
-            if (version == 3)
-                new_guy = world.add_ob(static_cast<Order>(temporder),
-                                       tempfamily, true);
-            else
-                new_guy = world.add_fx_ob(static_cast<Order>(temporder),
-                                          tempfamily);
+            new_guy = world.add_fx_ob(static_cast<Order>(temporder),
+                                      tempfamily);
         }
         else
         {

@@ -211,7 +211,10 @@ TEST(LevelDataLoadVersions, level_data_load_version3_rejects_invalid_object_coun
 }
 
 
-TEST(LevelDataLoadVersions, level_data_load_version3_treasure_adds_at_start_success)
+// Version 3 files a treasure in the effects list like every other format. The
+// 2002 loader put it at the front of the object list for this one version, and
+// a saved copy (always version 9 or later) could not say so.
+TEST(LevelDataLoadVersions, level_data_load_version3_treasure_routes_to_fxlist)
 {
     LevelRuntimeData data(1);
     std::vector<uint8_t> bytes;
@@ -232,7 +235,8 @@ TEST(LevelDataLoadVersions, level_data_load_version3_treasure_adds_at_start_succ
     MemoryOgFile rw(bytes.data(), bytes.size());
     short ok = load_version_3(rw, &data);
     ASSERT_EQ(1, (int)ok) << "load_version_3 should succeed with treasure object";
-    ASSERT_TRUE(!data.world().oblist.empty()) << "v3 treasure path should still create an object";
+    ASSERT_EQ(1u, data.world().fxlist.size()) << "treasure should route via add_fx_ob into fxlist for v3";
+    ASSERT_TRUE(data.world().oblist.empty()) << "a v3 treasure must not land in the object list";
 }
 
 
