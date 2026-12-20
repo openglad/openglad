@@ -1121,9 +1121,11 @@ TEST_F(LongseasonCampaignTest, air_fall_lines_land_on_standable_ground)
             }
         }
         if (expected.id == 18)
+        {
             EXPECT_GT(air_entries, 0)
                 << "the Warm Mint's vault and deck open onto the casting "
                    "floor through their holes";
+        }
     }
 }
 
