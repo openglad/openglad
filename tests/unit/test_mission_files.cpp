@@ -25,6 +25,7 @@
 #include <openglad/gameplay/lobby_state.h>
 #include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/obmap.h>
+#include <openglad/gameplay/replay.h>
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
@@ -1290,7 +1291,9 @@ TEST_F(MissionFiles, a_keyframe_of_a_loaded_mission_makes_another_machines_loade
         EXPECT_EQ(from.oblist.size(), to.oblist.size());
         for (const auto& ob : from.oblist)
         {
-            const walker* copy = og::mission::find_object(client, ob->entity_id());
+            const std::uint32_t id = ob->entity_id();
+            const walker* copy = og::mission::find_object(
+                client, [id](const walker& w) { return w.entity_id() == id; });
             ASSERT_NE(nullptr, copy);
             EXPECT_EQ(&to, og::mission::level_of(*copy));
             EXPECT_TRUE(on_map(to, copy));
