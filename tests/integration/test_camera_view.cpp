@@ -8,6 +8,7 @@
 // target-loss fallback, and the byte-identical OFF state.
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/interface/guy_create.h>
@@ -27,6 +28,7 @@
 #include <gtest/gtest.h>
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <format>
@@ -71,6 +73,23 @@ struct SeatRect
 SeatRect capture_rect(const viewscreen& v)
 {
     return SeatRect{v.xloc, v.yloc, v.xview, v.yview};
+}
+
+// Adds a 20 x 30 level to `world`'s mission.
+GameWorld* add_small_level(GameWorld& world, short id)
+{
+    auto level = std::make_unique<GameWorld>(static_cast<std::uint32_t>(id));
+    level->clear();
+    constexpr int kW = 20;
+    constexpr int kH = 30;
+    auto* cells = new unsigned char[static_cast<std::size_t>(kW * kH)];
+    std::fill(cells, cells + kW * kH, static_cast<unsigned char>(0));
+    level->grid = PixieData(1, kW, kH, cells);
+    level->pixmaxx = kW * GRID_SIZE;
+    level->pixmaxy = kH * GRID_SIZE;
+    level->mysmoother.set_target(level->grid);
+    level->id = id;
+    return og::mission::make_root(world).add_level(std::move(level));
 }
 
 class CameraView : public testing::Test
@@ -708,6 +727,75 @@ TEST_F(CameraView, corpse_or_dormant_target_falls_back_to_free_camera)
     target->set_dormant(false);
     ASSERT_TRUE(game_->redraw());
     EXPECT_EQ(target, game_->camera_view_->control);
+}
+
+// The camera may follow a walker in any level of the mission: the declared
+// id is looked up in every level, and the pane follows the walker there.
+TEST_F(CameraView, a_target_in_another_level_of_the_mission_is_followed)
+{
+    game_->ready_for_battle(3);
+    arm_seats();
+    GameWorld& world = game_->world();
+    GameWorld* const cellar = add_small_level(world, 61);
+    ASSERT_NE(nullptr, cellar);
+    walker* target = nullptr;
+    {
+        og::mission::MissionLevelScope in_cellar(*cellar);
+        target = cellar->add_ob(Order::Living, FAMILY_ELF);
+    }
+    ASSERT_NE(nullptr, target);
+    target->set_team_num(2);
+    target->setxy(64, 64);
+    ASSERT_EQ(nullptr, world.find_by_id(target->entity_id()))
+        << "setup: the target is not in the session world's own lists";
+    declare_camera(static_cast<std::int32_t>(target->entity_id()));
+
+    ASSERT_TRUE(game_->redraw());
+    ASSERT_NE(nullptr, game_->camera_view_.get());
+    EXPECT_EQ(target, game_->camera_view_->control)
+        << "a target in another level of the mission is followed";
+    EXPECT_EQ(1, game_->camera_view_->shown_level_)
+        << "the camera pane shows the target's level";
+}
+
+// A seat whose character stands in another level of the mission has that
+// level's minimap: the camera block beside it takes that level's size.
+TEST_F(CameraView, minimap_block_sizes_from_the_level_the_seat_shows)
+{
+    game_->ready_for_battle(1);
+    arm_seats();
+    GameWorld& world = game_->world();
+    GameWorld* const cellar = add_small_level(world, 61);
+    ASSERT_NE(nullptr, cellar);
+    walker* hero = nullptr;
+    {
+        og::mission::MissionLevelScope in_cellar(*cellar);
+        hero = cellar->add_ob(Order::Living, FAMILY_SOLDIER);
+    }
+    ASSERT_NE(nullptr, hero);
+    hero->setxy(64, 64);
+
+    const int ui_w = game_->gameplay_ui_canvas_w();
+    const int ui_h = game_->gameplay_ui_canvas_h();
+    const og::view_layout::ViewLayout pane = seat_ui_pane(0);
+    const auto block_for = [&pane](int grid_w, int grid_h) {
+        const auto [block_w, block_h] = radar_block_extents(grid_w, grid_h);
+        const RadarBlock block =
+            radar_block_for_pane(pane.x + pane.w, pane.y + pane.h, block_w, block_h);
+        return SeatRect{block.x, block.y - block.margin - block.h, block.w, block.h};
+    };
+    ASSERT_NE(block_for(world.grid.w, world.grid.h), block_for(20, 30))
+        << "setup: the two levels' minimaps differ in size";
+
+    game_->viewob[0]->control = nullptr;
+    EXPECT_EQ(block_for(world.grid.w, world.grid.h),
+              to_seat_rect(game_->camera_minimap_block_for_seat(0, ui_w, ui_h)))
+        << "a seat with no character has the session world's minimap";
+    game_->viewob[0]->control = hero;
+    EXPECT_EQ(block_for(20, 30),
+              to_seat_rect(game_->camera_minimap_block_for_seat(0, ui_w, ui_h)))
+        << "the seat's minimap is the minimap of its character's level";
+    game_->viewob[0]->control = nullptr;
 }
 
 // H8: OFF-state byte-identity — with no declaration, layout_pane_count() ==

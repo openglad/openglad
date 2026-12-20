@@ -18,6 +18,7 @@
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/sound_source.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/mission.h>
 #include <openglad/resources/company.h>
 #include <openglad/resources/save_data.h>
@@ -1314,6 +1315,91 @@ TEST(RuntimeCoveragePaths, screen_dispatch_plays_a_placed_sound_only_for_a_view_
         s->viewob[view_index]->control = nullptr;
         s->viewob[view_index]->clear_text();
     }
+    clear_level_lists();
+}
+
+// A dead hero waiting to stand up at its spawn point is shown the level of
+// that spot, not the level its body lies in: a placed sound is heard there,
+// one in the body's level is not.
+TEST(RuntimeCoveragePaths, screen_dispatch_plays_a_sound_of_the_level_a_dead_hero_will_stand_up_in)
+{
+    clear_level_lists();
+
+    screen* s = og::runtime::current_session->myscreen_;
+    ASSERT_TRUE(s != nullptr) << "active screen should be available";
+    if (!s)
+        return;
+
+    ScopedViewCount one_view(*s, 1);
+    ASSERT_TRUE(s->viewob[0] != nullptr);
+    GameWorld& world = s->world();
+    const short saved_respawn_mode = world.respawn_mode;
+    const char saved_type = world.type;
+    world.respawn_mode = og::sim::kRespawnModeHeroes;
+    world.type = 0;
+    world.respawn = {};
+
+    auto made = std::make_unique<GameWorld>(7u);
+    made->clear();
+    made->create_new_grid();
+    made->id = 77;
+    GameWorld* const cellar = og::mission::make_root(world).add_level(std::move(made));
+    ASSERT_NE(nullptr, cellar);
+    ASSERT_EQ(1, og::mission::index_of(*cellar));
+
+    // The body lies in level 0; the hero's spawn point is in the cellar.
+    walker* const hero = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    ASSERT_NE(nullptr, hero);
+    hero->set_owned_myguy(std::make_unique<guy>(FAMILY_SOLDIER));
+    hero->setxy(40, 40);
+    hero->set_spawn_point(60, 60, 1);
+    hero->set_dead(1);
+    og::sim::RespawnEntry entry;
+    entry.kind = 0;
+    entry.ticks_left = 60;
+    entry.walker_entity_id = hero->entity_id();
+    entry.x = 60;
+    entry.y = 60;
+    entry.floor = 0;  // the level the body lies in
+    world.respawn.respawn_queue.push_back(entry);
+
+    viewscreen& view = *s->viewob[0];
+    view.global_player_index_ = 0;
+    view.topx = 0;
+    view.topy = 0;
+    view.xview = 160;
+    view.yview = 200;
+    view.control = hero;
+
+    ScopedPlatformBridgeState restore_bridge;
+    std::vector<int> played;
+    PlatformBridge recorder = platform_bridge();
+    recorder.play_sound = [&played](int sound_id) { played.push_back(sound_id); };
+    set_platform_bridge(recorder);
+
+    auto sound_at = [](std::uint32_t id, std::uint8_t level) {
+        og::sim::Event ev;
+        ev.kind = og::sim::EventKind::PlaySound;
+        ev.a = id;
+        ev.target_player = -1;
+        ev.level = level;
+        ev.c = og::sim::pack_sound_source(50, 50, 16, 16);
+        return ev;
+    };
+    og::sim::SimEventBatch batch;
+    batch.events.push_back(sound_at(41, 0));  // the body's level
+    batch.events.push_back(sound_at(42, 1));  // the level of the spawn point
+    s->dispatch_cosmetic_events(batch);
+
+    EXPECT_EQ(hero, view.control) << "the dead hero keeps its seat while it waits";
+    EXPECT_EQ((std::vector<int>{42}), played)
+        << "the view shows the level the hero will stand up in";
+
+    view.control = nullptr;
+    view.clear_text();
+    world.respawn = {};
+    world.respawn_mode = saved_respawn_mode;
+    world.type = saved_type;
     clear_level_lists();
 }
 

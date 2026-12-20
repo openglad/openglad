@@ -6,10 +6,12 @@
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/core/colors.h>
 #include <openglad/core/decordefs.h>
 #include <openglad/core/family_presentation.h>
 #include <openglad/core/irandom.h>
+#include <openglad/core/test_trace.h>
 #include <openglad/gameplay/families/effect_family_descriptor.h>
 #include <openglad/gameplay/families/family_descriptor.h>
 #include <openglad/gameplay/families/family_registries.h>
@@ -27,6 +29,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -1434,6 +1438,85 @@ TEST_F(RadarMore, mode_beacons_on_another_floor_are_not_drawn)
         << "a same-floor beacon paints its target's centre";
     EXPECT_EQ(palette_rgb(17), blip_rgb_at(r, 16, 20))
         << "a beacon on another floor is not drawn";
+}
+
+// In a mission of several levels the minimap shows the level its pane shows
+// (docs/multi-level-design.md section 11): the blips of that level's
+// walkers and the beacons whose targets stand in it, nothing from the
+// mission's other levels.
+TEST_F(RadarMore, the_minimap_blips_and_beacons_only_the_level_its_pane_shows)
+{
+    FixedRandom fixed_rng(1);
+    GameContext c;
+    c.rng = &fixed_rng;
+    GlobalContextGuard guard(&c);
+
+    BeaconWorld world(1);
+    LevelRuntimeData& d = world.d;
+    d.world().id = 1;
+    auto made = std::make_unique<GameWorld>(5u);
+    made->clear();
+    made->create_new_grid();
+    std::fill(made->grid.data.get(),
+              made->grid.data.get() + static_cast<std::size_t>(made->grid.w) * made->grid.h,
+              static_cast<unsigned char>(PIX_COBBLE_1));
+    made->mysmoother.set_target(made->grid);
+    made->id = 2;
+    GameWorld* const cellar = og::mission::make_root(d.world()).add_level(std::move(made));
+    ASSERT_NE(nullptr, cellar);
+
+    // The pane's hero and a foe in the cellar; a foe above, in the root.
+    walker* hero = nullptr;
+    walker* below = nullptr;
+    walker* below_beacon = nullptr;
+    {
+        og::mission::MissionLevelScope in_cellar(*cellar);
+        hero = cellar->add_ob(Order::Living, FAMILY_SOLDIER);
+        below = cellar->add_ob(Order::Living, FAMILY_ELF);
+        below_beacon = cellar->add_ob(Order::FX, FAMILY_HIT);
+    }
+    ASSERT_NE(nullptr, hero);
+    ASSERT_NE(nullptr, below);
+    ASSERT_NE(nullptr, below_beacon);
+    hero->setxy(GRID_SIZE * 2, GRID_SIZE * 2);
+    below->setxy(GRID_SIZE * 8, GRID_SIZE * 10);
+    below->set_team_num(1);
+    below_beacon->setxy(GRID_SIZE * 8, GRID_SIZE * 20);
+    below_beacon->set_team_num(1);
+    below_beacon->set_dead(0);
+    d.world().mode.beacons[0].entity_id = static_cast<std::int32_t>(below_beacon->entity_id());
+    d.world().mode.beacons[0].team = 255;
+    walker* const above = d.add_ob(Order::Living, FAMILY_ELF);
+    ASSERT_NE(nullptr, above);
+    above->setxy(GRID_SIZE * 12, GRID_SIZE * 10);
+    above->set_team_num(1);
+    walker* const above_beacon = world.beacon_target(1, 16, 20, 0);
+    ASSERT_NE(nullptr, above_beacon);
+
+    viewscreen* vs = og::runtime::current_session->myscreen_->viewob[0].get();
+    ASSERT_NE(nullptr, vs);
+    RadarViewGuard view_guard(vs);
+    vs->editor_floor_override_ = -1;
+    vs->control = hero;
+    radar r(vs, og::runtime::current_session->myscreen_, 0);
+    r.start(&d);
+    trace_clear();
+    ASSERT_EQ(1, r.draw(&d));
+    EXPECT_EQ(cellar, r.bmp_level_);
+    ASSERT_EQ(0, r.radarx);
+    ASSERT_EQ(0, r.radary);
+
+    const std::array<int, 3> cobble = palette_rgb(17);
+    const std::array<int, 3> foe_color = palette_rgb(below->query_team_color());
+    ASSERT_NE(cobble, foe_color) << "setup: a foe's blip shows on cobble";
+    EXPECT_EQ(foe_color, blip_rgb_at(r, 8, 10)) << "the cellar's foe blips";
+    EXPECT_EQ(cobble, blip_rgb_at(r, 12, 10)) << "the foe in the level above does not";
+    EXPECT_EQ(foe_color, blip_rgb_at(r, 8, 20)) << "the cellar's beacon is drawn";
+    EXPECT_EQ(cobble, blip_rgb_at(r, 16, 20)) << "the beacon in the level above is not";
+    EXPECT_TRUE(trace_contains(
+        "radar", std::format("beacon_blip id={} x=", below_beacon->entity_id()).c_str()));
+    EXPECT_FALSE(trace_contains(
+        "radar", std::format("beacon_blip id={} x=", above_beacon->entity_id()).c_str()));
 }
 
 // A beacon target outside the radar window is skipped instead of painting

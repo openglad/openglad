@@ -1349,6 +1349,7 @@ void effects_track_air_falls(GameWorld& world)
 	    fall_tracked_roots.end())
 		return; // once per frame: every viewport must see the same cues
 	fall_tracked_roots.push_back(&root);
+	TRACE("fall_track", "run levels=%d", og::mission::level_count(root));
 	// Every level of the mission, so a move between two levels is seen
 	// whichever level a pane shows.
 	for (int index = 0; index < og::mission::level_count(root); ++index)

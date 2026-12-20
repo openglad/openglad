@@ -13,6 +13,7 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/families/family_string_ids.h>
+#include <openglad/gameplay/kit_marker_role.h>
 #include <openglad/gameplay/pathfinding_grid.h>
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/world_snapshot.h>
@@ -23,6 +24,7 @@
 #include <openglad/interface/screen.h>
 #include <openglad/resources/gparser.h>
 #include <openglad/core/colors.h>
+#include <openglad/core/decordefs.h>
 #include <openglad/core/pixdefs.h>
 #include <openglad/core/terrain_types.h>
 #include <openglad/core/runtime_trace.h>
@@ -8122,6 +8124,7 @@ public:
     {
         scr()->world().above_link = GameWorld::StackLink{};
         scr()->world().id = saved_id_;
+        scr()->world().decor.free();
     }
 
     Stories(const Stories&) = delete;
@@ -8148,6 +8151,28 @@ public:
         const int x = cx - f * build_.dx;
         const int y = cy - f * build_.dy;
         g.data[static_cast<std::size_t>(x + static_cast<int>(g.w) * y)] = tile;
+    }
+
+    PixieData& decor(int f)
+    {
+        return build_.shape == StoryShape::Floors ? scr()->world().decor_for_floor(f)
+                                                  : level(f).decor_for_floor(0);
+    }
+
+    // Gives story f a decor plane the size of its grid, all DECOR_NONE.
+    void give_decor(int f)
+    {
+        const PixieData& g = grid(f);
+        auto* cells = new unsigned char[static_cast<std::size_t>(g.w) * g.h]();
+        decor(f) = PixieData(1, g.w, g.h, cells);
+    }
+
+    void set_decor(int f, int cx, int cy, unsigned char id)
+    {
+        PixieData& d = decor(f);
+        const int x = cx - f * build_.dx;
+        const int y = cy - f * build_.dy;
+        d.data[static_cast<std::size_t>(x + static_cast<int>(d.w) * y)] = id;
     }
 
     walker* add(int f, Order order, int family, int x, int y)
@@ -8653,6 +8678,25 @@ TEST_F(RenderEffects, stack_twin_a_fall_through_air_glides_and_plays_its_cue)
     EXPECT_TRUE(any_trace(stack, "fall_cue floor=0"));
     ASSERT_EQ(18u, stack.size());
     EXPECT_EQ(2, stack[2].glide_cause) << "a fall glides";
+    // One continuous sweep: 12 frames for two levels, through the middle
+    // level's height, overshooting the landing before it settles.
+    EXPECT_EQ(11, stack[2].glide_left) << "N = 12 for two levels";
+    EXPECT_GT(stack[2].camera_z, 1.8f) << "the sweep starts just below the top level";
+    bool crossed_middle = false;
+    float lowest = 99.0f;
+    std::size_t last = 2;
+    for (std::size_t k = 2; k < stack.size() && stack[k].glide_left > 0; ++k)
+    {
+        if (k > 2 && stack[k - 1].camera_z >= 1.0f && stack[k].camera_z <= 1.0f)
+            crossed_middle = true;
+        lowest = std::min(lowest, stack[k].camera_z);
+        last = k;
+    }
+    EXPECT_EQ(12u, last) << "the glide's last moving frame is its 11th after the trigger";
+    EXPECT_TRUE(crossed_middle) << "one sweep passes the middle level's height";
+    EXPECT_LE(lowest, -0.2f) << "the fall overshoots a quarter level past the landing";
+    EXPECT_EQ(0, stack[13].glide_left);
+    EXPECT_EQ(0.0f, stack[13].camera_z) << "settled on the bottom level";
 }
 
 // Mirrors floor_glide_cause_and_duration_matrix and
@@ -8817,6 +8861,505 @@ TEST_F(RenderEffects, stack_twin_a_detonation_on_another_level_does_not_shake)
     ASSERT_EQ(2u, stack.size());
     EXPECT_FALSE(any_trace({stack[0]}, "screen_shake"));
     EXPECT_TRUE(any_trace({stack[1]}, "screen_shake"));
+}
+
+namespace
+{
+
+// The frames of a stair step from story 0 up to story 1 (a Z-stair under the
+// walker), the floor tests' setup_glide_world + settle_glide_baseline: two
+// settled frames, the frame clock left one tick fresh for the step.
+walker* settle_on_a_stair(Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames,
+                          int story, unsigned char stair)
+{
+    walker* const w = s.add(story, Order::Living, FAMILY_SOLDIER, 160, 120);
+    if (w == nullptr)
+        return nullptr;
+    s.set_tile(story, (160 + w->sizex() / 2) / GRID_SIZE, (120 + w->sizey() / 2) / GRID_SIZE,
+               stair);
+    vs->control = w;
+    frames.push_back(story_frame(vs));
+    effects_advance_frame();
+    frames.push_back(story_frame(vs));
+    effects_advance_frame();
+    return w;
+}
+
+std::size_t differing_pixels(const std::vector<RGB>& a, const std::vector<RGB>& b)
+{
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i)
+        if (!same(a[i], b[i]))
+            ++n;
+    return n;
+}
+
+} // namespace
+
+// Mirrors floor_glide_suppression_ladder_snaps: every rung snaps, the control
+// row glides. The editor's floor override is not mirrored: in a mission the
+// level editor draws only the level it edits (DrawPlanes with whole_stack
+// false), so its frames are not the floors' frames.
+TEST_F(RenderEffects, stack_twin_glide_suppression_ladder_snaps)
+{
+    EffectsCfgGuard guard;
+    all_effects_off();
+    enum class Rung
+    {
+        None,
+        CfgOff,
+        Authoring,
+        ControlNull,
+        ControlSwap,
+        WorldKey,
+        WorldTick,
+        Stale,
+        NoRecord,
+    };
+    const std::pair<const char*, Rung> rows[] = {
+        {"control_row_glides", Rung::None},
+        {"s1_cfg_off", Rung::CfgOff},
+        {"s4_authoring_view", Rung::Authoring},
+        {"s5_control_null", Rung::ControlNull},
+        {"s6_control_id_swap", Rung::ControlSwap},
+        {"s7_world_key_swap", Rung::WorldKey},
+        {"s7_world_tick_reset", Rung::WorldTick},
+        {"s8_staleness", Rung::Stale},
+        {"s10_classification_absent", Rung::NoRecord},
+    };
+    for (const auto& [name, rung] : rows)
+    {
+        SCOPED_TRACE(name);
+        const std::vector<StoryFrame> stack = expect_same_stories(
+            2, tile(PIX_GRASS1),
+            [rung](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+                cfg.apply_setting("effects", "floor_glide", "on");
+                if (rung == Rung::WorldTick)
+                    scr()->world().tick_count_ = 100;
+                walker* const w = settle_on_a_stair(s, vs, frames, 0, tile(PIX_ZSTAIR_UP));
+                ASSERT_NE(nullptr, w);
+                switch (rung)
+                {
+                case Rung::None:
+                    s.move(w, 1);
+                    break;
+                case Rung::CfgOff:
+                    cfg.apply_setting("effects", "floor_glide", "off");
+                    s.move(w, 1);
+                    break;
+                case Rung::Authoring:
+                    vs->editor_authoring_view_ = true;
+                    s.move(w, 1);
+                    break;
+                case Rung::ControlNull:
+                    s.move(w, 1);
+                    vs->control = nullptr;
+                    break;
+                case Rung::ControlSwap:
+                {
+                    walker* const other = s.add(1, Order::Living, FAMILY_SOLDIER, 160, 120);
+                    ASSERT_NE(nullptr, other);
+                    vs->control = other;
+                    break;
+                }
+                case Rung::WorldKey:
+                    vs->glide_world_key_ = nullptr;
+                    s.move(w, 1);
+                    break;
+                case Rung::WorldTick:
+                    scr()->world().tick_count_ = 50;
+                    s.move(w, 1);
+                    break;
+                case Rung::Stale:
+                    effects_advance_frame();
+                    effects_advance_frame();
+                    s.move(w, 1);
+                    break;
+                case Rung::NoRecord:
+                    frames.push_back(story_frame(vs));
+                    s.move(w, 1);
+                    break;
+                }
+                frames.push_back(story_frame(vs));
+                vs->editor_authoring_view_ = false;
+            });
+        ASSERT_FALSE(stack.empty());
+        const StoryFrame& trigger = stack.back();
+        if (rung == Rung::None)
+        {
+            EXPECT_EQ(15, trigger.glide_left);
+            EXPECT_EQ(1, trigger.glide_cause);
+            EXPECT_TRUE(any_trace({trigger}, "floor_glide start"));
+        }
+        else
+        {
+            EXPECT_EQ(0, trigger.glide_left);
+            EXPECT_EQ(0, trigger.glide_cause);
+            EXPECT_FALSE(any_trace({trigger}, "floor_glide start"));
+        }
+        EXPECT_EQ(rung == Rung::ControlNull ? 0 : 1, trigger.camera_floor);
+    }
+}
+
+// Mirrors floor_glide_retarget_switches_cause_and_stays_continuous: a fall
+// back down in the middle of a stair glide switches to a fall's glide from
+// the camera's height of the moment.
+TEST_F(RenderEffects, stack_twin_glide_retarget_switches_cause_and_stays_continuous)
+{
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "floor_glide", "on");
+    const std::vector<StoryFrame> stack = expect_same_stories(
+        2, tile(PIX_GRASS1),
+        [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+            walker* const w = settle_on_a_stair(s, vs, frames, 0, tile(PIX_ZSTAIR_UP));
+            ASSERT_NE(nullptr, w);
+            s.move(w, 1);
+            for (int f = 0; f < 5; ++f)
+                frames.push_back(story_frame(vs));
+            effects_advance_frame();
+            s.move(w, 0);
+            frames.push_back(story_frame(vs));
+        });
+    ASSERT_EQ(8u, stack.size());
+    EXPECT_EQ(15, stack[2].glide_left);
+    EXPECT_EQ(1, stack[2].glide_cause);
+    for (std::size_t k = 3; k <= 6; ++k)
+        EXPECT_LE(std::fabs(stack[k].camera_z - stack[k - 1].camera_z), 0.35f);
+    EXPECT_EQ(11, stack[6].glide_left);
+    const float before = stack[6].camera_z;
+    EXPECT_GT(before, 0.0f);
+    EXPECT_LT(before, 1.0f);
+    EXPECT_EQ(2, stack[7].glide_cause) << "the cause switches to a fall";
+    EXPECT_EQ(8, stack[7].glide_left);
+    EXPECT_EQ(0, stack[7].camera_floor);
+    EXPECT_LE(std::fabs(stack[7].camera_z - before), 0.35f);
+    EXPECT_GT(stack[7].camera_z, 0.0f);
+    EXPECT_LT(stack[7].camera_z, 1.0f);
+}
+
+// Mirrors floor_glide_departing_pass_is_terrain_only: going down a stair,
+// the level left behind is drawn without its walkers while the camera
+// glides.
+TEST_F(RenderEffects, stack_twin_glide_departing_level_is_drawn_terrain_only)
+{
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "floor_glide", "on");
+    for (const bool with_monster : {true, false})
+    {
+        SCOPED_TRACE(with_monster ? "a monster on the level left" : "no monster");
+        const std::vector<StoryFrame> stack = expect_same_stories(
+            2, tile(PIX_GRASS1),
+            [with_monster](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+                if (with_monster)
+                    ASSERT_NE(nullptr, s.add(1, Order::Living, FAMILY_SOLDIER, 200, 120));
+                walker* const w =
+                    settle_on_a_stair(s, vs, frames, 1, tile(PIX_ZSTAIR_DOWN));
+                ASSERT_NE(nullptr, w);
+                frames.push_back(story_frame(vs));
+                effects_advance_frame();
+                s.move(w, 0);
+                for (int f = 0; f < 5; ++f)
+                    frames.push_back(story_frame(vs));
+            });
+        ASSERT_EQ(8u, stack.size());
+        EXPECT_TRUE(any_trace(stack, "floor_glide start cause=1"));
+        for (std::size_t k = 3; k < 8; ++k)
+            EXPECT_GT(stack[k].glide_left, 0) << "frame " << k << " glides";
+    }
+}
+
+// Mirrors floor_glide_ghost_hold_keeps_above_floor_alpha: under the look-up
+// hold the level above keeps at least the ghost's alpha through the glide,
+// and the glide ends on the steady held frame.
+TEST_F(RenderEffects, stack_twin_glide_under_the_look_up_hold_keeps_the_ghost)
+{
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "floor_glide", "on");
+    const std::vector<StoryFrame> stack = expect_same_stories(
+        2, tile(PIX_GRASS1),
+        [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+            KeyBindingGuard bind(0, KEY_LOOKUP, KEYCODE_v);
+            SessionKeyStateGuard keystates;
+            keystates.set(SDLK_V, true);
+            walker* const w = settle_on_a_stair(s, vs, frames, 0, tile(PIX_ZSTAIR_UP));
+            ASSERT_NE(nullptr, w);
+            s.move(w, 1);
+            frames.push_back(story_frame(vs));
+            EXPECT_TRUE(vs->ghost_hold_override_);
+            int guard_frames = 0;
+            while (vs->floor_glide_frames_left() > 0 && guard_frames++ < 32)
+            {
+                const viewscreen::FloorPassParams fp = vs->compute_floor_pass(1, 2, true);
+                if (!fp.skip)
+                {
+                    EXPECT_GE(static_cast<int>(fp.falpha),
+                              static_cast<int>(viewscreen::kFloorGhostAlpha));
+                }
+                EXPECT_TRUE(fp.entities);
+                frames.push_back(story_frame(vs));
+            }
+            cfg.apply_setting("effects", "floor_glide", "off");
+            frames.push_back(story_frame(vs));
+        });
+    ASSERT_GE(stack.size(), 5u);
+    EXPECT_EQ(15, stack[2].glide_left);
+    EXPECT_EQ(0, stack[stack.size() - 2].glide_left);
+    EXPECT_TRUE(rects_equal(stack[stack.size() - 2].pixels, stack.back().pixels))
+        << "the glide ends on the steady held frame";
+}
+
+// Mirrors floor_glide_adds_zero_render_rng_draws: an invisible walker left on
+// the level the camera glides away from draws no random numbers, glide or
+// not; on the camera's level it does.
+TEST_F(RenderEffects, stack_twin_glide_adds_no_render_rng_draws)
+{
+    EffectsCfgGuard guard;
+    all_effects_off();
+    struct CountingRandom : public IRandom
+    {
+        std::uint64_t calls = 0;
+        std::uint32_t next(std::uint32_t) override
+        {
+            ++calls;
+            return 0;
+        }
+    };
+    struct RngSwapGuard
+    {
+        IRandom* saved;
+        explicit RngSwapGuard(IRandom* replacement) : saved(ctx().rng)
+        {
+            ctx().rng = replacement;
+        }
+        ~RngSwapGuard() { ctx().rng = saved; }
+    };
+    CountingRandom counter;
+    RngSwapGuard rng_swap(&counter);
+    for (const char* mode : {"off", "on"})
+    {
+        SCOPED_TRACE(mode);
+        cfg.apply_setting("effects", "floor_glide", mode);
+        const bool on = std::string_view(mode) == "on";
+        expect_same_stories(
+            2, tile(PIX_GRASS1),
+            [&counter, on](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+                walker* const ghost = s.add(1, Order::Living, FAMILY_SOLDIER, 120, 120);
+                ASSERT_NE(nullptr, ghost);
+                ghost->set_invisibility_left(100);
+                walker* const w =
+                    settle_on_a_stair(s, vs, frames, 1, tile(PIX_ZSTAIR_DOWN));
+                ASSERT_NE(nullptr, w);
+                const std::uint64_t on_its_level = counter.calls;
+                frames.push_back(story_frame(vs));
+                EXPECT_GT(counter.calls, on_its_level)
+                    << "on the camera's level the invisible walker draws numbers";
+                effects_advance_frame();
+                s.move(w, 0);
+                for (int f = 0; f < 5; ++f)
+                {
+                    const std::uint64_t before = counter.calls;
+                    frames.push_back(story_frame(vs));
+                    EXPECT_EQ(0u, counter.calls - before) << "frame " << f;
+                    if (on)
+                    {
+                        EXPECT_GT(vs->floor_glide_frames_left(), 0);
+                    }
+                    else
+                    {
+                        EXPECT_EQ(0, vs->floor_glide_frames_left());
+                    }
+                }
+            });
+    }
+}
+
+// Mirrors floor_glide_off_is_byte_identical_and_on_diverges: with the glide
+// off a stair step snaps, the same way twice; with it on the frames differ.
+TEST_F(RenderEffects, stack_twin_glide_off_snaps_and_on_glides)
+{
+    EffectsCfgGuard guard;
+    all_effects_off();
+    const std::vector<StoryFrame> stack = expect_same_stories(
+        2, tile(PIX_GRASS1),
+        [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+            walker* w = nullptr;
+            for (const char* mode : {"off", "off", "on"})
+            {
+                cfg.apply_setting("effects", "floor_glide", mode);
+                effects_reset_for_testing();
+                if (w == nullptr)
+                {
+                    w = settle_on_a_stair(s, vs, frames, 0, tile(PIX_ZSTAIR_UP));
+                    ASSERT_NE(nullptr, w);
+                }
+                else
+                {
+                    s.move(w, 0, 160, 120);
+                    frames.push_back(story_frame(vs));
+                    effects_advance_frame();
+                    frames.push_back(story_frame(vs));
+                    effects_advance_frame();
+                }
+                s.move(w, 1);
+                for (int f = 0; f < 8; ++f)
+                    frames.push_back(story_frame(vs));
+            }
+        });
+    ASSERT_EQ(30u, stack.size());
+    bool diverged = false;
+    for (std::size_t f = 2; f < 10; ++f)
+    {
+        EXPECT_EQ(0, stack[f].glide_left) << "off never glides, frame " << f;
+        EXPECT_EQ(0, stack[10 + f].glide_left);
+        EXPECT_TRUE(rects_equal(stack[f].pixels, stack[10 + f].pixels))
+            << "off replays the same, frame " << f;
+        diverged = diverged || !rects_equal(stack[f].pixels, stack[20 + f].pixels);
+    }
+    EXPECT_GT(stack[29].glide_left, 0) << "on is still gliding at frame 8 of 16";
+    EXPECT_TRUE(diverged) << "on differs from off on some frame of the glide";
+}
+
+// Mirrors floor_layer_failure_fades_tiles_and_walkers_in_direct_fallback:
+// when the layer for the level below cannot be made, the level is drawn
+// straight onto the pane, faded, with its walkers.
+TEST_F(RenderEffects, stack_twin_a_failed_level_layer_draws_the_level_faded_directly)
+{
+    EffectsCfgGuard guard;
+    all_effects_off();
+    const std::vector<StoryFrame> stack = expect_same_stories(
+        2, tile(PIX_GRASS1),
+        [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+            s.fill(1, tile(PIX_AIR));
+            walker* const w = s.add(1, Order::Living, FAMILY_SOLDIER, 160, 120);
+            ASSERT_NE(nullptr, w);
+            vs->control = w;
+            frames.push_back(story_frame(vs));
+            const int fallbacks = scr()->floor_layer_fallback_count_for_testing();
+            scr()->fail_next_floor_layer_allocation_for_testing();
+            frames.push_back(story_frame(vs));
+            EXPECT_EQ(fallbacks + 1, scr()->floor_layer_fallback_count_for_testing());
+            EXPECT_FALSE(scr()->floor_layer_redirect_active_for_testing());
+            ASSERT_NE(nullptr, s.add(0, Order::Living, FAMILY_SOLDIER, 80, 80));
+            scr()->fail_next_floor_layer_allocation_for_testing();
+            frames.push_back(story_frame(vs));
+            EXPECT_FALSE(scr()->floor_layer_redirect_active_for_testing());
+            frames.push_back(story_frame(vs));
+        });
+    ASSERT_EQ(4u, stack.size());
+    EXPECT_TRUE(any_trace({stack[1]}, "floor_layer_fallback reason=allocation"));
+    EXPECT_TRUE(any_trace({stack[2]}, "floor_layer_fallback reason=allocation"));
+    EXPECT_FALSE(rects_equal(stack[1].pixels, stack[2].pixels))
+        << "the walker below is drawn in the fallback";
+}
+
+// Mirrors upper_floor_decor_ghosts_under_look_up_hold
+// (test_decor_render.cpp): held, the decor of the level above is drawn in
+// its ghost; released, the level above is not drawn at all.
+TEST_F(RenderEffects, stack_twin_the_decor_of_the_level_above_ghosts_under_look_up)
+{
+    EffectsCfgGuard guard;
+    all_effects_off();
+    const std::vector<StoryFrame> stack = expect_same_stories(
+        2, tile(PIX_GRASS1),
+        [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+            s.fill(1, tile(PIX_AIR));
+            walker* const w = s.add(0, Order::Living, FAMILY_SOLDIER, 160, 120);
+            ASSERT_NE(nullptr, w);
+            vs->control = w;
+            frames.push_back(story_frame(vs));
+            const int gx = (vs->topx + vs->xview / 2) / GRID_SIZE + 3;
+            const int gy = (vs->topy + vs->yview / 2) / GRID_SIZE - 2;
+            s.set_tile(1, gx, gy, tile(PIX_FLOOR1));
+            KeyBindingGuard bind(0, KEY_LOOKUP, KEYCODE_v);
+            SessionKeyStateGuard keystates;
+            keystates.set(SDLK_V, true);
+            frames.push_back(story_frame(vs));
+            s.give_decor(1);
+            s.set_decor(1, gx, gy, DECOR_BOULDER_1);
+            frames.push_back(story_frame(vs));
+            keystates.set(SDLK_V, false);
+            frames.push_back(story_frame(vs));
+        });
+    ASSERT_EQ(4u, stack.size());
+    EXPECT_FALSE(rects_equal(stack[1].pixels, stack[2].pixels))
+        << "the decor of the level above shows in its ghost";
+    EXPECT_FALSE(rects_equal(stack[2].pixels, stack[3].pixels))
+        << "released, the level above is not drawn";
+}
+
+// Mirrors an_upstairs_forestwalker_is_hidden_only_by_its_own_floors_trees
+// (test_decor_render.cpp): a forest walker on the upper level is hidden by
+// the trees and shrubs of its own level only, in the pane's draw and in the
+// editor's tile draw.
+TEST_F(RenderEffects, stack_twin_a_forest_walker_hides_only_in_its_own_level_s_trees)
+{
+    EffectsCfgGuard guard;
+    all_effects_off();
+    const int elf_x = 160 + 3 * GRID_SIZE;
+    const int gx = elf_x / GRID_SIZE;
+    const int gy = 120 / GRID_SIZE;
+    const std::vector<StoryFrame> stack = expect_same_stories(
+        2, tile(PIX_GRASS1),
+        [elf_x, gx, gy](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+            walker* const anchor = s.add(1, Order::Living, FAMILY_SOLDIER, 160, 120);
+            ASSERT_NE(nullptr, anchor);
+            walker* const elf = s.add(1, Order::Living, FAMILY_ELF, elf_x, 120);
+            ASSERT_NE(nullptr, elf);
+            elf->stats()->set_bit_flags(BIT_FORESTWALK, 1);
+            vs->control = anchor;
+            s.give_decor(0);
+            s.give_decor(1);
+            const auto paint = [&s, gx, gy](int f, unsigned char t, unsigned char d) {
+                for (int dy = 0; dy <= 1; ++dy)
+                    for (int dx = 0; dx <= 1; ++dx)
+                    {
+                        s.set_tile(f, gx + dx, gy + dy, t);
+                        s.set_decor(f, gx + dx, gy + dy, d);
+                    }
+            };
+            // The pane's frame, the editor's tile draw of the elf over it,
+            // and the pane's frame with the elf away, out of the pane.
+            const auto three = [&]() {
+                frames.push_back(story_frame(vs));
+                StoryFrame tiled = frames.back();
+                EXPECT_TRUE(draw_walker_tile(*elf, vs));
+                tiled.pixels = grab_viewport(vs);
+                frames.push_back(tiled);
+                s.place(elf, 600, 880);
+                frames.push_back(story_frame(vs));
+                s.place(elf, elf_x, 120);
+            };
+            three();                                                 // 0-2 grass
+            paint(0, tile(PIX_TREE_M1), DECOR_NONE);
+            three();                                                 // 3-5 trees below
+            paint(0, tile(PIX_GRASS1), DECOR_SHRUB);
+            three();                                                 // 6-8 shrubs below
+            paint(0, tile(PIX_GRASS1), DECOR_NONE);
+            paint(1, tile(PIX_TREE_M1), DECOR_NONE);
+            three();                                                 // 9-11 its own trees
+            paint(1, tile(PIX_GRASS1), DECOR_SHRUB);
+            three();                                                 // 12-14 its own shrubs
+        });
+    ASSERT_EQ(15u, stack.size());
+    for (const std::size_t below : {3u, 6u})
+    {
+        EXPECT_TRUE(rects_equal(stack[0].pixels, stack[below].pixels))
+            << "the level below does not hide it, frame " << below;
+        EXPECT_TRUE(rects_equal(stack[1].pixels, stack[below + 1].pixels))
+            << "nor in the editor's draw, frame " << below + 1;
+    }
+    const std::size_t shown = differing_pixels(stack[0].pixels, stack[2].pixels);
+    EXPECT_GT(shown, 0u) << "on grass the elf is drawn";
+    for (const std::size_t own : {9u, 12u})
+    {
+        EXPECT_LT(differing_pixels(stack[own].pixels, stack[own + 2].pixels), shown)
+            << "its own level's cover hides it, frame " << own;
+        EXPECT_LT(differing_pixels(stack[own + 1].pixels, stack[own + 2].pixels), shown)
+            << "in the editor's draw too, frame " << own + 1;
+    }
 }
 
 // A level's offset over the level below moves where the pane draws it, and
@@ -9031,10 +9574,12 @@ TEST_F(RenderEffects, a_sleeping_level_is_drawn_as_it_stands)
 TEST_F(RenderEffects, two_panes_on_two_levels_each_draw_their_own_level_and_minimap)
 {
     prepare_world();
-    RenderSceneGuard scene(view0());
     EffectsCfgGuard guard;
     all_effects_off();
+    // The panes first: they make new views, and the scene guard must hold
+    // one of those (it is let go of before the panes put the old count back).
     ScopedPanes panes(2);
+    RenderSceneGuard scene(view0());
     viewscreen* const left = scr()->viewob[0].get();
     viewscreen* const right = scr()->viewob[1].get();
     ASSERT_NE(nullptr, left);
@@ -9249,4 +9794,359 @@ TEST_F(RenderEffects, draw_planes_are_the_floors_of_a_world_or_the_levels_of_a_s
     }
     world.above_link = GameWorld::StackLink{};
     world.id = saved_id;
+}
+
+namespace
+{
+
+// Classic hero respawns on and nothing queued, for one test.
+class ClassicRespawnGuard
+{
+public:
+    ClassicRespawnGuard()
+        : saved_mode_(scr()->world().respawn_mode)
+        , saved_type_(scr()->world().type)
+        , saved_respawn_(scr()->world().respawn)
+    {
+        GameWorld& world = scr()->world();
+        world.respawn_mode = og::sim::kRespawnModeHeroes;
+        world.type = 0;
+        world.respawn = {};
+    }
+    ~ClassicRespawnGuard()
+    {
+        GameWorld& world = scr()->world();
+        world.respawn = saved_respawn_;
+        world.respawn_mode = saved_mode_;
+        world.type = saved_type_;
+    }
+    ClassicRespawnGuard(const ClassicRespawnGuard&) = delete;
+    ClassicRespawnGuard& operator=(const ClassicRespawnGuard&) = delete;
+
+private:
+    short saved_mode_;
+    char saved_type_;
+    og::sim::RespawnState saved_respawn_;
+};
+
+// The hero's one pending respawn: the spot it will stand up at and the
+// index of the level its body lies in.
+void queue_respawn(const walker* hero, int x, int y, int level)
+{
+    og::sim::RespawnEntry entry;
+    entry.kind = 0;
+    entry.ticks_left = 60;
+    entry.walker_entity_id = hero->entity_id();
+    entry.x = static_cast<std::int16_t>(x);
+    entry.y = static_cast<std::int16_t>(y);
+    entry.floor = static_cast<std::uint8_t>(level);
+    scr()->world().respawn.respawn_queue.clear();
+    scr()->world().respawn.respawn_queue.push_back(entry);
+}
+
+// What a pane with no character, holding its camera at (topx, topy) on the
+// level with mission index `level`, draws.
+std::vector<RGB> held_frame(viewscreen* vs, int level, float topx, float topy)
+{
+    walker* const saved_control = vs->control;
+    vs->control = nullptr;
+    vs->camera_hold_ = true;
+    vs->camera_hold_tick_ = 0;
+    vs->camera_last_topx_float_ = topx;
+    vs->camera_last_topy_float_ = topy;
+    vs->shown_level_ = level;
+    EXPECT_TRUE(do_redraw(vs));
+    EXPECT_EQ(level, vs->shown_level_);
+    vs->camera_hold_ = false;
+    vs->control = saved_control;
+    return grab_viewport(vs);
+}
+
+} // namespace
+
+// A dead hero waiting to stand up again is shown the level of the spot it
+// will stand up at: the level of its spawn point when it has one, else the
+// level its body lies in. An entry naming no level of the mission focuses
+// nothing: the pane follows the body.
+TEST_F(RenderEffects, a_dead_hero_s_pane_shows_the_level_it_will_stand_up_in)
+{
+    viewscreen* const vs = view0();
+    ASSERT_NE(nullptr, vs);
+    prepare_world();
+    RenderSceneGuard scene(vs);
+    EffectsCfgGuard guard;
+    all_effects_off();
+    ClassicRespawnGuard respawns;
+    fill_camera_grid(tile(PIX_GRASS1));
+    GameWorld* const home = add_member_level(kStoryLevelId + 1, tile(PIX_COBBLE_1));
+    ASSERT_NE(nullptr, home);
+    ASSERT_EQ(1, og::mission::index_of(*home));
+
+    // The body lies in level 0; the spawn point is in level 1.
+    walker* const hero = scr()->world().add_ob(Order::Living, FAMILY_SOLDIER);
+    ASSERT_NE(nullptr, hero);
+    hero->setxy(300, 300);
+    hero->set_spawn_point(160, 176, 1);
+    hero->set_dead(1);
+    queue_respawn(hero, 160, 176, 0);
+    vs->control = hero;
+    ASSERT_TRUE(do_redraw(vs));
+    const float spawn_topx = 160.0f - static_cast<float>(vs->xview - hero->sizex()) / 2.0f;
+    const float spawn_topy = 176.0f - static_cast<float>(vs->yview - hero->sizey()) / 2.0f;
+    EXPECT_EQ(1, vs->shown_level_) << "the level of the spawn point";
+    EXPECT_EQ(static_cast<Sint32>(spawn_topx), vs->topx);
+    EXPECT_EQ(static_cast<Sint32>(spawn_topy), vs->topy);
+    const std::vector<RGB> waiting = grab_viewport(vs);
+    const std::vector<RGB> home_there = held_frame(vs, 1, spawn_topx, spawn_topy);
+    const std::vector<RGB> body_level_there = held_frame(vs, 0, spawn_topx, spawn_topy);
+    EXPECT_FALSE(rects_equal(home_there, body_level_there))
+        << "setup: the two levels look different at the spot";
+    EXPECT_TRUE(rects_equal(home_there, waiting))
+        << "the pane draws the home level's terrain at the spawn spot";
+
+    // No spawn point: the entry holds the body's spot and level, here 1.
+    walker* const fallen = add_walker_to(*home, FAMILY_SOLDIER, 300, 320);
+    ASSERT_NE(nullptr, fallen);
+    fallen->set_dead(1);
+    queue_respawn(fallen, 300, 320, 1);
+    vs->control = fallen;
+    ASSERT_TRUE(do_redraw(vs));
+    const float body_topx = 300.0f - static_cast<float>(vs->xview - fallen->sizex()) / 2.0f;
+    const float body_topy = 320.0f - static_cast<float>(vs->yview - fallen->sizey()) / 2.0f;
+    EXPECT_EQ(1, vs->shown_level_) << "the level the body lies in";
+    EXPECT_EQ(static_cast<Sint32>(body_topx), vs->topx);
+    EXPECT_EQ(static_cast<Sint32>(body_topy), vs->topy);
+    const std::vector<RGB> waiting_by_body = grab_viewport(vs);
+    EXPECT_TRUE(rects_equal(held_frame(vs, 1, body_topx, body_topy), waiting_by_body))
+        << "the pane draws the body's level at the body's spot";
+
+    // An entry naming a level the mission does not have focuses nothing.
+    queue_respawn(fallen, 160, 176, 7);
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_EQ(1, vs->shown_level_) << "the level that holds the body";
+    const Sint32 unfocused_topx = vs->topx;
+    const Sint32 unfocused_topy = vs->topy;
+    const std::vector<RGB> unfocused = grab_viewport(vs);
+    EXPECT_NE(static_cast<Sint32>(spawn_topx), unfocused_topx)
+        << "the camera does not go to the entry's spot";
+    scr()->world().respawn.respawn_queue.clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_EQ(vs->topx, unfocused_topx);
+    EXPECT_EQ(vs->topy, unfocused_topy);
+    EXPECT_TRUE(rects_equal(unfocused, grab_viewport(vs)))
+        << "the pane draws what it draws with no respawn pending";
+}
+
+// A pane that lost its character holds its camera on the level it showed
+// last; when the mission no longer has that level, it shows the session
+// world.
+TEST_F(RenderEffects, a_held_camera_keeps_the_level_it_showed_last)
+{
+    viewscreen* const vs = view0();
+    ASSERT_NE(nullptr, vs);
+    prepare_world();
+    RenderSceneGuard scene(vs);
+    EffectsCfgGuard guard;
+    all_effects_off();
+    fill_camera_grid(tile(PIX_GRASS1));
+    GameWorld* const cellar = add_member_level(kStoryLevelId + 1, tile(PIX_COBBLE_1));
+    ASSERT_NE(nullptr, cellar);
+    walker* const w = add_walker_to(*cellar, FAMILY_SOLDIER, 160, 120);
+    ASSERT_NE(nullptr, w);
+    vs->control = w;
+    vs->camera_hold_ = false;
+    ASSERT_TRUE(do_redraw(vs));
+    ASSERT_EQ(1, vs->shown_level_);
+    const Sint32 topx = vs->topx;
+    const Sint32 topy = vs->topy;
+    const float camera_x = vs->camera_last_topx_float_;
+    const float camera_y = vs->camera_last_topy_float_;
+    const std::vector<RGB> following = grab_viewport(vs);
+
+    // The character is let go of: the next frame holds.
+    vs->hold_camera_for_lost_control(scr()->world().tick_count_);
+    vs->control = nullptr;
+    ASSERT_TRUE(vs->camera_hold_);
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_EQ(1, vs->shown_level_) << "the held camera keeps the cellar";
+    EXPECT_EQ(topx, vs->topx);
+    EXPECT_EQ(topy, vs->topy);
+    EXPECT_TRUE(rects_equal(following, grab_viewport(vs)))
+        << "the held frame is the cellar where the camera was";
+
+    // The mission is gone, and the cellar with it: the session world.
+    scr()->world().delete_objects();
+    ASSERT_EQ(1, og::mission::level_count(scr()->world()));
+    ASSERT_TRUE(vs->camera_hold_);
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_EQ(0, vs->shown_level_);
+    const std::vector<RGB> fallen_back = grab_viewport(vs);
+    EXPECT_FALSE(rects_equal(following, fallen_back));
+    EXPECT_TRUE(rects_equal(held_frame(vs, 0, camera_x, camera_y), fallen_back))
+        << "the session world where the camera was";
+}
+
+// Two panes on two levels of one stack: the fall tracker runs once a frame
+// for the whole mission, in whichever pane draws first, so a walker falling
+// from one level to the other starts one cue, and only the pane of the level
+// it lands in draws it (fall_cue_draws_only_in_the_view_of_its_landing_floor,
+// with a pane on each level).
+TEST_F(RenderEffects, two_panes_on_a_stack_track_falls_once_a_frame_and_draw_the_cue_where_it_lands)
+{
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "dust", "on");
+    prepare_world();
+    ScopedPanes panes(2);
+    RenderSceneGuard scene(view0());
+    effects_reset_for_testing();
+    viewscreen* const low = scr()->viewob[0].get();
+    viewscreen* const high = scr()->viewob[1].get();
+    ASSERT_NE(nullptr, low);
+    ASSERT_NE(nullptr, high);
+    Stories s(StoryBuild{StoryShape::Stack}, 2, tile(PIX_GRASS1));
+    walker* const below = s.add(0, Order::Living, FAMILY_SOLDIER, 160, 120);
+    walker* const above = s.add(1, Order::Living, FAMILY_SOLDIER, 160, 120);
+    walker* const faller = s.add(1, Order::Living, FAMILY_SOLDIER, 200, 110);
+    ASSERT_NE(nullptr, below);
+    ASSERT_NE(nullptr, above);
+    ASSERT_NE(nullptr, faller);
+    low->control = below;
+    high->control = above;
+
+    struct PaneDraw
+    {
+        int runs = 0;
+        bool cue_started = false;
+        bool cue_drawn_low = false;
+        bool cue_drawn_high = false;
+    };
+    LevelRuntimeData& data = scr()->level_runtime_data();
+    const auto draw = [&data](viewscreen* vs) {
+        trace_clear();
+        EXPECT_TRUE(vs->redraw(&data, false));
+        return PaneDraw{trace_count("fall_track"), trace_contains("effects", "fall_cue start"),
+                        trace_contains("effects", "fall_cue floor=0"),
+                        trace_contains("effects", "fall_cue floor=1")};
+    };
+    for (int frame = 0; frame < 2; ++frame)
+    {
+        SCOPED_TRACE(testing::Message() << "settled frame " << frame);
+        EXPECT_EQ(1, draw(high).runs) << "the first pane drawn tracks the mission";
+        EXPECT_EQ(0, draw(low).runs) << "the second pane drawn in the frame does not";
+        effects_advance_frame();
+    }
+    s.move(faller, 0);
+    const PaneDraw from_above = draw(high);
+    const PaneDraw landing = draw(low);
+    EXPECT_EQ(1, from_above.runs);
+    EXPECT_EQ(0, landing.runs);
+    EXPECT_TRUE(from_above.cue_started)
+        << "the fall is seen by the pane on the level it left";
+    EXPECT_FALSE(landing.cue_started) << "one cue";
+    EXPECT_FALSE(from_above.cue_drawn_high) << "the level it left does not draw it";
+    EXPECT_TRUE(landing.cue_drawn_low) << "the level it lands in does";
+}
+
+// Two panes on two lone levels in one frame: the outdoor verdict for weather
+// is each level's own. The grass field under clouds gets them; the carpeted
+// hall drawn right after it on the same frame stays dry.
+TEST_F(RenderEffects, two_panes_on_two_levels_each_ask_whether_their_level_is_outdoors)
+{
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "weather", "on");
+    prepare_world();
+    ScopedPanes panes(2);
+    RenderSceneGuard scene(view0());
+    effects_reset_for_testing();
+    viewscreen* const field_pane = scr()->viewob[0].get();
+    viewscreen* const hall_pane = scr()->viewob[1].get();
+    ASSERT_NE(nullptr, field_pane);
+    ASSERT_NE(nullptr, hall_pane);
+    GameWorld& world = scr()->world();
+    fill_camera_grid(tile(PIX_GRASS1));
+    world.set_weather(WeatherKind::Clouds);
+    GameWorld* const hall = add_member_level(kStoryLevelId + 1, tile(PIX_CARPET_M));
+    ASSERT_NE(nullptr, hall);
+    walker* const outside = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    ASSERT_NE(nullptr, outside);
+    outside->setxy(160, 120);
+    walker* const inside = add_walker_to(*hall, FAMILY_SOLDIER, 160, 120);
+    ASSERT_NE(nullptr, inside);
+    field_pane->control = outside;
+    hall_pane->control = inside;
+
+    LevelRuntimeData& data = scr()->level_runtime_data();
+    trace_clear();
+    ASSERT_TRUE(field_pane->redraw(&data, false));
+    EXPECT_TRUE(trace_contains("effects", "verdict=1"));
+    EXPECT_TRUE(trace_contains("effects", "clouds floor=0"));
+    trace_clear();
+    ASSERT_TRUE(hall_pane->redraw(&data, false));
+    EXPECT_TRUE(trace_contains("effects", "verdict=0"))
+        << "the hall's verdict is its own, on the same frame";
+    EXPECT_FALSE(trace_contains("effects", "clouds floor="))
+        << "no clouds over the carpet";
+    trace_clear();
+    ASSERT_TRUE(hall_pane->redraw(&data, false));
+    EXPECT_FALSE(trace_contains("effects", "verdict="))
+        << "the same level on the same frame keeps its verdict";
+}
+
+// The seat's own countdown is read in the level that holds its character: a
+// kit marker running in the cellar shows for the hero standing there.
+TEST_F(RenderEffects, the_seat_timer_reads_the_level_that_holds_the_seat)
+{
+    viewscreen* const vs = view0();
+    ASSERT_NE(nullptr, vs);
+    prepare_world();
+    RenderSceneGuard scene(vs);
+    GameWorld& world = scr()->world();
+    struct SettingRestore
+    {
+        GameWorld& world;
+        short saved;
+        ~SettingRestore() { world.new_specials = saved; }
+    } restore{world, world.new_specials};
+    world.new_specials = 1;
+    const int marker_family =
+        og::families::resolve_family_string_id(Order::FX, "core:kit_marker");
+    ASSERT_GT(marker_family, 0);
+    GameWorld* const cellar = add_member_level(kStoryLevelId + 1, tile(PIX_GRASS1));
+    ASSERT_NE(nullptr, cellar);
+    ASSERT_EQ(1, cellar->new_specials) << "a level takes the mission's settings";
+    walker* const hero = add_walker_to(*cellar, FAMILY_SOLDIER, 160, 120);
+    ASSERT_NE(nullptr, hero);
+    hero->set_user(0);
+    walker* marker = nullptr;
+    {
+        og::mission::LevelScopeInMission in_cellar(*cellar);
+        marker = cellar->add_ob(Order::FX, static_cast<unsigned char>(marker_family));
+    }
+    ASSERT_NE(nullptr, marker);
+    marker->set_owner(hero);
+    marker->set_team_num(hero->team_num());
+    marker->set_ani_type(static_cast<char>(MARKER_BURROW));
+    marker->set_lifetime(120);
+    marker->set_ignore(1);
+    vs->control = hero;
+
+    const char saved_foes = vs->prefs[PREF_FOES];
+    const char saved_overlay = vs->prefs[PREF_OVERLAY];
+    const char saved_score = vs->prefs[PREF_SCORE];
+    vs->prefs[PREF_FOES] = PREF_FOES_OFF;
+    vs->prefs[PREF_OVERLAY] = PREF_OVERLAY_OFF;
+    vs->prefs[PREF_SCORE] = PREF_SCORE_OFF;
+    trace_clear();
+    new_score_panel(scr(), 1);
+    EXPECT_TRUE(trace_contains("hud", "label=DIG IN ticks=120"))
+        << "the cellar's marker is the hero's countdown";
+    marker->set_lifetime(0);
+    trace_clear();
+    new_score_panel(scr(), 1);
+    EXPECT_FALSE(trace_contains("hud", "label=DIG IN")) << "a spent marker shows nothing";
+    vs->prefs[PREF_FOES] = saved_foes;
+    vs->prefs[PREF_OVERLAY] = saved_overlay;
+    vs->prefs[PREF_SCORE] = saved_score;
 }
