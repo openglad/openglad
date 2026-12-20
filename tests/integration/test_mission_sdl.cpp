@@ -162,3 +162,65 @@ TEST_F(SdlMission, a_completed_mission_loads_with_the_foes_of_every_level_purged
     EXPECT_EQ(4, team);
     EXPECT_EQ(3, pads);
 }
+
+// The game start loads the company into the mission and runs it through the
+// local transport shadow: the authority holds every level, and the seat's
+// hero, set on the up stair, is in the level above on the next frame,
+// latched on the paired stair, while the frames go on.
+// Break: the shadow seeding its authority from the entry level alone (no
+// level above to arrive in).
+TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
+{
+    write_company(scr());
+    glad_init();
+    ASSERT_TRUE(og::runtime::current_game_session != nullptr);
+    og::runtime::GameSession& session = *og::runtime::current_game_session;
+    ASSERT_TRUE(og::runtime::local_transport_active(session));
+    screen* const server = og::runtime::local_transport_shadow_testing_server_screen(session);
+    ASSERT_NE(nullptr, server);
+    GameWorld& authority = server->world();
+    ASSERT_EQ(kEntry, authority.id);
+    ASSERT_EQ(4, og::mission::level_count(authority));
+    GameWorld& above = *og::mission::level_by_id(authority, kAbove);
+
+    GameLoopFrameState st;
+    GameLoopDeps deps;
+    deps.enable_render = false;
+    deps.enable_event_poll = false;
+    deps.enable_frame_timing = false;
+    for (int i = 0; i < 4; ++i)
+        ASSERT_EQ(static_cast<int>(GameFrameResult::Continue),
+                  static_cast<int>(game_frame_with_result(scr(), st, deps)));
+
+    walker* const hero = live_game::find_seat_control(authority);
+    ASSERT_NE(nullptr, hero);
+    {
+        ScopedServerWorldContext in_server(*server);
+        MissionLevelScope in_entry(authority);
+        hero->setxy(static_cast<short>(kStairUpX * GRID_SIZE + GRID_SIZE / 2 - hero->sizex() / 2),
+                    static_cast<short>(kStairUpY * GRID_SIZE + GRID_SIZE / 2 - hero->sizey() / 2));
+    }
+    int frames = 0;
+    while (og::mission::level_of(*hero) != &above && frames < 10)
+    {
+        ASSERT_EQ(static_cast<int>(GameFrameResult::Continue),
+                  static_cast<int>(game_frame_with_result(scr(), st, deps)));
+        ++frames;
+    }
+    ASSERT_EQ(&above, og::mission::level_of(*hero)) << "after " << frames << " frames";
+    EXPECT_LE(frames, 2);
+    EXPECT_EQ(std::make_pair(kStairUpX, kStairUpY), centre(*hero));
+    EXPECT_TRUE(hero->stair_latched_on(kStairUpX, kStairUpY));
+
+    for (int i = 0; i < 30; ++i)
+        ASSERT_EQ(static_cast<int>(GameFrameResult::Continue),
+                  static_cast<int>(game_frame_with_result(scr(), st, deps)))
+            << "frame " << i << " after the stair";
+    EXPECT_EQ(&above, og::mission::level_of(*hero));
+    std::fprintf(stderr, "[mission sdl] display level count %d, display oblist %zu, view control %p\n",
+                 og::mission::level_count(scr().world()), scr().world().oblist.size(),
+                 static_cast<void*>(scr().viewob[0] ? scr().viewob[0]->control : nullptr));
+
+    scr().world().end = 0;
+    og::runtime::clear_local_transport_shadow(session);
+}
