@@ -1,0 +1,978 @@
+/* Copyright (C) 1995-2002  FSGames. Ported by Sean Ford and Yan Shosh
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ */
+// Exit tiles of a mission (og::mission, mission_exits.cpp; docs/multi-level-
+// design.md 6.1 and 6.2): stairs carry a walker to the level above or below,
+// air drops it onto the level below or is a pit, falls hurt as they always
+// did. The stacked-floor tests (ZAxis.*) state the same rules for floors of
+// one level; each is mirrored here over hand-built missions of stacked levels.
+//
+// The heroes stand still (ACT_CONTROL with no seat), so the only thing that
+// moves them is the exit tile under them. A level holding a foe and joined to
+// nothing keeps every mission open.
+
+#include "../test_game_world_fixture.h"
+
+#include <gtest/gtest.h>
+
+#include <openglad/core/constants.h>
+#include <openglad/core/order.h>
+#include <openglad/core/pixdefs.h>
+#include <openglad/core/sound_ids.h>
+#include <openglad/gameplay/event.h>
+#include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/gameplay_context.h>
+#include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/mission_exits.h>
+#include <openglad/gameplay/pathfinding_grid.h>
+#include <openglad/gameplay/sim_event_log.h>
+#include <openglad/gameplay/statistics.h>
+#include <openglad/gameplay/walker.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using og::mission::MissionLevelScope;
+using og::mission::TransferKind;
+using og::mission::TransferOutcome;
+
+constexpr short px(int cell)
+{
+    return static_cast<short>(cell * GRID_SIZE);
+}
+
+class MissionExits : public ::testing::Test
+{
+protected:
+    TestGameWorld tw{1};
+
+    GameWorld& root() { return tw.world(); }
+    og::mission::Mission& mission() { return og::mission::make_root(root()); }
+
+    // A level of the mission: a bare world with its own 40x60 grass grid.
+    GameWorld& add_level(int id)
+    {
+        auto level = std::make_unique<GameWorld>(static_cast<std::uint32_t>(id) * 977u);
+        level->clear();
+        level->create_new_grid();
+        level->id = id;
+        GameWorld* added = mission().add_level(std::move(level));
+        EXPECT_NE(nullptr, added);
+        return *added;
+    }
+
+    // `upper` lies over `lower`: tile (x, y) of upper over (x + dx, y + dy) of
+    // lower; both ends of the link agree.
+    static void stack(GameWorld& upper, GameWorld& lower, short dx = 0, short dy = 0)
+    {
+        upper.below_link = GameWorld::StackLink{static_cast<short>(lower.id), dx, dy};
+        lower.above_link =
+            GameWorld::StackLink{static_cast<short>(upper.id), static_cast<short>(-dx),
+                                 static_cast<short>(-dy)};
+    }
+
+    // A sleeping level joined to nothing, holding a foe: the mission stays open.
+    void hold_open()
+    {
+        GameWorld& level = add_level(99);
+        spawn(level, 1, 20, 20);
+    }
+
+    // A 16x16 walker of `team` on cell (cx, cy) of `level`.
+    walker* spawn(GameWorld& level, int team, int cx, int cy, Order order = Order::Living,
+                  int family = FAMILY_SOLDIER)
+    {
+        MissionLevelScope in_level(level);
+        walker* w = level.add_ob(order, family);
+        EXPECT_NE(nullptr, w);
+        w->set_team_num(static_cast<unsigned char>(team));
+        w->set_sizex(16);
+        w->set_sizey(16);
+        w->setxy(px(cx), px(cy));
+        return w;
+    }
+
+    // A walker of `team` that stands still: no seat drives it and it has no AI.
+    walker* stander(GameWorld& level, int team, int cx, int cy)
+    {
+        walker* w = spawn(level, team, cx, cy);
+        w->set_act_type(ACT_CONTROL);
+        return w;
+    }
+
+    walker* hero(GameWorld& level, int cx, int cy) { return stander(level, 0, cx, cy); }
+
+    static void paint(GameWorld& level, int cx, int cy, unsigned char tile)
+    {
+        level.grid.data[static_cast<std::size_t>(cx + cy * level.grid.w)] = tile;
+    }
+
+    static void fill(GameWorld& level, unsigned char tile)
+    {
+        std::fill_n(level.grid.data.get(),
+                    static_cast<std::size_t>(level.grid.w) * static_cast<std::size_t>(level.grid.h),
+                    tile);
+    }
+
+    // Puts `w` on cell (cx, cy) of the level it is in.
+    static void put(walker* w, int cx, int cy)
+    {
+        MissionLevelScope in_level(*og::mission::level_of(*w));
+        w->setxy(px(cx), px(cy));
+    }
+
+    void tick(int count = 1)
+    {
+        for (int i = 0; i < count; ++i)
+            root().tick();
+    }
+
+    static GameWorld* where(const walker* w) { return og::mission::level_of(*w); }
+
+    static bool on_cell(const walker* w, int cx, int cy)
+    {
+        return w->xpos() == px(cx) && w->ypos() == px(cy);
+    }
+
+    // A shaft of `levels` levels stacked under the entry level (the top),
+    // numbered 2, 3, ... downwards, with air at (cx, cy) in every level but the
+    // bottom one. Returns the levels top to bottom.
+    std::vector<GameWorld*> shaft(int levels, int cx, int cy)
+    {
+        std::vector<GameWorld*> out{&root()};
+        for (int k = 1; k < levels; ++k)
+        {
+            GameWorld& next = add_level(1 + k);
+            stack(*out.back(), next);
+            out.push_back(&next);
+        }
+        for (int k = 0; k + 1 < levels; ++k)
+            paint(*out[static_cast<std::size_t>(k)], cx, cy, PIX_AIR);
+        return out;
+    }
+
+    // Ticks until `w` stands in `level`, at most `limit` ticks; the ticks taken.
+    int tick_until_in(walker* w, const GameWorld& level, int limit)
+    {
+        int ticks = 0;
+        while (where(w) != &level && ticks < limit)
+        {
+            tick();
+            ++ticks;
+        }
+        return ticks;
+    }
+
+    static bool holds_heart(const GameWorld& level)
+    {
+        const auto heart = [](const auto& uptr) {
+            return uptr->query_order() == Order::Treasure && uptr->family() == FAMILY_LIFE_GEM;
+        };
+        return std::any_of(level.oblist.begin(), level.oblist.end(), heart) ||
+               std::any_of(level.fxlist.begin(), level.fxlist.end(), heart);
+    }
+};
+
+// --- Stairs ------------------------------------------------------------------------
+
+TEST_F(MissionExits, a_stair_up_moves_to_the_level_above)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* a = hero(root(), 8, 8);
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+
+    tick();
+    EXPECT_EQ(&upper, where(a)) << "an up-stair carries the walker to the level above";
+    EXPECT_TRUE(on_cell(a, 8, 8)) << "onto the same tile";
+    EXPECT_EQ(TransferOutcome::Moved, mission().last_outcome(a->entity_id()));
+}
+
+TEST_F(MissionExits, a_stair_down_moves_to_the_level_below)
+{
+    GameWorld& lower = add_level(2);
+    stack(root(), lower);
+    hold_open();
+    walker* a = hero(root(), 8, 8);
+    paint(root(), 8, 8, PIX_ZSTAIR_DOWN);
+    walker* b = hero(root(), 20, 8);
+    paint(root(), 20, 8, PIX_ZSTAIR_DOWN);
+    paint(lower, 20, 8, PIX_ZSTAIR_UP);
+    walker* blocker = stander(lower, 1, 20, 8);
+
+    tick();
+    EXPECT_EQ(&lower, where(a));
+    EXPECT_TRUE(on_cell(a, 8, 8));
+    EXPECT_EQ(&lower, where(b)) << "a body on the landing does not stop the descent";
+    EXPECT_TRUE(on_cell(b, 19, 7)) << "nudged: ring 1, first in row order";
+    EXPECT_FALSE(blocker->xpos() < b->xpos() + b->sizex() && b->xpos() < blocker->xpos() + 16 &&
+                 blocker->ypos() < b->ypos() + b->sizey() && b->ypos() < blocker->ypos() + 16)
+        << "the arrival never overlaps the body on the landing";
+}
+
+TEST_F(MissionExits, a_blocked_stair_arrival_lands_beside_the_blocker)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* a = hero(root(), 8, 8);
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+    paint(upper, 8, 8, PIX_ZSTAIR_DOWN);
+    stander(upper, 1, 8, 8);
+
+    tick();
+    EXPECT_EQ(&upper, where(a)) << "a guard on the stair top does not seal the staircase";
+    EXPECT_TRUE(on_cell(a, 7, 7)) << "nudged: ring 1, first in row order";
+    MissionLevelScope in_upper(upper);
+    EXPECT_TRUE(upper.query_object_passable(a->xpos(), a->ypos(), a))
+        << "the arrival does not overlap the blocker";
+}
+
+TEST_F(MissionExits, a_stair_with_nothing_clear_within_two_rings_is_refused_until_its_arrival_clears)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* a = hero(root(), 8, 8);
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+    for (int dy = -2; dy <= 2; ++dy)
+        for (int dx = -2; dx <= 2; ++dx)
+            paint(upper, 8 + dx, 8 + dy, PIX_H_WALL1);
+    paint(upper, 8, 8, PIX_ZSTAIR_DOWN);
+    walker* blocker = stander(upper, 1, 8, 8);
+
+    for (int t = 0; t < 20; ++t)
+    {
+        tick();
+        ASSERT_EQ(&root(), where(a)) << "clear ground at ring 3 is out of a stair's reach (tick "
+                                     << t << ")";
+        ASSERT_TRUE(on_cell(a, 8, 8));
+    }
+
+    put(blocker, 14, 14);
+    tick_until_in(a, upper, 8);
+    EXPECT_EQ(&upper, where(a)) << "the stair works again once its far side clears";
+    EXPECT_TRUE(on_cell(a, 8, 8)) << "aligned, no nudge needed";
+}
+
+TEST_F(MissionExits, a_stair_arrival_is_never_nudged_onto_air)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* a = hero(root(), 8, 8);
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+    fill(upper, PIX_AIR);
+    paint(upper, 8, 8, PIX_ZSTAIR_DOWN);
+    walker* blocker = stander(upper, 1, 8, 8);
+
+    for (int t = 0; t < 20; ++t)
+    {
+        tick();
+        ASSERT_EQ(&root(), where(a)) << "air beside the stair top would drop the climber straight "
+                                        "back: the climb is refused (tick "
+                                     << t << ")";
+    }
+
+    put(blocker, 14, 14);
+    tick_until_in(a, upper, 8);
+    EXPECT_EQ(&upper, where(a)) << "the climb goes on once the stair top clears";
+    EXPECT_TRUE(on_cell(a, 8, 8));
+}
+
+TEST_F(MissionExits, an_arrival_on_the_paired_stair_does_not_go_back)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* a = hero(root(), 8, 8);
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+    paint(upper, 8, 8, PIX_ZSTAIR_DOWN);
+
+    tick();
+    ASSERT_EQ(&upper, where(a));
+    for (int t = 0; t < 30; ++t)
+    {
+        tick();
+        ASSERT_EQ(&upper, where(a)) << "standing on the arrival stair (tick " << t << ")";
+    }
+
+    // A step of two pixels inside the arrival cell.
+    {
+        MissionLevelScope in_upper(upper);
+        a->setxy(static_cast<short>(a->xpos() + 2), static_cast<short>(a->ypos() + 2));
+    }
+    for (int t = 0; t < 30; ++t)
+    {
+        tick();
+        ASSERT_EQ(&upper, where(a)) << "moving inside the arrival cell (tick " << t << ")";
+    }
+}
+
+TEST_F(MissionExits, leaving_the_arrival_cell_rearms_the_stair)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* a = hero(root(), 8, 8);
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+    paint(upper, 8, 8, PIX_ZSTAIR_DOWN);
+
+    tick();
+    ASSERT_EQ(&upper, where(a));
+    put(a, 10, 8);
+    tick(8);
+    ASSERT_EQ(&upper, where(a));
+
+    put(a, 8, 8);
+    tick_until_in(a, root(), 8);
+    EXPECT_EQ(&root(), where(a)) << "stepping back onto the stair after leaving it goes down";
+    for (int t = 0; t < 30; ++t)
+    {
+        tick();
+        ASSERT_EQ(&root(), where(a)) << "the arrival on the up-stair latches too (tick " << t
+                                     << ")";
+    }
+}
+
+TEST_F(MissionExits, a_nudged_arrival_leaves_the_paired_stair_armed)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* a = hero(root(), 8, 8);
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+    paint(upper, 8, 8, PIX_ZSTAIR_DOWN);
+    walker* blocker = hero(upper, 8, 8);
+
+    tick();
+    ASSERT_EQ(&upper, where(a));
+    ASSERT_TRUE(on_cell(a, 7, 7)) << "nudged beside the blocker";
+
+    put(blocker, 14, 8);
+    put(a, 8, 8);
+    tick_until_in(a, root(), 8);
+    EXPECT_EQ(&root(), where(a))
+        << "a nudged arrival latched its own cell, not the stair: the stair takes it down";
+}
+
+TEST_F(MissionExits, a_flyer_is_carried_by_a_stair)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* winged = hero(root(), 8, 8);
+    winged->stats()->set_bit_flags(BIT_FLYING, 1);
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+    walker* potion = hero(upper, 20, 8);
+    potion->set_flight_left(200);
+    paint(upper, 20, 8, PIX_ZSTAIR_DOWN);
+
+    tick();
+    EXPECT_EQ(&upper, where(winged)) << "a flyer takes the up-stair like anyone";
+    tick_until_in(potion, root(), 3);
+    EXPECT_EQ(&root(), where(potion)) << "a flight potion's flyer takes the down-stair";
+}
+
+TEST_F(MissionExits, a_stair_with_no_level_on_its_link_does_nothing_and_starts_no_cooldown)
+{
+    GameWorld& lower = add_level(2);
+    stack(root(), lower);
+    hold_open();
+    walker* a = hero(root(), 8, 8);
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+    paint(root(), 10, 8, PIX_AIR);
+
+    tick(5);
+    EXPECT_EQ(&root(), where(a)) << "nothing lies above the entry level";
+    EXPECT_TRUE(on_cell(a, 8, 8));
+    EXPECT_FALSE(a->dead());
+
+    put(a, 10, 8);
+    tick();
+    EXPECT_EQ(&lower, where(a)) << "the dead stair started no cooldown: the air drops it at once";
+}
+
+TEST_F(MissionExits, a_stair_into_a_sleeping_level_puts_the_walker_there_and_a_hero_wakes_it)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+    paint(root(), 20, 8, PIX_ZSTAIR_UP);
+    walker* foe = stander(root(), 1, 20, 8);
+    walker* a = hero(root(), 8, 10);
+
+    tick();
+    EXPECT_EQ(&upper, where(foe)) << "a foe takes the stair into the sleeping level";
+    EXPECT_FALSE(og::mission::is_awake(upper)) << "a foe does not wake it";
+    tick();
+    EXPECT_EQ(0u, upper.level_tick_count());
+
+    put(a, 8, 8);
+    tick();
+    EXPECT_EQ(&upper, where(a));
+    EXPECT_TRUE(og::mission::is_awake(upper)) << "a hero that arrives by stair wakes the level";
+}
+
+// --- Falls ----------------------------------------------------------------------------
+
+TEST_F(MissionExits, a_walker_over_air_falls_to_the_level_below)
+{
+    const auto levels = shaft(2, 6, 6);
+    hold_open();
+    walker* a = hero(root(), 6, 6);
+
+    tick();
+    EXPECT_EQ(levels[1], where(a)) << "a walker that cannot fly falls through air";
+    EXPECT_TRUE(on_cell(a, 6, 6));
+}
+
+TEST_F(MissionExits, a_fall_onto_a_wall_lands_on_the_nearest_clear_cell_ring_by_ring)
+{
+    GameWorld& lower = add_level(2);
+    stack(root(), lower);
+    hold_open();
+    walker* a = hero(root(), 7, 7);
+    paint(root(), 7, 7, PIX_AIR);
+    paint(lower, 7, 7, PIX_H_WALL1);
+    walker* b = hero(root(), 20, 20);
+    paint(root(), 20, 20, PIX_AIR);
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx)
+            paint(lower, 20 + dx, 20 + dy, PIX_H_WALL1);
+
+    tick();
+    EXPECT_EQ(&lower, where(a));
+    EXPECT_TRUE(on_cell(a, 6, 6)) << "ring 1, first in row order";
+    EXPECT_EQ(&lower, where(b));
+    EXPECT_TRUE(on_cell(b, 18, 18)) << "ring 2, first in row order";
+    MissionLevelScope in_lower(lower);
+    EXPECT_TRUE(lower.query_grid_passable(a->xpos(), a->ypos(), a, 0));
+    EXPECT_TRUE(lower.query_grid_passable(b->xpos(), b->ypos(), b, 0));
+}
+
+TEST_F(MissionExits, a_fall_with_nothing_clear_below_hovers_and_tries_again_after_six_ticks)
+{
+    GameWorld& lower = add_level(2);
+    stack(root(), lower);
+    hold_open();
+    fill(lower, PIX_H_WALL1);
+    walker* a = hero(root(), 7, 7);
+    paint(root(), 7, 7, PIX_AIR);
+
+    tick();
+    EXPECT_EQ(TransferOutcome::Refused, mission().last_outcome(a->entity_id()));
+    for (int t = 1; t < 22; ++t)
+    {
+        tick();
+        ASSERT_EQ(&root(), where(a)) << "nowhere to land: it hovers on its air (tick " << t << ")";
+        ASSERT_FALSE(a->dead());
+    }
+    // The last refusal was on tick 22; the floor below clears.
+    tick();
+    ASSERT_EQ(TransferOutcome::Refused, mission().last_outcome(a->entity_id()));
+    fill(lower, PIX_GRASS1);
+    tick(6);
+    EXPECT_EQ(&root(), where(a)) << "a refused move waits six ticks, not a fall's two";
+    tick();
+    EXPECT_EQ(&lower, where(a)) << "and tries again on the seventh";
+}
+
+TEST_F(MissionExits, a_walker_waits_out_its_exit_cooldown_before_the_next_exit)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* climber = hero(root(), 8, 8);
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+    paint(upper, 10, 8, PIX_AIR);
+
+    tick();
+    ASSERT_EQ(&upper, where(climber));
+    put(climber, 10, 8);
+    tick(6);
+    EXPECT_EQ(&upper, where(climber)) << "a stair's cooldown is six ticks";
+    tick();
+    EXPECT_EQ(&root(), where(climber)) << "the air takes it on the seventh";
+
+    // A fall's cooldown is two ticks: a second level of air waits for it.
+    GameWorld& lower = add_level(3);
+    stack(root(), lower);
+    GameWorld& bottom = add_level(4);
+    stack(lower, bottom);
+    walker* faller = hero(root(), 20, 20);
+    paint(root(), 20, 20, PIX_AIR);
+    paint(lower, 20, 20, PIX_AIR);
+    tick();
+    ASSERT_EQ(&lower, where(faller));
+    tick(2);
+    EXPECT_EQ(&lower, where(faller)) << "two ticks of cooldown after a fall";
+    tick();
+    EXPECT_EQ(&bottom, where(faller));
+}
+
+TEST_F(MissionExits, a_fall_of_one_level_is_free)
+{
+    const auto levels = shaft(2, 7, 7);
+    hold_open();
+    walker* a = hero(root(), 7, 7);
+    const float max_hp = a->stats()->max_hitpoints();
+    ASSERT_GT(max_hp, 0.0f);
+
+    tick();
+    EXPECT_EQ(levels[1], where(a));
+    EXPECT_EQ(max_hp, a->stats()->hitpoints()) << "the first level of a fall costs nothing";
+    EXPECT_TRUE(a->damage_numbers.empty());
+    EXPECT_EQ(0, a->fall_stories_for_test());
+}
+
+TEST_F(MissionExits, a_fall_of_two_levels_costs_fifteen_percent_in_the_level_it_lands_in)
+{
+    const auto levels = shaft(3, 7, 7);
+    hold_open();
+    walker* a = hero(root(), 7, 7);
+    const float max_hp = a->stats()->max_hitpoints();
+
+    tick();
+    ASSERT_EQ(levels[1], where(a));
+    EXPECT_EQ(1, a->fall_stories_for_test()) << "mid-fall the count holds the levels so far";
+    EXPECT_EQ(max_hp, a->stats()->hitpoints()) << "nothing is charged mid-fall";
+    EXPECT_TRUE(a->damage_numbers.empty());
+
+    tw.events.clear();
+    tick_until_in(a, *levels[2], 6);
+    ASSERT_EQ(levels[2], where(a));
+    EXPECT_NEAR(max_hp * 0.85f, a->stats()->hitpoints(), 0.01f) << "two levels: 15% of full health";
+    ASSERT_EQ(1u, a->damage_numbers.size());
+    EXPECT_EQ(RED, a->damage_numbers.back().color);
+    EXPECT_NEAR(max_hp * 0.15f, a->damage_numbers.back().value, 0.01f);
+    EXPECT_EQ(50, a->regen_delay());
+    EXPECT_EQ(0, a->fall_stories_for_test());
+
+    const std::vector<og::sim::Event> events = tw.events.drain();
+    const auto clang = std::find_if(events.begin(), events.end(), [](const og::sim::Event& e) {
+        return e.kind == og::sim::EventKind::PlaySound && e.a == SOUND_CLANG;
+    });
+    ASSERT_NE(events.end(), clang) << "a charged landing sounds";
+    EXPECT_EQ(2, clang->level) << "the landing is settled in the level it lands in";
+}
+
+TEST_F(MissionExits, a_fall_of_five_levels_is_capped_at_half)
+{
+    const auto levels = shaft(6, 7, 7);
+    hold_open();
+    walker* a = hero(root(), 7, 7);
+    const float max_hp = a->stats()->max_hitpoints();
+
+    tick_until_in(a, *levels[5], 20);
+    ASSERT_EQ(levels[5], where(a));
+    EXPECT_NEAR(max_hp * 0.50f, a->stats()->hitpoints(), 0.01f)
+        << "15% x 4 = 60% is capped at 50%: a walker at full health survives any fall";
+    EXPECT_FALSE(a->dead());
+}
+
+TEST_F(MissionExits, a_fall_that_would_round_to_nothing_still_costs_one_hitpoint)
+{
+    const auto levels = shaft(3, 7, 7);
+    hold_open();
+    walker* a = hero(root(), 7, 7);
+    a->stats()->set_max_hitpoints(5.0f);
+    a->stats()->set_hitpoints(5.0f);
+    // The control, over a second column of air beside the first.
+    walker* b = hero(root(), 9, 7);
+    b->stats()->set_max_hitpoints(100.0f);
+    b->stats()->set_hitpoints(100.0f);
+    paint(*levels[0], 9, 7, PIX_AIR);
+    paint(*levels[1], 9, 7, PIX_AIR);
+
+    tick_until_in(a, *levels[2], 6);
+    tick_until_in(b, *levels[2], 6);
+    ASSERT_EQ(levels[2], where(a));
+    EXPECT_FLOAT_EQ(4.0f, a->stats()->hitpoints()) << "0.15 x 5 = 0.75 is charged as one hit point";
+    ASSERT_EQ(1u, a->damage_numbers.size());
+    EXPECT_FLOAT_EQ(1.0f, a->damage_numbers.back().value);
+    ASSERT_EQ(levels[2], where(b));
+    EXPECT_FLOAT_EQ(85.0f, b->stats()->hitpoints()) << "above one hit point the percentage stands";
+}
+
+TEST_F(MissionExits, an_invulnerable_walker_takes_no_fall_damage)
+{
+    const auto levels = shaft(3, 7, 7);
+    hold_open();
+    walker* potion = hero(root(), 7, 7);
+    potion->set_invulnerable_left(200);
+    walker* innate = hero(root(), 9, 7);
+    innate->stats()->set_bit_flags(BIT_INVINCIBLE, 1);
+    paint(*levels[0], 9, 7, PIX_AIR);
+    paint(*levels[1], 9, 7, PIX_AIR);
+
+    tick_until_in(potion, *levels[2], 6);
+    tick_until_in(innate, *levels[2], 6);
+    ASSERT_EQ(levels[2], where(potion));
+    EXPECT_EQ(potion->stats()->max_hitpoints(), potion->stats()->hitpoints());
+    EXPECT_TRUE(potion->damage_numbers.empty());
+    ASSERT_EQ(levels[2], where(innate));
+    EXPECT_EQ(innate->stats()->max_hitpoints(), innate->stats()->hitpoints());
+}
+
+TEST_F(MissionExits, a_wounded_walker_dies_of_a_fall_and_nobody_is_credited)
+{
+    const auto levels = shaft(3, 7, 7);
+    hold_open();
+    walker* a = hero(root(), 7, 7);
+    a->set_owned_myguy(std::make_unique<guy>(FAMILY_SOLDIER));
+    a->myguy->kills = 0;
+    walker* bystander = hero(root(), 30, 30);
+    bystander->set_owned_myguy(std::make_unique<guy>(FAMILY_SOLDIER));
+    bystander->myguy->kills = 0;
+    bystander->myguy->exp = 0;
+    a->stats()->set_hitpoints(a->stats()->max_hitpoints() * 0.10f);
+    a->set_regen_delay(1000);  // no regeneration on the way down
+    std::array<std::uint32_t, 4> scores{};
+    std::copy(std::begin(root().m_score), std::end(root().m_score), scores.begin());
+    tw.events.clear();
+
+    tick(12);
+    EXPECT_TRUE(a->dead()) << "15% of full health is more than the 10% it had left";
+    EXPECT_EQ(levels[2], where(a)) << "it dies where it lands";
+    EXPECT_TRUE(holds_heart(*levels[2])) << "its heart drops in the level it landed in";
+    EXPECT_FALSE(holds_heart(root()));
+    EXPECT_TRUE(std::equal(scores.begin(), scores.end(), std::begin(root().m_score)))
+        << "no team scores";
+    const std::vector<og::sim::Event> events = tw.events.drain();
+    EXPECT_EQ(0, std::count_if(events.begin(), events.end(), [](const og::sim::Event& e) {
+                  return e.kind == og::sim::EventKind::ScoreChange;
+              }));
+    EXPECT_EQ(0, a->myguy->kills);
+    EXPECT_EQ(0, bystander->myguy->kills);
+    EXPECT_EQ(0u, bystander->myguy->exp);
+    EXPECT_EQ(0u, a->last_attacker_id()) << "no attacker";
+}
+
+TEST_F(MissionExits, air_with_no_level_below_is_a_pit_even_for_the_invulnerable)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* a = hero(root(), 7, 7);
+    a->set_invulnerable_left(200);
+    paint(root(), 7, 7, PIX_AIR);
+
+    tick();
+    EXPECT_TRUE(a->dead()) << "the entry level has a level above and none below: its air is a pit";
+    EXPECT_TRUE(a->damage_numbers.empty()) << "a pit is no damage";
+
+    // A link to a level that is not in the mission leads nowhere either.
+    upper.below_link = GameWorld::StackLink{};
+    root().above_link = GameWorld::StackLink{};
+    root().below_link = GameWorld::StackLink{40, 0, 0};
+    walker* b = hero(root(), 12, 7);
+    paint(root(), 12, 7, PIX_AIR);
+    tick();
+    EXPECT_TRUE(b->dead());
+}
+
+TEST_F(MissionExits, a_flyer_hovers_over_air)
+{
+    shaft(2, 7, 7);
+    hold_open();
+    walker* winged = hero(root(), 7, 7);
+    winged->stats()->set_bit_flags(BIT_FLYING, 1);
+    paint(root(), 9, 7, PIX_AIR);
+    walker* potion = hero(root(), 9, 7);
+    potion->set_flight_left(200);
+
+    tick(10);
+    EXPECT_EQ(&root(), where(winged)) << "a flyer never falls";
+    EXPECT_EQ(&root(), where(potion));
+    EXPECT_EQ(winged->stats()->max_hitpoints(), winged->stats()->hitpoints());
+    EXPECT_EQ(0, winged->fall_stories_for_test());
+}
+
+TEST_F(MissionExits, any_footing_but_air_ends_a_fall_uncharged)
+{
+    const auto levels = shaft(3, 7, 7);
+    hold_open();
+    walker* a = hero(root(), 7, 7);
+    const float max_hp = a->stats()->max_hitpoints();
+
+    tick();
+    ASSERT_EQ(levels[1], where(a));
+    ASSERT_EQ(1, a->fall_stories_for_test());
+    // It walks off the hole before the fall goes on.
+    put(a, 10, 10);
+    tick(4);
+    EXPECT_EQ(levels[1], where(a));
+    EXPECT_EQ(0, a->fall_stories_for_test()) << "ground under it ends the fall, uncharged";
+    EXPECT_EQ(max_hp, a->stats()->hitpoints());
+    EXPECT_TRUE(a->damage_numbers.empty());
+
+    // A fresh fall of two levels charges its own two levels, not the one abandoned.
+    ASSERT_TRUE(og::mission::move_now(*a, root(), px(7), px(7)));
+    tick_until_in(a, *levels[2], 8);
+    ASSERT_EQ(levels[2], where(a));
+    EXPECT_NEAR(max_hp * 0.85f, a->stats()->hitpoints(), 0.01f);
+}
+
+// --- Links and offsets -------------------------------------------------------------------
+
+TEST_F(MissionExits, exits_land_on_the_same_tile_shifted_by_the_links_offset)
+{
+    GameWorld& lower = add_level(2);
+    stack(root(), lower, 3, -2);
+    hold_open();
+    walker* a = hero(root(), 7, 7);
+    paint(root(), 7, 7, PIX_AIR);
+
+    tick();
+    ASSERT_EQ(&lower, where(a));
+    EXPECT_TRUE(on_cell(a, 10, 5)) << "tile (7, 7) of the entry level lies over (10, 5) below";
+
+    paint(lower, 12, 9, PIX_ZSTAIR_UP);
+    put(a, 12, 9);
+    tick_until_in(a, root(), 4);
+    ASSERT_EQ(&root(), where(a));
+    EXPECT_TRUE(on_cell(a, 9, 11)) << "tile (12, 9) below lies under (9, 11) of the entry level";
+}
+
+TEST_F(MissionExits, an_arrival_outside_the_target_grid_is_refused)
+{
+    GameWorld& lower = add_level(2);
+    stack(root(), lower, 30, 0);
+    hold_open();
+    walker* a = hero(root(), 15, 7);
+    paint(root(), 15, 7, PIX_AIR);
+
+    tick();
+    EXPECT_EQ(&root(), where(a)) << "(45, 7) is off the 40-wide level below: nothing is clear";
+    EXPECT_FALSE(a->dead()) << "it hovers";
+    EXPECT_TRUE(mission().transfers().empty());
+
+    root().below_link.dx = 0;
+    lower.above_link.dx = 0;
+    tick(6);
+    EXPECT_EQ(&root(), where(a)) << "a refused move waits six ticks";
+    tick();
+    EXPECT_EQ(&lower, where(a));
+}
+
+// --- Who takes an exit ---------------------------------------------------------------------
+
+TEST_F(MissionExits, a_corpse_an_ignored_walker_or_a_weapon_never_takes_an_exit_tile)
+{
+    GameWorld& lower = add_level(2);
+    stack(root(), lower);
+    hold_open();
+    for (int x = 4; x <= 10; x += 2)
+        paint(root(), x, 7, PIX_AIR);
+    walker* corpse = hero(root(), 4, 7);
+    corpse->set_dead(1);
+    walker* ignored = hero(root(), 6, 7);
+    ignored->set_ignore(1);
+    walker* knife = spawn(root(), 0, 8, 7, Order::Weapon, FAMILY_KNIFE);
+    walker* live = hero(root(), 10, 7);
+
+    corpse->take_exit_tile();
+    ignored->take_exit_tile();
+    knife->take_exit_tile();
+    EXPECT_TRUE(mission().transfers().empty()) << "a corpse, an ignored walker and a weapon stay";
+
+    live->take_exit_tile();
+    ASSERT_EQ(1u, mission().transfers().size()) << "the control: a live walker over air falls";
+    EXPECT_EQ(live->entity_id(), mission().transfers().front().entity_id);
+    EXPECT_EQ(TransferKind::Fall, mission().transfers().front().kind);
+}
+
+TEST_F(MissionExits, a_shot_over_air_flies_on)
+{
+    GameWorld& lower = add_level(2);
+    stack(root(), lower);
+    hold_open();
+    paint(root(), 5, 6, PIX_AIR);
+    paint(root(), 9, 6, PIX_AIR);
+    const auto shot = [this](int family, int cx) {
+        walker* k = spawn(root(), 0, cx, 6, Order::Weapon, family);
+        k->set_act_type(ACT_FIRE);
+        k->set_lineofsight(30);
+        k->set_lastx(0.0f);
+        k->set_lasty(0.0f);
+        return k;
+    };
+    walker* knife = shot(FAMILY_KNIFE, 5);
+    walker* rock = shot(FAMILY_ROCK, 9);
+
+    knife->act();
+    rock->act();
+    EXPECT_FALSE(knife->dead()) << "a shot over air flies on";
+    EXPECT_FALSE(rock->dead()) << "a rock, which dropped a floor of a stacked level, flies on too";
+    EXPECT_EQ(&root(), where(knife)) << "a shot never leaves its level";
+    EXPECT_EQ(&root(), where(rock));
+    EXPECT_TRUE(mission().transfers().empty());
+}
+
+TEST_F(MissionExits, air_and_stairs_are_plain_ground_in_a_level_with_no_stack_link)
+{
+    // A lone level.
+    paint(root(), 7, 7, PIX_AIR);
+    paint(root(), 10, 7, PIX_ZSTAIR_UP);
+    paint(root(), 13, 7, PIX_ZSTAIR_DOWN);
+    walker* on_air = hero(root(), 7, 7);
+    walker* on_up = hero(root(), 10, 7);
+    walker* on_down = hero(root(), 13, 7);
+    stander(root(), 1, 30, 50);
+    ASSERT_EQ(nullptr, root().mission());
+    tick(20);
+    for (walker* w : {on_air, on_up, on_down})
+    {
+        EXPECT_FALSE(w->dead()) << "no pit in a lone level";
+        EXPECT_EQ(&root(), where(w));
+    }
+    EXPECT_TRUE(on_cell(on_air, 7, 7));
+    EXPECT_TRUE(on_cell(on_up, 10, 7));
+    EXPECT_TRUE(on_cell(on_down, 13, 7));
+
+    // A level of a mission joined to the others by exit pads only.
+    GameWorld& other = add_level(2);
+    stander(other, 1, 20, 20);
+    tick(20);
+    for (walker* w : {on_air, on_up, on_down})
+    {
+        EXPECT_FALSE(w->dead()) << "no stack link: no pit";
+        EXPECT_EQ(&root(), where(w)) << "no stack link: no stairs";
+    }
+    EXPECT_TRUE(mission().transfers().empty());
+}
+
+TEST_F(MissionExits, a_walker_with_a_move_already_queued_takes_no_exit_that_tick)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    GameWorld& elsewhere = add_level(3);
+    GameWorld& under_elsewhere = add_level(4);
+    stack(elsewhere, under_elsewhere);
+    hold_open();
+    walker* a = hero(root(), 8, 8);
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+    paint(elsewhere, 6, 4, PIX_AIR);
+
+    ASSERT_TRUE(og::mission::request_transfer(*a, elsewhere, px(4), px(4), TransferKind::Script));
+    tick();
+    ASSERT_EQ(&elsewhere, where(a)) << "the first request of the tick wins over the stair";
+
+    put(a, 6, 4);
+    tick();
+    EXPECT_EQ(&under_elsewhere, where(a))
+        << "the stair queued nothing, so it started no cooldown: the air drops it at once";
+}
+
+TEST_F(MissionExits, a_refused_move_of_another_kind_starts_no_exit_cooldown)
+{
+    GameWorld& lower = add_level(2);
+    stack(root(), lower);
+    GameWorld& walled = add_level(3);
+    fill(walled, PIX_H_WALL1);
+    hold_open();
+    walker* a = hero(root(), 4, 4);
+    paint(root(), 6, 4, PIX_AIR);
+
+    ASSERT_TRUE(og::mission::request_transfer(*a, walled, px(10), px(10), TransferKind::Script));
+    tick();
+    ASSERT_EQ(TransferOutcome::Refused, mission().last_outcome(a->entity_id()));
+    ASSERT_EQ(&root(), where(a));
+
+    put(a, 6, 4);
+    tick();
+    EXPECT_EQ(&lower, where(a)) << "a script's refused move is no exit tile's: no cooldown";
+}
+
+TEST_F(MissionExits, a_dropped_exit_move_leaves_its_walker_where_it_went)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    GameWorld& elsewhere = add_level(3);
+    hold_open();
+    walker* a = hero(root(), 8, 8);
+
+    ASSERT_TRUE(og::mission::request_transfer(*a, upper, px(8), px(8), TransferKind::Stair));
+    ASSERT_TRUE(og::mission::move_now(*a, elsewhere, px(5), px(5)));
+    tick();
+    EXPECT_EQ(TransferOutcome::Dropped, mission().last_outcome(a->entity_id()));
+    EXPECT_EQ(&elsewhere, where(a));
+    EXPECT_TRUE(on_cell(a, 5, 5));
+}
+
+// --- Route planning -----------------------------------------------------------------------
+
+std::vector<std::pair<int, int>> route(walker* w, int gx, int gy)
+{
+    w->path_to_foe.clear();
+    w->find_path_to_point(px(gx), px(gy));
+    std::vector<std::pair<int, int>> cells;
+    for (PathState s : w->path_to_foe)
+        cells.emplace_back(GET_STATE_X(s) / GRID_SIZE, GET_STATE_Y(s) / GRID_SIZE);
+    return cells;
+}
+
+// Cells of a route on row 6 other than the gap at x = 18.
+int steps_on_air(const std::vector<std::pair<int, int>>& cells)
+{
+    return static_cast<int>(std::count_if(cells.begin(), cells.end(), [](const auto& c) {
+        return c.second == 6 && c.first != 18;
+    }));
+}
+
+TEST_F(MissionExits, a_non_flyers_route_goes_round_air_in_a_linked_level)
+{
+    GameWorld& lower = add_level(2);
+    stack(root(), lower);
+    GameWorld& unlinked = add_level(3);
+    // A row of air across both levels, with one gap of ground at x = 18.
+    for (int x = 0; x < 40; ++x)
+    {
+        paint(root(), x, 6, PIX_AIR);
+        paint(unlinked, x, 6, PIX_AIR);
+    }
+    paint(root(), 18, 6, PIX_GRASS1);
+    paint(unlinked, 18, 6, PIX_GRASS1);
+
+    walker* grounder = spawn(root(), 0, 4, 4);
+    const auto round = route(grounder, 4, 10);
+    ASSERT_FALSE(round.empty());
+    EXPECT_EQ(0, steps_on_air(round)) << "a walker that cannot fly plans no step onto the air";
+    EXPECT_NE(round.end(), std::find(round.begin(), round.end(), std::make_pair(18, 6)))
+        << "it crosses the row at the gap";
+
+    walker* flyer = spawn(root(), 0, 4, 4);
+    flyer->stats()->set_bit_flags(BIT_FLYING, 1);
+    EXPECT_GT(steps_on_air(route(flyer, 4, 10)), 0) << "a flyer crosses the air";
+
+    {
+        MissionLevelScope in_unlinked(unlinked);
+        walker* plain = spawn(unlinked, 0, 4, 4);
+        EXPECT_GT(steps_on_air(route(plain, 4, 10)), 0)
+            << "with no stack link the air is plain ground to the route";
+    }
+
+    // The same rule in the maps a bot's route is read from (Gameplay Fixes).
+    root().gameplay_fixes = 1;
+    walker* bot = spawn(root(), 0, 4, 4);
+    ASSERT_TRUE(bot->is_bot());
+    const auto mapped = route(bot, 4, 10);
+    EXPECT_GT(root().reach_maps.builds(), 0u) << "the bot's route was read from the maps";
+    ASSERT_FALSE(mapped.empty());
+    EXPECT_EQ(0, steps_on_air(mapped)) << "the maps keep the bot's route off the air too";
+}
+
+}  // namespace

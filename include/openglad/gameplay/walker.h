@@ -42,6 +42,9 @@ class statistics;
 namespace og::gameplay {
 class IRenderComponent;
 }
+namespace og::mission {
+enum class TransferKind : std::uint8_t;
+}
 
 // Opaque state type for pathfinding nodes. States are encoded grid coordinates
 // (not real pointers); the A* solver treats them as opaque handles and never
@@ -99,6 +102,11 @@ class walker : public og::sim::SimEntity
 			// Z-axis / multi-floor (no-ops / cheap on single-floor levels):
 			void change_floor(short new_floor); // relocate to a stacked floor + re-bucket in obmap
 			void apply_z_motion();              // per-tick fall-through-air / Z-stair transition
+			// A level of a mission with a stack link (og::mission, mission_exits.cpp): the exit
+			// tile under the walker's centre queues its move to the level above or below, and
+			// finish_exit_move finishes a stair's or a fall's move once the mission applied it.
+			void take_exit_tile();
+			void finish_exit_move(og::mission::TransferKind kind, bool moved);
 #ifdef TESTING
 			// Test-only oracle for the fall-damage accumulator (fall_stories_
 			// below); compiled out of production builds.

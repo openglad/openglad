@@ -6,6 +6,7 @@
  * (at your option) any later version.
  */
 #include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/mission_exits.h>
 
 #include <openglad/core/constants.h>
 #include <openglad/core/order.h>
@@ -297,9 +298,13 @@ void Mission::apply_transfers()
     std::vector<TransferRequest> queued;
     queued.swap(transfers_);
     outcomes_.clear();
-    // plumbing: the queue is applied in the order it was filled
+    // plumbing: the queue is applied in the order it was filled; an exit tile's move is finished
+    //   at once (mission_exits.cpp)
     for (const TransferRequest& request : queued)
+    {
         outcomes_.emplace_back(request.entity_id, apply(request));
+        finish_exit(root_, request, outcomes_.back().second);
+    }
 }
 
 void Mission::carry(GameWorld& source, GameWorld& target, walker& w)

@@ -30,6 +30,7 @@
 #include <openglad/core/constants.h>
 #include <openglad/core/pixdefs.h>
 #include <openglad/core/terrain_types.h>
+#include <openglad/gameplay/mission.h>
 
 class GameWorld;
 class walker;
@@ -429,11 +430,15 @@ bool terrain_passes(World& world, Walker& w, int x, int y, int f, StepTest test,
     // Non-flyers avoid "air" holes in pathing (they would fall), so
     // AI routes around pits and only changes floors via Z-stairs.
     // Gated on multifloor so single-floor expansion is unchanged.
-    // rule: On stacked levels a walker that cannot fly never plans a step onto air (it would fall);
-    //   flyers (permanent or potion) may.
+    // In a level of a mission air is an exit (og::mission, mission_exits.h)
+    // wherever the level has a stack link, so the same test asks for one.
+    // rule: On stacked levels, and in a level that has a stack link (where air drops a walker to the
+    //   level below, or is a pit), a walker that cannot fly never plans a step onto air (it would
+    //   fall); flyers (permanent or potion) may.
     // tests: SemPathing.a_non_flyer_never_plans_a_step_onto_air_on_stacked_levels
+    // tests: MissionExits.a_non_flyers_route_goes_round_air_in_a_linked_level
     if (test == StepTest::Step)
-        return !(multifloor && nonflyer &&
+        return !((multifloor || og::mission::has_stack_link(world)) && nonflyer &&
                  world.smoother_for_floor(f).query_genre_x_y(x / GRID_SIZE, y / GRID_SIZE) == TYPE_AIR);
     // rule: A walker that cannot fly never plans a diagonal past an air flank, on every level (a
     //   body swept over an air flank can clip its center into the hole and fall).

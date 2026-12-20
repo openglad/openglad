@@ -97,6 +97,10 @@ bool living::act_round()
 	// Z-axis: fall through air / take Z-stairs (multi-floor only; a cheap no-op
 	// on single-floor levels). May cause a pit death.
 	apply_z_motion();
+	// A level of a mission with a stack link: stairs and air move the walker
+	// to the level above or below (a no-op in any other level). May cause a pit
+	// death.
+	take_exit_tile();
 	// rule: A dead walker does nothing in its act; a walker that dies falling down a pit
 	//   (apply_z_motion) stops acting that same tick.
 	// tests: LivingCombat.living_act_bonus_rounds_and_dead_gate
