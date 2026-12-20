@@ -201,8 +201,11 @@ TEST_F(MissionStack, every_entity_of_an_assembled_mission_has_an_id_of_its_own)
         walkers.push_back(level->add_ob(Order::Living, FAMILY_SOLDIER));
         walkers.push_back(level->add_fx_ob(Order::Treasure, FAMILY_EXIT));
         walkers.push_back(level->add_weap_ob(Order::Weapon, FAMILY_KNIFE));
-        level->dead_list.push_back(level->entity_factory(Order::Living, FAMILY_SOLDIER));
-        walkers.push_back(level->dead_list.back().get());
+        // A body on the dead list was a living of the level first.
+        walker* corpse = level->add_ob(Order::Living, FAMILY_SOLDIER);
+        level->retire_corpse(corpse);
+        ASSERT_EQ(corpse, level->dead_list.back().get());
+        walkers.push_back(corpse);
         // A removed entity leaves its id in the level's log.
         (void)level->remove_ob(level->add_ob(Order::Living, FAMILY_ARCHER));
         ASSERT_FALSE(level->removed_entity_ids().empty());
