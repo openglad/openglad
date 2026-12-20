@@ -9556,7 +9556,9 @@ TEST_F(RenderEffects, a_hero_last_seen_beside_a_stair_glides_when_it_lands_on_or
                                   " to=" + std::to_string(1 - c.from);
         EXPECT_EQ(c.cause == 1, any_trace({frames[2]}, start));
         if (c.cause == 0)
+        {
             EXPECT_FALSE(any_trace({frames[2]}, "floor_glide start"));
+        }
     }
 }
 

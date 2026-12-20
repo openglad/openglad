@@ -1255,7 +1255,9 @@ void record(const char* scene, int scen, og::mission::TransferKind kind, bool ro
         ASSERT_NO_FATAL_FAILURE(walk.play("start"));
     EXPECT_TRUE(walk_onto_nearest(walk, kind)) << scene;
     if (round_trip && !::testing::Test::HasFatalFailure())
+    {
         EXPECT_TRUE(walk_onto_nearest(walk, kind)) << scene << ", back";
+    }
     s->world().end = 0;
     og::runtime::clear_local_transport_shadow(*og::runtime::current_game_session);
 }
