@@ -24,8 +24,8 @@ M.WAKES = {
   -- Under the Mountain (6): the deep den under the vault (level 1061)
   -- sends its skeletons up the stairs for as long as it stands; the den
   -- paces the descent. They climb to the company in the hall through the
-  -- gallery between (1062), which wakes with the vault, and the gallery's
-  -- own watch comes up to the hall from the first tick too.
+  -- gallery between (1062), which wakes with the vault, so the gallery's
+  -- own watch acts from the first tick too.
   [6] = { 1061, 1062 },
   -- The Frozen Wall (7): "Hold the Wall through the night." The Wild
   -- masses at the wall's foot (1071) and climbs the end stairs through the

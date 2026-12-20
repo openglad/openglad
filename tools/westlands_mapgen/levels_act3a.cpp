@@ -401,8 +401,12 @@ void build_deeping_wall(const LevelDataHooks& hooks)
     // one level of two floors the company's first pair stood over the gate
     // arch; as a mission the gate rank came first, and the curve-7
     // company's forty-seed average fell from 1.85 to 0.23 survivors. The
-    // courtyard reserves come first now and the gate rank last, and the
-    // siege camp eases 4 -> 3 (below): 1.80.)
+    // courtyard reserves come first now and the gate rank last. The siege
+    // camp below was eased 4 -> 3 with this muster (1.80) and is back at 4
+    // since 2026-12-20: with a generator's roll counting the livings of
+    // every level of the mission, the wall reads 1.45 with the camp at 4,
+    // 0.40 under the one map at an error of 0.39, which is no fall, and
+    // 0.23 with the gate rank first.)
     place_start(w, 1, 38, 19);
     place_start(w, 1, 40, 19);
     static constexpr int parapet_posts[8] = {8, 16, 24, 32, 46, 54, 62, 70};
