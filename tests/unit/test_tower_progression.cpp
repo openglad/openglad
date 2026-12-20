@@ -509,8 +509,17 @@ TEST_F(TowerProgressionTest,
         std::error_code ec;
         if (entry_gone)
         {
+            // Every file of the entry level: its level file, its grid and
+            // its decor plane.
             fs::remove(fss_of(entry), ec);
-            fs::remove(grid_of(entry), ec);
+            const std::string grid = og::data::level_grid_name(entry);
+            std::vector<fs::path> planes;
+            for (const auto& file : fs::directory_iterator(user / "pix", ec))
+                if (file.path().filename().string().rfind(grid, 0) == 0)
+                    planes.push_back(file.path());
+            ASSERT_FALSE(planes.empty());
+            for (const fs::path& plane : planes)
+                fs::remove(plane, ec);
         }
         else
         {
