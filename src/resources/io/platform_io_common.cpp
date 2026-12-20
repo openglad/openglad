@@ -557,7 +557,9 @@ CampaignMutationError mutate_packaged_campaign(const std::string& campaign_id,
 void remove_unpacked_level_files(int id, const std::string& grid)
 {
     std::error_code ec;
+    // Delete data file
     std::filesystem::remove(std::format("{}temp/scen/scen{}.fss", get_user_path(), id), ec);
+    // Delete terrain file
     std::filesystem::remove(std::format("{}temp/pix/{}.png", get_user_path(), grid), ec);
     std::filesystem::remove(std::format("{}temp/pix/{}_d0.png", get_user_path(), grid), ec);
 }

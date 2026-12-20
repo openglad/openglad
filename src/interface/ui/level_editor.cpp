@@ -687,6 +687,10 @@ public:
     // levels outside what it reaches (its own entry level) were dropped:
     // saving it cuts them in its files, so Save asks first.
     bool saving_cuts_links = false;
+    // The campaign package the mission was opened from or last saved into.
+    // File > Campaign > Load without its first level keeps the mission open
+    // in another campaign: Save then copies it in, as Save As does.
+    std::string mission_package;
 
     // The level being edited (eds().current_level, its mission index), the
     // entry level when that index names none.
@@ -941,14 +945,23 @@ const char* dropped_link_reason(og::data::MissionLoadError why)
 
 bool LevelEditorData::loadLevel(int id)
 {
+    const int held = level->world().id;
     level->world().id = id;
     og::data::MissionLoadReport report;
     const bool result = level->load(og::data::MissionLoadMode::Lenient, &report);
     eds().current_level = 0; // edit the entry level after a load
-    if (result)
+    if (!result)
+    {
+        // A load that fails leaves the mission the editor holds as it was,
+        // and under its own number: a save then writes that mission (and
+        // deletes the levels taken out of it) where it came from.
+        level->world().id = held;
+    }
+    else
     {
         member_metadata = std::move(report.member_metadata);
         removed_levels.clear();
+        mission_package = get_mounted_campaign();
         // An interior level opened on its own: the links that lead back
         // into its mission name a level that is not interior.
         const bool opened_inside =
@@ -998,6 +1011,10 @@ void LevelEditorData::go_to_level(GameWorld& target)
     rect_selecting = false;
     dragging = false;
     reset_mode_buttons();
+    // The minimap shows the level now edited, at its size. Its own draw
+    // bakes again only while the mission holds more than one level, and the
+    // level it baked may be the one just taken out.
+    restart_minimap();
     eds().redraw = 1;
 }
 
@@ -1193,11 +1210,13 @@ bool LevelEditorData::save_into_mounted_campaign()
             return write_mission();
         }) == CampaignMutationError::None;
     // The files of the levels taken out went with this save, and so did the
-    // links an interior level opened on its own had to its mission.
+    // links an interior level opened on its own had to its mission. The
+    // mission's files are in this package now.
     if (result)
     {
         removed_levels.clear();
         saving_cuts_links = false;
+        mission_package = mounted;
     }
 
     // Remount for consistency in PhysFS
@@ -1811,6 +1830,12 @@ void get_connected_level_exits(int current_level, const std::list<int>& levels, 
 
 bool LevelEditorData::saveLevel()
 {
+    // A mission brought over from another campaign is copied in under the
+    // same entry number: its interior levels take numbers free here (one
+    // of this campaign's own may hold theirs), and the levels taken out of
+    // it, and the links it cut, are in the campaign it came from.
+    if (mission_package != get_mounted_campaign())
+        return saveLevelAs(level->world().id);
     if (saving_cuts_links &&
         !yes_or_no_prompt("Save Level",
                           "This interior level was opened on its own. Saving it "
@@ -2648,13 +2673,23 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
             if(!cancel)
             {
                 // New level (a lone one: clearing the entry level drops its
-                // mission)
+                // mission). It takes the entry level's number, so the next
+                // save deletes the files of the interior levels as it does
+                // those of levels taken out: no mission would reach them.
+                // A mission opened from inside another holds that one's
+                // levels; they stay, and saving over the opened number still
+                // cuts its links, so the save still asks.
+                if (!saving_cuts_links)
+                {
+                    for (int index = 1; index < og::mission::level_count(level->world()); ++index)
+                        removed_levels.emplace_back(
+                            og::mission::level_at(level->world(), index)->id,
+                            member_metadata[static_cast<std::size_t>(index - 1)].grid_file);
+                }
                 level->clear();
                 level->create_new_grid();
                 eds().current_level = 0;
                 member_metadata.clear();
-                removed_levels.clear();
-                saving_cuts_links = false;
                 selection.clear();
                 restart_minimap();
                 eds().levelchanged = 1;
@@ -3091,7 +3126,9 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
         {
             if(yes_or_no_prompt("Clear Objects", "Delete all objects?", false))
             {
-                edited_level().delete_objects();
+                // The objects of the level edited; the mission keeps its
+                // other levels and theirs.
+                edited_level().delete_level_objects();
                 selection.clear();
                 refresh_minimap();
                 eds().levelchanged = 1;

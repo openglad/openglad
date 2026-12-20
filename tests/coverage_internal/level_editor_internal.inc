@@ -1057,8 +1057,16 @@ int level_editor_test_mission_save_flows()
     check(data.remove_top_level());
     check(og::mission::level_count(data.level->world()) == 2);
     check(has_file(top_id));
+    // A load that fails (no level 4242) keeps the mission on screen, under
+    // its own number, with the level taken out still to go: the save below
+    // writes and deletes the files of mission 1, and no level 4242 appears.
+    check(!data.loadLevel(4242));
+    check(data.level->world().id == 1);
+    check(og::mission::level_count(data.level->world()) == 2);
+    check(data.removed_levels.size() == 1 && data.removed_levels.front().first == top_id);
     check(data.saveLevel());
     check(!has_file(top_id));
+    check(!has_file(4242));
     check(has_file(1) && has_file(middle_id));
     check(data.loadLevel(1));
     check(og::mission::level_count(data.level->world()) == 2);
@@ -1123,6 +1131,50 @@ int level_editor_test_mission_save_flows()
     check(data.loadLevel(1));
     check(og::mission::level_count(data.level->world()) == 3);
 
+    // A mission carried into another campaign (File > Campaign > Load,
+    // declining that campaign's first level, keeps it open) is copied in by
+    // Save as Save As copies it: under its entry number, its interior level
+    // under a number free there. The level taken out of it is a file of the
+    // campaign it came from, so nothing of the other campaign is deleted,
+    // and the campaign it came from is left as it is.
+    {
+        const std::string other_id = "coverage.mission_save_other";
+        delete_campaign(other_id);
+        check(create_new_campaign(other_id));
+        // The other campaign holds a playable level 1012 of its own.
+        check(mount_guard.switch_to(other_id));
+        check(data.loadLevel(1));
+        check(data.saveLevelAs(1012));
+        check(has_file(1012) && is_playable(1012));
+        // Mission 1 of the first campaign, its top level taken out.
+        check(mount_guard.switch_to(helper_id));
+        check(data.loadLevel(1));
+        check(og::mission::level_count(data.level->world()) == 3);
+        eds().current_level = 2;
+        check(data.remove_top_level());
+        // Carried over and saved there.
+        check(mount_guard.switch_to(other_id));
+        check(data.saveLevel());
+        GameWorld* carried = og::mission::level_above(data.level->world());
+        check(data.level->world().id == 1);
+        check(carried != nullptr && carried->id == 1013);
+        check(has_file(1) && has_file(1013) && !has_file(middle_id));
+        check(has_file(1012) && is_playable(1012));
+        check(data.loadLevel(1));
+        check(og::mission::level_count(data.level->world()) == 2);
+        // Saved again there, it is that campaign's mission now: the save
+        // writes it in place.
+        check(data.saveLevel());
+        check(og::mission::level_above(data.level->world()) != nullptr &&
+              og::mission::level_above(data.level->world())->id == 1013);
+        // The first campaign still holds mission 1 as it was.
+        check(mount_guard.switch_to(helper_id));
+        check(has_file(middle_id) && has_file(1012));
+        check(data.loadLevel(1));
+        check(og::mission::level_count(data.level->world()) == 3);
+        delete_campaign(other_id);
+    }
+
     // An interior level opened on its own opens as an entry level with the
     // level it reaches; its link down to its entry level is dropped and
     // named, and saving it then asks first, because the save cuts that link.
@@ -1137,19 +1189,30 @@ int level_editor_test_mission_save_flows()
     check(!data.saveLevel());
     check(picker_testing_yes_or_no_queue_remaining() == 0);
     check(data.saving_cuts_links);
+    // A new level there takes the place of that interior level only: the
+    // level it reached belongs to mission 1 and keeps its files, and saving
+    // over that number still asks first.
+    eds().levelchanged = 0;
+    open_file_level_menu();
+    click_button(data.fileLevelNewButton);
+    check(og::mission::level_count(data.level->world()) == 1);
+    check(data.level->world().id == middle_id);
+    check(data.removed_levels.empty());
+    check(data.saving_cuts_links);
     check(data.loadLevel(1));
     check(og::mission::level_count(data.level->world()) == 3);
     check(!data.saving_cuts_links);
 
-    // A link to a level that does not exist opens dropped, and named.
+    // A link to a level that does not exist opens dropped, and named. (Save
+    // As puts the new level at number 7 and leaves mission 1 as it is.)
     eds().levelchanged = 0;
     open_file_level_menu();
     click_button(data.fileLevelNewButton);
     check(og::mission::level_count(data.level->world()) == 1);
     check(data.member_metadata.empty() && eds().current_level == 0);
-    data.level->world().id = 7;
     data.level->world().above_link = GameWorld::StackLink{4242, 0, 0};
-    check(data.saveLevel());
+    check(data.saveLevelAs(7));
+    check(has_file(middle_id) && has_file(1012));
     trace_clear();
     check(data.loadLevel(7));
     check(trace_contains("popup", "Level 7: link above to level 4242 dropped (missing level)."));
@@ -1197,6 +1260,29 @@ int level_editor_test_mission_save_flows()
         crowded.insert(1000);
         check(free_interior_level_number(2, crowded) == 1001);
     }
+
+    // A new level in place of a mission's entry level replaces the mission:
+    // the save that writes it deletes the files of the interior levels,
+    // which no mission would reach any more.
+    eds().levelchanged = 0;
+    open_file_level_menu();
+    click_button(data.fileLevelNewButton);
+    check(data.saveLevelAs(8));
+    check(data.add_level_above());
+    const int interior_of_8 = data.edited_level().id;
+    check(interior_of_8 == 1081);
+    check(data.saveLevel());
+    check(has_file(8) && has_file(interior_of_8));
+    eds().levelchanged = 0;
+    open_file_level_menu();
+    click_button(data.fileLevelNewButton);
+    check(og::mission::level_count(data.level->world()) == 1);
+    check(data.level->world().id == 8);
+    check(has_file(interior_of_8));
+    check(data.saveLevel());
+    check(has_file(8) && !has_file(interior_of_8));
+    check(data.loadLevel(8));
+    check(og::mission::level_count(data.level->world()) == 1);
 
     // delete_level takes the interior levels of its mission with it, but not
     // one another mission reaches: level 6's pad leads into 1051.
@@ -2424,13 +2510,16 @@ int level_editor_test_exercise_internal_helpers()
         check(data.level->world().grid.h == 60);
 
         // An explicit missing positive ID exercises the failed-load outcome:
-        // the requested ID remains visible, authored dirty state is retained,
-        // and a direct valid reload restores the exact scenario.
+        // the level on screen keeps its own number and its size (a save
+        // must not write it under the number that failed), authored dirty
+        // state is retained, and a direct valid reload restores the exact
+        // scenario.
         level_editor_testing_prompt_queue_push("9999");
         eds().levelchanged = 1;
         picker_testing_yes_or_no_queue_push(true);
         check(drive_level_picker(data.fileLevelLoadButton));
-        check(data.level->world().id == 9999);
+        check(data.level->world().id == 1);
+        check(data.level->world().grid.w == 40 && data.level->world().grid.h == 60);
         check(eds().levelchanged == 1);
         check(data.loadLevel(1));
         check(data.level->world().id == 1);
@@ -2714,6 +2803,142 @@ int level_editor_test_exercise_internal_helpers()
         click_button(data.levelDeleteObjectsButton);
         check(data.level->world().oblist.empty());
 
+        // On a mission of two levels every tool of the Level menu acts on the
+        // level being edited, standing on the entry level and then on the
+        // level above, and leaves the other level as it was (its size, its
+        // tiles, its objects). The mission keeps both levels throughout.
+        {
+            GameWorld& entry = data.level->world();
+            check(og::mission::level_count(entry) == 1);
+            check(data.add_level_above());
+            GameWorld* const upper = og::mission::level_at(entry, 1);
+            check(upper != nullptr);
+            struct LevelPicture
+            {
+                int w = 0;
+                int h = 0;
+                std::vector<unsigned char> tiles;
+                std::vector<const walker*> objects;
+                bool operator==(const LevelPicture&) const = default;
+            };
+            const auto picture = [](const GameWorld& level) {
+                LevelPicture shot;
+                shot.w = level.grid.w;
+                shot.h = level.grid.h;
+                shot.tiles.assign(level.grid.data.get(),
+                                  level.grid.data.get() + level.grid.w * level.grid.h);
+                for (const auto& uptr : level.oblist)
+                    shot.objects.push_back(uptr.get());
+                return shot;
+            };
+            const auto tile_at = [](const GameWorld& level, int x, int y) {
+                return static_cast<int>(
+                    level.grid.data[static_cast<std::size_t>(y * level.grid.w + x)]);
+            };
+            const auto all_grass = [](const GameWorld& level) {
+                return std::all_of(level.grid.data.get(),
+                                   level.grid.data.get() + level.grid.w * level.grid.h,
+                                   [](unsigned char tile) {
+                                       return tile == PIX_GRASS1 || tile == PIX_GRASS2 ||
+                                              tile == PIX_GRASS3 || tile == PIX_GRASS4;
+                                   });
+            };
+            // Both levels still in the mission, in their places (the level
+            // above would be gone with a mission dropped from the entry).
+            const auto mission_kept = [&entry, upper] {
+                return og::mission::level_count(entry) == 2 &&
+                       og::mission::level_at(entry, 1) == upper &&
+                       og::mission::level_above(entry) == upper;
+            };
+            for (int index = 0; upper != nullptr && index < 2; ++index)
+            {
+                eds().current_level = index;
+                GameWorld& edited = data.edited_level();
+                GameWorld& other = (index == 0) ? *upper : entry;
+                check(&edited == ((index == 0) ? &entry : upper));
+                // Each level holds a soldier and a lone carpet tile.
+                for (GameWorld* level : {&entry, upper})
+                {
+                    walker* soldier = level->add_ob(Order::Living, FAMILY_SOLDIER);
+                    check(soldier != nullptr);
+                    if (soldier != nullptr)
+                        soldier->setxy(GRID_SIZE, GRID_SIZE);
+                    level->grid.data[static_cast<std::size_t>(2 * level->grid.w + 2)] =
+                        PIX_CARPET_M;
+                }
+                const LevelPicture other_before = picture(other);
+                check(other_before.objects.size() == 1);
+
+                // Resmooth: the edited level's lone carpet takes its edges.
+                open_level_menu();
+                click_button(data.levelResmoothButton);
+                check(tile_at(edited, 2, 2) == PIX_CARPET_SMALL_TINY);
+                check(picture(other) == other_before);
+
+                // Clear all terrain: the edited level is grass, objects kept.
+                const std::size_t edited_objects = edited.oblist.size();
+                check(edited_objects > 0);
+                picker_testing_yes_or_no_queue_push(true);
+                open_level_menu();
+                click_button(data.levelDeleteTerrainButton);
+                check(all_grass(edited));
+                check(edited.oblist.size() == edited_objects);
+                check(picture(other) == other_before);
+
+                // Clear all objects: the edited level's objects go, the other
+                // level keeps its own, and the mission keeps both levels.
+                picker_testing_yes_or_no_queue_push(true);
+                open_level_menu();
+                click_button(data.levelDeleteObjectsButton);
+                const bool kept = mission_kept();
+                check(kept);
+                if (!kept)
+                    break;
+                check(edited.oblist.empty());
+                check(data.member_metadata.size() == 1);
+                check(picture(other) == other_before);
+
+                // Map size: the edited level grows, the other keeps its size.
+                const int grown_w = edited.grid.w + 1 + index;
+                const int grown_h = edited.grid.h + 2 - index;
+                level_editor_testing_prompt_queue_push(std::to_string(grown_w).c_str());
+                level_editor_testing_prompt_queue_push(std::to_string(grown_h).c_str());
+                LevelEditorDialogDismissState resize_dismiss;
+                LevelEditorTestingThread resize_driver(
+                    SDL_CreateThread(
+                        level_editor_dialog_dismiss_driver,
+                        "level_editor_mission_resize", &resize_dismiss),
+                    resize_dismiss);
+                check(resize_driver.valid());
+                if (resize_driver.valid())
+                {
+                    open_level_details_menu();
+                    click_button(data.levelDetailsMapSizeButton);
+                    const int resize_result = resize_driver.stop_and_join();
+                    level_editor_clear_dialog_dismissal_events();
+                    check(resize_result == 0);
+                }
+                else
+                    level_editor_testing_prompt_queue_ref().clear();
+                check(edited.grid.w == grown_w && edited.grid.h == grown_h);
+                check(picture(other) == other_before);
+                check(mission_kept());
+            }
+            // Back to a lone entry level of the size the checks below use,
+            // with no objects.
+            if (upper != nullptr && mission_kept())
+            {
+                eds().current_level = 1;
+                check(data.remove_top_level());
+            }
+            check(og::mission::level_count(entry) == 1);
+            eds().current_level = 0;
+            entry.resize_grid(6, 6);
+            data.drop_mismatched_decor_planes();
+            entry.delete_level_objects();
+            data.restart_minimap();
+        }
+
         open_mode_menu();
         click_button(data.modeObjectButton);
         check(data.mode == Mode::Object);
@@ -2832,6 +3057,14 @@ int level_editor_test_exercise_internal_helpers()
             const std::vector<unsigned char> entry_frame = panel_frame();
             check(entry_frame != upper_frame && entry_frame != lone_frame);
             check(data.remove_top_level());
+            check(panel_frame() == lone_frame);
+            // Taking out the level being edited brings the editor, and the
+            // minimap with it, back to the entry level, though a mission of
+            // one level no longer bakes its minimap on its own.
+            check(data.add_level_above());
+            check(panel_frame() != lone_frame);
+            check(data.remove_top_level());
+            check(&data.edited_level() == &data.level->world());
             check(panel_frame() == lone_frame);
 
             // The view scope the editor draws in: the pane shows the level

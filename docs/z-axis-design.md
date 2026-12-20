@@ -499,10 +499,11 @@ byte-identical; see docs/GAMEPLAY_FIXES_FROM_CLASSIC.md for the full audit):
 
 Per-object explicit Z within a floor. The v10 level format already
 round-trips each object's `worldz` (sub-floor z, save/load in `level_file_io`);
-`apply_z_motion` never resets it, so an authored height persists. The editor adds
-a brush Z height (keys **.** raise / **,** lower, shown in the panel) applied on
-placement, so objects can be elevated on a floor (renders higher; the cylinder
-lets low shots pass under).
+`apply_z_motion` never resets it, so an authored height persists. The editor
+once had a brush Z height (keys **.** raise / **,** lower, shown in the panel)
+applied on placement. That brush is gone now that the editor edits a mission
+of levels (docs/multi-level-design.md): the **.** and **,** keys do nothing in
+the editor and the panel shows no height.
 
 Floor ghosting is no longer a persistent option. It started as a per-player prefs toggle (`PREF_FLOOR_GHOST`), became
 the `graphics/floor_ghost` cfg toggle, and both are gone: the ghosts-ABOVE
