@@ -247,7 +247,7 @@ TEST(ClassicRespawn, hero_scheduled_on_death_and_revives_at_spawn_point)
     ASSERT_EQ(12, entry.ticks_left);
     ASSERT_EQ(128, entry.x) << "entry records the corpse's spawn point";
     ASSERT_EQ(128, entry.y);
-    ASSERT_EQ(0, entry.floor);
+    ASSERT_EQ(0, entry.level_index);
 
     arena.fx.tick(11);
     ASSERT_TRUE(hero->dead()) << "timer must run out before the revive";
@@ -797,7 +797,7 @@ TEST(ClassicRespawn, full_queue_blocked_evict_keeps_the_incoming_corpse)
         entry.ticks_left = 500;
         entry.x = 224;
         entry.y = 128;
-        entry.floor = 0;
+        entry.level_index = 0;
         w.respawn.respawn_queue.push_back(entry);
     }
 

@@ -219,16 +219,20 @@ constexpr std::uint8_t net_message_type_value(NetMessageType message_type) noexc
 // v18 on purpose: not one snapshot byte changes, this protocol byte already
 // rejects every v22 peer, and a content-free snapshot bump would only make
 // every stored snapshot/replay fixture mismatch for no byte change.
-// v24: a mission of several levels. Every entity gains a u8 level_index on
-// dirty bit 98 (field count 99), the index of the mission level it is in;
-// every keyframe and delta payload ends with the levels' tail (a u8 member
-// count, then per other level: i16 number, u8 awake, u32 rng_state, u32
-// level_tick_count, i32 living_count and a grid block); every sim event
-// gains a u8 level after `c`; every respawn anchor gains a u8 level index
-// after its y. Snapshot format v19, replay format v26. A lone world's
-// keyframe differs from v18's by the format byte, the level byte of each
-// entity record, one byte per respawn anchor (none on a classic level) and a
-// zero member count.
+// v24: a mission of several levels. Every entity loses sizez (i16) and
+// floor (u8), v23's dirty bits 88-89, so every later bit moves down by two;
+// its spawn_floor becomes spawn_level (bit 90), the index of its home level;
+// and it gains a u8 level_index on dirty bit 96 (field count 97), the index
+// of the mission level it is in. A respawn entry's last byte, its floor,
+// becomes its level_index in the same place. Every keyframe and delta
+// payload ends with the levels' tail (a u8 member count, then per other
+// level: i16 number, u8 awake, u32 rng_state, u32 level_tick_count, i32
+// living_count and a grid block); every sim event gains a u8 level after
+// `c`; every respawn anchor gains a u8 level index after its y. Snapshot
+// format v19, replay format v26. A lone world's keyframe differs from v18's
+// by the format byte, each entity record (three bytes fewer for sizez and
+// floor, one more at its end for the level byte), one byte per respawn
+// anchor (none on a classic level) and a zero member count.
 inline constexpr std::uint8_t kNetworkProtocolVersion = 24;
 
 // Global networked player-index cap (seats across ALL peers). Distinct from

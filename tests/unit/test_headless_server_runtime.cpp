@@ -109,8 +109,7 @@ std::vector<short> start_marker_teams_at(const GameWorld& world,
         {
             continue;
         }
-        if (marker->floor() == hero.floor() &&
-            marker->xpos() == hero.xpos() && marker->ypos() == hero.ypos())
+        if (marker->xpos() == hero.xpos() && marker->ypos() == hero.ypos())
         {
             teams.push_back(marker->team_num());
         }

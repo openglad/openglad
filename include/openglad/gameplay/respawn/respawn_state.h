@@ -50,10 +50,12 @@ struct RespawnEntry
     std::uint16_t ticks_left = 0;
     std::uint32_t walker_entity_id = 0;     // corpse id (scheduled corpses stay in oblist until fire)
     // Respawn location, filled at schedule time: the corpse's recorded spawn
-    // point when set, else where it fell.
+    // point when set, else where it fell. level_index is the index, in the
+    // mission, of the level the body lies in (0 in a world that is no
+    // mission).
     std::int16_t x = -1;
     std::int16_t y = -1;
-    std::uint8_t floor = 0;
+    std::uint8_t level_index = 0;
 };
 
 // The engine-owned respawn substate. Classic and scripted modes read/write

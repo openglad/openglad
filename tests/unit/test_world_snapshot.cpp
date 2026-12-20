@@ -474,8 +474,6 @@ void expect_entity_snapshot_eq(const og::sim::EntitySnapshot& expected,
     EXPECT_EQ(expected.ypos, actual.ypos);
     EXPECT_EQ(expected.sizex, actual.sizex);
     EXPECT_EQ(expected.sizey, actual.sizey);
-    EXPECT_EQ(expected.sizez, actual.sizez);
-    EXPECT_EQ(expected.floor, actual.floor);
     EXPECT_EQ(expected.team_num, actual.team_num);
     EXPECT_EQ(expected.real_team_num, actual.real_team_num);
     EXPECT_EQ(expected.user, actual.user);
@@ -564,7 +562,7 @@ void expect_entity_snapshot_eq(const og::sim::EntitySnapshot& expected,
     EXPECT_EQ(expected.do_bounce, actual.do_bounce);
     EXPECT_EQ(expected.spawn_x, actual.spawn_x);
     EXPECT_EQ(expected.spawn_y, actual.spawn_y);
-    EXPECT_EQ(expected.spawn_floor, actual.spawn_floor);
+    EXPECT_EQ(expected.spawn_level, actual.spawn_level);
     EXPECT_EQ(expected.possess_link, actual.possess_link);
     EXPECT_EQ(expected.kit_state, actual.kit_state);
     EXPECT_EQ(expected.possess_ticks, actual.possess_ticks);
@@ -3530,7 +3528,7 @@ TEST(WorldSnapshot, spawn_point_fields_round_trip_and_clamp_on_apply)
     ASSERT_NE(nullptr, captured);
     EXPECT_EQ(120, captured->spawn_x);
     EXPECT_EQ(88, captured->spawn_y);
-    EXPECT_EQ(1, static_cast<int>(captured->spawn_floor));
+    EXPECT_EQ(1, static_cast<int>(captured->spawn_level));
 
     const std::vector<std::uint8_t> bytes = og::sim::serialize_snapshot(keyframe);
     const og::sim::WorldSnapshot decoded = og::sim::deserialize_snapshot(bytes);
@@ -3748,13 +3746,13 @@ TEST(WorldSnapshot, gameplay_fixes_round_trips_keyframe_and_delta)
     EXPECT_EQ(0, mirror.gameplay_fixes);
 }
 
-// The three New Specials entity fields ride dirty bits 93-95: each setter
+// The three New Specials entity fields ride dirty bits 91-93: each setter
 // marks its own bit, and the values survive the wire to a mirror walker.
-TEST(WorldSnapshot, kit_fields_round_trip_and_mark_dirty_bits_93_to_95)
+TEST(WorldSnapshot, kit_fields_round_trip_and_mark_their_own_dirty_bits)
 {
-    EXPECT_EQ(93, og::dirty::BIT_POSSESS_LINK);
-    EXPECT_EQ(94, og::dirty::BIT_KIT_STATE);
-    EXPECT_EQ(95, og::dirty::BIT_POSSESS_TICKS);
+    EXPECT_EQ(91, og::dirty::BIT_POSSESS_LINK);
+    EXPECT_EQ(92, og::dirty::BIT_KIT_STATE);
+    EXPECT_EQ(93, og::dirty::BIT_POSSESS_TICKS);
 
     TestGameWorld fx;
     GameWorld& world = fx.world();
@@ -3801,17 +3799,17 @@ TEST(WorldSnapshot, kit_fields_round_trip_and_mark_dirty_bits_93_to_95)
     EXPECT_FALSE(mirrored->hidden());
 }
 
-// A special's rest rides dirty bits 96-97: each setter marks its own bit,
+// A special's rest rides dirty bits 94-95: each setter marks its own bit,
 // and the clock (ticks left and the rested slot) survives the wire and a
 // delta to a mirror walker exactly, so a mirror refuses the same press.
 //
 // RED (the two set_special_rest_* lines dropped from
 // apply_entity_snapshot_fields): Expected equality of these values: 360
 // mirrored->special_rest_left() Which is: 0
-TEST(WorldSnapshot, special_rest_round_trips_and_marks_dirty_bits_96_97)
+TEST(WorldSnapshot, special_rest_round_trips_and_marks_its_own_dirty_bits)
 {
-    EXPECT_EQ(96, og::dirty::BIT_SPECIAL_REST_LEFT);
-    EXPECT_EQ(97, og::dirty::BIT_SPECIAL_REST_SLOT);
+    EXPECT_EQ(94, og::dirty::BIT_SPECIAL_REST_LEFT);
+    EXPECT_EQ(95, og::dirty::BIT_SPECIAL_REST_SLOT);
 
     TestGameWorld fx;
     GameWorld& world = fx.world();

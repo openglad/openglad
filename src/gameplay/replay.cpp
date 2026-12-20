@@ -205,8 +205,6 @@ bool compare_entity_snapshot(const EntitySnapshot& expected,
     OG_REPLAY_COMPARE(ypos);
     OG_REPLAY_COMPARE(sizex);
     OG_REPLAY_COMPARE(sizey);
-    OG_REPLAY_COMPARE(sizez);
-    OG_REPLAY_COMPARE(floor);
     OG_REPLAY_COMPARE(team_num);
     OG_REPLAY_COMPARE(real_team_num);
     OG_REPLAY_COMPARE(user);
@@ -301,7 +299,7 @@ bool compare_entity_snapshot(const EntitySnapshot& expected,
     OG_REPLAY_COMPARE(do_bounce);
     OG_REPLAY_COMPARE(spawn_x);
     OG_REPLAY_COMPARE(spawn_y);
-    OG_REPLAY_COMPARE(spawn_floor);
+    OG_REPLAY_COMPARE(spawn_level);
     OG_REPLAY_COMPARE(possess_link);
     OG_REPLAY_COMPARE(kit_state);
     OG_REPLAY_COMPARE(possess_ticks);
@@ -483,7 +481,7 @@ bool compare_mode_snapshot_state(const WorldSnapshot& expected,
         OG_REPLAY_COMPARE(walker_entity_id);
         OG_REPLAY_COMPARE(x);
         OG_REPLAY_COMPARE(y);
-        OG_REPLAY_COMPARE(floor);
+        OG_REPLAY_COMPARE(level_index);
 
 #undef OG_REPLAY_COMPARE
     }

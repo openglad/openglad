@@ -202,7 +202,7 @@ std::optional<ClassicRespawnCameraFocus> classic_respawn_camera_focus(
             const bool home = control->spawn_x() >= 0 && control->spawn_y() >= 0;
             GameWorld* const level = og::mission::level_at(
                 world, home ? static_cast<int>(control->spawn_floor())
-                            : static_cast<int>(entry.floor));
+                            : static_cast<int>(entry.level_index));
             if (level == nullptr)
                 return std::nullopt;
             return ClassicRespawnCameraFocus{
@@ -218,7 +218,7 @@ std::optional<ClassicRespawnCameraFocus> classic_respawn_camera_focus(
             .x = static_cast<float>(entry.x),
             .y = static_cast<float>(entry.y),
             .floor = std::clamp<Sint32>(
-                static_cast<Sint32>(entry.floor), 0, max_floor),
+                static_cast<Sint32>(entry.level_index), 0, max_floor),
             .level = &world,
         };
     }

@@ -348,12 +348,15 @@ TEST(MissionNet, a_keyframe_of_a_three_level_mission_round_trips_every_level)
 }
 
 // A lone world's keyframe keeps the layout it had before missions, apart from
-// three differences: the format byte (19), one byte at the end of every
-// entity record (its level index, 0) and a zero member count at the very end.
-// (A level with respawn anchors, which a classic level never has, carries one
-// more byte per anchor: its level index.)
+// the format byte (19), every entity record and a zero member count at the
+// very end. A record no longer carries the floor the entity stood on (one
+// byte) and its height for collisions (sizez, two bytes), and it ends with
+// one byte more, its level index (0). (A level with respawn anchors, which a
+// classic level never has, carries one more byte per anchor: its level
+// index.)
 // Break: serialize_member_tail left out of the keyframe payload.
-TEST(MissionNet, a_lone_worlds_keyframe_differs_from_the_old_layout_by_three_bytes_only)
+// Break: the sizez and floor fields, their dirty bits and table rows put back.
+TEST(MissionNet, a_lone_worlds_keyframe_differs_from_the_old_layout_by_the_level_and_floor_bytes_only)
 {
     MissionSide lone;
     lone.living(0, 1, 160, 160);
@@ -371,9 +374,11 @@ TEST(MissionNet, a_lone_worlds_keyframe_differs_from_the_old_layout_by_three_byt
     // count), no guys (u32), one ob record (u32 count first), no effects, no
     // weapons, no removed ids (a u32 count each). A record is the guy id and
     // the entity id (u32 each) and the 275 bytes of every field of protocol
-    // v23 (dirty bits 1-97).
+    // v23 (dirty bits 1-97), of which sizez (i16) and floor (u8) are gone.
     constexpr std::size_t kWorldStateBytes = 539;
     constexpr std::size_t kOldRecordBytes = 4 + 4 + 275;
+    constexpr std::size_t kFloorAndSizezBytes = 1 + 2;
+    constexpr std::size_t kRecordFieldBytes = kOldRecordBytes - kFloorAndSizezBytes;
     const std::size_t grid_bytes =
         static_cast<std::size_t>(lone.root().grid.w) * lone.root().grid.h;
     const std::size_t records_offset = 1 + kWorldStateBytes + 4 + 4 + grid_bytes + 4 + 4 + 4;
@@ -381,13 +386,14 @@ TEST(MissionNet, a_lone_worlds_keyframe_differs_from_the_old_layout_by_three_byt
 
     EXPECT_EQ(og::sim::kSnapshotFormatVersion, payload[0]);
     EXPECT_EQ(19u, payload[0]) << "the format byte";
-    ASSERT_EQ(old_size + 1 + 1, payload.size()) << "one level byte, one member count";
-    EXPECT_EQ(0u, payload[records_offset + kOldRecordBytes]) << "the record ends with level 0";
+    ASSERT_EQ(old_size - kFloorAndSizezBytes + 1 + 1, payload.size())
+        << "no floor or sizez bytes, one level byte, one member count";
+    EXPECT_EQ(0u, payload[records_offset + kRecordFieldBytes]) << "the record ends with level 0";
     EXPECT_EQ(0u, payload.back()) << "the payload ends with a zero member count";
 
-    // The byte after the old record is the record's level index.
+    // The byte after the record's other fields is its level index.
     std::vector<std::uint8_t> moved = payload;
-    moved[records_offset + kOldRecordBytes] = 7;
+    moved[records_offset + kRecordFieldBytes] = 7;
     std::vector<std::uint8_t> framed(wire.begin(), wire.begin() + og::sim::kTransportHeaderSize);
     const std::vector<std::uint8_t> deflated = og::test_zlib::deflate_for_test(moved);
     framed[2] = static_cast<std::uint8_t>(deflated.size() & 0xffu);

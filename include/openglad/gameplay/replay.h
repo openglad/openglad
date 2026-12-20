@@ -58,8 +58,8 @@ namespace og::sim {
 // record inputs only), so a played-back HUD shows the layout as it was.
 // v26 records protocol-v24 snapshots (snapshot v19: a mission of several
 // levels, every entity's level byte and the levels' tail, so the first
-// snapshot of a mission carries every level); v25 readers must reject the
-// new protocol byte and vice versa.
+// snapshot of a mission carries every level, and no entity floor or sizez
+// byte); v25 readers must reject the new protocol byte and vice versa.
 inline constexpr std::uint8_t kReplayFormatVersion = 26;
 inline constexpr std::size_t kReplayHeaderSize = 32;
 

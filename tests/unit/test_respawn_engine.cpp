@@ -650,7 +650,7 @@ TEST(RespawnEngine, fired_entry_for_a_live_walker_id_does_not_retire_it)
     entry.walker_entity_id = live->entity_id();
     entry.x = 224;
     entry.y = 128;
-    entry.floor = 0;
+    entry.level_index = 0;
     arena.world().respawn.respawn_queue.push_back(entry);
 
     arena.fx.tick(2);

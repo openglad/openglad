@@ -654,6 +654,17 @@ Both send only when the same body is still driven. The snapshot format stays v18
 not one snapshot byte changes, and the protocol byte already rejects every
 v22 peer.
 
+Protocol v24 (snapshot v19, replay v26) carries a mission of several levels
+(see [multi-level-design.md](multi-level-design.md), section 10). Every
+entity record loses the floor byte and the `sizez` height of the stacked
+floors it replaces (v23's dirty bits 88 and 89, so every later bit moves down
+by two: the spawn point is 88-90, `possess_link`, `kit_state` and
+`possess_ticks` 91-93, the special's rest 94-95) and gains a `level_index`
+byte on bit 96, the index of the mission level the entity is in. The spawn
+point's third byte, `spawn_level`, is the index of the walker's home level,
+and a respawn entry's last byte is the index of the level its body lies in.
+`worldz` and `vz` (86-87) stay: they are a thrown weapon's arc.
+
 ### Core components (`og_gameplay`, SDL-free)
 
 | Component | File | Role |

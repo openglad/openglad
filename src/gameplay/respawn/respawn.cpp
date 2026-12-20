@@ -567,16 +567,16 @@ void schedule_respawn(GameWorld& world, walker* corpse)
     {
         entry.x = corpse->spawn_x();
         entry.y = corpse->spawn_y();
-        entry.floor = corpse->spawn_floor();
+        entry.level_index = corpse->spawn_floor();
     }
     else
     {
         entry.x = corpse->xpos();
         entry.y = corpse->ypos();
-        entry.floor = static_cast<std::uint8_t>(corpse->floor());
+        entry.level_index = static_cast<std::uint8_t>(corpse->floor());
     }
     GameWorld& body_level = og::mission::level_holding(world, corpse);
-    entry.floor = entry_level_byte(body_level, entry.floor);
+    entry.level_index = entry_level_byte(body_level, entry.level_index);
     respawn.respawn_queue.push_back(entry);
 
     scrub_corpse_drops(body_level, corpse, CorpseDropScrub::LifeGemOnly);
@@ -887,7 +887,7 @@ walker* classic_fire_ai_respawn(GameWorld& world, const RespawnEntry& entry)
     // tests: RespawnEngine.ai_corpse_stain_survives_until_the_respawn_fires
     // tests: RespawnEngine.fired_entry_for_a_live_walker_id_does_not_retire_it
     // tests: MissionTeam.a_bot_respawns_in_its_own_level
-    const int floor = in_mission(world) ? 0 : static_cast<int>(entry.floor);
+    const int floor = in_mission(world) ? 0 : static_cast<int>(entry.level_index);
     if (entry.x >= 0 && entry.y >= 0 &&
         classic_spot_clear(world, w, entry.x, entry.y, floor))
     {
@@ -896,7 +896,7 @@ walker* classic_fire_ai_respawn(GameWorld& world, const RespawnEntry& entry)
         ensure_obmap_registration(world, w);
         // Keep the placement durable: the replacement inherits the spawn
         // point, so its own later deaths respawn at the authored spot.
-        w->set_spawn_point(entry.x, entry.y, entry.floor);
+        w->set_spawn_point(entry.x, entry.y, entry.level_index);
         // The dude respawned: if the corpse it left is still there, delete
         // it — scrub its stain (a raised or eaten stain is already dead;
         // the scan then matches nothing) and retire the body the dead sweep
@@ -942,7 +942,7 @@ walker* classic_fire_ai_respawn(GameWorld& world, const RespawnEntry& entry)
 // names the entry level), which for a lone world is always the world itself.
 [[nodiscard]] GameWorld& bot_entry_level(GameWorld& world, const RespawnEntry& entry)
 {
-    GameWorld* const level = og::mission::level_at(world, entry.floor);
+    GameWorld* const level = og::mission::level_at(world, entry.level_index);
     // rule: A bot's respawn is fielded in the level its entry names; an entry naming a level the
     //   mission does not hold (and every entry of a lone world) fields it in the entry level.
     // tests: MissionTeam.a_bot_respawns_in_its_own_level

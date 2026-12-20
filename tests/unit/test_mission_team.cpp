@@ -750,7 +750,7 @@ TEST_F(MissionTeam, a_bot_respawns_in_its_own_level)
     kill(bot);
     tick();
     ASSERT_EQ(1u, root().respawn.respawn_queue.size());
-    EXPECT_EQ(1, root().respawn.respawn_queue[0].floor) << "the entry names the interior";
+    EXPECT_EQ(1, root().respawn.respawn_queue[0].level_index) << "the entry names the interior";
     tick(13);
 
     walker* back = alive_of_family(inner, FAMILY_ARCHER, 1);
@@ -781,7 +781,7 @@ TEST_F(MissionTeam, a_bot_entry_naming_no_level_of_the_mission_respawns_in_the_e
     entry.ticks_left = 1;
     entry.x = 400;
     entry.y = 400;
-    entry.floor = 7;
+    entry.level_index = 7;
     root().respawn.respawn_queue.push_back(entry);
     tick(2);
 

@@ -9988,7 +9988,7 @@ void queue_respawn(const walker* hero, int x, int y, int level)
     entry.walker_entity_id = hero->entity_id();
     entry.x = static_cast<std::int16_t>(x);
     entry.y = static_cast<std::int16_t>(y);
-    entry.floor = static_cast<std::uint8_t>(level);
+    entry.level_index = static_cast<std::uint8_t>(level);
     scr()->world().respawn.respawn_queue.clear();
     scr()->world().respawn.respawn_queue.push_back(entry);
 }

@@ -762,7 +762,7 @@ void serialize_respawn_state(std::vector<std::uint8_t>& buffer,
         append_u32(buffer, entry.walker_entity_id);
         append_i16(buffer, entry.x);
         append_i16(buffer, entry.y);
-        append_u8(buffer, entry.floor);
+        append_u8(buffer, entry.level_index);
     }
 }
 
@@ -801,7 +801,7 @@ void deserialize_respawn_state(ByteReader& reader,
         og::sim::RespawnEntry entry;
         // Clamp-on-read, the discipline the rest of the v10 surface applies at
         // apply time: a crafted queue entry drives classic_fire_respawn, which
-        // spawns from family/level and revives at floor. team stays a full byte
+        // spawns from family/level and revives at x/y. team stays a full byte
         // on purpose — classic levels field arbitrary team bytes and every
         // consumer takes the whole range (set_team_num is uint8).
         //
@@ -835,12 +835,13 @@ void deserialize_respawn_state(ByteReader& reader,
         const std::int16_t y = reader.read_i16("respawn_entry.y");
         entry.x = (x < 0 || y < 0) ? std::int16_t{-1} : x;
         entry.y = (x < 0 || y < 0) ? std::int16_t{-1} : y;
-        // floor is uint8 (>= 0) and takes the entity block's stance: the upper
-        // bound is a property of the world, not the wire, and grid_for_floor /
-        // the floor-keyed obmap both fall back safely for an unknown floor. A
-        // clamp here would need floor_count, which apply cannot promise is
-        // built yet — it would rewrite legitimate multifloor entries.
-        entry.floor = reader.read_u8("respawn_entry.floor");
+        // level_index is uint8 (>= 0) and is kept as it came: the upper bound
+        // is a property of the mission, not the wire, and every reader asks
+        // og::mission::level_at, which answers no level for an index the
+        // mission does not hold (a bot's respawn is then fielded in the entry
+        // level). A clamp here would need the level count, which apply cannot
+        // promise is known yet.
+        entry.level_index = reader.read_u8("respawn_entry.level_index");
         respawn.respawn_queue.push_back(entry);
     }
 }
@@ -2057,14 +2058,12 @@ void apply_entity_snapshot_fields(GameWorld& world,
     entity.set_worldz(snapshot.worldz);
     entity.set_sizex(snapshot.sizex);
     entity.set_sizey(snapshot.sizey);
-    entity.set_sizez(snapshot.sizez);
-    // snapshot.floor is uint8 (>= 0); Phase 2 adds the upper clamp to
-    // [0, floor_count) once GameWorld tracks a floor count.
-    entity.set_floor(static_cast<short>(snapshot.floor));
     // spawn_x/spawn_y use -1/-1 as the "never recorded" sentinel; collapse any
     // wire value with a negative half to the full sentinel so a crafted
-    // snapshot cannot invent a partially-set spawn point. spawn_floor is uint8
-    // (>= 0) like floor; the respawn fire path re-validates the spot anyway.
+    // snapshot cannot invent a partially-set spawn point. spawn_level is uint8
+    // (>= 0) and kept as it came, like the respawn entry's level byte: every
+    // reader asks og::mission::level_at, and the respawn fire path
+    // re-validates the spot anyway.
     std::int16_t safe_spawn_x = snapshot.spawn_x;
     std::int16_t safe_spawn_y = snapshot.spawn_y;
     if (safe_spawn_x < 0 || safe_spawn_y < 0)
@@ -2074,7 +2073,7 @@ void apply_entity_snapshot_fields(GameWorld& world,
     }
     entity.set_spawn_x(safe_spawn_x);
     entity.set_spawn_y(safe_spawn_y);
-    entity.set_spawn_floor(snapshot.spawn_floor);
+    entity.set_spawn_floor(snapshot.spawn_level);
     // possess_link applies as is (a stale id finds nothing); a HIDDEN flip
     // goes through set_hidden so the mirror's collision table follows it.
     entity.set_possess_link(snapshot.possess_link);
@@ -2672,11 +2671,9 @@ og::sim::EntitySnapshot capture_entity_snapshot(walker& entity,
     snapshot.ypos = entity.ypos();
     snapshot.sizex = entity.sizex();
     snapshot.sizey = entity.sizey();
-    snapshot.sizez = entity.sizez();
-    snapshot.floor = static_cast<std::uint8_t>(entity.floor());
     snapshot.spawn_x = entity.spawn_x();
     snapshot.spawn_y = entity.spawn_y();
-    snapshot.spawn_floor = entity.spawn_floor();
+    snapshot.spawn_level = entity.spawn_floor();
     snapshot.possess_link = entity.possess_link();
     snapshot.kit_state = entity.kit_state();
     snapshot.possess_ticks = entity.possess_ticks();
