@@ -9099,7 +9099,7 @@ inline constexpr FactPredicate kFacts_cleric_turn_no_undead_fixes_scen99[] = {
         "consequence: with the setting on a ring with foes but nothing undead is refused (NO UNDEAD IN RANGE) before any roll: no SOUND_HEAL, five combat sounds (the soldier bot, with no heading at tick 0, is refused the CHARGE that would rush nowhere and takes its ordinary act instead, fix W)"),
 };
 inline constexpr Mutation kMut_cleric_turn_no_undead_fixes_scen99 = {
-    "src/gameplay/walker_specials.cpp", 545,
+    "src/gameplay/walker_specials.cpp", 547,
     "if (!any_undead)",
     "if (!any_undead && false)",
     "Disables the refusal (the ring's undead check never refuses), so the cast goes on with only a living soldier in reach, turns nothing and plays SOUND_HEAL: EventKindExactly(play_sound, 5) reads 6."
@@ -12175,7 +12175,7 @@ inline constexpr FactPredicate kFacts_archer_charmed_arrow_in_flight_fixes_scen9
     // rng_drift: the blow is compute_base_damage's roll on the fire arrow's 7, 5.68 + rng(2) against no armour, so the rule allows exactly 6 or 7 hp and the band is those two values; commit 497a97652
 };
 inline constexpr Mutation kMut_archer_charmed_arrow_in_flight_fixes_scen99 = {
-    "src/gameplay/walker_specials.cpp", 811,
+    "src/gameplay/walker_specials.cpp", 813,
     "return this;",
     "return chain_head();",
     "Friendliness climbs the owner chain again for everything that does not ride a walker, so the fire arrow in the air follows the charmed archer onto the thief's side and passes him: WalkerHpRangeAtFinalTick(FAMILY_THIEF, 6800, 6900) reads 7500."

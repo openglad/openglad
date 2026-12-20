@@ -438,8 +438,10 @@ bool walker::teleport()
 	         --keep_going > 0);
 
 	// rule: With no usable marker the blink draws random grid cells until one is clear, testing
-	//   every draw; with none after 64 draws per cell it fails and stays put.
+	//   every draw; with none after 64 draws per cell it fails and stays put. A blink that lands
+	//   ends a fall in progress, uncharged.
 	// tests: WalkerSpecialsUnit.walker_specials_r11_special_and_teleport_paths, WalkerSpecialsUnit.teleport_rng_stream_is_legacy_shaped
+	// tests: MissionExits.a_blink_mid_fall_ends_the_fall_uncharged
 	// tests: WalkerSpecialsUnit.teleport_blocked_marker_denied_without_probe_eat
 	// tests: Blink.a_random_blink_tests_every_draw_and_lands_on_a_cell_first_drawn_after_two_hundred_tries, Blink.a_random_blink_with_no_clear_cell_gives_up_and_stays_put
 	if (keep_going > 0)
