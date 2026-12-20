@@ -940,8 +940,10 @@ TEST_F(MissionTeam, the_win_fold_keeps_a_hero_who_ends_the_mission_in_an_interio
     GameWorld& inner = add_level(2);
     walker* outside = hero(root(), 0, 320, 320, 21, 0);
     outside->myguy->name = "OUTSIDE";
+    outside->myguy->owner_save_slot = 0;
     walker* inside = hero(inner, 0, 400, 400, 22, 0);
     inside->myguy->name = "INSIDE";
+    inside->myguy->owner_save_slot = 1;
     inside->myguy->exp = 5000;
 
     const std::vector<walker*> heroes = og::mission::heroes(root());
@@ -963,10 +965,21 @@ TEST_F(MissionTeam, the_win_fold_keeps_a_hero_who_ends_the_mission_in_an_interio
     ASSERT_NE(save.team_list.end(), kept) << "the hero inside is kept";
     EXPECT_EQ(5000u, (*kept)->exp);
 
+    // The networked merge overlays each owned character on its own slot of
+    // the disk roster.
     SaveData merged;
     merged.reset();
+    for (std::size_t slot = 0; slot < 2; ++slot)
+    {
+        merged.team_list[slot] = std::make_unique<guy>(FAMILY_SOLDIER);
+        merged.team_list[slot]->id = static_cast<int>(21 + slot);
+        merged.team_list[slot]->name = (slot == 0) ? "OUTSIDE" : "INSIDE";
+    }
+    merged.team_size = 2;
     merged.merge_owned_guys_from(og::mission::heroes(root()), std::uint8_t{0});
-    EXPECT_EQ(2, static_cast<int>(merged.team_size));
+    ASSERT_EQ(2, static_cast<int>(merged.team_size));
+    ASSERT_NE(nullptr, merged.team_list[1]);
+    EXPECT_EQ(5000u, merged.team_list[1]->exp) << "the hero inside is merged";
 
     const std::vector<og::progression::WinShareContributor> shares =
         og::progression::collect_deployed_contributors(root());
