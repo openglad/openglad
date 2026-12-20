@@ -1231,7 +1231,7 @@ void record(const char* scene, int scen, og::mission::TransferKind kind, bool ro
     // The film follows the walk; the hero does not die of the level's foes.
     hero->stats()->set_max_hitpoints(30000.0f);
     hero->stats()->set_hitpoints(30000.0f);
-    Walk walk{s, server, hero, scene};
+    Walk walk{s, server, hero, scene, {}, 0};
     for (int i = 0; i < 3; ++i)
         ASSERT_NO_FATAL_FAILURE(walk.play("start"));
 
