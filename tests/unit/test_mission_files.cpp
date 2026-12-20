@@ -39,6 +39,7 @@
 #include <openglad/resources/level_data_hooks.h>
 #include <openglad/resources/level_file_io.h>
 #include <openglad/resources/level_selection.h>
+#include <openglad/resources/physfs_api.h>
 #include <openglad/resources/save_data.h>
 #include <openglad/server/match_stage.h>
 
@@ -1329,6 +1330,7 @@ TEST_F(MissionFiles, every_shipped_missions_first_keyframe_fits_one_snapshot_mes
     restore_default_campaigns();
     constexpr std::size_t kLargestMessage =
         og::sim::kTransportHeaderSize + std::numeric_limits<std::uint16_t>::max();
+    const std::string user_path = get_user_path();
     int missions = 0;
     std::size_t largest = 0;
     for (const std::string& campaign : list_campaigns())
@@ -1337,6 +1339,11 @@ TEST_F(MissionFiles, every_shipped_missions_first_keyframe_fits_one_snapshot_mes
             << campaign;
         for (const int id : list_levels_v())
         {
+            // A level written to the user directory (by a player, or by the
+            // tests before this one) is not shipped.
+            if (og::io::physfs_real_dir(std::format("scen/scen{}.fss", id))
+                    .starts_with(user_path))
+                continue;
             SCOPED_TRACE(std::format("{} level {}", campaign, id));
             LoadedMission mission(id);
             ASSERT_TRUE(mission.loaded);
