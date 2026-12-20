@@ -296,7 +296,11 @@ void build_wizards_vale(const LevelDataHooks& hooks)
     // livings of every level of the mission, as the tower of four floors
     // did: played on to tick 6,000 the tower holds 80.1 foes on average,
     // against 50.7 as one map and 127.5 while each storey counted its own.
-    // The fire pack's README, Sieges, has the counts.)
+    // The rest is not the generators': as one map a mage's blink could put
+    // it on another floor, mostly over the air beside the tower, and its
+    // falls killed 38 of the tower's mages a run, nearly all once the
+    // company was gone. A blink now lands in its own level. The fire
+    // pack's README, Sieges, has the counts.)
     place_generator(w, FAMILY_TOWER, 2, 1, 28, 26, 3);
     place_generator(w, FAMILY_TOWER, 2, 2, 28, 30, 3);
 

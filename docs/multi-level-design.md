@@ -664,7 +664,13 @@ from the first tick. A generator's roll and its MAXOBS stop count the livings
 of every level of the mission (4.2), as the one map's head-count did. Played
 on to tick 6,000 on ten seeds, the two towers hold 80.1 and 67.7 foes on
 average; as one map they held 50.7 and 51.8, and 127.5 and 113.2 while each
-generator counted the livings of its own level. In every other mission the
+generator counted the livings of its own level. The rest is the blink. As
+one map a mage's random blink drew a floor as well as a spot; most such
+blinks put it over the air beside the tower, and its falls killed 38 of the
+tower's mages a run by tick 6,000 on 14 (37 on 22), nearly all after the
+stand-in crew was gone. A blink lands in its own level (6.4), and the one
+map with its blink kept on the caster's floor holds 78.0 and 81.3 foes at
+tick 6,000. In every other mission the
 crew goes to the foes (a descent, a delve, a tower, a climb) or the attackers
 stand in the entry level, and a generator in an interior level starts when
 someone of the crew's side reaches its level. The campaign pack's README

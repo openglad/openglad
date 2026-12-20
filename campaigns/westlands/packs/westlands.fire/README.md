@@ -180,18 +180,50 @@ foes stay at 23.0 and about 20. Woken, the foes on average:
 | 14 as one map | 29.8 | 35.4 | 44.2 | 50.7 |
 | 14 own level | 32.7 | 41.8 | 74.0 | 127.5 |
 | 14 now | 30.7 | 36.2 | 54.0 | 80.1 |
+| 14 as one map, the blink kept on its floor | 29.9 | 36.8 | 54.1 | 78.0 |
 | 22 as one map | 26.3 | 31.3 | 41.6 | 51.8 |
 | 22 own level | 30.9 | 36.5 | 62.9 | 113.2 |
 | 22 now | 27.1 | 29.4 | 45.6 | 67.7 |
+| 22 as one map, the blink kept on its floor | 26.6 | 31.0 | 50.7 | 81.3 |
 
 Counting the livings of its own storey, a tower's generator neither slowed
 nor stopped once its mages had gone down, and on seed 42 The Tower of the
 Moon held 165 foes at tick 6,000, past the one map's stop. Counting the
-mission's, the towers muster nearer the one map: at tick 6,000 the head-count
-closes 62% of the gap on 14 and 74% on 22. The rest stays: between ticks
-3,000 and 6,000 the one map's towers added 6.5 and 10.2 foes, and now they
-add 26.1 and 22.1. A company that fights for long still meets a thicker tide
-than the one map sent.
+mission's, the towers' generators muster as the one map's did: logged per
+generator and per 300 ticks, they act on as many ticks, win their rolls at
+the rate the roll gives for the head-count, and find their spawn spot
+blocked as seldom (two or three times a run in either).
+
+The rest of the difference is foes dying. As one map, a mage's blink drew a
+floor at random as well as a spot, and a bot mage blinks whenever no foe
+stands within 110 pixels of it, all the time once the crew is gone. Most of
+those blinks put it over the open air beside the tower, and it fell two or
+three floors at 15% of its health for each floor past the first. The
+towers' mages wore themselves down so: on the ten seeds, 38 of them on
+average died of their falls by tick 6,000 on 14, and 37 on 22. A blink now
+lands in the caster's own level (docs/multi-level-design.md, 6.4), so no
+mage dies so and the foes add up. The one map with its blink kept on the
+caster's floor holds as many foes as the missions do (the rows above).
+
+The stand-in crew is gone before the difference opens. Of the one map's
+380 fall deaths on 14 and 373 on 22, 3 and 5 came while someone of the
+company's side still stood. On three of the ten seeds of 22 one of the two
+soldiers placed with the company (1,173 hit points) still stands at tick
+6,000 and kills the mages that come down to the court; on the other seven
+the tower holds 84.4 foes at tick 6,000.
+
+Every other mission of stacked levels was measured again with the mission's
+head-count (the crew of eight at curve, forty seeds, survivors at tick 600,
+seed for seed against the one map). Two read easier than the one map with
+their authored numbers and stay as authored. The White City (16) reads 1.25
+survivors (0.55 as one map, 1.50 while each generator counted its own
+level): 0.70 over the one map at an error of 0.20. The Black Gate (17)
+reads 5.95 survivors and 2,067
+damage taken (5.17 and 2,224 as one map, 5.50 and 2,217 while each
+generator counted its own level): 0.78 over the one map at an error of 0.28.
+The interior levels' foes now count in the roll of the entry level's
+generators, so those muster more slowly than while each counted its own
+level.
 
 Measured on The Frozen Wall with the stand-in crew of eight at crew level 4,
 Gameplay Fixes and New Specials on, forty seeds: survivors at tick 600 read

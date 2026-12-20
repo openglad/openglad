@@ -632,8 +632,11 @@ void build_tower_of_the_moon(const LevelDataHooks& hooks)
     // stop at MAXOBS count the livings of every level of the mission, as
     // in the tower of four floors: played on to tick 6,000 the tower holds
     // 67.7 foes on average, against 51.8 as one map and 113.2 while each
-    // storey counted its own. The fire pack's README, Sieges, has the
-    // counts.)
+    // storey counted its own. The rest is not the alarms': as one map a
+    // mage's blink could put it on another floor, mostly over the air
+    // beside the tower, and its falls killed 37 of the tower's mages a run,
+    // nearly all once the squad was gone. A blink now lands in its own
+    // level. The fire pack's README, Sieges, has the counts.)
     place_generator(w, FAMILY_TOWER, 2, 1, 29, 23, 3);
     place_generator(w, FAMILY_TOWER, 2, 2, 29, 23, 4);
 
