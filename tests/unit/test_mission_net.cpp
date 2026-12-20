@@ -400,39 +400,42 @@ TEST(MissionNet, a_snapshot_of_more_levels_than_a_mission_holds_is_refused)
 {
     MissionSide lone;
     lone.living(0, 1, 160, 160);
-    const WorldSnapshot keyframe =
+    WorldSnapshot most =
         lone.run([&] { return og::sim::capture_keyframe_snapshot(lone.root()); });
-    const std::vector<std::uint8_t> wire = og::sim::serialize_snapshot(keyframe);
-    const std::size_t payload_length =
-        static_cast<std::size_t>(wire[2]) | (static_cast<std::size_t>(wire[3]) << 8);
-    std::vector<std::uint8_t> payload = og::test_zlib::inflate_for_test(
-        wire.data() + og::sim::kTransportHeaderSize, payload_length);
-    ASSERT_EQ(0u, payload.back()) << "the member count";
-
-    const auto framed = [&wire](const std::vector<std::uint8_t>& bytes) {
-        std::vector<std::uint8_t> out(wire.begin(), wire.begin() + og::sim::kTransportHeaderSize);
-        const std::vector<std::uint8_t> deflated = og::test_zlib::deflate_for_test(bytes);
-        out[2] = static_cast<std::uint8_t>(deflated.size() & 0xffu);
-        out[3] = static_cast<std::uint8_t>((deflated.size() >> 8) & 0xffu);
-        out.insert(out.end(), deflated.begin(), deflated.end());
-        return out;
-    };
-    payload.back() = static_cast<std::uint8_t>(og::mission::kMaxLevels);
-    EXPECT_THROW((void)og::sim::deserialize_snapshot(framed(payload)), std::runtime_error);
-
-    WorldSnapshot too_many = keyframe;
     constexpr auto kMostLevels = static_cast<std::size_t>(og::mission::kMaxLevels);
-    too_many.members.resize(kMostLevels);
-    EXPECT_THROW((void)og::sim::serialize_snapshot(too_many), std::runtime_error);
-    too_many.members.resize(kMostLevels - 1);
-    for (og::sim::MemberSnapshot& member : too_many.members)
+    most.members.resize(kMostLevels - 1);
+    for (og::sim::MemberSnapshot& member : most.members)
     {
         member.grid_width = 1;
         member.grid_height = 1;
     }
-    EXPECT_EQ(kMostLevels - 1,
-              og::sim::deserialize_snapshot(og::sim::serialize_snapshot(too_many)).members.size())
+    const std::vector<std::uint8_t> wire = og::sim::serialize_snapshot(most);
+    EXPECT_EQ(kMostLevels - 1, og::sim::deserialize_snapshot(wire).members.size())
         << "31 other levels are a mission's most";
+
+    // The same payload with a 32nd other level: the count byte says 32 and
+    // one more well-formed level follows (each is 27 bytes: number, awake,
+    // random state, tick, living count and an empty grid block of 1 x 1).
+    constexpr std::size_t kMemberBytes = 2 + 1 + 4 + 4 + 4 + (1 + 1 + 1 + 1 + 4 + 4);
+    const std::size_t payload_length =
+        static_cast<std::size_t>(wire[2]) | (static_cast<std::size_t>(wire[3]) << 8);
+    std::vector<std::uint8_t> payload = og::test_zlib::inflate_for_test(
+        wire.data() + og::sim::kTransportHeaderSize, payload_length);
+    const std::size_t count_at = payload.size() - (kMostLevels - 1) * kMemberBytes - 1;
+    ASSERT_EQ(kMostLevels - 1, payload[count_at]) << "the member count";
+    payload[count_at] = static_cast<std::uint8_t>(kMostLevels);
+    const std::vector<std::uint8_t> last_level(
+        payload.end() - static_cast<std::ptrdiff_t>(kMemberBytes), payload.end());
+    payload.insert(payload.end(), last_level.begin(), last_level.end());
+    std::vector<std::uint8_t> framed(wire.begin(), wire.begin() + og::sim::kTransportHeaderSize);
+    const std::vector<std::uint8_t> deflated = og::test_zlib::deflate_for_test(payload);
+    framed[2] = static_cast<std::uint8_t>(deflated.size() & 0xffu);
+    framed[3] = static_cast<std::uint8_t>((deflated.size() >> 8) & 0xffu);
+    framed.insert(framed.end(), deflated.begin(), deflated.end());
+    EXPECT_THROW((void)og::sim::deserialize_snapshot(framed), std::runtime_error);
+
+    most.members.resize(kMostLevels);
+    EXPECT_THROW((void)og::sim::serialize_snapshot(most), std::runtime_error);
 }
 
 // The comparison behind replay checks and the transport's serialization check
