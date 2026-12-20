@@ -6,10 +6,11 @@
  * (at your option) any later version.
  */
 // The levels of a mission as scripts see them (docs/multi-level-design.md,
-// section 9): og.level_id, og.mission_levels, og.level_awake, og.in_level and
-// walker:send_to_level; a handle belongs to the level its entity is in; the
-// level hooks belong to each level and the mode hooks to the mission; and
-// the classic lineup stage counts and strips every level of a mission.
+// section 9): og.level_id, og.mission_levels, og.level_awake, og.wake_level,
+// og.in_level and walker:send_to_level; a handle belongs to the level its
+// entity is in; the level hooks belong to each level and the mode hooks to the
+// mission; and the classic lineup stage counts and strips every level of a
+// mission.
 
 #include "../test_family_hook_dispatch.h"
 #include "../test_game_world_fixture.h"
@@ -20,6 +21,7 @@
 
 #include <openglad/core/constants.h>
 #include <openglad/core/order.h>
+#include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
@@ -703,6 +705,8 @@ TEST_F(MissionScripts, a_number_outside_the_mission_is_a_script_error_for_every_
         "    local edge = og.oblist()[2]\n"
         "    try('in_level', og.in_level, 9, og.level_id)\n"
         "    try('awake', og.level_awake, 9)\n"
+        "    try('wake', og.wake_level, 9)\n"
+        "    try('wake negative', og.wake_level, -1)\n"
         "    try('send', hero.send_to_level, hero, 9, 96, 96)\n"
         "    try('wide', og.in_level, 4294967297, og.level_id)\n"
         "    try('negative', og.level_awake, -1)\n"
@@ -719,6 +723,10 @@ TEST_F(MissionScripts, a_number_outside_the_mission_is_a_script_error_for_every_
     EXPECT_TRUE(contains(vm_log(), "in_level\tfalse\tog.in_level: level 9 is not in the mission"))
         << join(vm_log());
     EXPECT_TRUE(contains(vm_log(), "awake\tfalse\tog.level_awake: level 9 is not in the mission"))
+        << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "wake\tfalse\tog.wake_level: level 9 is not in the mission"))
+        << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "wake negative\tfalse\tog.wake_level: level -1 is not in the mission"))
         << join(vm_log());
     EXPECT_TRUE(contains(vm_log(), "send\tfalse\tsend_to_level: level 9 is not in the mission"))
         << join(vm_log());
@@ -752,6 +760,8 @@ TEST_F(MissionScripts, a_lone_world_is_a_mission_of_one_level)
         "    og.log('levels', #levels, levels[1])\n"
         "    og.log('awake', og.level_awake(1))\n"
         "    og.log('other', pcall(og.level_awake, 2))\n"
+        "    og.log('wake self', og.wake_level(1), og.level_awake(1))\n"
+        "    og.log('wake other', pcall(og.wake_level, 2))\n"
         "    og.log('same', og.in_level(1, function(a, b)\n"
         "      return og.level_id(), a + b\n"
         "    end, 2, 3))\n"
@@ -781,6 +791,9 @@ TEST_F(MissionScripts, a_lone_world_is_a_mission_of_one_level)
     EXPECT_TRUE(contains(vm_log(), "levels\t1\t1")) << join(vm_log());
     EXPECT_TRUE(contains(vm_log(), "awake\ttrue")) << join(vm_log());
     EXPECT_TRUE(contains(vm_log(), "other\tfalse\tog.level_awake: level 2 is not in the mission"))
+        << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "wake self\ttrue\ttrue")) << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "wake other\tfalse\tog.wake_level: level 2 is not in the mission"))
         << join(vm_log());
     EXPECT_TRUE(contains(vm_log(), "same\t1\t5")) << join(vm_log());
     EXPECT_TRUE(contains(vm_log(), "elsewhere\tfalse\tog.in_level: level 2 is not in the mission"))
@@ -916,6 +929,114 @@ TEST_F(MissionScripts, a_level_that_first_dispatches_late_registers_nothing_twic
     EXPECT_TRUE(contains(vm_log(), "turn\t2")) << join(vm_log());
     EXPECT_EQ(1, count_prefixed(vm_log(), "chunk ran")) << join(vm_log());
     EXPECT_TRUE(root().scripts().host().errors().empty()) << vm_errors();
+}
+
+// --- og.wake_level -----------------------------------------------------------------
+
+TEST_F(MissionScripts, wake_level_wakes_a_sleeping_level_at_the_end_of_the_tick)
+{
+    spawn(root(), 0, 64, 64);
+    GameWorld& second = add_level(2);
+    GameWorld& third = add_level(3);
+    spawn(second, 1, 400, 400);
+    spawn(third, 1, 400, 400);
+    lua("og.register_level_hooks(1, {\n"
+        "  on_tick = function(level, tick)\n"
+        "    if tick == 2 then\n"
+        "      og.log('wake', og.wake_level(2), og.level_awake(2))\n"
+        "    end\n"
+        "    if tick >= 4 then\n"
+        "      og.log('again', og.wake_level(2), og.wake_level(1))\n"
+        "    end\n"
+        "    og.log('entry', tick, og.level_awake(2), og.level_awake(3))\n"
+        "  end,\n"
+        "})\n"
+        "og.register_level_hooks(2, {\n"
+        "  on_load = function(level) og.log('load', level, og.level_tick()) end,\n"
+        "  on_tick = function(level, tick) og.log('turn', level, tick) end,\n"
+        "})\n"
+        "og.register_level_hooks(3, {\n"
+        "  on_load = function(level) og.log('load', level) end,\n"
+        "  on_tick = function(level, tick) og.log('turn', level, tick) end,\n"
+        "})\n");
+
+    tick(2);
+    EXPECT_TRUE(contains(vm_log(), "wake\ttrue\tfalse"))
+        << "the answer is true, and the level is not awake before the end of the tick\n"
+        << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "entry\t2\tfalse\tfalse")) << join(vm_log());
+    EXPECT_TRUE(og::mission::is_awake(second)) << "awake at the end of the tick it was asked in";
+    EXPECT_EQ(0, count_prefixed(vm_log(), "load")) << "its first turn is on the next tick\n"
+                                                  << join(vm_log());
+    EXPECT_EQ(0, count_prefixed(vm_log(), "turn")) << join(vm_log());
+    EXPECT_EQ(0u, second.level_tick_count());
+
+    tick(4);
+    EXPECT_TRUE(contains(vm_log(), "load\t2\t0")) << "its on_load runs first, on its first turn\n"
+                                                 << join(vm_log());
+    EXPECT_EQ(1, count_prefixed(vm_log(), "load\t2")) << "once, though it was asked again\n"
+                                                     << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "turn\t2\t1")) << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "turn\t2\t4")) << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "entry\t3\ttrue\tfalse")) << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "again\ttrue\ttrue")) << join(vm_log());
+    EXPECT_EQ(4u, second.level_tick_count()) << "it stays awake with nobody of the players' in it";
+    EXPECT_FALSE(og::mission::is_awake(third)) << "asking one level wakes no other";
+    EXPECT_EQ(0, count_prefixed(vm_log(), "load\t3")) << join(vm_log());
+    EXPECT_EQ(0, count_prefixed(vm_log(), "turn\t3")) << join(vm_log());
+    EXPECT_TRUE(root().scripts().host().errors().empty()) << vm_errors();
+}
+
+TEST_F(MissionScripts, a_level_woken_by_the_entry_levels_on_load_sends_its_foes_up_the_stair)
+{
+    walker* hero = spawn(root(), 0, 64, 64);
+    hero->set_act_type(ACT_CONTROL);
+    GameWorld& below = add_level(2);
+    root().below_link = GameWorld::StackLink{2, 0, 0};
+    below.above_link = GameWorld::StackLink{1, 0, 0};
+    below.grid.data[static_cast<std::size_t>(12 + 8 * below.grid.w)] = PIX_ZSTAIR_UP;
+    walker* orc = spawn(below, 1, 64, 64);
+    orc->set_act_type(ACT_RANDOM);
+    lua("og.register_level_hooks(1, {\n"
+        "  on_load = function(level) og.log('siege', og.wake_level(2)) end,\n"
+        "})\n");
+
+    tick();
+    EXPECT_TRUE(contains(vm_log(), "siege\ttrue")) << join(vm_log());
+    ASSERT_TRUE(og::mission::is_awake(below)) << "woken on the mission's first tick";
+    EXPECT_EQ(0u, below.level_tick_count()) << "its first turn is the next tick";
+    EXPECT_EQ(64, orc->xpos());
+    EXPECT_EQ(64, orc->ypos());
+
+    int ticks = 0;
+    while (og::mission::level_of(*orc) != &root() && ticks < 1500)
+    {
+        tick();
+        ++ticks;
+    }
+    ASSERT_EQ(&root(), og::mission::level_of(*orc))
+        << "the orc walks to the stair, through the awake level, and up to the heroes; it is at "
+        << orc->xpos() << "," << orc->ypos();
+    ticks = 0;
+    while (orc->foe() != hero && ticks < 200)
+    {
+        tick();
+        ++ticks;
+    }
+    EXPECT_EQ(hero, orc->foe()) << "in the heroes' level it goes after the hero";
+    EXPECT_TRUE(root().scripts().host().errors().empty()) << vm_errors();
+}
+
+TEST_F(MissionScripts, wake_level_is_refused_while_the_pack_loads)
+{
+    spawn(root(), 0, 64, 64);
+    GameWorld& second = add_level(2);
+    spawn(second, 1, 400, 400);
+    lua("og.wake_level(2)\n", "top_level.lua");
+
+    tick(3);
+    EXPECT_TRUE(vm_error_contains("og.wake_level: the world API is dispatch-time only")) << vm_errors();
+    EXPECT_FALSE(og::mission::is_awake(second));
 }
 
 TEST_F(MissionScripts, the_pack_api_version_is_6)

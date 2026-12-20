@@ -271,8 +271,8 @@ void Mission::rehome(GameWorld& from, GameWorld& to)
     }
     assert(from.mission_->holder_ == &from && "a mission is carried outside every level's scope");
     // The mission object itself changes hands, so every field it holds (its levels, which of them
-    // are awake, the queued moves and their last outcomes, the arrival spots) goes with it and none
-    // can be left behind. Only what names the root is set again, below.
+    // are awake, the wakes a script asked for, the queued moves and their last outcomes, the arrival
+    // spots) goes with it and none can be left behind. Only what names the root is set again, below.
     to.mission_ = std::move(from.mission_);
     Mission& carried = *to.mission_;
     carried.root_ = &to;
@@ -472,22 +472,28 @@ void Mission::wake_levels()
     for (int index = 1; index < level_count(); ++index)
     {
         const GameWorld& level = *level_at(index);
-        const bool wakes = std::any_of(
-            level.oblist.begin(), level.oblist.end(), [this](const auto& uptr) {
+        const std::uint32_t bit = 1u << static_cast<unsigned>(index);
+        const bool wakes =
+            (wake_requests_ & bit) != 0 ||
+            std::any_of(level.oblist.begin(), level.oblist.end(), [this](const auto& uptr) {
                 const walker* ob = uptr.get();
                 return ob != nullptr && !ob->dead() && !ob->dormant() && !ob->hidden() &&
                        ob->query_order() == Order::Living &&
                        ob->is_friendly_to_team(static_cast<unsigned char>(root_->my_team)) != 0;
             });
         // rule: A sleeping level wakes at the end of the tick in which a live Living friendly to
-        //   the player's team stands in it, neither dormant nor hidden; it takes its first turn on
-        //   the next tick. A foe never wakes a level.
+        //   the player's team stands in it, neither dormant nor hidden, or a script asked it to
+        //   wake (og.wake_level); it takes its first turn on the next tick. A foe never wakes a
+        //   level, and a woken level stays awake until the mission ends.
         // tests: Mission.a_sleeping_level_takes_no_turn_until_a_hero_arrives
         // tests: Mission.a_dormant_or_hidden_friend_or_a_friendly_tent_does_not_wake_a_level
         // tests: Mission.a_foe_moved_into_a_sleeping_level_sleeps_with_it
+        // tests: MissionScripts.wake_level_wakes_a_sleeping_level_at_the_end_of_the_tick
+        // tests: MissionScripts.a_level_woken_by_the_entry_levels_on_load_sends_its_foes_up_the_stair
         if (wakes)
-            awake_ |= (1u << static_cast<unsigned>(index));
+            awake_ |= bit;
     }
+    wake_requests_ = 0;
 }
 
 short Mission::census() const
@@ -668,6 +674,20 @@ bool is_awake(const GameWorld& world) noexcept
 {
     const Mission* mission = mission_of(world);
     return (mission == nullptr) || mission->awake(mission->index_of(world));
+}
+
+void request_wake(GameWorld& level) noexcept
+{
+    Mission* mission = root_of(level).mission();
+    // rule: A script's wake asks nothing of a lone world (it is awake) and is kept for its level
+    //   until the waking step of the mission's tick (Mission::wake_levels), the step a hero's
+    //   arrival wakes a level in.
+    // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
+    // tests: MissionScripts.wake_level_wakes_a_sleeping_level_at_the_end_of_the_tick
+    // tests: Mission.a_carried_mission_is_the_same_object_with_every_field_it_held
+    if (mission == nullptr)
+        return;
+    mission->wake_requests_ |= 1u << static_cast<unsigned>(mission->index_of(level));
 }
 
 walker* find_by_id(GameWorld& world, std::uint32_t entity_id)

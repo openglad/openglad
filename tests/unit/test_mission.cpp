@@ -957,10 +957,15 @@ TEST_F(Mission, taking_a_level_out_moves_the_later_levels_down_with_their_flags_
 // A carry hands the Mission object itself to the new root, so whatever it
 // holds goes along (a field added to the class later included): its levels,
 // which of them are awake, the moves queued and the outcome of the last ones,
-// the arrival spots. Its census and exits, made for the world it left, are
-// made afresh for the new root, even within the same tick.
+// the arrival spots, the wakes a script asked for. Its census and exits, made
+// for the world it left, are made afresh for the new root, even within the
+// same tick. (A launch runs the entry level's on_load in the lobby's staged
+// world and carries that world's mission into the playing one, so a wake its
+// on_load asks for must survive the carry and wake the level on the first
+// tick.)
 // Break: copying the fields one by one into a new Mission (the arrival spots
-// were left behind); keeping the routes the old root's census made.
+// were left behind); keeping the routes the old root's census made; clearing
+// the script's wakes in the carry.
 TEST_F(Mission, a_carried_mission_is_the_same_object_with_every_field_it_held)
 {
     GameWorld& held = hold_open(2);
@@ -979,6 +984,8 @@ TEST_F(Mission, a_carried_mission_is_the_same_object_with_every_field_it_held)
     ASSERT_TRUE(mission().awake(2));
     ASSERT_EQ(TransferOutcome::Moved, mission().last_outcome(waiting->entity_id()));
     ASSERT_TRUE(og::mission::request_transfer(*mover, root(), 96, 96, TransferKind::Script));
+    og::mission::request_wake(held);  // what og.wake_level in an on_load asks
+    ASSERT_FALSE(mission().awake(1)) << "a wake waits for the waking step of a tick";
     mission().routes().refresh(root());
     ASSERT_EQ(1u, mission().routes().level(0).down.size());
     og::mission::Mission* const carried = root().mission();
@@ -1017,6 +1024,11 @@ TEST_F(Mission, a_carried_mission_is_the_same_object_with_every_field_it_held)
     ASSERT_EQ(1u, down.size()) << "the new root's stairs are read";
     EXPECT_EQ(7, down.front().x);
     EXPECT_EQ(7, down.front().y);
+
+    // The wake asked before the carry is the new root's to apply: level 2
+    // still holds only a foe, so nothing but that request wakes it.
+    to.tick();
+    EXPECT_TRUE(carried->awake(1)) << "the script's wake came along and woke level 2";
 }
 
 TEST_F(Mission, ids_are_unique_across_the_levels_of_a_mission)

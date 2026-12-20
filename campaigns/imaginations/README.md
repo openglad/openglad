@@ -252,7 +252,13 @@ above; seeds 42/1337/2025 read 5/6/3, 8/8/8 and 7/8/6. Level 3 holds its
 floor of 6. Level 1's three seeds sit under its floor of 7 recorded on
 2026-08-11; its files did not change, and its forty-seed mean has read
 about 6 since the ATTACK order, so the floor is older than this change
-and is left as recorded.)
+and is left as recorded. Those figures were measured with the sky's
+walkers at their family's base stats, because the measuring battle scaled
+the walkers of the entry level alone to their level and the difficulty;
+every host scales those of every level, and so does the measure now. With
+them at their level, level 3 reads 7.42 (seeds 7/8/6), against 7.45 before
+the Asteroid Castle became a mission (seed for seed -0.03, with an error of
+0.17); it holds its floor, and nothing is eased.)
 
 Gate (kill-all): 8-mixed at crew 1 reaches `level_done == 1` within 6000
 ticks on 3/3 seeds. Measured with `scripts/imaginations_playtest.sh` on

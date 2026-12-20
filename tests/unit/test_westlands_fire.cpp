@@ -21,7 +21,9 @@
  *     rng_.state_ pinned against a fire-pack-unregistered baseline);
  *   - taken-path sims: exact spawn names/teams/levels/tiles, the Sneak
  *     lvl-8-at-var0 / lvl-5-at-half-hp-at-var1 soften, provision drops
- *     per hard-road level, and spawn-tile footing on the shipped grids.
+ *     per hard-road level, and spawn-tile footing on the shipped grids;
+ *   - the sieges: The Frozen Wall wakes the levels the Wild stands in on
+ *     its first tick, and they sleep without the pack.
  *
  * Copyright (C) 1995-2002  FSGames. Ported by Sean Ford and Yan Shosh
  *
@@ -2466,5 +2468,67 @@ TEST_F(WestlandsFireSim, deeping_wall_merges_wages_and_provisions)
     expect_no_script_errors(lv);
 }
 
+// ---------------------------------------------------------------------------
+// Sieges (scripts/sieges.lua): a mission whose foes come to the company
+// wakes the levels they stand in from its entry level's on_load.
+// ---------------------------------------------------------------------------
+
+// What the first two ticks of The Frozen Wall did to the wall's foot (level
+// 1071, where the Wild masses) and the galleries (level 1072).
+struct FrozenWallStart
+{
+    bool foot_awake_at_load = true;
+    bool foot_awake = false;       // after the first tick
+    bool galleries_awake = false;  // after the first tick
+    std::uint32_t foot_turns = 0;  // turns the foot took in the two ticks
+};
+
+FrozenWallStart start_the_frozen_wall()
+{
+    FrozenWallStart start;
+    LoadedWestlandsLevel lv(7, 42);
+    EXPECT_TRUE(lv.loaded);
+    GameWorld* foot = og::mission::level_by_id(lv.world(), 1071);
+    GameWorld* galleries = og::mission::level_by_id(lv.world(), 1072);
+    EXPECT_NE(nullptr, foot) << "the wall's foot is level 1071 of the mission";
+    EXPECT_NE(nullptr, galleries) << "the galleries are level 1072 of the mission";
+    if (foot == nullptr || galleries == nullptr)
+        return start;
+    start.foot_awake_at_load = og::mission::is_awake(*foot);
+    lv.world().tick();
+    start.foot_awake = og::mission::is_awake(*foot);
+    start.galleries_awake = og::mission::is_awake(*galleries);
+    lv.world().tick();
+    start.foot_turns = foot->level_tick_count();
+    expect_no_script_errors(lv);
+    return start;
+}
+
+// The Frozen Wall (7): "Hold the Wall through the night." The company stands
+// on the wall top, the entry level; the Wild masses at the wall's foot and
+// climbs through the galleries to it. The top's on_load wakes the foot and
+// the galleries, so they wake at the end of the first tick and the Wild takes
+// its first turn on the second. Without the pack the foot sleeps until one
+// of the company goes down to it, and no foe there moves (the galleries wake
+// on the first tick either way: two archers of the Watch stand in them).
+// Break: deleting sieges.lua, or a level number in it that is no level of the
+// mission (a script error, which is only logged).
+TEST_F(WestlandsFireSim, the_frozen_wall_wakes_the_wild_at_the_walls_foot)
+{
+    const FrozenWallStart with_pack = start_the_frozen_wall();
+    EXPECT_FALSE(with_pack.foot_awake_at_load)
+        << "the foot is an interior level, asleep until something wakes it";
+    EXPECT_TRUE(with_pack.foot_awake) << "the top's on_load wakes the foot";
+    EXPECT_TRUE(with_pack.galleries_awake) << "and the galleries";
+    EXPECT_EQ(1u, with_pack.foot_turns)
+        << "the foot takes its first turn on the tick after its wake";
+
+    og::script::unregister_pack_scripts(kFirePackId);
+    og::script::unregister_pack_lib_modules(kFirePackId);
+    const FrozenWallStart bare = start_the_frozen_wall();
+    EXPECT_FALSE(bare.foot_awake) << "nobody of the company stands at the foot";
+    EXPECT_TRUE(bare.galleries_awake) << "the Watch's archers wake the galleries";
+    EXPECT_EQ(0u, bare.foot_turns) << "the Wild sleeps without the pack";
+}
 
 }  // namespace

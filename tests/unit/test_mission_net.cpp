@@ -994,6 +994,33 @@ TEST(MissionNet, a_level_waking_on_the_server_wakes_in_the_mirror_by_delta)
     EXPECT_EQ(host.level(1).rng_.state_, mirror.level(1).rng_.state_);
 }
 
+// A level a script wakes on the server (og.wake_level asks request_wake), with
+// nobody of the players' side in it, wakes on the mirror with that tick's
+// delta, and its clock rides the deltas after.
+// Break: wake_levels leaving out the levels a script asked to wake.
+TEST(MissionNet, a_level_a_script_wakes_on_the_server_wakes_in_the_mirror_by_delta)
+{
+    MissionSide host({2});
+    walker* hero = host.living(0, 0, 160, 160);
+    host.living(1, 1, 560, 560); // a foe in the sleeping level: the mission goes on
+    MissionSide mirror({2});
+    Link link(host, &mirror);
+    link.bind(hero);
+    link.sync();
+    ASSERT_FALSE(host.awake(1));
+    ASSERT_FALSE(mirror.awake(1));
+
+    host.run([&] { og::mission::request_wake(host.level(1)); });
+    link.step();
+    ASSERT_EQ("delta", link.broadcast());
+    ASSERT_TRUE(host.awake(1));
+    EXPECT_TRUE(mirror.awake(1));
+    link.step();
+    ASSERT_EQ(1u, host.level(1).level_tick_count());
+    EXPECT_EQ(1u, mirror.level(1).level_tick_count());
+    EXPECT_EQ(host.level(1).rng_.state_, mirror.level(1).rng_.state_);
+}
+
 // Damage numbers and the hit flash of a walker in an interior level reach
 // the mirror's walker, and the server empties and clears them after the
 // broadcast.

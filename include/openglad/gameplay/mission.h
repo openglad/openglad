@@ -154,6 +154,7 @@ private:
     friend void carry_mission(GameWorld& from, GameWorld& to);
     friend void rebind_levels(GameWorld& root);
     friend void share_settings(GameWorld& world);
+    friend void request_wake(GameWorld& level) noexcept;
 
     // Makes `member` a level of this mission: its root, the root's entity
     // services, context bindings and settings.
@@ -184,6 +185,9 @@ private:
     GameWorld* holder_;
     std::vector<std::unique_ptr<GameWorld>> members_;
     std::uint32_t awake_ = 1;  // bit i: level i is awake
+    // Bit i: a script asked level i to wake (request_wake); wake_levels wakes
+    // it with the levels a friend stands in and clears the bits.
+    std::uint32_t wake_requests_ = 0;
     std::vector<TransferRequest> transfers_;
     std::vector<std::pair<std::uint32_t, TransferOutcome>> outcomes_;
     Routes routes_;
@@ -225,6 +229,11 @@ Mission& make_root(GameWorld& world);
 // The level of `world`'s mission whose number is level_id, or null.
 [[nodiscard]] GameWorld* level_by_id(GameWorld& world, int level_id) noexcept;
 [[nodiscard]] bool is_awake(const GameWorld& world) noexcept;
+// Asks `level` to wake, for a script (og.wake_level): it wakes where a hero's
+// arrival wakes a level, at the end of the mission's next tick (the tick being
+// run, when one is), and takes its first turn on the tick after. A level that
+// is awake, and a lone world, stay as they are.
+void request_wake(GameWorld& level) noexcept;
 // GameWorld::find_by_id and GameWorld::tracks over every level of the mission.
 [[nodiscard]] walker* find_by_id(GameWorld& world, std::uint32_t entity_id);
 [[nodiscard]] bool tracks(GameWorld& world, const walker* candidate) noexcept;
@@ -260,11 +269,11 @@ void hand_settings(const GameWorld& root, GameWorld& member);
 // carry a loaded world's content into another world (the level load's commit,
 // LevelRuntimeData::attach_world, the staged-lobby adoption): `to`'s old
 // mission is dropped and `from`'s Mission object becomes `to`'s, with all it
-// holds (its levels, their awake flags, the queued moves and their outcomes,
-// the arrival spots); its census and exits are made afresh for `to`. Every
-// other level is told its new root and given `to`'s entity services, context
-// bindings and settings; `from` is left a lone world. Call it after `to` has
-// its services, bindings and settings.
+// holds (its levels, their awake flags, the wakes a script asked for, the
+// queued moves and their outcomes, the arrival spots); its census and exits
+// are made afresh for `to`. Every other level is told its new root and given
+// `to`'s entity services, context bindings and settings; `from` is left a
+// lone world. Call it after `to` has its services, bindings and settings.
 // `from` with no mission leaves `to` with none. Neither world may be a level
 // of another world's mission, and the mission is carried outside every
 // level's scope (asserted).

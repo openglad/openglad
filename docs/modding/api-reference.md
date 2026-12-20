@@ -110,7 +110,7 @@ Three companions live in the same chunk:
 | `og.pack{ id, version, title, authors }` | the pack header, for the multiplayer manifest. Optional, last one wins. |
 | `og.anims(name, { rows = N, frames = { {0,1,2}, false, ... } })` | a pack-shipped frame table a family can name in `animation` (`false` is a null row) |
 | `og.NIL` | the present-null: `sprite = og.NIL` CLEARS the field, where omitting the key keeps whatever is there |
-| `og.api.version` | `6` for this pack format (6 added the levels of a mission: `og.in_level`, `og.mission_levels`, `og.level_awake`, `w:level_id`, `w:send_to_level`); use it for feature detection when a pack supports several engine releases; `ext = {}` is accepted and ignored on any declaration |
+| `og.api.version` | `6` for this pack format (6 added the levels of a mission: `og.in_level`, `og.mission_levels`, `og.level_awake`, `og.wake_level`, `w:level_id`, `w:send_to_level`); use it for feature detection when a pack supports several engine releases; `ext = {}` is accepted and ignored on any declaration |
 
 None of the world API works at a chunk's top level — see R4 in the design
 doc. Declare, bind, and ask the world from inside a hook.
@@ -1086,7 +1086,8 @@ Row layout matches the built-in tables: `row = ani_type * 8 + curdir`.
 |---|---|
 | `og.level_id()` | The number of the level being run. |
 | `og.mission_levels()` | The level numbers of the mission, the entry level first, then the other levels in the order the mission holds them. A lone level answers `{ og.level_id() }`. |
-| `og.level_awake(level_id) → bool` | Whether that level of the mission is awake: the entry level always is, any other level from the first tick someone from the players' side stands in it. A number that names no level of the mission is a script error. |
+| `og.level_awake(level_id) → bool` | Whether that level of the mission is awake: the entry level always is, any other level from the first tick someone from the players' side stands in it, or from the tick a script wakes it. A number that names no level of the mission is a script error. |
+| `og.wake_level(level_id) → true` | Wakes that level of the mission, for a level whose foes come to the crew (a siege, an ambush): it wakes exactly as a hero's arrival wakes it, at the end of the tick, and takes its first turn on the next tick, its `on_load` first; `og.level_awake` reads `false` until the tick ends. It stays awake until the mission ends. Its foes then act and come up the stairs to the crew. The answer is always `true`: the level is awake, or will be from the next tick. A level that is already awake stays as it is; a lone level answers `true` for its own number. A number that names no level of the mission is a script error, and so is a call while the pack loads or from a campaign hook. Call it from the entry level's `on_load` to wake a level on the mission's first tick. |
 | `og.in_level(level_id, fn, ...)` | Calls `fn(...)` with that level of the mission as the level being run and returns what `fn` returns; see below. |
 | `og.level_tick()` | Tick counter for this level. |
 | `og.world_tick()` | The absolute world tick counter (snapshotted, so it survives a mid-level restore). In a mission it is the mission's clock, the same in every level. |

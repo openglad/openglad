@@ -14,7 +14,8 @@ before.
 1. **A level sleeps until someone from the players' side walks in.** Nothing in
    a sleeping level acts: no foe moves, no tent spawns, no script hook runs.
    From the moment it wakes it runs until the mission ends, whether or not
-   anybody is still inside.
+   anybody is still inside. A level script can wake a level itself, so a
+   mission whose foes come to the crew (a siege) wakes them from its start.
 2. **Stairs, holes and exit pads carry you to another level.** A staircase puts
    you on the matching stair of the level above or below. An air tile drops you
    onto the level below. An exit pad that leads to a level inside the mission
@@ -169,11 +170,12 @@ carry a loaded world into another one (`replace_loaded_world_state`,
 `LevelRuntimeData::attach_world`, `og::server::adopt_staged_world`) carry the
 mission with it and drop the destination's old mission. The mission object
 itself moves, so every field it holds goes along: its levels, which of them are
-awake, the queued moves and their outcomes, the arrival spots. The census and
-exits it made for the old root are thrown away and made afresh on the next
-question. Every member is then re-pointed at the new root and given the context
-bindings, entity services and settings the root gets, by the same function that
-binds a member when it joins. The source is left a lone world.
+awake, the wakes a script asked for, the queued moves and their outcomes, the
+arrival spots. The census and exits it made for the old root are thrown away
+and made afresh on the next question. Every member is then re-pointed at the
+new root and given the context bindings, entity services and settings the root
+gets, by the same function that binds a member when it joins. The source is
+left a lone world.
 `GameWorld::clear()` drops the mission. `GameWorld::move_entities_from` is
 never used on a world that has one.
 
@@ -271,7 +273,9 @@ arrival, a respawn, a snapshot's apply, `og.in_level`.
    levels and steps 3 to 6 are skipped and the transfer queue is emptied.
 3. Apply the transfers queued so far, in queue order (section 6).
 4. Wake every sleeping level that now holds a living, visible, non-dormant
-   character friendly to `my_team`.
+   character friendly to `my_team`. A level a script asked to wake
+   (`og.wake_level`, since the last time this step ran) wakes here too, by the
+   same step, and takes its first turn on the next tick.
 5. Mission tail, on the root: the foe census over every level (asleep
    included, hidden and dormant foes counted, as today) sets `level_done`: 0
    while any level holds a foe, 1 when none does and some level holds an exit
@@ -536,6 +540,7 @@ API (`og.api.version` becomes 6):
 | `w:floor()`, `w:set_floor(n)` | `w:level_id()` gives the level number; it is not `w:level()`, because `self.level` is already the walker's experience level and a method of that name would hide it. `w:send_to_level(id, x, y)` queues a move (6.2); it works on a sleeping level too. |
 | the floor argument of `query_genre`, `query_grid_passable`, `query_passable`, `query_object_passable`, `spawn_spot_clear`, `scrub_corpse_stain`, `body_spot_near` | `og.in_level(id, fn)` runs `fn` under that level's scope and returns what it returns. It works on a sleeping level. It is a script error for a number outside the mission, during load, and during campaign hooks. |
 | third result of `og.map_size()` | `og.mission_levels()` lists the level numbers; `og.level_awake(id)`. |
+| a floor whose foes climbed to the crew from the first tick | `og.wake_level(id)` wakes that level as a hero's arrival would (section 5, step 4) and answers true; it stays awake until the mission ends. A mission whose foes come to the crew (a siege, an ambush) calls it from the entry level's `on_load`. It is a script error for a number outside the mission, during load, and during campaign hooks. |
 | `w:sizez()` | nothing |
 
 `og.level_id()` gives the number of the level being run. `w:worldz()` stays: it
@@ -629,7 +634,17 @@ All 23 multi-floor levels (Westlands 13, Long Season 4, Concept 5, Imaginations
 The entry level is chosen by the rule of 3.4; the other floors become interior
 levels. Campaign scripts that named a floor name a level. The balance tables
 for these missions are measured again, because a mission now wakes one level at
-a time.
+a time. Of the 23 levels only one is staged as an attack on the crew: The
+Frozen Wall (Westlands 7), whose entry level wakes the wall's foot and
+galleries on its first tick (`og.wake_level`, from the campaign's pack), so the
+Wild climbs to the crew as it did. In every other one the crew goes to the
+foes (a descent, a delve, a tower, a climb) or the attackers stand in the
+entry level. A generator in an interior level of such a mission starts when
+the crew reaches its level, no sooner: the deep den under the vault of Under
+the Mountain (Westlands 6) and the storey generators of the two towers the
+crew climbs, The Wizard's Vale (14) and The Tower of the Moon (22), sent their
+foes to the crew from the first tick while each was one level of several
+floors.
 
 ## 14. Removed
 

@@ -371,13 +371,28 @@ the error of the mean in parentheses). The first three seeds, 42 / 1337 /
 |---|---|---|---|---|
 | 3 Saltmere Bell (7) | 7.72 (0.07) [7.70] | 7.95 (0.03) [7.95] | 8 / 8 / 7 | 8 / 8 / 7 |
 | 10 The Ledger Debt (1) | 5.33 (0.33) [5.55] | 7.88 (0.05) [7.90] | 8 / 2 / 4 | 7 / 8 / 8 |
-| 11 Cold Seams (5) | 6.75 (0.19) [6.60] | 7.62 (0.10) [7.55] | 8 / 5 / 6 | 8 / 8 / 8 |
+| 11 Cold Seams (5) | 6.75 (0.19) [6.60] | 6.95 (0.18) [6.85] | 8 / 5 / 6 | 7 / 4 / 7 |
 | 18 The Warm Mint (0) | 0.12 (0.12) [0.00] | 0.03 (0.03) [0.05] | 0 / 0 / 0 | 0 / 0 / 0 |
 
-All four stay at or over their floors on every one of the three seeds,
-and none fell. Three read higher, by more than two errors: the crew at
-the entry level no longer meets the interior level's foes before tick
-600.
+None fell. Two read higher, by more than two errors: the crew at the
+entry level no longer meets the interior level's foes before tick 600.
+Cold Seams reads as before (seed for seed +0.20, with an error of 0.23);
+its seed 1337 reads 4, one under the floor of 5 recorded on 2026-07-09,
+where it read 5 before. The floors are the measurements of their day and
+no longer gates (the update of 2026-11-02 above), the forty-seed mean did
+not fall, and the win gate below holds, so the floor is left as recorded
+and nothing was eased for it.
+
+The measure first read these missions with the walkers of their interior
+levels at their family's base stats: the measuring battle scaled the
+walkers of the entry level alone to their level and the difficulty, where
+every host scales those of every level. It now scales every level's, and
+the "now" column is that measure. Saltmere Bell, The Ledger Debt and The
+Warm Mint read as they did. Cold Seams read 7.62 (0.10) [7.55], seeds
+8 / 8 / 8, with the deep seams' foes unscaled, and reads 6.95 (0.18)
+[6.85], seeds 7 / 4 / 7, with them at their level. The playtest script
+below always scaled every level's walkers, so the win gates and the
+retune of Cold Seams stand.
 
 The win gates were measured with `scripts/longseason_playtest.sh`
 (6,000 ticks, crew at curve, roster B, the eight mixed): runs that clear

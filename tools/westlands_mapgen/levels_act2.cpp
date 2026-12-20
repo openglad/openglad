@@ -168,8 +168,12 @@ void build_under_the_mountain(const LevelDataHooks& hooks)
                      gallery_skeletons[i][1], (i % 3 == 0) ? 1 : 2);
     // The deep den at lvl 3, not the shipped 5 (E6): its skeletons ROAM up
     // the stairs forever, and with the full gallery watch restored above,
-    // the shipped-hot trickle grinds an entry-power lvl-4 crew to nothing
-    // by tick 6000. The guards hold; the den paces the descent.
+    // the shipped-hot trickle ground an entry-power lvl-4 crew to nothing
+    // by tick 6000. The guards hold. (While the descent was one level of
+    // three floors the den mustered from the first tick and paced the
+    // descent. The vault is a level of its own now, 1061, asleep until the
+    // company comes down into it: the den makes nothing on the way down,
+    // and musters from the company's arrival in the vault.)
     place_generator(w, FAMILY_BONES, 2, 0, 27, 52, 3);
     place_living(w, FAMILY_FIREELEMENTAL, 2, 0, 29, 38, 10, true); // keeper
 
@@ -245,11 +249,13 @@ void build_under_the_mountain(const LevelDataHooks& hooks)
 // rejoins the main road at 5 The High Pass): the wall IS the arena — storey 0
 // at its base (wild north, farm villages south), storey 1 the brazier-lit
 // interior galleries, storey 2 the open-sky top ribbon, each a level of the
-// mission. The player's crew enters on the top (the entry level), at the
-// Watch posts. The Wild (team 2) waits at the wall's foot, in a level that
-// sleeps until someone of the Watch or the company goes down into it; from
-// then on it climbs from the north via the end stairs. Reward-flavored: the
-// Watch's pay chest and stores are theirs.
+// mission. The player's crew enters on the top (the entry level) and mans
+// the Watch posts; the Wild (team 2) climbs from the north via the end
+// stairs. The wall's foot and the galleries are interior levels, which sleep
+// until someone of the company stands in them, so the campaign pack
+// (westlands.fire, scripts/sieges.lua) wakes both from the top's on_load and
+// the Wild climbs from the first tick. Reward-flavored: the Watch's pay chest
+// and stores are theirs.
 void build_frozen_wall(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(7, true, &hooks);

@@ -112,6 +112,46 @@ Each action re-checks its own key against a direct dispatch, and the
 provision cap refuses past tier 3 — so the 26→1 replay loop and the
 backtrack exits can re-farm score, but never re-open a source or a sink.
 
+## Sieges
+
+A level of a mission sleeps until someone of the company stands in it
+(docs/multi-level-design.md). `scripts/sieges.lua` wakes the levels of a
+mission whose foes come to the company, from the entry level's `on_load`
+(`og.wake_level`), so they climb from the first tick. It reads no var and
+draws no randomness, and it runs on every save, so on these missions a run
+with the pack is not a run without it.
+
+| Mission | Levels woken | Why |
+|---|---|---|
+| 7 The Frozen Wall | 1071 (the wall's foot), 1072 (the galleries) | "Hold the Wall through the night": the Wild climbs from the foot to the Watch on the top, where the company enters. A foe goes only through awake levels, so the galleries wake with the foot. |
+
+Every other mission of stacked levels is one the company walks into (a
+descent, a delve, a tower or a climb), or one whose attackers stand in the
+entry level already: their levels wake when the company arrives. Their
+generators wait with them. The deep den under the vault of Under the
+Mountain (6) and the generators on the storeys of the towers of The Wizard's
+Vale (14) and The Tower of the Moon (22) muster from the company's arrival
+in their level; while each was one map of several floors they mustered from
+the first tick and sent their foes to the company. Those three stay asleep:
+the company goes to them, and the alarms of the Tower of the Moon answer a
+squad that lingers inside it.
+
+Measured on The Frozen Wall with the stand-in crew of eight at crew level 4,
+Gameplay Fixes and New Specials on, forty seeds: survivors at tick 600 read
+0.10 (0.05) when the wall was one map of three floors, 0.15 (0.08) with the
+foot asleep and 0.17 (0.11) with it woken; the crew's damage taken by then
+2,049, 1,916 and 1,917. The crew is wiped out by then on almost every seed
+of every measure, so the survivors sit on their floor and cannot judge the
+level. Played on to tick 6,000 (`scripts/westlands_playtest.sh`, the same
+crew, ten seeds), the crew is gone by tick 600 on nine runs of ten as one
+map (the last at tick 1,500) and on eight woken (the other two at tick
+900), and the Wild ends the run 34.0 strong on average as one map and 38.1
+woken. The stand-in crew does not hold the posts: in the run traced (seed
+42, four soldiers) it walked off the ribbon and fell into the foot within
+its first 45 ticks, which wakes the foot without the pack, so these
+measures see the wake only in those ticks. A player who holds the wall
+meets the Wild only because the foot is woken.
+
 ## Networked play
 
 Campaign state is per-machine, like the campaign cursor: the host's camp

@@ -472,7 +472,8 @@ TEST_F(CampaignHooksTest, fence_walk_everything_outside_the_allowlist_errors)
     for (const char* expected :
          {"rand", "rand0", "add_ob", "oblist", "tuning", "set_entity_hooks",
           "register_hooks", "register_level_hooks",
-          "register_campaign_hooks", "campaign_var", "mode_set"})
+          "register_campaign_hooks", "campaign_var", "mode_set",
+          "in_level", "wake_level"})
         EXPECT_TRUE(std::find(names.begin(), names.end(), expected) !=
                     names.end())
             << expected << " missing from the og table walk";
