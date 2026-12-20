@@ -597,6 +597,53 @@ TEST_F(MissionRoutes, a_walker_latched_on_the_stair_its_way_starts_from_takes_no
         << "stepped off, but the latch still holds the stair: no way until it lets go";
 }
 
+// A foe crosses by a real stair move (the stair tile under it, the move the
+// stair asks for, the landing latched on the paired stair) and, once the
+// heroes leave the level it came to, its way leads straight back up that
+// stair: it steps off, the latch lets go, it is given its way and it crosses.
+// Break: keeping the latch while the walker stands off its cell (the orc
+// stands beside the stair for good).
+TEST_F(MissionRoutes, a_foe_that_came_down_a_stair_goes_back_up_it_when_the_heroes_leave)
+{
+    GameWorld& below = add_level(2);
+    root().below_link = GameWorld::StackLink{2, 0, 0};
+    below.above_link = GameWorld::StackLink{1, 0, 0};
+    tile(root(), 12, 8, PIX_ZSTAIR_DOWN);
+    tile(below, 12, 8, PIX_ZSTAIR_UP);
+    walker* hero = spawn(below, 0, 64, 64, ACT_CONTROL);
+    walker* orc = bot(root(), 1, 64, 300);
+
+    ASSERT_TRUE(tick_until([&] { return in_list(below.oblist, orc); }, 1500))
+        << "the orc walks down the stair toward the hero, now at " << orc->xpos() << ","
+        << orc->ypos();
+    EXPECT_EQ(std::make_pair(12, 8), centre(*orc)) << "it lands on the paired stair";
+    ASSERT_TRUE(orc->stair_latched_on(12, 8)) << "and is latched on it";
+
+    ASSERT_TRUE(og::mission::move_now(*hero, root(), 64, 64));
+    bool stepped_off = false;
+    bool let_go = false;
+    bool had_way_up = false;
+    const bool crossed = tick_until(
+        [&] {
+            if (!in_list(below.oblist, orc))
+                return true;
+            stepped_off = stepped_off || centre(*orc) != std::make_pair(12, 8);
+            let_go = let_go || !orc->stair_latched_on(12, 8);
+            const og::mission::Way* way = orc->way();
+            had_way_up = had_way_up ||
+                         (way != nullptr && way->tile_x == 12 && way->tile_y == 8 && way->next_level == 0);
+            return false;
+        },
+        600);
+    EXPECT_TRUE(stepped_off) << "it steps off the stair it stands on";
+    EXPECT_TRUE(let_go) << "the latch lets go once it stands off the stair's cell";
+    EXPECT_TRUE(had_way_up) << "it is given its way up the stair";
+    ASSERT_TRUE(crossed) << "and goes back up within 600 ticks; it stands at " << orc->xpos() << ","
+                         << orc->ypos() << " latched " << orc->stair_latched_on(12, 8);
+    EXPECT_TRUE(in_list(root().oblist, orc));
+    EXPECT_EQ(std::make_pair(12, 8), centre(*orc));
+}
+
 // --- Followers (design 7.3) --------------------------------------------------
 
 TEST_F(MissionRoutes, a_follower_left_behind_walks_after_its_leader_and_takes_it_up_again)
