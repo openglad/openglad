@@ -753,8 +753,9 @@ TEST(ModeBindings, respawn_anchors_read_back_and_validate)
         "    og.log('counts', og.respawn_anchor_count(0),\n"
         "           og.respawn_anchor_count(1),\n"
         "           og.respawn_anchor_count(2))\n"
-        "    local x, y = og.respawn_anchor(0, 1)\n"
+        "    local x, y, level = og.respawn_anchor(0, 1)\n"
         "    og.log('anchor', x, y)\n"
+        "    og.log('anchor level', level == og.level_id(), level)\n"
         "    local ok1 = pcall(og.respawn_anchor, 0, 2)\n"
         "    local ok2 = pcall(og.respawn_anchor_count, 5)\n"
         // The reader's OWN team guard, which is not the counter's: a team
@@ -768,6 +769,8 @@ TEST(ModeBindings, respawn_anchors_read_back_and_validate)
         "    og.log('lo', e4)\n");
     EXPECT_TRUE(fx.logged("counts\t2\t1\t0"));
     EXPECT_TRUE(fx.logged("anchor\t192\t96"));
+    EXPECT_TRUE(fx.logged("anchor level\ttrue\t" + std::to_string(fx.world().id)))
+        << "a lone level's anchors stand in the level being run";
     EXPECT_TRUE(fx.logged("errs\t0\t0\t0\t0"));
     EXPECT_TRUE(fx.logged("team 5 out of range [0, 3]")) << fx.script_errors();
     EXPECT_TRUE(fx.logged("team -1 out of range [0, 3]")) << fx.script_errors();

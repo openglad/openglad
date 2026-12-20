@@ -244,7 +244,8 @@ void hand_over(GameWorld& from, GameWorld& to);
 // member that is not being run (drawing reads it) shows the session's values,
 // and stamps the mission rule bits of the root's type on it (the member keeps
 // its own INTERIOR bit). add_level calls it; call it again after loading a
-// level's file into a member and after a snapshot is applied.
+// level's file into a member (a snapshot's apply hands them through
+// share_settings).
 void hand_settings(const GameWorld& root, GameWorld& member);
 
 // Carries the mission `from` owns to `to` (design 4.1), for the steps that
@@ -265,9 +266,9 @@ void carry_mission(GameWorld& from, GameWorld& to);
 // `world`'s mission, for a step that writes the session's settings into the
 // root once the mission is loaded: the SDL sync from the save, the load's
 // difficulty pass (scale_placed_walkers), the control policy, the host's
-// settings written into an adopted staged world. A lone world has no other
-// level. Call it outside every level's scope, while the root holds the
-// mission's state.
+// settings written into an adopted staged world, a snapshot's apply. A lone
+// world has no other level. Call it outside every level's scope, while the
+// root holds the mission's state.
 void share_settings(GameWorld& world);
 
 // The pass a load runs once over the walkers its levels placed, after the

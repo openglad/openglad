@@ -1292,6 +1292,17 @@ og.set_entity_hooks(ent, { on_death = function(ent) ... end })
   rules own the level. `on_mode_tick` runs after entity acts each tick; and
   `on_respawn` runs after the respawn engine revives an entity in place, so
   the hook can reposition it.
+- `og.respawn_anchor_count(team)` and `og.respawn_anchor(team, i) → x, y,
+  level_id` read a team's respawn anchors: its start markers, from every
+  level of a mission in level order (`i` is 0-based; past the count is a
+  script error). `level_id` is the number of the level the marker stands
+  in, the level being run's own in a lone level. A walker is put on an
+  anchor of its own level with `setxy` after an `og.spawn_spot_clear`
+  probe; an anchor in another level is reached with
+  `w:send_to_level(level_id, x, y)`, which moves the walker at the end of
+  the tick and finds it the nearest clear spot there. The shipped modes'
+  placement (`core:lineup`'s `place_at_anchor`, and CTF's) does exactly
+  that.
 - An exact-level registration shadows a wildcard (`-1`) one **per hook kind**.
 - In a mission of several levels, `on_load`, `on_tick`, `on_entity_death`,
   `on_entity_spawn` and `on_damage` belong to each level: they are looked up

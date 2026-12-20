@@ -268,17 +268,24 @@ end
 -- zero-RNG — a fully blocked walker stays at its engine revive spot.
 -- Init-time bot placement passes allow_teleport (the ONE RNG draw the CTF
 -- Lua may make, modes.md §4.9-D3, matching the C++ place_at_anchor
--- fallback chain).
+-- fallback chain). In a mission an anchor may stand in another level than
+-- the walker: the walker is sent there unprobed (w:send_to_level), and the
+-- move between levels finds it the nearest clear spot; in a lone level
+-- every anchor is the walker's own and the probes are those of old.
 local function place_at_anchor(w, team, allow_teleport)
   local final_x = -1
   local final_y = 0
   if team >= 0 then
     if team < C.SCORE_TEAM_COUNT then
       local count = og.respawn_anchor_count(team)
+      local here = w:level_id()
       for _ = 1, count do
         local cursor = og.mode_get(S.ANCHOR_CURSOR)
         og.mode_set(S.ANCHOR_CURSOR, cursor + 1)
-        local ax, ay = og.respawn_anchor(team, og.mod(cursor, count))
+        local ax, ay, level = og.respawn_anchor(team, og.mod(cursor, count))
+        if level ~= here then
+          return w:send_to_level(level, ax, ay)
+        end
         if og.spawn_spot_clear(w, ax, ay) then
           final_x = ax
           final_y = ay

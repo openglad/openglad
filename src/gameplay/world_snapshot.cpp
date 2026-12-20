@@ -3550,8 +3550,9 @@ bool apply_snapshot(GameWorld& world, const WorldSnapshot& snapshot)
         apply_level_tick_count(level, member.level_tick_count);
         world.mission()->set_awake(index, member.awake);
         level.rng_.state_ = member.rng_state;
-        og::mission::hand_settings(world, level);
     }
+    // Every other level holds the settings the entry level was just given.
+    og::mission::share_settings(world);
     world.living_count = snapshot.living_count;
     world.rng_.state_ = snapshot.rng_state;
     return grid_applied;

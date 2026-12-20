@@ -54,6 +54,7 @@ inline constexpr int kModesWaypointFamily = 14;
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/lobby_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/respawn/respawn_state.h>
 #include <openglad/gameplay/script/family_hooks.h>
@@ -1921,6 +1922,58 @@ TEST_F(ModesCtf, dead_hero_revives_at_team_anchor_with_cursor_rotation)
     EXPECT_FALSE(hero->dead());
     EXPECT_EQ(320, hero->xpos()) << "the cursor rotated to anchor 1";
     EXPECT_EQ(256, hero->ypos());
+}
+
+// In a mission a team's anchors are its start markers in every level. A hero
+// that revives at an anchor of its own level is set there at once; at an
+// anchor of another level it is sent there and stands on it after the moves
+// of the next tick.
+// Break: CTF's place_at_anchor probing every anchor in the hero's own level
+// (the hero is set on the interior anchor's spot in the entry level).
+TEST_F(ModesCtf, a_dead_hero_revives_at_an_anchor_in_another_level_of_the_mission)
+{
+    ModesCtfWorld fx;
+    auto made = std::make_unique<GameWorld>(4242u);
+    made->clear();
+    made->create_new_grid();
+    made->id = kCtfLevelB;
+    GameWorld* second = og::mission::make_root(fx.world()).add_level(std::move(made));
+    ASSERT_NE(nullptr, second);
+    fx.spawn_flag(flag_family_, 0, 96, 96);
+    fx.spawn_flag(flag_family_, 1, 544, 800);
+    fx.spawn_anchor(0, 256, 256);
+    {
+        og::mission::MissionLevelScope in_second(*second);
+        walker* marker = second->add_ob(Order::Special, FAMILY_RESERVED_TEAM);
+        ASSERT_NE(nullptr, marker);
+        marker->setxy(320, 256);
+        marker->set_team_num(0);
+    }
+    walker* hero = fx.spawn_hero(FAMILY_SOLDIER, 0, 200, 200, 7);
+    fx.spawn_living(FAMILY_SOLDIER, 1, 400, 700);
+    fx.world().ctf_requested_respawn_ticks = 10;
+    fx.tick(1);
+    ASSERT_TRUE(fx.ctf_active());
+    ASSERT_EQ(2, fx.world().respawn.anchor_count[0]);
+
+    hero->set_dead(1);
+    fx.tick(11);
+    ASSERT_FALSE(hero->dead());
+    EXPECT_EQ(&fx.world(), og::mission::level_of(*hero));
+    EXPECT_EQ(256, hero->xpos()) << "anchor 0, in the hero's own level";
+    EXPECT_EQ(256, hero->ypos());
+
+    hero->set_dead(1);
+    fx.tick(11);
+    ASSERT_FALSE(hero->dead());
+    EXPECT_EQ(&fx.world(), og::mission::level_of(*hero))
+        << "anchor 1 is in the other level: the hero is sent and waits for the moves";
+    EXPECT_NE(320, hero->xpos()) << "not set on the other level's spot in its own";
+    fx.tick(1);
+    EXPECT_EQ(second, og::mission::level_of(*hero)) << "moved with the next tick's moves";
+    EXPECT_EQ(320, hero->xpos());
+    EXPECT_EQ(256, hero->ypos());
+    EXPECT_TRUE(fx.world().scripts().host().errors().empty());
 }
 
 TEST_F(ModesCtf, cp_ownership_halves_the_respawn_delay_at_schedule_time)

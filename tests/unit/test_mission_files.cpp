@@ -47,6 +47,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <format>
@@ -1381,9 +1382,12 @@ TEST_F(MissionFiles, a_keyframe_of_a_loaded_mission_makes_another_machines_loade
 // transport header's 16-bit length must hold its compressed payload, which
 // now carries a level byte per walker and a tail per interior level. Each
 // campaign's playable levels are loaded as play loads them, as missions, and
-// each mission's keyframe is written as a message. No campaign ships a
-// mission of several levels yet; when one does, it is measured here too.
-// Break: one loaded mission given walkers past what a message holds.
+// each mission's keyframe is written as a message; the missions of several
+// levels the campaigns ship (the Concept campaign's five) are among them.
+// The largest message is printed.
+// Break: one loaded mission given walkers past what a message holds; the
+// loader leaving an entry level's interior levels unloaded (no mission of
+// several levels is measured).
 TEST_F(MissionFiles, every_shipped_missions_first_keyframe_fits_one_snapshot_message)
 {
     og::test::ScopedCampaignMountState mount_restore;
@@ -1392,7 +1396,9 @@ TEST_F(MissionFiles, every_shipped_missions_first_keyframe_fits_one_snapshot_mes
     constexpr std::size_t kLargestMessage =
         og::sim::kTransportHeaderSize + std::numeric_limits<std::uint16_t>::max();
     int missions = 0;
+    int of_several_levels = 0;
     std::size_t largest = 0;
+    std::string largest_name;
     for (const std::string& campaign : list_campaigns())
     {
         ASSERT_EQ(CampaignPackageIoError::None, mount_campaign_package_with_error(campaign))
@@ -1415,10 +1421,21 @@ TEST_F(MissionFiles, every_shipped_missions_first_keyframe_fits_one_snapshot_mes
             ASSERT_NO_THROW(message = og::sim::serialize_snapshot(keyframe))
                 << "the first keyframe does not fit one message";
             EXPECT_LE(message.size(), kLargestMessage);
-            largest = std::max(largest, message.size());
+            if (message.size() > largest)
+            {
+                largest = message.size();
+                largest_name = std::format("{} level {} ({} levels)", campaign, id,
+                                           og::mission::level_count(root));
+            }
             ++missions;
+            if (og::mission::level_count(root) > 1)
+                ++of_several_levels;
         }
     }
     EXPECT_GT(missions, 100) << "every campaign's levels were measured";
+    EXPECT_GT(of_several_levels, 0) << "and the missions of several levels among them";
     RecordProperty("largest_first_keyframe_bytes", static_cast<int>(largest));
+    std::printf("largest first keyframe: %zu bytes of %zu, %s; %d missions of several levels "
+                "among %d\n",
+                largest, kLargestMessage, largest_name.c_str(), of_several_levels, missions);
 }

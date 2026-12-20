@@ -3859,8 +3859,9 @@ int og_respawn_anchor_count(lua_State* L)
     return 1;
 }
 
-// og.respawn_anchor(team, i) — anchor i (0-based) for a team as x, y;
-// errors when i is outside the recorded count.
+// og.respawn_anchor(team, i) — anchor i (0-based) for a team as x, y and
+// the number of the level of the mission its start marker stands in; errors
+// when i is outside the recorded count.
 int og_respawn_anchor(lua_State* L)
 {
     GameWorld* world = world_arg(L);
@@ -3889,7 +3890,11 @@ int og_respawn_anchor(lua_State* L)
                            world->respawn.anchor_x[team][i]));
     lua_pushinteger(L, static_cast<lua_Integer>(
                            world->respawn.anchor_y[team][i]));
-    return 2;
+    // The anchor's level index was recorded from this mission's own levels
+    // (respawn_scan_anchors), so it names one of them.
+    lua_pushinteger(L, static_cast<lua_Integer>(
+                           og::mission::level_at(*world, world->respawn.anchor_level[team][i])->id));
+    return 3;
 }
 
 // og.spawn_spot_clear(ent, x, y [, floor]) — the eat-free placement probe

@@ -25,6 +25,7 @@
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/lobby_state.h>
 #include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/respawn/respawn_state.h>
 #include <openglad/gameplay/script/family_decl.h>
 #include <openglad/gameplay/script/family_hooks.h>
 #include <openglad/gameplay/script/pack_scripts.h>
@@ -1229,4 +1230,60 @@ TEST_F(MissionLineupStage, a_squad_is_solved_against_the_heroes_of_every_level)
         << "control: three more fighters make a stronger squad (plans " << alone.plan << " and "
         << together.plan << ")";
     EXPECT_LT(alone.levels.front(), together.levels.front());
+}
+
+// --- Respawn anchors in another level -----------------------------------------------
+
+// A team's respawn anchors are its start markers in every level, each with
+// the number of its level (og.respawn_anchor's third result). The shared
+// placement (core:lineup's place_at_anchor) puts a walker on an anchor of its
+// own level as in a lone level, probed and set at once; an anchor of another
+// level it does not probe there: it sends the walker, which stands on the
+// anchor after the moves of the next tick.
+// Break: place_at_anchor probing every anchor in the walker's own level (the
+// walker is set on the interior anchor's spot in the entry level).
+TEST_F(MissionScripts, lineup_places_a_walker_at_an_anchor_in_another_level)
+{
+    og::test::mount_core_pack();
+    walker* runner = spawn(root(), 1, 400, 400);
+    spawn(root(), 1, 96, 192, Order::Special, FAMILY_RESERVED_TEAM);
+    GameWorld& second = add_level(2);
+    spawn(second, 1, 160, 160, Order::Special, FAMILY_RESERVED_TEAM);
+    og::sim::respawn_scan_anchors(root());
+    ASSERT_EQ(2, root().respawn.anchor_count[1]);
+    lua("local lineup = og.use('core:lineup')\n"
+        "local done = false\n"
+        "og.register_level_hooks(1, {\n"
+        "  on_tick = function(level, tick)\n"
+        "    if done then return end\n"
+        "    done = true\n"
+        "    local x0, y0, l0 = og.respawn_anchor(1, 0)\n"
+        "    local x1, y1, l1 = og.respawn_anchor(1, 1)\n"
+        "    og.log('anchors', x0, y0, l0, x1, y1, l1)\n"
+        "    local obs = og.oblist()\n"
+        "    local w = nil\n"
+        "    for i = 1, #obs do\n"
+        "      if obs[i]:xpos() == 400 and obs[i]:ypos() == 400 then w = obs[i] end\n"
+        "    end\n"
+        "    og.log('own', lineup.place_at_anchor(w, 1, 20, false), w:xpos(), w:ypos(),\n"
+        "           og.mode_get(20))\n"
+        "    og.log('other', lineup.place_at_anchor(w, 1, 20, false), w:xpos(), w:ypos(),\n"
+        "           w:level_id(), og.mode_get(20))\n"
+        "  end,\n"
+        "})\n");
+
+    dispatch_entry_tick();
+    EXPECT_TRUE(contains(vm_log(), "anchors\t96\t192\t1\t160\t160\t2")) << join(vm_log())
+                                                                        << vm_errors();
+    EXPECT_TRUE(contains(vm_log(), "own\ttrue\t96\t192\t1"))
+        << "the entry level's anchor: probed and taken at once\n" << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "other\ttrue\t96\t192\t1\t2"))
+        << "level 2's anchor: the walker is sent, and stays until the moves\n" << join(vm_log());
+    EXPECT_EQ(&root(), og::mission::level_of(*runner));
+
+    tick();
+    EXPECT_EQ(&second, og::mission::level_of(*runner)) << "moved with the next tick's moves";
+    EXPECT_EQ(160, runner->xpos());
+    EXPECT_EQ(160, runner->ypos());
+    EXPECT_TRUE(root().scripts().host().errors().empty()) << vm_errors();
 }

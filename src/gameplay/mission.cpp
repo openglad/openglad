@@ -838,9 +838,10 @@ void share_settings(GameWorld& world)
     Mission* mission = root.mission();
     // rule: A step that writes the session's settings into the entry level once its mission is
     //   loaded (the SDL sync from the save, the load's difficulty pass, the control policy, the
-    //   host's settings on an adopted staged world) hands them to every other level of the
-    //   mission; a lone world has no other level.
+    //   host's settings on an adopted staged world, a snapshot's apply) hands them to every other
+    //   level of the mission; a lone world has no other level.
     // tests: MissionPlay.after_the_server_load_every_level_holds_the_settings_and_every_foe_is_scaled_once
+    // tests: MissionNet.a_snapshot_hands_the_sessions_settings_to_every_level_of_the_mirror
     // tests: MissionPlay.the_control_policy_reaches_every_level
     // tests: SdlMission.the_sync_from_the_save_hands_the_settings_to_every_level
     // tests: SdlMission.a_hosted_game_that_adopts_a_staged_mission_hands_the_hosts_settings_to_every_level
