@@ -292,7 +292,10 @@ void build_wizards_vale(const LevelDataHooks& hooks)
     // them. The campaign pack wakes both from the ring's on_load
     // (westlands.fire, lib/sieges.lua), so the tower musters from the
     // first tick and sends its mages down to the ring while the company
-    // breaks it, as it did while the tower was one level of four floors.)
+    // breaks it. Each generator's roll and its stop at MAXOBS count the
+    // livings of its own storey, not of the whole tower, so the woken
+    // storeys muster faster than the tower of four floors did: the fire
+    // pack's README, Sieges, has the counts.)
     place_generator(w, FAMILY_TOWER, 2, 1, 28, 26, 3);
     place_generator(w, FAMILY_TOWER, 2, 2, 28, 30, 3);
 

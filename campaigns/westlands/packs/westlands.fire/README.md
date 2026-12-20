@@ -119,8 +119,10 @@ backtrack exits can re-farm score, but never re-open a source or a sink.
 A level of a mission sleeps until someone of the company stands in it
 (docs/multi-level-design.md). A mission whose foes come to the company, or
 whose generators pace it, wakes the levels that hold them from the entry
-level's `on_load` (`og.wake_level`), so they muster and climb from the first
-tick, as they did while each mission was one map of several floors.
+level's `on_load` (`og.wake_level`), so they act and muster from the first
+tick, as they did while each mission was one map of several floors. Their
+foes reach the company only through awake levels, and the generators count
+the livings of their own level (both below, mission by mission).
 `lib/sieges.lua` holds the table of those levels and the wake;
 `scripts/sieges.lua` registers it for 6 and 7, and `scripts/consequences.lua`
 for 14 and 22, whose `on_load` already carries the provisions drop (a level
@@ -130,12 +132,13 @@ without it.
 
 | Mission | Levels woken | Why |
 |---|---|---|
-| 6 Under the Mountain | 1061 (the vault and its deep den) | The den's generator paces the descent. Its skeletons climb to the company once it has come down into the gallery (1062): a foe goes only through awake levels, and the gallery wakes when the company reaches it. |
+| 6 Under the Mountain | 1061 (the vault and its deep den) | The den's generator paces the descent. A foe goes only through awake levels, and the gallery (1062) between the hall and the vault wakes when the company comes down into it: until then the den's skeletons gather in the vault, and a company that holds the hall meets none of them; from then on they climb through the gallery. The gallery is not woken with the vault (measured below). |
 | 7 The Frozen Wall | 1071 (the wall's foot), 1072 (the galleries) | "Hold the Wall through the night": the Wild climbs from the foot to the Watch on the top, where the company enters. A foe goes only through awake levels, so the galleries wake with the foot. |
 | 14 The Wizard's Vale | 1141, 1142 (the two storeys of the tower that hold its generators) | The tower sends its mages down to the ring while the company breaks it. The observatory (1143) waits for the company. |
 | 22 The Tower of the Moon | 1221, 1222 (the two storeys that hold the alarms) | The alarms thicken the answer behind the slow squad from the first tick. The moon-court (1223) waits for the company. |
 
-Only the levels that hold the attackers or the pacing generators wake. Every
+Only the levels that hold the attackers or the pacing generators wake, and
+the galleries of The Frozen Wall, which its attackers climb through. Every
 other mission of stacked levels is one the company walks into, or one whose
 attackers stand in the entry level already. The generators of 4, 8, 15, 16
 and 17 stand in the entry level; 9 has none, and 10's stand in the entry
@@ -159,16 +162,36 @@ The gallery watch of Under the Mountain was eased (2/3 -> 1/2) while its den
 slept; woken without that easing the mission reads 3.48 (0.33) survivors,
 damage taken 1,456, so the easing stays. With the den woken its skeletons
 reach the company only through the gallery, and by tick 600 they change
-little. The Wizard's Vale and The Tower of the Moon sit on the floor of the
+little: the woken mission takes about half the damage the one map did, as
+it did asleep. Waking the gallery with the vault does not bring it back:
+the gallery's watch then climbs to the hall from the first tick, and the
+mission reads 7.65 (0.08) survivors, damage taken 812, with the watch at
+2/3, and 7.92 (0.04), 299, eased. Both are farther from the one map's 6.45
+than the den alone, so only the vault wakes, and the easing stays.
+
+The Wizard's Vale and The Tower of the Moon sit on the floor of the
 survivors, so they are played on to tick 6,000 (`scripts/westlands_playtest.sh`,
 the same crew, ten seeds). The crew is gone by tick 600 on most runs of
 every measure (as one map 10 and 8 of 10, asleep 10 and 9, woken 9 and 7, the
-rest by tick 900). The towers' foes number 29.8 and 26.3 at tick 600 as one
-map, 32.7 and 30.9 woken, and 23.0 and 20.6 asleep, where the generators
-never start. Once the crew is gone the woken towers out-muster the one map:
-50.7 and 51.8 at tick 6,000 as one map, 127.5 and 113.2 woken. A
-generator's roll counts the livings of its own level, and a tower's storey
-holds few once its mages have gone down.
+rest by tick 900). Asleep, the generators never start, and the towers' foes
+stay at 23.0 and about 20. Woken, the towers muster faster than the one map from
+the first tick, and the gap grows with time:
+
+| Foes at tick | 600 | 1,200 | 3,000 | 6,000 |
+|---|---|---|---|---|
+| 14 as one map | 29.8 | 35.4 | 44.2 | 50.7 |
+| 14 woken | 32.7 | 41.8 | 74.0 | 127.5 |
+| 22 as one map | 26.3 | 31.3 | 41.6 | 51.8 |
+| 22 woken | 30.9 | 36.5 | 62.9 | 113.2 |
+
+A generator's roll, and its stop once its level holds 150 livings, count
+the livings of its own level. A tower's storey holds few once its mages
+have gone down, so its generator neither slows nor stops, where the one
+map's head-count slowed both towers' muster to a trickle. On seed 42 The
+Tower of the Moon holds 165 foes at tick 6,000, past the one map's stop. A
+company that fights for long meets a thicker tide than the one map sent.
+This rule is being corrected: the head-count that throttles a generator is
+being made the mission's.
 
 Measured on The Frozen Wall with the stand-in crew of eight at crew level 4,
 Gameplay Fixes and New Specials on, forty seeds: survivors at tick 600 read

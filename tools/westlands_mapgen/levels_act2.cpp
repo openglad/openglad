@@ -164,7 +164,10 @@ void build_under_the_mountain(const LevelDataHooks& hooks)
     // 3.80 survivors. The watch sheds a level, 2/3 -> 1/2, four of it at
     // level 1 and six at 2: 6.78. Measured again once the deep den below
     // was woken from the first tick: 3.48 with the watch at 2/3, 7.03 with
-    // it eased, so the easing stays.)
+    // it eased, so the easing stays. Woken beside the den, so that its
+    // watch climbs to the hall from the first tick, the gallery read 7.65
+    // at 2/3 and 7.92 eased, farther from 6.45 still: it wakes when the
+    // company comes down into it.)
     for (int i = 0; i < 10; ++i)
         place_living(w, FAMILY_SKELETON, 2, 1, gallery_skeletons[i][0],
                      gallery_skeletons[i][1], (i % 3 == 0) ? 1 : 2);
@@ -176,8 +179,12 @@ void build_under_the_mountain(const LevelDataHooks& hooks)
     // company came down into it. The campaign pack wakes it from the hall's
     // on_load (westlands.fire, lib/sieges.lua), so the den musters from the
     // first tick, as it did while the descent was one level of three
-    // floors. A foe goes only through awake levels: its skeletons climb
-    // through the gallery once the company has come down into it.)
+    // floors (its roll now counts the livings of the vault alone, not of
+    // the whole descent). A foe goes only through awake levels, and the
+    // gallery between sleeps until the company comes down into it: until
+    // then the den's skeletons gather in the vault, and from then on they
+    // climb through the gallery. A company that holds the hall meets none
+    // of them.)
     place_generator(w, FAMILY_BONES, 2, 0, 27, 52, 3);
     place_living(w, FAMILY_FIREELEMENTAL, 2, 0, 29, 38, 10, true); // keeper
 

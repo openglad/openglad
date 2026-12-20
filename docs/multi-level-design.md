@@ -637,16 +637,23 @@ levels. Campaign scripts that named a floor name a level. The balance tables
 for these missions are measured again, because a mission now wakes one level at
 a time. In four of the 23 the foes come at the crew from a level where nobody
 of the crew's side stands at the start; their entry levels wake that level on
-the first tick (`og.wake_level`, from the campaign's pack), so the foes come to
-the crew as they did. The Frozen Wall (Westlands 7) is staged as an attack: it
-wakes the wall's foot and the galleries, and the Wild climbs. Three pace the
-crew with generators: Under the Mountain (6) wakes the deep den's vault under
-the descent, and The Wizard's Vale (14) and The Tower of the Moon (22) the two
-storeys of each tower that hold its generators. Only the levels that hold the
-attackers or the generators wake. In every other one the crew goes to the foes
-(a descent, a delve, a tower, a climb) or the attackers stand in the entry
-level, and a generator in an interior level starts when someone of the crew's
-side reaches its level.
+the first tick (`og.wake_level`, from the campaign's pack), so its foes act and
+its generators muster from the start. The Frozen Wall (Westlands 7) is staged
+as an attack: it wakes the wall's foot and the galleries the Wild climbs
+through to the crew. Three pace the crew with generators. Under the Mountain
+(6) wakes the deep den's vault under the descent; the gallery between the hall
+and the vault wakes when the crew comes down into it, and only then do the
+den's skeletons climb to the crew (a foe's route crosses awake levels only,
+7.2). The Wizard's Vale (14) and The Tower of the Moon (22) wake the two
+storeys of each tower that hold its generators, which send their mages down
+from the first tick. A generator's roll and its MAXOBS stop count the livings
+of its own level (4.2), so these storeys muster faster than each tower did
+while it was one level of several floors. Only the levels that hold the
+attackers or the generators wake, and the galleries of The Frozen Wall. In
+every other one the crew goes to the foes (a descent, a delve, a tower, a
+climb) or the attackers stand in the entry level, and a generator in an
+interior level starts when someone of the crew's side reaches its level. The
+campaign pack's README (`westlands.fire`, Sieges) has the measures.
 
 ## 14. Removed
 
