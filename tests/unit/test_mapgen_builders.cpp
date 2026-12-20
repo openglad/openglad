@@ -1576,9 +1576,15 @@ TEST(MapgenMissionAudits, the_audits_follow_a_links_offset_and_name_levels)
     paint(upper.grid, 5, 5, PIX_ZSTAIR_DOWN);
     paint(upper.grid, 8, 2, PIX_AIR);
     paint(lower.grid, 6, 2, PIX_WATER1);
-    place_start(upper, 0, 1, 1);
-    place_living(lower, FAMILY_SOLDIER, 2, 0, 1, 8, 1);
-    place_living(upper, FAMILY_ARCHER, 2, 0, 5, 4, 1, /*guard=*/true);
+    {
+        CurrentWorld at(upper);
+        place_start(upper, 0, 1, 1);
+        place_living(upper, FAMILY_ARCHER, 2, 0, 5, 4, 1, /*guard=*/true);
+    }
+    {
+        CurrentWorld at(lower);
+        place_living(lower, FAMILY_SOLDIER, 2, 0, 1, 8, 1);
+    }
 
     const std::vector<std::string> stairs = audit_stairs(upper, true);
     EXPECT_FALSE(any_error_contains(stairs, "no aligned stair pair")) << join_errors(stairs);
@@ -1612,13 +1618,19 @@ TEST(MapgenMissionAudits, the_walk_goes_through_an_exit_pad_into_another_level)
     GameWorld& entry = *m.root;
     GameWorld& other = *m.lower;
     // No stairs: only the pad leads from the entry to the other level.
-    place_start(entry, 0, 1, 1);
-    place_exit(entry, 0, 8, 6, 51);
-    place_living(other, FAMILY_SOLDIER, 2, 0, 9, 8, 1);
+    {
+        CurrentWorld at(entry);
+        place_start(entry, 0, 1, 1);
+        place_exit(entry, 0, 8, 6, 51);
+    }
     // A soldier walled in, which no walk reaches.
     paint_rect(other.grid, 0, 0, 2, 2, PIX_H_WALL1);
     paint(other.grid, 1, 1, PIX_GRASS1);
-    place_living(other, FAMILY_SOLDIER, 2, 0, 1, 1, 1);
+    {
+        CurrentWorld at(other);
+        place_living(other, FAMILY_SOLDIER, 2, 0, 9, 8, 1);
+        place_living(other, FAMILY_SOLDIER, 2, 0, 1, 1, 1);
+    }
 
     const std::vector<std::string> reach = audit_reachability(entry);
     ASSERT_EQ(1u, reach.size()) << join_errors(reach);
