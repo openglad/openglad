@@ -763,8 +763,9 @@ bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
 
 #undef READ_OR_FAIL
 
-    // Now read the grid file... One floor is the level itself; an old file of
-    // several floors is a mission of one level per floor.
+    // Now read the grid file...
+    // One floor is the level itself; an old file of several floors is a
+    // mission of one level per floor.
     const std::string grid_name(newgrid.data());
     if (loaded_floor_count > 1)
         return import_floors(world, version, objects, loaded_floor_count, decor_present,
