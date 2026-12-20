@@ -248,7 +248,8 @@ TEST_F(MissionRoutes, a_lone_level_gives_no_way_and_its_pads_keep_their_prompt)
         EXPECT_TRUE(home->eat_me(hero));
     }
     EXPECT_EQ(1, notifications("Foes remain")) << "a lone level's pad keeps the old rules";
-    EXPECT_EQ(nullptr, root().mission());
+    og::mission::note_arrival_spots(root());  // the loader notes spots after any load
+    EXPECT_EQ(nullptr, root().mission()) << "a lone level gets no mission, not even to note spots";
 }
 
 TEST_F(MissionRoutes, a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_heroes)
