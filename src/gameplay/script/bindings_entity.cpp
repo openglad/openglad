@@ -3908,6 +3908,11 @@ int og_spawn_spot_clear(lua_State* L)
     walker* w = resolve_walker(L, 1, /*required=*/true);
     const short x = static_cast<short>(luaL_checkinteger(L, 2));
     const short y = static_cast<short>(luaL_checkinteger(L, 3));
+    // rule: The placement probe answers whether a walker could stand at x,y in the level being run
+    //   without eating, picking up or touching anything there.
+    // tests: ModeBindings.spawn_spot_clear_probes_without_eating
+    // tests: SemScriptMode.the_spawn_spot_probe_eats_nothing_on_the_spot
+    // tests: SemScriptMode.the_probes_answer_for_the_level_being_run
     lua_pushboolean(
         L, og::sim::respawn_spot_clear(*world, w, x, y, -1) ? 1 : 0);
     return 1;
