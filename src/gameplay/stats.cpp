@@ -823,10 +823,10 @@ short statistics::do_command()
 			// tests: StatsUnit.stats_r12_command_and_hit_response_branches, SemBotReach.a_handed_foe_only_a_door_keeps_the_bot_from_is_let_go_at_the_top_of_its_next_round
 			if (controller_->foe() && !controller_->foe()->dead())
 				search_round();
-			// rule: In a mission of several levels a SEARCH order with no live foe walks the
-			//   walker's way out of its level while it has one (walk_way).
-			// tests: MissionRoutes.a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_heroes
-			else if (controller_->way() != nullptr)
+			else if (controller_->way() != nullptr)  // rule: In a mission of several levels a SEARCH
+				//   order with no live foe walks the walker's way out of its level while it has one
+				//   (walk_way).
+				// tests: MissionRoutes.a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_heroes
 				walk_way();
 			else // stop trying to walk to this foe
             {

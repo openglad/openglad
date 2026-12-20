@@ -378,6 +378,9 @@ void choose_way(GameWorld& level, walker& w)
     }
     else
     {
+        // rule: A stair that starts the route is the down stairs for exit 0, the up stairs for exit 1
+        //   (each_exit's order); the way leads to the level on that side of the stack.
+        // tests: MissionRoutes.an_exit_tie_goes_below_then_above_then_to_the_first_pad
         const std::vector<Routes::Tile>& tiles = (exit == 0) ? mine.down : mine.up;
         const int mygx = w.xpos() / GRID_SIZE;
         const int mygy = w.ypos() / GRID_SIZE;
