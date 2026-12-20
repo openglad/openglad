@@ -55,6 +55,7 @@ set(ALL_INTEGRATION_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/tests/integration/test_menu_layout.cpp
     ${CMAKE_SOURCE_DIR}/tests/integration/test_help.cpp
     ${CMAKE_SOURCE_DIR}/tests/integration/test_load_levels.cpp
+    ${CMAKE_SOURCE_DIR}/tests/integration/test_mission_sdl.cpp
     ${CMAKE_SOURCE_DIR}/tests/integration/test_replay.cpp
     ${CMAKE_SOURCE_DIR}/tests/integration/test_snapshot_size_benchmark.cpp
     ${CMAKE_SOURCE_DIR}/tests/integration/test_difficulty.cpp
@@ -668,6 +669,12 @@ og_add_test_group(og_test_snapshot_safety FILES
 
 og_add_test_group(og_test_tower_run FILES
     test_tower_run.cpp
+)
+
+# A mission of several levels loaded from its level files through the saved
+# game's load and played through the game loop and the local transport shadow.
+og_add_test_group(og_test_mission FILES
+    test_mission_sdl.cpp
 )
 
 og_add_test_group(og_test_screen FILES

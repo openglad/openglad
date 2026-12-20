@@ -17,6 +17,7 @@
 
 #include "../mission_play_files.h"
 #include "../test_gameplay_context_scope.h"
+#include "../test_save_state_guard.h"
 #include "unit_pack_store_guard.h"
 
 #include <gtest/gtest.h>
@@ -170,10 +171,17 @@ struct Session
 
     GameWorld& root() { return level.world(); }
 
+    // Reads what the server sent, as a client would: the events of every
+    // batch and the exit prompts, and a ready answer to the level's setup
+    // and to every keyframe, so the server goes on sending.
     void drain_client()
     {
+        bool answer_ready = false;
         for (og::sim::TypedReceivedMessage& m : client->poll_typed())
         {
+            answer_ready = answer_ready ||
+                           m.kind == og::sim::TypedReceivedMessageKind::InitialSetup ||
+                           m.kind == og::sim::TypedReceivedMessageKind::Snapshot;
             if ((m.kind == og::sim::TypedReceivedMessageKind::SimEventBatch ||
                  m.kind == og::sim::TypedReceivedMessageKind::GameFlowEventBatch) &&
                 m.event_batch != nullptr)
@@ -184,6 +192,12 @@ struct Session
             if (m.kind == og::sim::TypedReceivedMessageKind::ExitPromptBroadcast &&
                 m.exit_prompt_broadcast != nullptr)
                 prompts.push_back(*m.exit_prompt_broadcast);
+        }
+        if (answer_ready)
+        {
+            auto ready = std::make_shared<og::sim::ClientReadyMessage>();
+            ready->last_applied_tick = root().tick_count_;
+            client->send_client_ready(peer, ready);
         }
     }
 
@@ -215,6 +229,7 @@ struct Session
 class MissionPlay : public ::testing::Test
 {
 protected:
+    og::test::ScopedCampaignMountState mount_restore_;
     og::test::ScopedPackStoreState pack_store_restore_;
     std::unique_ptr<ScopedPlayMount> mount_;
     std::unique_ptr<Session> s_;
