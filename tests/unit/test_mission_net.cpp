@@ -45,6 +45,7 @@
 #include <initializer_list>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -390,6 +391,48 @@ TEST(MissionNet, a_lone_worlds_keyframe_differs_from_the_old_layout_by_three_byt
     const WorldSnapshot read = og::sim::deserialize_snapshot(framed);
     ASSERT_EQ(1u, read.oblist.size());
     EXPECT_EQ(7u, read.oblist[0].level_index);
+}
+
+// No snapshot names more levels than a mission holds (32, the entry level
+// and 31 others): the writer refuses to write one and the reader to read one.
+// Break: deserialize_member_tail without its count check.
+TEST(MissionNet, a_snapshot_of_more_levels_than_a_mission_holds_is_refused)
+{
+    MissionSide lone;
+    lone.living(0, 1, 160, 160);
+    const WorldSnapshot keyframe =
+        lone.run([&] { return og::sim::capture_keyframe_snapshot(lone.root()); });
+    const std::vector<std::uint8_t> wire = og::sim::serialize_snapshot(keyframe);
+    const std::size_t payload_length =
+        static_cast<std::size_t>(wire[2]) | (static_cast<std::size_t>(wire[3]) << 8);
+    std::vector<std::uint8_t> payload = og::test_zlib::inflate_for_test(
+        wire.data() + og::sim::kTransportHeaderSize, payload_length);
+    ASSERT_EQ(0u, payload.back()) << "the member count";
+
+    const auto framed = [&wire](const std::vector<std::uint8_t>& bytes) {
+        std::vector<std::uint8_t> out(wire.begin(), wire.begin() + og::sim::kTransportHeaderSize);
+        const std::vector<std::uint8_t> deflated = og::test_zlib::deflate_for_test(bytes);
+        out[2] = static_cast<std::uint8_t>(deflated.size() & 0xffu);
+        out[3] = static_cast<std::uint8_t>((deflated.size() >> 8) & 0xffu);
+        out.insert(out.end(), deflated.begin(), deflated.end());
+        return out;
+    };
+    payload.back() = static_cast<std::uint8_t>(og::mission::kMaxLevels);
+    EXPECT_THROW((void)og::sim::deserialize_snapshot(framed(payload)), std::runtime_error);
+
+    WorldSnapshot too_many = keyframe;
+    constexpr auto kMostLevels = static_cast<std::size_t>(og::mission::kMaxLevels);
+    too_many.members.resize(kMostLevels);
+    EXPECT_THROW((void)og::sim::serialize_snapshot(too_many), std::runtime_error);
+    too_many.members.resize(kMostLevels - 1);
+    for (og::sim::MemberSnapshot& member : too_many.members)
+    {
+        member.grid_width = 1;
+        member.grid_height = 1;
+    }
+    EXPECT_EQ(kMostLevels - 1,
+              og::sim::deserialize_snapshot(og::sim::serialize_snapshot(too_many)).members.size())
+        << "31 other levels are a mission's most";
 }
 
 // The comparison behind replay checks and the transport's serialization check
