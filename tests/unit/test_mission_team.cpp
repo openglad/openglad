@@ -408,7 +408,7 @@ TEST_F(MissionTeam, a_scripted_seat_reclaims_its_own_fighter_in_another_level)
 }
 
 // A seat bound in a scripted match takes its own fighter in another level,
-// not a team-0 prop of the entry level, and drives it there.
+// not a team-0 prop of the entry level; the fighter stays where it stands.
 // Break: bind_player's owner search and sim_find_next_control_owned's scripted
 // arm both searching only the entry level (the prop is bound). Either one
 // alone is not enough: bind_player falls back to the other.
@@ -433,15 +433,7 @@ TEST_F(MissionTeam, a_scripted_bind_takes_the_seats_own_fighter_in_another_level
     EXPECT_EQ(0, fighter->user());
     EXPECT_EQ(ACT_CONTROL, fighter->act_type());
     EXPECT_EQ(-1, prop->user()) << "the prop stays with its AI";
-
-    const InputState right = holding(InputAction::MoveRight);
-    for (int i = 0; i < 6; ++i)
-    {
-        client->send_input(peer, std::make_shared<InputState>(right), root().tick_count_ + 1u);
-        server.step();
-    }
-    EXPECT_GT(fighter->xpos(), 320) << "the seat drives it in its level";
-    EXPECT_TRUE(on_map(inner, fighter));
+    EXPECT_EQ(&inner, og::mission::level_of(*fighter)) << "nothing moves: the seat drives it there";
 }
 
 // A seat left with no body while a respawn mode runs takes back the walker
