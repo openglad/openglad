@@ -300,7 +300,7 @@ static_assert(briefing_lines_fit_the_budget(),
 constexpr bool every_band_fits_two_stories_above_the_first()
 {
     for (const BandSpec& band : kBands)
-        if (band.stories_max > 3)
+        if (band.stories_max > 1 + kTowerUpperStoreys)
             return false;
     return true;
 }
@@ -1355,9 +1355,24 @@ int lap_for_floor(int floor_number)
     return (floor_number - 1) / 30;
 }
 
-int storey_level(int floor_number, int storey) noexcept
+// The numbers of the floors up to the last stay apart: no entry level number
+// is an interior level's, and no interior level of a floor runs into the band
+// reserved for the interior levels of imported files.
+static_assert(og::kTowerGateLevel + kTowerLastFloor == 9999 &&
+                  og::kTowerGateLevel + kTowerLastFloor < storey_level(1, 1),
+              "a tower entry level number runs into the interior levels");
+static_assert(storey_level(kTowerLastFloor, kTowerUpperStoreys) <
+                  kImportedInteriorLevelFirst,
+              "a tower interior level number runs into the reserved band");
+
+bool delete_upper_storey_files(int floor_number)
 {
-    return 10000 + 2 * floor_number + (storey - 1);
+    bool removed_any = false;
+    for (int storey = 1; storey <= kTowerUpperStoreys; ++storey)
+        removed_any = og::data::delete_tower_floor_files(
+                          storey_level(floor_number, storey)) ||
+                      removed_any;
+    return removed_any;
 }
 
 // --- The build. -----------------------------------------------------------------------
@@ -1572,6 +1587,13 @@ TowerFloorReport generate_tower_floor_to_user_dir(std::uint32_t run_seed,
     TowerFloorReport report;
     report.floor_number = floor_number;
     report.run_seed = run_seed;
+    if (floor_number > kTowerLastFloor)
+    {
+        Log("tower_floor_gen: floor {} lies above the last floor {}; not "
+            "written\n",
+            floor_number, kTowerLastFloor);
+        return report;
+    }
     for (int attempt = 0; attempt < 4; ++attempt)
     {
         TowerFloorBuild build =
@@ -1586,6 +1608,10 @@ TowerFloorReport generate_tower_floor_to_user_dir(std::uint32_t run_seed,
             continue; // salted reroll
         }
         report.audit_failures = std::move(build.audit_failures);
+        // The storeys an earlier build left go first: should the write fail
+        // part way, the new entry level must not link to one of them (it
+        // would read as a whole floor and never be generated again).
+        (void)delete_upper_storey_files(floor_number);
         og::data::LevelFileIoError err = og::data::LevelFileIoError::None;
         report.written = write_floor(*build.root, build.description, &err);
         if (!report.written)

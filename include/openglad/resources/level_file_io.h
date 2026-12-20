@@ -181,9 +181,10 @@ bool tower_floor_files_exist(int id);
 // every level its stack links reach (read before anything is removed),
 // scen<level>.fss plus every derived grid/decor PNG (level_grid_name(level)
 // and its "_f"/"_d" planes). Returns true when anything was removed — the
-// run-start prune loop `for (id = 701; delete_tower_floor_files(id); ++id)`
-// relies on the first missing floor returning false (floors are contiguous),
-// and takes every floor's upper storeys with it.
+// run-start prune (tower_progression.cpp) stops at the first floor that left
+// nothing (floors are contiguous). A level the links cannot reach because the
+// entry level's file is gone or torn stays; the prune removes a floor's upper
+// storeys by number as well (og::tower::delete_upper_storey_files).
 bool delete_tower_floor_files(int id);
 
 // Read a scenario title from a .fss file with typed error reporting.

@@ -61,8 +61,7 @@ void prune_all_floors()
     for (int floor = 1; floor <= 60; ++floor)
     {
         (void)og::data::delete_tower_floor_files(og::kTowerGateLevel + floor);
-        for (const int storey : {1, 2})
-            (void)og::data::delete_tower_floor_files(storey_level(floor, storey));
+        (void)og::tower::delete_upper_storey_files(floor);
     }
 }
 
@@ -405,6 +404,7 @@ TEST_F(TowerFloorGenTest, generated_floor_reloads_headlessly)
 // interior level 10000 + 2N + (story - 1) with a grid of its own, linked to
 // the story under it at offset 0 (the stairs line up); the start markers
 // stand on the entry level and the exit to the next floor on the top story.
+// Read back from its files, the mission passes the audits its build passed.
 // Paired control: a floor of one story is the lone level it always was.
 TEST_F(TowerFloorGenTest, a_floor_of_several_stories_is_written_and_loaded_as_a_mission)
 {
@@ -494,6 +494,22 @@ TEST_F(TowerFloorGenTest, a_floor_of_several_stories_is_written_and_loaded_as_a_
         EXPECT_EQ("F16: 1/3", floor_hud_label(first, 0));
         EXPECT_EQ("F16: 2/3", floor_hud_label(second, 0));
         EXPECT_EQ("F16: 3/3", floor_hud_label(third, 0));
+
+        // The mission read back from its files passes the audits its build
+        // passed: the stairs pair up across the levels at the links'
+        // offsets, every fall lands, every walker stands, and the walk from
+        // the lead start marker climbs the stairs to every foe and to the
+        // exit on the top story.
+        const std::vector<std::string> footing = og::mapgen::audit_footing(root);
+        EXPECT_TRUE(footing.empty()) << joined(footing);
+        const std::vector<std::string> stairs =
+            og::mapgen::audit_stairs(root, /*require_every_boundary=*/true);
+        EXPECT_TRUE(stairs.empty()) << joined(stairs);
+        const std::vector<std::string> falls =
+            og::mapgen::audit_fall_lines(root, /*max_fall_depth=*/4);
+        EXPECT_TRUE(falls.empty()) << joined(falls);
+        const std::vector<std::string> reach = og::mapgen::audit_reachability(root);
+        EXPECT_TRUE(reach.empty()) << joined(reach);
     }
 
     // The control: floor 1 has one story, and is written as one level.

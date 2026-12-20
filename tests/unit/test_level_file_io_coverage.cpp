@@ -692,6 +692,65 @@ TEST_F(LevelFileIoCoverage, tower_delete_takes_every_level_the_stack_links_reach
         << "nothing of the floor is left to remove";
 }
 
+// A floor an earlier version wrote holds its storeys in one version-11 file
+// with a "{grid}_fN" grid and a "{grid}_dN" decor plane per extra floor: the
+// delete takes every one of those planes with the file.
+TEST_F(LevelFileIoCoverage, tower_delete_takes_every_plane_of_an_old_floor_of_several_storeys)
+{
+    constexpr int kOld = 9515;
+    const fs::path fss = user_ / "scen" / ("scen" + std::to_string(kOld) + ".fss");
+    const auto pix = [this](std::string_view suffix) {
+        return user_ / "pix" / ("scen" + std::to_string(kOld) + std::string(suffix) + ".png");
+    };
+    ScopedFilesAbsent files({fss, pix(""), pix("_f1"), pix("_d1")});
+    ASSERT_TRUE(files.ready());
+    std::vector<std::uint8_t> bytes = tower_record(11, 2);
+    bytes.push_back(0); // no decor on the first floor
+    bytes.push_back(1); // decor on the second
+    ASSERT_TRUE(write_bytes(fss, bytes));
+    for (const fs::path& path : {pix(""), pix("_f1"), pix("_d1")})
+        ASSERT_TRUE(write_bytes(path, {0x89}));
+    ASSERT_TRUE(og::data::tower_floor_files_exist(kOld)) << "a whole old floor";
+
+    EXPECT_TRUE(og::data::delete_tower_floor_files(kOld));
+    for (const fs::path& path : {fss, pix(""), pix("_f1"), pix("_d1")})
+        EXPECT_FALSE(fs::exists(path)) << path;
+}
+
+// The play loader refuses an old file of several floors whose declared
+// "{grid}_fN" plane is missing: a level with a void storey cannot be played
+// (the editor's lenient arm is
+// legacy_pix_and_missing_upper_floor_use_the_editor_bridge_contract). Paired
+// control: the same file loads once the plane is there.
+TEST_F(LevelFileIoCoverage, the_play_loader_refuses_an_old_file_whose_declared_floor_plane_is_missing)
+{
+    const fs::path scenario = user_ / "scen/lfio_floors_strict.fss";
+    const fs::path base = user_ / "pix/lfstrict.png";
+    const fs::path upper = user_ / "pix/lfstrict_f1.png";
+    ScopedFilesAbsent files({scenario, base, upper});
+    ASSERT_TRUE(files.ready());
+
+    GameWorld source(29);
+    source.create_new_grid();
+    ASSERT_TRUE(write_pixie_png(base.string().c_str(), source.grid));
+    std::vector<std::uint8_t> bytes = {'F', 'S', 'S', 10};
+    const std::vector<std::uint8_t> body = level_body(10, "lfstrict", 2);
+    bytes.insert(bytes.end(), body.begin(), body.end());
+    ASSERT_TRUE(write_bytes(scenario, bytes));
+
+    GameWorld world(30);
+    LevelFileMetadata metadata;
+    LevelFileIoError err = LevelFileIoError::None;
+    EXPECT_FALSE(og::data::load_level("lfio_floors_strict.fss", world, metadata, &err))
+        << "the play loader must refuse a declared-but-missing floor plane";
+    EXPECT_EQ(LevelFileIoError::ParseFailed, err);
+
+    ASSERT_TRUE(write_pixie_png(upper.string().c_str(), source.grid));
+    err = LevelFileIoError::ParseFailed;
+    EXPECT_TRUE(og::data::load_level("lfio_floors_strict.fss", world, metadata, &err));
+    EXPECT_EQ(LevelFileIoError::None, err);
+}
+
 // A tower floor whose .fss is present and non-empty but cannot be opened
 // (no read permission) reads as ABSENT, so ensure_floor_files regenerates
 // it instead of trusting a floor count it could not read. Paired control:
