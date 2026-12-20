@@ -206,6 +206,24 @@ protected:
 
 // --- The way (design 7.2) ----------------------------------------------------
 
+TEST_F(MissionRoutes, a_lone_level_gives_no_way_and_its_pads_keep_their_prompt)
+{
+    // No mission: the fixture's level is a world of its own.
+    walker* friend_bot = bot(root(), 0, 64, 64);
+    walker* home = pad(root(), 300, 300, 1);  // leads to the level itself
+    walker* hero = hero_on(root(), *home);
+    tick();
+    EXPECT_EQ(nullptr, friend_bot->way());
+
+    root().level_done = 0;
+    {
+        MissionLevelScope in_level(root());
+        EXPECT_TRUE(home->eat_me(hero));
+    }
+    EXPECT_EQ(1, notifications("Foes remain")) << "a lone level's pad keeps the old rules";
+    EXPECT_EQ(nullptr, root().mission());
+}
+
 TEST_F(MissionRoutes, a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_heroes)
 {
     spawn(root(), 0, 64, 64, ACT_CONTROL);

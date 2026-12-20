@@ -295,7 +295,7 @@ void follow_memory(GameWorld& level, walker& w)
 void choose_way(GameWorld& level, walker& w)
 {
     // rule: Only a mission of several levels gives ways; a lone level takes none of this.
-    // tests: MissionRoutes.a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_heroes
+    // tests: MissionRoutes.a_lone_level_gives_no_way_and_its_pads_keep_their_prompt
     if (level_count(level) < 2)
         return;
     w.drop_way();

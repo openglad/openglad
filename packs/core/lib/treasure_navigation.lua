@@ -37,9 +37,11 @@ local function exit_on_eat(self, eater)
   -- rule: An exit pad that leads to another level of the mission (a mission of several levels)
   --   asks nothing and says nothing: a player-controlled walker passes through it, a computer-run
   --   walker passes only when its way out of the level names this pad, and for any other walker
-  --   nothing happens. A pad that leads out of the mission keeps every rule below.
+  --   nothing happens. A pad that leads out of the mission, and every pad of a level that is a
+  --   mission of its own, keeps every rule below.
   -- tests: MissionRoutes.a_hero_on_a_pad_into_the_mission_moves_with_no_prompt_and_lands_latched_on_the_return_pad
   -- tests: MissionRoutes.a_bot_crosses_a_pad_only_on_its_way
+  -- tests: MissionRoutes.a_lone_level_gives_no_way_and_its_pads_keep_their_prompt
   if self:mission_door() then
     -- rule: (the same rule: the seat's walker, or a bot whose way names this pad, passes)
     -- tests: MissionRoutes.a_hero_on_a_pad_into_the_mission_moves_with_no_prompt_and_lands_latched_on_the_return_pad
