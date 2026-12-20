@@ -4062,16 +4062,14 @@ walker* GameWorld::NearestFoePick::answer() const
 // Appended at EOF so the parity canary pins above never shift.
 bool GameWorld::foe_candidate(const walker& searcher, const walker& w)
 {
-    // rule: A foe candidate is alive, awake (not dormant), visible (not hidden), not friendly to the
-    //   searcher, and a Living or a Generator (never a weapon, a treasure or an effect). No roll.
+    // rule: A foe candidate is a body to fight (foe_body: alive, awake, visible, a Living or a
+    //   Generator) that is not friendly to the searcher. No roll.
     // tests: SemWorld.the_quick_foe_search_skips_friends_corpses_and_weapons
     // tests: SemWorld.find_foes_in_range_keeps_hostile_livings_and_generators_only
     // tests: KitSeams.hidden_walker_is_inert_and_skipped_by_every_finder
     // tests: NpcScenarioFlags.dormant_walker_hidden_until_spawn_tick_then_enters_world
     // tests: SemReach.a_bot_is_shut_out_by_an_enemy_only_a_door_keeps_from_it
-    return !w.dead() && !w.dormant() && !w.hidden() &&
-           (w.query_order() == Order::Living || w.query_order() == Order::Generator) &&
-           searcher.is_friendly(&w) == 0;
+    return foe_body(w) && searcher.is_friendly(&w) == 0;
 }
 
 // find_foes_in_range's cast-rule filter (Gameplay Fixes BJ, game_world.h). Appended at EOF so the
@@ -4092,4 +4090,19 @@ bool GameWorld::cast_rule_leaves_out(walker& ob, const walker& w, std::optional<
     //   (og::reach::door_shut) is left out of the list and of the count.
     // tests: SemBotReach.a_cast_rule_counts_no_foe_only_a_door_keeps_the_bot_from, parity:archer_bot_ring_no_cast_scen99, parity:archer_bot_ring_no_cast_fixes_scen99
     return asker->door_shut(w);
+}
+
+// foe_candidate's half that asks nothing of the searcher (game_world.h). Appended at EOF so the
+// parity canary pins above never shift.
+bool GameWorld::foe_body(const walker& w)
+{
+    // rule: A body to fight is alive, awake (not dormant), visible (not hidden), and a Living or a
+    //   Generator (never a weapon, a treasure or an effect): foe_candidate's half, which the census
+    //   of a mission's levels (og::mission::Routes) asks as well. No roll.
+    // tests: SemWorld.the_quick_foe_search_skips_friends_corpses_and_weapons
+    // tests: KitSeams.hidden_walker_is_inert_and_skipped_by_every_finder
+    // tests: NpcScenarioFlags.dormant_walker_hidden_until_spawn_tick_then_enters_world
+    // tests: MissionRoutes.the_census_counts_a_lone_generator_and_no_dormant_or_hidden_walker
+    return !w.dead() && !w.dormant() && !w.hidden() &&
+           (w.query_order() == Order::Living || w.query_order() == Order::Generator);
 }

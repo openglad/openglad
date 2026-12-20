@@ -684,6 +684,15 @@ class walker : public og::sim::SimEntity
 		[[nodiscard]] const og::mission::Way* way() const noexcept;
 		void set_way(const og::mission::Way& way) noexcept { way_ = way; }
 		void drop_way() noexcept { way_ = og::mission::Way{}; }
+		// Does this walker's stair latch (z_stair_latched_ below) still hold
+		// the cell (cx, cy)? A way never starts on a stair it holds.
+		[[nodiscard]] bool stair_latched_on(std::int32_t cx, std::int32_t cy) const noexcept
+		{
+			return z_stair_latched_ && z_latch_cx_ == cx && z_latch_cy_ == cy;
+		}
+		// Arms the stair latch on the cell under this walker's centre (see
+		// z_stair_latched_ below): the arrival of a move by stair.
+		void latch_stair_arrival();
 
 		// Kill-attribution transients (server-only, like the teleport stamp
 		// above: no dirty bit, not in EntitySnapshot). The combat path stamps
@@ -890,7 +899,7 @@ class walker : public og::sim::SimEntity
 		// cell — the same centre-cell criterion the trigger itself uses, with
 		// the cooldown adding a few ticks of hysteresis against cell-boundary
 		// jitter. Never armed on single-floor levels, so parity-neutral.
-		void latch_stair_arrival();
+		// (latch_stair_arrival, public above, arms it.)
 		bool z_stair_latched_ = false;
 		std::int32_t z_latch_cx_ = -1;
 		std::int32_t z_latch_cy_ = -1;

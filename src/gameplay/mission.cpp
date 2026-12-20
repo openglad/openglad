@@ -243,6 +243,20 @@ bool Mission::live_exit_pad(const walker& ob)
     return GameWorld::live_exit_pad(ob);
 }
 
+const ArrivalSpot* Mission::arrival_spot(int index) const noexcept
+{
+    const auto at = static_cast<std::size_t>(index);
+    // plumbing: a level whose spot was never noted (or noted as none) has none
+    if (at >= arrival_spots_.size() || !arrival_spots_[at].has_value())
+        return nullptr;
+    return &*arrival_spots_[at];
+}
+
+void Mission::set_arrival_spots(std::vector<std::optional<ArrivalSpot>> spots)
+{
+    arrival_spots_ = std::move(spots);
+}
+
 bool Mission::awake(int index) const noexcept
 {
     return index >= 0 && index < level_count() && ((awake_ >> index) & 1u) != 0;

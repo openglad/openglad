@@ -154,7 +154,7 @@
 ---@field magicpoints number # read/write property over s_magicpoints/s_set_magicpoints (write-through, same narrowing)
 ---@field max_hp number # read/write property over s_max_hitpoints/s_set_max_hitpoints (write-through, same narrowing)
 ---@field max_magicpoints number # read/write property over s_max_magicpoints/s_set_max_magicpoints (write-through, same narrowing)
----@field mission_door fun(self: og.Walker): boolean # walker:mission_door() -> bool: true for a live exit pad that leads to a level of its own mission.
+---@field mission_door fun(self: og.Walker): boolean # walker:mission_door() -> bool: true for a live exit pad that leads to another level of its own mission.
 ---@field move_myguy_to fun(self: og.Walker, target: og.Walker)
 ---@field order fun(self: og.Walker): integer
 ---@field owner fun(self: og.Walker): og.Walker?

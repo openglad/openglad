@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -194,6 +195,32 @@ protected:
             tw.events.events().begin(), tw.events.events().end(), [](const auto& ev) {
                 return ev.kind == og::sim::EventKind::RequestExitConfirmation;
             }));
+    }
+
+    // The seat's hero presses Summon Defense (Shift+Yell): the first press summons, the next
+    // releases.
+    SimInputResult shift_yell(walker& hero)
+    {
+        InputState input;
+        input.clear();
+        input.players[0].pressed[static_cast<int>(InputAction::Yell)] = true;
+        input.players[0].held[static_cast<int>(InputAction::Yell)] = true;
+        input.players[0].held[static_cast<int>(InputAction::Shift)] = true;
+        SimInputDebounce debounce{};
+        walker* control = &hero;
+        GameWorld& level = *hero.owning_world();
+        MissionLevelScope in_level(level);
+        return sim_process_player_input(input.players[0], control, level, 0, 0, debounce,
+                                        &tw.events);
+    }
+
+    // A seat's hero (seat `seat`) at (x, y) of `level`.
+    walker* seated_hero(GameWorld& level, int seat, short x, short y)
+    {
+        walker* h = spawn(level, 0, x, y, ACT_CONTROL);
+        h->set_user(static_cast<signed char>(seat));
+        h->set_owned_myguy(std::make_unique<guy>(FAMILY_SOLDIER));
+        return h;
     }
 
     bool queued(const walker& w)
@@ -475,6 +502,36 @@ TEST_F(MissionRoutes, a_walker_with_a_foe_on_its_level_never_gets_a_way)
     }
 }
 
+TEST_F(MissionRoutes, the_census_counts_a_lone_generator_and_no_dormant_or_hidden_walker)
+{
+    GameWorld& dormant_only = add_level(2);
+    GameWorld& hidden_only = add_level(3);
+    GameWorld& tent_only = add_level(4);
+    walker* sleeper = spawn(dormant_only, 1, 300, 300);
+    {
+        MissionLevelScope in_level(dormant_only);
+        sleeper->set_dormant(true);
+    }
+    walker* ghost = spawn(hidden_only, 1, 300, 300);
+    {
+        MissionLevelScope in_level(hidden_only);
+        ghost->set_hidden(true);
+    }
+    spawn(tent_only, 1, 300, 300, ACT_SIT, Order::Generator, FAMILY_TENT);
+    pad(root(), 100, 100, 2);
+    pad(root(), 160, 100, 3);
+    walker* to_tent = pad(root(), 220, 100, 4);
+    walker* friend_bot = bot(root(), 0, 200, 300);
+
+    choose(root(), *friend_bot);
+    const og::mission::Way* way = friend_bot->way();
+    ASSERT_NE(nullptr, way) << "an enemy tent alone is someone to fight";
+    EXPECT_EQ(to_tent->entity_id(), way->pad_id)
+        << "a dormant walker and a hidden one are nobody to fight; the three levels are one exit away "
+           "and only the tent's counts";
+    EXPECT_EQ(og::mission::index_of(tent_only), way->next_level);
+}
+
 TEST_F(MissionRoutes, the_way_is_dropped_when_a_foe_appears)
 {
     spawn(root(), 0, 64, 64, ACT_CONTROL);
@@ -504,6 +561,39 @@ TEST_F(MissionRoutes, a_way_ends_when_its_walker_arrives_in_another_level)
 
     ASSERT_TRUE(og::mission::move_now(*friend_bot, other, 100, 100));
     EXPECT_EQ(nullptr, friend_bot->way()) << "the way was chosen in the level it left";
+}
+
+TEST_F(MissionRoutes, a_walker_latched_on_the_stair_its_way_starts_from_takes_no_way_until_the_latch_lets_go)
+{
+    spawn(root(), 0, 64, 64, ACT_CONTROL);
+    GameWorld& below = add_level(2);
+    root().below_link = GameWorld::StackLink{2, 0, 0};
+    below.above_link = GameWorld::StackLink{1, 0, 0};
+    tile(below, 12, 8, PIX_ZSTAIR_UP);
+    // It came down the stair and stands on the paired one, latched on its cell.
+    walker* arrived = bot(below, 1, static_cast<short>(12 * GRID_SIZE), static_cast<short>(8 * GRID_SIZE));
+    arrived->latch_stair_arrival();
+    ASSERT_TRUE(arrived->stair_latched_on(12, 8));
+    // Another came down a stair elsewhere and is still latched on that cell.
+    walker* other = bot(below, 1, static_cast<short>(5 * GRID_SIZE), static_cast<short>(8 * GRID_SIZE));
+    other->latch_stair_arrival();
+
+    choose(below, *arrived);
+    EXPECT_EQ(nullptr, arrived->way())
+        << "a way up the stair it stands on would park it there: the latch keeps the stair from "
+           "taking it";
+    choose(below, *other);
+    ASSERT_NE(nullptr, other->way()) << "a latch on another cell keeps nobody from this stair";
+    EXPECT_EQ(12, other->way()->tile_x);
+    EXPECT_EQ(8, other->way()->tile_y);
+
+    {
+        MissionLevelScope in_level(below);
+        arrived->setxy(static_cast<short>(14 * GRID_SIZE), static_cast<short>(8 * GRID_SIZE));
+    }
+    choose(below, *arrived);
+    EXPECT_EQ(nullptr, arrived->way())
+        << "stepped off, but the latch still holds the stair: no way until it lets go";
 }
 
 // --- Followers (design 7.3) --------------------------------------------------
@@ -542,9 +632,11 @@ TEST_F(MissionRoutes, a_summoned_creature_follows_its_owner_into_another_level)
     walker* door = pad(root(), 120, 120, 2);
     pad(other, 200, 200, 1);
     walker* owner = spawn(root(), 0, 300, 300, ACT_CONTROL);
+    // A summoned creature as the game makes one: owned, with a lifetime.
     walker* summoned = bot(root(), 0, 64, 120);
     summoned->set_summoned(true);
     summoned->set_owner(owner);
+    summoned->set_lifetime(3000);
     walker* owned = bot(root(), 0, 64, 400);
     owned->set_owner(owner);
 
@@ -559,9 +651,55 @@ TEST_F(MissionRoutes, a_summoned_creature_follows_its_owner_into_another_level)
     EXPECT_EQ(nullptr, owned->way()) << "only a summoned creature goes after its owner";
 
     ASSERT_TRUE(tick_until([&] { return summoned->owner() == owner; }, 1500))
-        << "it crosses and takes up its owner again";
+        << "it crosses and takes up its owner again, alive: " << summoned->dead();
+    EXPECT_FALSE(summoned->dead());
     EXPECT_EQ(0u, summoned->remembered_owner_id());
     EXPECT_TRUE(in_list(root().oblist, owned)) << "the other one stayed";
+}
+
+TEST_F(MissionRoutes, a_summoned_creature_left_behind_lives_while_its_owner_lives_elsewhere)
+{
+    GameWorld& other = add_level(2);
+    walker* owner = spawn(root(), 0, 300, 300, ACT_CONTROL);
+    walker* summoned = spawn(root(), 0, 64, 120);  // a sitter: it takes no way and stays
+    summoned->set_summoned(true);
+    summoned->set_owner(owner);
+    summoned->set_lifetime(500);
+
+    ASSERT_TRUE(og::mission::move_now(*owner, other, 400, 400));
+    ASSERT_EQ(nullptr, summoned->owner());
+    ASSERT_EQ(owner->entity_id(), summoned->remembered_owner_id());
+    tick(10);
+    EXPECT_FALSE(summoned->dead()) << "its owner lives, in another level";
+    EXPECT_EQ(490, summoned->lifetime()) << "and its lifetime counts down as before";
+
+    owner->set_dead(1);
+    tick(2);
+    EXPECT_TRUE(summoned->dead()) << "with its owner dead it dies, as in one level";
+}
+
+TEST_F(MissionRoutes, a_tent_troop_that_follows_the_heroes_through_a_pad_lives_on)
+{
+    spawn(root(), 0, 500, 800, ACT_CONTROL);
+    GameWorld& camp = add_level(2);
+    walker* tent = spawn(camp, 1, 400, 400, ACT_SIT, Order::Generator, FAMILY_TENT);
+    // A tent's troop as the tent makes one: owned by the tent, with a lifetime.
+    walker* troop = bot(camp, 1, 300, 300);
+    troop->set_owner(tent);
+    troop->set_lifetime(900);
+    pad(camp, 120, 120, 1);
+    pad(root(), 100, 100, 2);
+    wake(camp);
+
+    ASSERT_TRUE(tick_until([&] { return in_list(root().oblist, troop); }, 1500))
+        << "with nobody to fight in the camp the troop goes after the heroes";
+    EXPECT_EQ(nullptr, troop->owner());
+    EXPECT_EQ(tent->entity_id(), troop->remembered_owner_id());
+    const int lifetime = troop->lifetime();
+    tick(20);
+    EXPECT_FALSE(troop->dead()) << "its tent stands, in the level it left";
+    EXPECT_TRUE(in_list(root().oblist, troop)) << "not a summoned creature: it does not go back";
+    EXPECT_EQ(lifetime - 20, troop->lifetime());
 }
 
 TEST_F(MissionRoutes, the_memory_is_dropped_when_the_leader_dies_or_leaves_the_mission)
@@ -588,6 +726,120 @@ TEST_F(MissionRoutes, the_memory_is_dropped_when_the_leader_dies_or_leaves_the_m
     EXPECT_EQ(0u, follower->remembered_leader_id()) << "a dead leader is forgotten";
     EXPECT_EQ(0u, summoned->remembered_owner_id()) << "a dead owner is forgotten";
     EXPECT_EQ(nullptr, follower->way());
+}
+
+TEST_F(MissionRoutes, a_follower_whose_leader_no_route_reaches_keeps_it_and_goes_after_foes)
+{
+    GameWorld& leaders = add_level(2);  // no exit leads here
+    GameWorld& foes = add_level(3);
+    walker* leader = spawn(leaders, 0, 300, 300, ACT_CONTROL);
+    pad(leaders, 100, 100, 1);  // one way out of it, none in
+    walker* to_foes = pad(root(), 120, 120, 3);
+    walker* orc = spawn(foes, 1, 300, 300);
+    walker* asleep = spawn(root(), 1, 600, 900);  // keeps the mission open, fights nobody
+    {
+        MissionLevelScope in_level(root());
+        asleep->set_dormant(true);
+    }
+    walker* follower = bot(root(), 0, 200, 200);
+    follower->set_remembered_leader_id(leader->entity_id());
+
+    choose(root(), *follower);
+    const og::mission::Way* way = follower->way();
+    ASSERT_NE(nullptr, way) << "no route reaches its leader: it goes after the foes it can reach";
+    EXPECT_EQ(to_foes->entity_id(), way->pad_id);
+    EXPECT_EQ(og::mission::index_of(foes), way->next_level);
+    EXPECT_EQ(leader->entity_id(), follower->remembered_leader_id()) << "and keeps its leader";
+
+    orc->set_dead(1);
+    tick();
+    EXPECT_EQ(nullptr, follower->way()) << "nothing it can reach to follow or to fight: no way";
+    EXPECT_EQ(leader->entity_id(), follower->remembered_leader_id());
+}
+
+TEST_F(MissionRoutes, summoned_defenders_go_after_their_hero_through_a_pad)
+{
+    GameWorld& other = add_level(2);
+    GameWorld& held = add_level(3);
+    spawn(held, 1, 300, 300);  // a foe no route reaches keeps the mission open
+    pad(root(), 600, 600, 2);
+    pad(other, 200, 200, 1);
+    walker* hero = seated_hero(root(), 0, 300, 300);
+    const std::vector<walker*> defenders{bot(root(), 0, 100, 100), bot(root(), 0, 520, 120),
+                                         bot(root(), 0, 120, 520)};
+
+    ASSERT_EQ("SUMMONING DEFENSE!", shift_yell(*hero).notify_text);
+    for (walker* d : defenders)
+        ASSERT_EQ(ACTION_FOLLOW, d->action());
+    ASSERT_TRUE(tick_until(
+        [&] {
+            return std::all_of(defenders.begin(), defenders.end(),
+                               [&](const walker* d) { return d->distance_to_ob(hero) < 80; });
+        },
+        600))
+        << "the defenders gather round their hero";
+    // A defender next to its hero lets go of it between two follow steps: wait for a tick that
+    // ends with one let go, and take the hero away then.
+    ASSERT_TRUE(tick_until(
+        [&] {
+            return std::any_of(defenders.begin(), defenders.end(),
+                               [](const walker* d) { return d->leader() == nullptr; });
+        },
+        60));
+    std::vector<walker*> let_go;
+    std::copy_if(defenders.begin(), defenders.end(), std::back_inserter(let_go),
+                 [](const walker* d) { return d->leader() == nullptr; });
+    ASSERT_TRUE(og::mission::move_now(*hero, other, 400, 400));
+    for (const walker* d : let_go)
+        ASSERT_EQ(0u, d->remembered_leader_id()) << "it held no leader the move could remember";
+
+    ASSERT_TRUE(tick_until(
+        [&] {
+            return std::all_of(defenders.begin(), defenders.end(),
+                               [&](const walker* d) { return in_list(other.oblist, d); });
+        },
+        3000))
+        << "every defender goes after its hero, the ones that had let go of it too";
+    tick();
+    for (const walker* d : defenders)
+    {
+        EXPECT_EQ(ACTION_FOLLOW, d->action());
+        EXPECT_EQ(0u, d->remembered_leader_id()) << "the hero is at hand again";
+    }
+}
+
+TEST_F(MissionRoutes, a_defender_takes_the_hero_of_the_nearest_level_a_route_reaches)
+{
+    GameWorld& far = add_level(2);
+    GameWorld& middle = add_level(3);
+    GameWorld& cut_off = add_level(4);
+    GameWorld& fallen = add_level(5);
+    GameWorld& near_low = add_level(6);
+    GameWorld& near_high = add_level(7);
+    pad(root(), 100, 100, 3);
+    pad(middle, 100, 100, 2);
+    pad(root(), 160, 100, 5);
+    pad(root(), 220, 100, 6);
+    pad(root(), 280, 100, 7);
+    walker* far_hero = seated_hero(far, 0, 300, 300);
+    seated_hero(cut_off, 1, 300, 300);
+    walker* dead_hero = seated_hero(fallen, 2, 300, 300);
+    dead_hero->set_dead(1);
+    walker* low_hero = seated_hero(near_low, 3, 300, 300);
+    walker* high_hero = seated_hero(near_high, 0, 300, 300);
+    walker* defender = bot(root(), 0, 200, 300);
+    MissionLevelScope in_level(root());
+
+    EXPECT_EQ(low_hero, og::mission::nearest_player(root(), *defender))
+        << "one exit away, a dead hero passed over, the lower index of two";
+    low_hero->set_user(-1);
+    high_hero->set_user(-1);
+    EXPECT_EQ(far_hero, og::mission::nearest_player(root(), *defender))
+        << "two exits away beats a level no route reaches";
+    walker* at_hand = seated_hero(root(), 1, 900, 900);
+    EXPECT_EQ(at_hand, og::mission::nearest_player(root(), *defender))
+        << "a hero in its own level, however far, comes first";
+    (void)middle;
 }
 
 TEST_F(MissionRoutes, no_setter_stores_a_pointer_into_another_level)
@@ -627,36 +879,29 @@ TEST_F(MissionRoutes, no_setter_stores_a_pointer_into_another_level)
     EXPECT_TRUE(og::mission::in_other_level(*here, *far));
 }
 
-TEST_F(MissionRoutes, releasing_men_forgets_the_followers_in_other_levels)
+TEST_F(MissionRoutes, releasing_men_reaches_every_level_of_the_mission)
 {
     GameWorld& other = add_level(2);
-    walker* hero = spawn(root(), 0, 300, 300, ACT_CONTROL);
-    hero->set_user(0);
-    hero->set_owned_myguy(std::make_unique<guy>(FAMILY_SOLDIER));
+    walker* hero = seated_hero(root(), 0, 300, 300);
     walker* stranger = spawn(root(), 0, 400, 300);
-    walker* follower = bot(other, 0, 64, 64);
-    walker* not_mine = bot(other, 0, 128, 64);
+    walker* follower = bot(other, 0, 64, 64);   // lost the hero in a move
+    walker* unmarked = bot(other, 0, 96, 64);   // on Follow, remembers nobody
+    walker* not_mine = bot(other, 0, 128, 64);  // remembers another walker
+    walker* enemy = bot(other, 1, 160, 64);     // on Follow, of another team
     follower->set_leader(hero);
     ASSERT_EQ(hero->entity_id(), follower->remembered_leader_id());
-    follower->set_action(ACTION_FOLLOW);
     not_mine->set_remembered_leader_id(stranger->entity_id());
-    not_mine->set_action(ACTION_FOLLOW);
+    for (walker* w : {follower, unmarked, not_mine, enemy})
+        w->set_action(ACTION_FOLLOW);
     hero->set_action(ACTION_FOLLOW);
 
-    InputState input;
-    input.clear();
-    input.players[0].pressed[static_cast<int>(InputAction::Yell)] = true;
-    input.players[0].held[static_cast<int>(InputAction::Yell)] = true;
-    input.players[0].held[static_cast<int>(InputAction::Shift)] = true;
-    SimInputDebounce debounce{};
-    walker* control = hero;
-    const SimInputResult result =
-        sim_process_player_input(input.players[0], control, root(), 0, 0, debounce, &tw.events);
-    ASSERT_EQ("RELEASING MEN!", result.notify_text);
-    EXPECT_EQ(0u, follower->remembered_leader_id());
-    EXPECT_EQ(0, follower->action());
-    EXPECT_EQ(stranger->entity_id(), not_mine->remembered_leader_id()) << "another hero's follower";
-    EXPECT_EQ(ACTION_FOLLOW, not_mine->action());
+    ASSERT_EQ("RELEASING MEN!", shift_yell(*hero).notify_text);
+    EXPECT_EQ(0u, follower->remembered_leader_id()) << "the hero it lost is forgotten";
+    for (const walker* w : {follower, unmarked, not_mine})
+        EXPECT_EQ(0, w->action()) << "every teammate, in every level, returns to normal operation";
+    EXPECT_EQ(stranger->entity_id(), not_mine->remembered_leader_id())
+        << "the memory of another walker stays";
+    EXPECT_EQ(ACTION_FOLLOW, enemy->action()) << "another team's walker is not the hero's man";
 }
 
 // --- Exit pads (design 6.3) --------------------------------------------------
@@ -774,12 +1019,13 @@ TEST_F(MissionRoutes, a_bot_latched_on_the_pad_its_way_starts_with_steps_off_fir
     EXPECT_EQ(door->entity_id(), way->pad_id);
 }
 
-TEST_F(MissionRoutes, a_pad_with_no_pad_back_lands_on_the_arrival_spot_else_at_the_centre)
+TEST_F(MissionRoutes, a_pad_with_no_pad_back_lands_on_the_arrival_spot_noted_at_load_else_at_the_centre)
 {
     GameWorld& marked = add_level(2);
     GameWorld& bare = add_level(3);
     GameWorld& with_back = add_level(4);
     GameWorld& held_open = add_level(5);
+    GameWorld& late = add_level(6);
     spawn(held_open, 1, 300, 300);  // a foe keeps the mission going, so its levels are swept
     marker(marked, 1, 40, 40);
     walker* first = marker(marked, 0, 200, 100);
@@ -787,20 +1033,28 @@ TEST_F(MissionRoutes, a_pad_with_no_pad_back_lands_on_the_arrival_spot_else_at_t
     walker* dead_back = pad(with_back, 60, 60, 1);
     walker* live_back = pad(with_back, 200, 300, 1);
     walker* hero = spawn(root(), 0, 64, 64, ACT_CONTROL);
+    og::mission::note_arrival_spots(root());  // as the mission's loader does, once every file is in
+    marker(late, 0, 100, 100);  // a marker that came after the load sets no arrival spot
+    const auto first_spot = centred_on(*first);
 
+    // The team stands on the first marker, which the level consumes and sweeps; a snapshot applied
+    // to the level (a replay's start) forgets the swept.
     first->set_dead(1);
     wake(marked);
     tick();
-    ASSERT_TRUE(in_list(marked.dead_list, first)) << "the level bootstrap's consumed marker";
+    ASSERT_TRUE(in_list(marked.dead_list, first));
+    marked.dead_list.clear();
     dead_back->set_dead(1);
 
     const auto spot = [](std::pair<std::int16_t, std::int16_t> p) {
         return std::make_pair(static_cast<int>(p.first), static_cast<int>(p.second));
     };
-    EXPECT_EQ(centred_on(*first), spot(og::mission::pad_arrival(root(), marked, *hero)))
-        << "the first team-0 start marker, consumed or not";
-    EXPECT_EQ(std::make_pair(20 * GRID_SIZE, 30 * GRID_SIZE),
-              spot(og::mission::pad_arrival(root(), bare, *hero)))
+    const auto centre_spot = std::make_pair(20 * GRID_SIZE, 30 * GRID_SIZE);
+    EXPECT_EQ(first_spot, spot(og::mission::pad_arrival(root(), marked, *hero)))
+        << "the spot the first team-0 start marker had when the mission was loaded";
+    EXPECT_EQ(centre_spot, spot(og::mission::pad_arrival(root(), late, *hero)))
+        << "nobody noted a spot for this level: its centre";
+    EXPECT_EQ(centre_spot, spot(og::mission::pad_arrival(root(), bare, *hero)))
         << "with neither, the level's centre";
     EXPECT_EQ(centred_on(*live_back), spot(og::mission::pad_arrival(root(), with_back, *hero)))
         << "a dead pad leads nowhere";
@@ -817,14 +1071,23 @@ TEST_F(MissionRoutes, a_pad_with_no_pad_back_lands_on_the_arrival_spot_else_at_t
     EXPECT_FALSE(hero->exit_latched()) << "no pad where it lands";
 }
 
-TEST_F(MissionRoutes, a_pad_out_of_the_mission_carries_nobody)
+TEST_F(MissionRoutes, a_pad_out_of_the_mission_or_into_its_own_level_carries_nobody)
 {
-    add_level(2);
+    GameWorld& other = add_level(2);
+    spawn(other, 1, 300, 300);  // a foe remains
     walker* out = pad(root(), 120, 120, 99);
+    walker* own = pad(root(), 300, 120, 1);  // names the level it stands in
     walker* hero = spawn(root(), 0, 64, 64, ACT_CONTROL);
+    root().level_done = 0;
     MissionLevelScope in_level(root());
     EXPECT_FALSE(og::mission::door_leads_in(root(), *out));
     EXPECT_FALSE(og::mission::pass_door(root(), *out, *hero));
+    EXPECT_FALSE(og::mission::door_leads_in(root(), *own)) << "a pad into its own level is no door";
+    EXPECT_FALSE(og::mission::pass_door(root(), *own, *hero));
+    EXPECT_TRUE(mission().transfers().empty());
+
+    EXPECT_TRUE(own->eat_me(hero));
+    EXPECT_EQ(1, notifications("Foes remain")) << "it keeps the rules of a pad out of the mission";
     EXPECT_TRUE(mission().transfers().empty());
 }
 

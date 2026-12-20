@@ -118,6 +118,11 @@ public:
     [[nodiscard]] Routes& routes() noexcept { return routes_; }
     // Is `ob` a live exit pad (GameWorld::live_exit_pad)?
     [[nodiscard]] static bool live_exit_pad(const walker& ob);
+    // The arrival spot noted for level `index` (note_arrival_spots), or null
+    // when none was.
+    [[nodiscard]] const ArrivalSpot* arrival_spot(int index) const noexcept;
+    // Replaces the noted spots, one per level index.
+    void set_arrival_spots(std::vector<std::optional<ArrivalSpot>> spots);
 
     // The mission's tick (docs/multi-level-design.md section 5), run by the
     // root's GameWorld::tick() while the root holds the mission's state, that
@@ -150,6 +155,7 @@ private:
     std::vector<TransferRequest> transfers_;
     std::vector<std::pair<std::uint32_t, TransferOutcome>> outcomes_;
     Routes routes_;
+    std::vector<std::optional<ArrivalSpot>> arrival_spots_;  // by level index
 };
 
 // Gives `world` a mission (an empty one the first time) and returns it.

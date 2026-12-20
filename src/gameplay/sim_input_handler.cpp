@@ -17,7 +17,7 @@
 #include <openglad/gameplay/families/specials_view.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/input_state.h>
-#include <openglad/gameplay/mission_routes.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/possession.h>
 #include <openglad/gameplay/sim_control_policy.h>
 #include <openglad/gameplay/sim_emit.h>
@@ -782,8 +782,10 @@ SimInputResult sim_process_player_input(
                 break;
             case ACTION_FOLLOW:
                 // plumbing: oblist scans of Yell / Summon Defense / Release Men; rules at
-                //   above
-                for (auto& uptr : level.oblist)
+                //   above. Releasing men reaches every level of the mission in index order
+                //   (og::mission; a lone level is its only one).
+                for (int index = 0; index < og::mission::level_count(level); ++index)
+                for (auto& uptr : og::mission::level_at(level, index)->oblist)
                 {
                     walker* w = uptr.get();
                     // rule: Shift+Yell toggles Summon Defense.
@@ -792,6 +794,7 @@ SimInputResult sim_process_player_input(
                     // tests: ViewInputPaths.view_input_yell_and_shift_yell_team_actions
                     // tests: SimInputHandler.shift_yell_still_summons_on_a_belt_tick
                     // tests: SemSimInput.summon_defense_sets_the_leader_and_drops_the_foe_classic_including_the_hero
+                    // tests: MissionRoutes.releasing_men_reaches_every_level_of_the_mission
                     if (w && (w->query_order() == Order::Living) &&
                         (w->act_type() != ACT_CONTROL) &&
                         (w->team_num() == control->team_num()))
@@ -799,10 +802,12 @@ SimInputResult sim_process_player_input(
                         // Set to normal operation
                         w->set_action(0);
                     }
+                    // rule: Releasing men also ends the memory of every walker, in any level of
+                    //   the mission, that remembers the hero as the leader it lost there.
+                    // tests: MissionRoutes.releasing_men_reaches_every_level_of_the_mission
+                    if (w && w->remembered_leader_id() == control->entity_id())
+                        w->set_remembered_leader_id(0);
                 }
-                // The followers this hero left behind in other levels of the mission forget
-                // it and return to normal operation too.
-                og::mission::release_followers(level, *control);
                 control->set_action(0);
                 result.notify_text = "RELEASING MEN!";
                 result.notify_source = control;

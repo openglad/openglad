@@ -17,6 +17,8 @@
 
 #include <cstddef>
 #include <cstdlib>
+#include <optional>
+#include <utility>
 
 namespace og::mission {
 
@@ -115,29 +117,29 @@ const walker* followed_elsewhere(GameWorld& level, const walker& w)
     return nullptr;
 }
 
-// The level's first team-0 start marker (the lowest id: the first one its
-// file placed), dead ones included (the level bootstrap consumes the markers
-// it places the players' team on), or null.
-const walker* first_start_marker(const GameWorld& level)
+// The level's first team-0 start marker in object-list order (the first one
+// its file placed), or nothing.
+std::optional<ArrivalSpot> first_start_marker(const GameWorld& level)
 {
-    const walker* first = nullptr;
-    const auto look = [&first](const GameWorld::EntityList& list) {
-        // plumbing: every walker of one list
-        for (const auto& uptr : list)
-        {
-            const walker* ob = uptr.get();
-            // rule: A level's arrival spot is its first team-0 start marker (the one with the
-            //   lowest id, the first the level file placed), consumed (dead) or not.
-            // tests: MissionRoutes.a_pad_with_no_pad_back_lands_on_the_arrival_spot_else_at_the_centre
-            if (ob != nullptr && ob->query_order() == Order::Special &&
-                ob->family() == FAMILY_RESERVED_TEAM && ob->team_num() == 0 &&
-                (first == nullptr || ob->entity_id() < first->entity_id()))
-                first = ob;
-        }
-    };
-    look(level.oblist);
-    look(level.dead_list);
-    return first;
+    // plumbing: the level's object list, in order
+    for (const auto& uptr : level.oblist)
+    {
+        const walker* ob = uptr.get();
+        // rule: A level's arrival spot is the box of the first team-0 start marker in its object
+        //   list when the mission is loaded (note_arrival_spots); a level with none has none.
+        // tests: MissionRoutes.a_pad_with_no_pad_back_lands_on_the_arrival_spot_noted_at_load_else_at_the_centre
+        if (ob != nullptr && ob->query_order() == Order::Special &&
+            ob->family() == FAMILY_RESERVED_TEAM && ob->team_num() == 0)
+            return ArrivalSpot{ob->xpos(), ob->ypos(), ob->sizex(), ob->sizey()};
+    }
+    return std::nullopt;
+}
+
+// Where a walker of `mover`'s size stands centred on the box (x, y, w, h).
+std::pair<std::int16_t, std::int16_t> centred_on(const walker& mover, int x, int y, int w, int h)
+{
+    return std::make_pair(static_cast<std::int16_t>(x + (w - mover.sizex()) / 2),
+                          static_cast<std::int16_t>(y + (h - mover.sizey()) / 2));
 }
 
 }  // namespace
@@ -184,14 +186,14 @@ void Routes::refresh(GameWorld& root)
         for (const auto& uptr : level.oblist)
         {
             const walker* ob = uptr.get();
-            // rule: A level holds a foe of a walker when a live Living or Generator of another
-            //   colour than the one the walker fights for stands in it, neither dormant nor hidden:
-            //   the hand-out's own test (GameWorld::foe_candidate) without the cloak roll. Asleep or
-            //   awake, every level is counted.
+            // rule: A level holds a foe of a walker when a walker of another colour than the one
+            //   the walker fights for stands in it that the hand-out's own test counts as a body to
+            //   fight (GameWorld::foe_body: a live Living or Generator, neither dormant nor hidden),
+            //   with no cloak roll. Asleep or awake, every level is counted.
             // tests: MissionRoutes.a_walker_with_a_foe_on_its_level_never_gets_a_way
             // tests: MissionRoutes.a_hero_side_bot_heads_for_a_sleeping_level_with_foes
-            if (ob != nullptr && !ob->dead() && !ob->dormant() && !ob->hidden() &&
-                (ob->query_order() == Order::Living || ob->query_order() == Order::Generator))
+            // tests: MissionRoutes.the_census_counts_a_lone_generator_and_no_dormant_or_hidden_walker
+            if (ob != nullptr && GameWorld::foe_body(*ob))
                 out.colours.set(ob->fights_for_team());
         }
 
@@ -200,17 +202,15 @@ void Routes::refresh(GameWorld& root)
         for (const auto& uptr : level.fxlist)
         {
             const walker* ob = uptr.get();
-            // rule: A live exit pad whose destination is a level of the mission is an exit of its
-            //   level; a dead pad, and a pad that leads out of the mission, is not.
+            // rule: An exit pad that leads to another level of the mission (door_leads_in) is an
+            //   exit of its level; a dead pad, a pad that leads out of the mission and a pad that
+            //   leads to its own level are not.
             // tests: MissionRoutes.a_bot_crosses_a_pad_only_on_its_way
             // tests: MissionRoutes.an_exit_tie_goes_below_then_above_then_to_the_first_pad
-            if (ob == nullptr || !Mission::live_exit_pad(*ob))
-                continue;
-            GameWorld* const destination = level_by_id(root, ob->stats()->level());
-            // rule: (the same rule: a pad out of the mission is no exit)
-            // tests: MissionRoutes.a_bot_crosses_a_pad_only_on_its_way
-            if (destination != nullptr)
-                out.pads.push_back({ob->entity_id(), centre_tile(*ob), index_of(*destination)});
+            // tests: MissionRoutes.a_pad_out_of_the_mission_or_into_its_own_level_carries_nobody
+            if (ob != nullptr && door_leads_in(level, *ob))
+                out.pads.push_back({ob->entity_id(), centre_tile(*ob),
+                                    index_of(*level_by_id(root, ob->stats()->level()))});
         }
     }
 }
@@ -314,18 +314,27 @@ void choose_way(GameWorld& level, walker& w)
     int target = -1;
     RouteMap map;
     // rule: A follower (or a summoned creature) whose leader (owner) is in another level heads
-    //   for that level, asleep or awake, by the fewest exits.
+    //   for that level, asleep or awake, by the fewest exits. When no route reaches that level it
+    //   keeps the memory and takes the way any walker of its side would take (below).
     // tests: MissionRoutes.a_follower_left_behind_walks_after_its_leader_and_takes_it_up_again
     // tests: MissionRoutes.a_summoned_creature_follows_its_owner_into_another_level
+    // tests: MissionRoutes.a_follower_whose_leader_no_route_reaches_keeps_it_and_goes_after_foes
     if (followed != nullptr)
     {
         map = routes_from(root, routes, here, false);
-        target = index_of(*followed->owning_world());
+        const int wanted = index_of(*followed->owning_world());
+        // rule: (the same rule: only a level a route reaches is headed for)
+        // tests: MissionRoutes.a_follower_whose_leader_no_route_reaches_keeps_it_and_goes_after_foes
+        if (map.distance[static_cast<std::size_t>(wanted)] > 0)
+            target = wanted;
     }
-    else
+    // rule: A walker with no level to follow anyone into looks for foes: one with a foe of its own
+    //   in its level takes no way (the hand-out's cloak roll may have hidden it this tick).
+    // tests: MissionRoutes.a_walker_with_a_foe_on_its_level_never_gets_a_way
+    // tests: MissionRoutes.a_follower_whose_leader_no_route_reaches_keeps_it_and_goes_after_foes
+    if (target < 0)
     {
-        // rule: A walker with a foe of its own in its level takes no way (the hand-out's cloak
-        //   roll may have hidden it this tick).
+        // rule: (the same rule: a foe in its own level keeps it here)
         // tests: MissionRoutes.a_walker_with_a_foe_on_its_level_never_gets_a_way
         if (routes.holds_foe_of(here, w))
             return;
@@ -349,9 +358,10 @@ void choose_way(GameWorld& level, walker& w)
                 target = index;
         }
     }
-    // rule: With no route to the level it wants, a walker takes no way (it wanders as before).
+    // rule: With no level to go to, a walker takes no way (it wanders as before).
     // tests: MissionRoutes.a_foe_ignores_a_sleeping_level_and_a_route_through_one
-    if (target < 0 || map.distance[static_cast<std::size_t>(target)] < 0)
+    // tests: MissionRoutes.a_follower_whose_leader_no_route_reaches_keeps_it_and_goes_after_foes
+    if (target < 0)
         return;
 
     const int exit = map.first_exit[static_cast<std::size_t>(target)];
@@ -400,15 +410,66 @@ void choose_way(GameWorld& level, walker& w)
                 way.tile_y = tile.y;
             }
         }
+        // rule: A walker whose stair latch still holds the stair tile its way would start from (it
+        //   arrived on that stair and has not yet stepped off it) takes no way until the latch lets
+        //   go, as on a pad: it would stand on the tile for good, the stair never taking it back.
+        // tests: MissionRoutes.a_walker_latched_on_the_stair_its_way_starts_from_takes_no_way_until_the_latch_lets_go
+        if (w.stair_latched_on(way.tile_x, way.tile_y))
+            return;
         way.next_level = (exit == 0) ? mine.below : mine.above;
     }
     w.set_way(way);
 }
 
+walker* nearest_player(GameWorld& level, walker& w)
+{
+    walker* const here = level.find_nearest_player(&w);
+    // rule: The leader of a walker on Follow (Summon Defense) is the nearest seat's walker of its own
+    //   level; in a mission of several levels with none there, the live seat's walker of the
+    //   nearest level a route reaches (fewest exits, asleep or awake; the lower index on a tie),
+    //   which set_leader remembers so that the follower goes after it.
+    // tests: MissionRoutes.summoned_defenders_go_after_their_hero_through_a_pad
+    // tests: MissionRoutes.a_defender_takes_the_hero_of_the_nearest_level_a_route_reaches
+    if (here != nullptr || level_count(level) < 2)
+        return here;
+    GameWorld& root = root_of(level);
+    Routes& routes = mission_of(level)->routes();
+    routes.refresh(root);
+    const RouteMap map = routes_from(root, routes, index_of(level), false);
+    walker* best = nullptr;
+    int best_distance = 0;
+    // plumbing: every level in index order; the rule is above
+    for (int index = 0; index < level_count(root); ++index)
+    {
+        const int distance = map.distance[static_cast<std::size_t>(index)];
+        // rule: (the same rule: only a level a route reaches, and only one nearer than the level
+        //   found so far, the lower index on a tie)
+        // tests: MissionRoutes.a_defender_takes_the_hero_of_the_nearest_level_a_route_reaches
+        if (distance <= 0 || (best != nullptr && distance >= best_distance))
+            continue;
+        walker* const player = level_at(root, index)->find_nearest_player(&w);
+        // rule: (the same rule: the level's nearest seat's walker, when it lives)
+        // tests: MissionRoutes.a_defender_takes_the_hero_of_the_nearest_level_a_route_reaches
+        if (player != nullptr && !player->dead())
+        {
+            best = player;
+            best_distance = distance;
+        }
+    }
+    return best;
+}
+
 bool door_leads_in(GameWorld& level, const walker& pad)
 {
-    return level_count(level) > 1 && Mission::live_exit_pad(pad) &&
-           level_by_id(level, pad.stats()->level()) != nullptr;
+    // rule: An exit pad is a door into the mission when it is live and its destination is another
+    //   level of a mission of several levels; a pad that names its own level, or a level outside
+    //   the mission, keeps the rules of an exit out.
+    // tests: MissionRoutes.a_pad_out_of_the_mission_or_into_its_own_level_carries_nobody
+    // tests: MissionRoutes.a_lone_level_gives_no_way_and_its_pads_keep_their_prompt
+    if (level_count(level) < 2 || !Mission::live_exit_pad(pad))
+        return false;
+    const GameWorld* const destination = level_by_id(level, pad.stats()->level());
+    return destination != nullptr && destination != &level;
 }
 
 bool way_leads_through(const walker& w, const walker& pad)
@@ -417,40 +478,49 @@ bool way_leads_through(const walker& w, const walker& pad)
     return way != nullptr && way->pad_id == pad.entity_id();
 }
 
+void note_arrival_spots(GameWorld& root)
+{
+    Mission* const mission = root.mission();
+    // plumbing: a lone world has no mission to note spots for
+    if (mission == nullptr)
+        return;
+    std::vector<std::optional<ArrivalSpot>> spots;
+    // plumbing: every level in index order
+    for (int index = 0; index < mission->level_count(); ++index)
+        spots.push_back(first_start_marker(*mission->level_at(index)));
+    mission->set_arrival_spots(std::move(spots));
+}
+
 std::pair<std::int16_t, std::int16_t> pad_arrival(GameWorld& source, GameWorld& target,
                                                   const walker& mover)
 {
-    const auto centred_on = [&mover](const walker& spot) {
-        return std::make_pair(
-            static_cast<std::int16_t>(spot.xpos() + (spot.sizex() - mover.sizex()) / 2),
-            static_cast<std::int16_t>(spot.ypos() + (spot.sizey() - mover.sizey()) / 2));
-    };
     // plumbing: the destination's effects list, in order
     for (const auto& uptr : target.fxlist)
     {
         const walker* ob = uptr.get();
         // rule: A walker that comes through a pad lands on the first live pad of the destination
         //   (effects-list order) that leads back to the level it came from; with none, on the
-        //   destination's arrival spot; with none, at the destination's centre. The move's landing
+        //   destination's arrival spot noted when the mission was loaded (the markers it was read
+        //   from may be gone since); with none, at the destination's centre. The move's landing
         //   search then takes the nearest clear cell within reach.
         // tests: MissionRoutes.a_hero_on_a_pad_into_the_mission_moves_with_no_prompt_and_lands_latched_on_the_return_pad
-        // tests: MissionRoutes.a_pad_with_no_pad_back_lands_on_the_arrival_spot_else_at_the_centre
+        // tests: MissionRoutes.a_pad_with_no_pad_back_lands_on_the_arrival_spot_noted_at_load_else_at_the_centre
         if (ob != nullptr && Mission::live_exit_pad(*ob) && ob->stats()->level() == source.id)
-            return centred_on(*ob);
+            return centred_on(mover, ob->xpos(), ob->ypos(), ob->sizex(), ob->sizey());
     }
-    const walker* const marker = first_start_marker(target);
+    const ArrivalSpot* const spot = mission_of(target)->arrival_spot(index_of(target));
     // rule: (the same rule: the arrival spot, else the centre)
-    // tests: MissionRoutes.a_pad_with_no_pad_back_lands_on_the_arrival_spot_else_at_the_centre
-    if (marker != nullptr)
-        return centred_on(*marker);
-    return {static_cast<std::int16_t>((target.grid.w / 2) * GRID_SIZE + (GRID_SIZE - mover.sizex()) / 2),
-            static_cast<std::int16_t>((target.grid.h / 2) * GRID_SIZE + (GRID_SIZE - mover.sizey()) / 2)};
+    // tests: MissionRoutes.a_pad_with_no_pad_back_lands_on_the_arrival_spot_noted_at_load_else_at_the_centre
+    if (spot != nullptr)
+        return centred_on(mover, spot->x, spot->y, spot->w, spot->h);
+    return centred_on(mover, (target.grid.w / 2) * GRID_SIZE, (target.grid.h / 2) * GRID_SIZE,
+                      GRID_SIZE, GRID_SIZE);
 }
 
 bool pass_door(GameWorld& level, const walker& pad, walker& mover)
 {
-    // rule: Only a pad that leads to a level of the mission carries a walker there.
-    // tests: MissionRoutes.a_pad_out_of_the_mission_carries_nobody
+    // rule: Only a pad that leads to another level of the mission carries a walker there.
+    // tests: MissionRoutes.a_pad_out_of_the_mission_or_into_its_own_level_carries_nobody
     if (!door_leads_in(level, pad))
         return false;
     GameWorld& target = *level_by_id(level, pad.stats()->level());
@@ -472,28 +542,6 @@ void latch_arrival(GameWorld& level, walker& w)
         {
             w.latch_exit_contact(ob);
             return;
-        }
-    }
-}
-
-void release_followers(GameWorld& level, const walker& leader)
-{
-    // plumbing: every level of the mission, in index order
-    for (int index = 0; index < level_count(level); ++index)
-    {
-        // plumbing: (the same walk, over the level's object list)
-        for (const auto& uptr : level_at(level, index)->oblist)
-        {
-            walker* const w = uptr.get();
-            // rule: Releasing men (Summon Defense pressed again) ends the follow of the walkers
-            //   that remember the hero as their leader, in every level of the mission: they forget
-            //   it and return to normal operation.
-            // tests: MissionRoutes.releasing_men_forgets_the_followers_in_other_levels
-            if (w != nullptr && w->remembered_leader_id() == leader.entity_id())
-            {
-                w->set_remembered_leader_id(0);
-                w->set_action(0);
-            }
         }
     }
 }
