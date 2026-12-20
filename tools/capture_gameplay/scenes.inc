@@ -1174,6 +1174,24 @@ struct Walk
                     static_cast<int>(vs->current_floor_),
                     static_cast<int>(vs->floor_glide_frames_left()),
                     static_cast<int>(vs->floor_glide_cause()));
+        // Every foe of the mission on the authority and on the display:
+        // its level and cell.
+        for (screen* side : {server, s})
+        {
+            std::printf("    %s foes:", side == server ? "authority" : "display");
+            GameWorld& root = side->world();
+            for (int i = 0; i < og::mission::level_count(root); ++i)
+            {
+                const GameWorld* const level = og::mission::level_at(root, i);
+                for (const auto& ob : level->oblist)
+                    if (ob && !ob->dead() && ob->query_order() == Order::Living &&
+                        ob->team_num() != hero->team_num())
+                        std::printf(" %u@%d:%d,%d", ob->entity_id(), level->id,
+                                    (ob->xpos() + ob->sizex() / 2) / GRID_SIZE,
+                                    (ob->ypos() + ob->sizey() / 2) / GRID_SIZE);
+            }
+            std::printf("\n");
+        }
         ++frame;
     }
 
