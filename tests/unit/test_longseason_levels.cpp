@@ -1518,18 +1518,13 @@ TEST_F(LongseasonCampaignTest, battle_smokes_hold_the_line)
 
             for (int i = 0; i < 150 && !world.game_ended; ++i)
                 world.tick();
-            // Level 18 is exempt from the company-alive gate SINCE THE v10
-            // LOADER OBMAP FIX: the mint's 17 upper-story defenders were
-            // collision ghosts (bucketed on floor 0 by the old
-            // setxy-before-set-floor load order) and now fight for real —
-            // the three-way brawl can roll over the pessimistic stand-in
-            // company inside 150 ticks on some seeds. A real crew that
-            // kites and heals plays it; re-sweep with
-            // scripts/longseason_playtest.sh before the next balance pass.
-            if (smoke.id != 18) {
-                EXPECT_GE(alive_livings_on_team(world, 0), 1)
-                    << "the company is extinct before tick 150";
-            }
+            // Every company holds to tick 150, the Warm Mint's too: the
+            // mint's seventeen defenders of the vault and the crucible deck
+            // stand in their own levels, which sleep until the crew climbs
+            // to them, so the three-way brawl of the gatehall is the
+            // company's alone to survive.
+            EXPECT_GE(alive_livings_on_team(world, 0), 1)
+                << "the company is extinct before tick 150";
             EXPECT_GE(alive_livings_on_team(world, 2), 1)
                 << "the enemy host is extinct before tick 150";
 
@@ -1608,13 +1603,9 @@ TEST_F(LongseasonCampaignTest, battle_smokes_hold_the_line)
                     // are still dormant. (Kettle's survival is a
                     // CALIBRATION concern, not a structural pin: the doc's
                     // own t1 rear rank spawns three tiles from his door
-                    // pocket. The crew-survival clause moved to the same
-                    // calibration class after the v10 loader obmap fix —
-                    // the 17 upper-story defenders were collision ghosts
-                    // and now join the brawl, which wipes the no-kiting
-                    // stand-in crew by 300; re-sweep with
-                    // scripts/longseason_playtest.sh before the next
-                    // balance pass.)
+                    // pocket. So is the crew's at 300: the brawl of the
+                    // gatehall can wipe the no-kiting stand-in crew by
+                    // then; scripts/longseason_playtest.sh sweeps it.)
                     EXPECT_LT(alive_livings_on_team(world, 1), t1_at_load)
                         << "the mint's two hosts must fight each other";
                     EXPECT_EQ(12, alive_dormant_livings(world))
