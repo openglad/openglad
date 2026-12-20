@@ -424,7 +424,7 @@ TEST_F(TowerFloorGenTest, a_floor_of_several_stories_is_written_and_loaded_as_a_
         EXPECT_TRUE(fs::exists(user / "scen" / std::format("scen{}.fss", level)));
         EXPECT_TRUE(fs::exists(user / "pix" / (grid + ".png")));
         EXPECT_FALSE(fs::exists(user / "pix" / (grid + "_f1.png")))
-            << "every level of the mission is a level of one floor";
+            << "no level of the mission stacks a second grid (_f1)";
     }
     EXPECT_TRUE(og::data::tower_floor_files_exist(entry));
 
