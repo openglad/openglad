@@ -994,9 +994,11 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 				xview += 2 * pad_x; yview += 2 * pad_y;
 				endx += 2 * pad_x;  endy += 2 * pad_y;
 			}
-			// The pad shift can push topx/topy newly negative mid-pass; the
-			// parallax shift alone preserves sign, so unpadded passes keep the
-			// camera's xneg/yneg (byte-identical).
+			// The pad shift (or a level's offset) can push topx/topy newly
+			// negative mid-pass, which takes the extra edge column; otherwise
+			// the pass keeps the camera's xneg/yneg (byte-identical for a
+			// world's floors; for a moved window the camera's extra column
+			// falls outside the viewport).
 			const Sint32 pass_xneg = (topx < 0) ? 1 : xneg;
 			const Sint32 pass_yneg = (topy < 0) ? 1 : yneg;
 			PixieData& gridp = plane.world->grid_for_floor(plane.floor);
