@@ -119,7 +119,7 @@ void build_one(const TdmSpec& spec, const ExpectedLevel& row)
         // same predicate the self-check's footing audit applies.
         const bool footed = world.query_grid_passable(
             static_cast<float>(fx->xpos()), static_cast<float>(fx->ypos()),
-            fx, fx->floor());
+            fx);
         const auto budget = spec.keep.find(family);
         if (budget == spec.keep.end() ||
             kept[family] >= budget->second || !footed)

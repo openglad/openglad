@@ -186,31 +186,6 @@ struct SpawnSpec
     std::int32_t  stats_level        = 0;
     std::int32_t  magicpoints        = 0;
     std::int32_t  precompleted_level = 0;
-    // Z-axis / multi-floor (branch-internal Invariant scenarios only). The
-    // walker is created on floor 0 and apply_post_load_spawns relocates it via
-    // walker::change_floor when floor != 0. Trailing + defaulted so every
-    // existing row compiles unchanged.
-    std::int32_t  floor              = 0;
-};
-
-// Numeric mirrors of the PIX_* tile ids used by FloorPaint. scenario_table.h
-// deliberately does NOT include <openglad/core/pixdefs.h> (it stays byte-
-// mirrorable to the master companion), so these are spelled numerically and
-// guarded by a static_assert against the real PIX_* macros in
-// scenario_runtime.cpp.
-inline constexpr std::int32_t kPixGrass1   = 1;   // PIX_GRASS1
-inline constexpr std::int32_t kPixAir      = 134; // PIX_AIR
-inline constexpr std::int32_t kPixZStairUp = 140; // PIX_ZSTAIR_UP
-
-// One grid-cell overwrite applied to a floor after the multi-floor arena is
-// built (see apply_floor_setup). `floor` selects the stacked floor (0 ==
-// ground); (tile_x, tile_y) is a grid cell; `pix` is one of the kPix* mirrors.
-struct FloorPaint
-{
-    std::int32_t floor;
-    std::int32_t tile_x;
-    std::int32_t tile_y;
-    std::int32_t pix;
 };
 
 // How far above the pinned line a Mutation's context_before may sit.
@@ -275,16 +250,9 @@ struct ScenarioSpec
     std::size_t          fact_count     = 0;
     Mutation             discriminating_mutation = {};
     std::string_view     coverage_audit = {};
-    // Z-axis / multi-floor arena setup (branch-internal Invariant scenarios).
-    // floor_count > 1 makes apply_floor_setup build the extra floor grids and
-    // apply floor_paints[] before the spawns. All trailing + defaulted so the
-    // single-floor rows above are byte-identical (floor_count == 1 -> no-op).
-    std::int32_t         floor_count       = 1;
-    const FloorPaint*    floor_paints      = nullptr;
-    std::size_t          floor_paint_count = 0;
     // Gameplay Fixes (the setting): 0 = the classic game, 1 = the fixed game.
     // Trailing and defaulted so every row above stays byte-identical. An ON
-    // row spells its whole tail: `kMut_x, {}, 1, nullptr, 0, 1 }`.
+    // row spells its whole tail: `kMut_x, {}, 1 }`.
     std::uint8_t         gameplay_fixes    = 0;
 };
 
@@ -952,7 +920,7 @@ inline constexpr FactPredicate kFacts_family_mage_scen99[] = {
     pred::TickReached(600),
     pred::WalkerFamilyCount(FAMILY_MAGE, 1, 1),
     pred::WalkerOfTeamAlive(/*enemy team=*/1, 1, 1),
-    // Single-floor corner pruning and alignment keep the chaser from
+    // Corner pruning and alignment keep the chaser from
     // corner-dancing; it presses into engagement range of the player soldier
     // at (224,120). The spawn-identity mutation still flips the family count.
     pred::WalkerPositionMoved(FAMILY_MAGE, 200, 110),
@@ -971,7 +939,7 @@ inline constexpr FactPredicate kFacts_family_cleric_scen99[] = {
     pred::TickReached(600),
     pred::WalkerFamilyCount(FAMILY_CLERIC, 1, 1),
     pred::WalkerOfTeamAlive(/*enemy team=*/1, 1, 1),
-    // Single-floor corner pruning and alignment keep the chaser from
+    // Corner pruning and alignment keep the chaser from
     // corner-dancing; it presses into engagement range of the player soldier
     // at (224,120). The spawn-identity mutation still flips the family count.
     pred::WalkerPositionMoved(FAMILY_CLERIC, 200, 110),
@@ -982,7 +950,7 @@ inline constexpr FactPredicate kFacts_family_fireelemental_scen99[] = {
     pred::TickReached(600),
     pred::WalkerFamilyCount(FAMILY_FIREELEMENTAL, 1, 1),
     pred::WalkerOfTeamAlive(/*enemy team=*/1, 1, 1),
-    // Single-floor corner pruning and alignment keep the chaser from
+    // Corner pruning and alignment keep the chaser from
     // corner-dancing; it presses into engagement range of the player soldier
     // at (224,120). The spawn-identity mutation still flips the family count.
     pred::WalkerPositionMoved(FAMILY_FIREELEMENTAL, 220, 80),
@@ -1025,7 +993,7 @@ inline constexpr FactPredicate kFacts_family_thief_scen99[] = {
     pred::TickReached(600),
     pred::WalkerFamilyCount(FAMILY_THIEF, 1, 1),
     pred::WalkerOfTeamAlive(/*enemy team=*/1, 1, 1),
-    // Single-floor corner pruning and alignment keep the chaser from
+    // Corner pruning and alignment keep the chaser from
     // corner-dancing; it presses into engagement range of the player soldier
     // at (224,120). The spawn-identity mutation still flips the family count.
     pred::WalkerPositionMoved(FAMILY_THIEF, 200, 110),
@@ -1047,7 +1015,7 @@ inline constexpr FactPredicate kFacts_family_druid_scen99[] = {
     pred::TickReached(600),
     pred::WalkerFamilyCount(FAMILY_DRUID, 1, 1),
     pred::WalkerOfTeamAlive(/*enemy team=*/1, 1, 1),
-    // Single-floor corner pruning and alignment keep the chaser from
+    // Corner pruning and alignment keep the chaser from
     // corner-dancing; it presses into engagement range of the player soldier
     // at (224,120). The spawn-identity mutation still flips the family count.
     pred::WalkerPositionMoved(FAMILY_DRUID, 200, 110),
@@ -1082,7 +1050,7 @@ inline constexpr FactPredicate kFacts_family_archmage_scen99[] = {
     pred::TickReached(600),
     pred::WalkerFamilyCount(FAMILY_ARCHMAGE, 1, 1),
     pred::WalkerOfTeamAlive(/*enemy team=*/1, 1, 1),
-    // Single-floor corner pruning and alignment keep the chaser from
+    // Corner pruning and alignment keep the chaser from
     // corner-dancing; it presses into engagement range of the player soldier
     // at (224,120). The spawn-identity mutation still flips the family count.
     pred::WalkerPositionMoved(FAMILY_ARCHMAGE, 200, 110),
@@ -5448,55 +5416,6 @@ inline constexpr Mutation kMut_undead_no_corpse_raise_scen99 = {
     "Makes the undead victim drop a FAMILY_STAIN at its (135,120) death spot -- 15 px from the caster, inside both find_nearest_blood's squared-800 ceiling and raise_skeleton_range 60. The slot-2 cast now succeeds and a live team-0 FAMILY_SKELETON is summoned: WalkerDiedByFinal fails, WalkerOfTeamAlive(0,2,2) sees 3, and WalkerFamilyCount(FAMILY_SKELETON,1,1) sees 2."
 };
 
-// --- Z-axis / multi-floor arenas (branch-internal Invariant) ---------------
-//
-// GRID_SIZE is 16, so pixel 112 == tile 7. A FAMILY_SOLDIER sprite is well
-// under 32px, so its centre cell ((xpos+sizex/2)/16) is (7,7) — exactly the
-// cell apply_floor_setup paints the Z tile into. apply_z_motion (run at the top
-// of living::act every tick, gated floor_count>1) reads the genre under the
-// walker's centre cell and performs the floor transition.
-
-// Z-stair: soldier stands on a PIX_ZSTAIR_UP on floor 0 and climbs to floor 1.
-inline constexpr SpawnSpec kZStairSpawns[] = {
-    { FAMILY_SOLDIER, 0, kOrderLiving, 112, 112, 0, 0, 0, 0, 0, /*floor=*/0 },
-};
-inline constexpr FloorPaint kZStairPaints[] = {
-    { /*floor=*/0, 7, 7, kPixZStairUp }, // stair under the soldier's centre cell
-    { /*floor=*/0, 8, 7, kPixGrass1 },   // grass footprint around the stair
-    { /*floor=*/0, 7, 8, kPixGrass1 },
-    { /*floor=*/0, 8, 8, kPixGrass1 },
-};
-
-// Fall-through-air: soldier spawns on floor 1 over a PIX_AIR hole and falls to
-// the solid grass floor 0 below.
-inline constexpr SpawnSpec kZFallSpawns[] = {
-    { FAMILY_SOLDIER, 0, kOrderLiving, 112, 112, 0, 0, 0, 0, 0, /*floor=*/1 },
-};
-inline constexpr FloorPaint kZFallPaints[] = {
-    { /*floor=*/0, 7, 7, kPixGrass1 },   // solid landing pad on floor 0
-    { /*floor=*/0, 8, 7, kPixGrass1 },
-    { /*floor=*/0, 7, 8, kPixGrass1 },
-    { /*floor=*/0, 8, 8, kPixGrass1 },
-    { /*floor=*/1, 7, 7, kPixAir },      // air hole under the soldier on floor 1
-};
-
-// Two-story fall (fall DAMAGE teeth): soldier spawns on floor 2 over a stacked
-// PIX_AIR shaft (air at (7,7) on floors 2 AND 1) and cascades down to the
-// solid grass pad on floor 0. Two stories fallen -> the first is free, the
-// second costs 15% of max HP (walker::resolve_fall_landing), pinned by
-// WalkerHpRangeAtFinalTick in Parity.z_multifloor_walker_floor_transitions.
-inline constexpr SpawnSpec kZFall2Spawns[] = {
-    { FAMILY_SOLDIER, 0, kOrderLiving, 112, 112, 0, 0, 0, 0, 0, /*floor=*/2 },
-};
-inline constexpr FloorPaint kZFall2Paints[] = {
-    { /*floor=*/0, 7, 7, kPixGrass1 },   // solid landing pad on floor 0
-    { /*floor=*/0, 8, 7, kPixGrass1 },
-    { /*floor=*/0, 7, 8, kPixGrass1 },
-    { /*floor=*/0, 8, 8, kPixGrass1 },
-    { /*floor=*/1, 7, 7, kPixAir },      // shaft continues through floor 1
-    { /*floor=*/2, 7, 7, kPixAir },      // air hole under the soldier on floor 2
-};
-
 // --- Treasure guard-arm and consequence scenarios --------------------------
 //
 // Every treasure_*_pickup_scen99 row above proves the CONSUMPTION half of a
@@ -6021,8 +5940,8 @@ inline constexpr FactPredicate kFacts_archmage_teleport_marker_scen99[] = {
     // "(3 Uses)" -- archmage.lua does NOT gate either on user() != -1, which is
     // the divergence from mage.lua this row exists to pin. Everything upstream
     // of the notifications (the hardcoded Int 75 gate, add_ob, set_owner,
-    // set_floor, center_on and the level//4+1 use count that fills the "(3
-    // Uses)" text) has to run for the floor of 4 to hold.
+    // center_on and the level//4+1 use count that fills the "(3 Uses)"
+    // text) has to run for the floor of 4 to hold.
     pred::EventKindAtLeast(/*notification*/2, 4,
         "consequence: each Shift cast of archmage slot 1 emits Teleport Marker Placed + (N Uses), ungated by user(); nulling the marker add_ob takes the `if not marker then return false end` exit before either notification and the count drops to 0"),
     // The caster's own eastward walk (stepsize 3, ticks 10..69), unperturbed:
@@ -14886,32 +14805,6 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFacts_snapshot_dirty_bits, std::size(kFacts_snapshot_dirty_bits),
       kMut_snapshot_dirty },
 
-    // Z-axis / multi-floor (branch-internal Invariant; no master companion can
-    // model stacked floors). fresh_arena drops scen9301's (empty) population;
-    // apply_floor_setup builds the 2-floor grass arena and paints the Z tiles
-    // before the soldier spawns. The teethed WalkerOnFloor predicate is checked
-    // in Parity.z_multifloor_walker_floor_transitions; the Invariant rows
-    // themselves rely on the dual-capture determinism check. Lint exempts
-    // Invariant rows from fact/mutation requirements (expected_facts nullptr,
-    // discriminating_mutation {}).
-    { "z_stair_up_scen9301", "scen/scen9301.fss", 0x00000055u,
-      nullptr, 0, 50, CompareMode::Invariant, true,
-      kZStairSpawns, std::size(kZStairSpawns), 0, false, true, Exercises::None,
-      nullptr, 0, {}, {},
-      2, kZStairPaints, std::size(kZStairPaints) },
-
-    { "z_fall_through_air_scen9301", "scen/scen9301.fss", 0x00000055u,
-      nullptr, 0, 50, CompareMode::Invariant, true,
-      kZFallSpawns, std::size(kZFallSpawns), 0, false, true, Exercises::None,
-      nullptr, 0, {}, {},
-      2, kZFallPaints, std::size(kZFallPaints) },
-
-    { "z_fall_two_story_scen9301", "scen/scen9301.fss", 0x00000055u,
-      nullptr, 0, 50, CompareMode::Invariant, true,
-      kZFall2Spawns, std::size(kZFall2Spawns), 0, false, true, Exercises::None,
-      nullptr, 0, {}, {},
-      3, kZFall2Paints, std::size(kZFall2Paints) },
-
     // Phase 02 smoke scenarios. fresh_arena drops any walkers the loaded
     // scen file may have produced and replaces them with kSmokeArenaSpawns,
     // so the dump can demonstrate a non-empty oblist on both sides without
@@ -16683,7 +16576,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_whirlwind_no_foe_fixes_scen99, std::size(kFamilySpawns_soldier_whirlwind_no_foe_fixes_scen99),
       0, false, true, Exercises::Special_Soldier_3,
       kFacts_soldier_whirlwind_no_foe_fixes_scen99, std::size(kFacts_soldier_whirlwind_no_foe_fixes_scen99),
-      kMut_soldier_whirlwind_no_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_whirlwind_no_foe_fixes_scen99, {}, 1 },
 
     { "soldier_disarm_higher_foe_scen99", "scen/scen1.fss", 0x00000001u,
       kInputsSpecialSlot4, std::size(kInputsSpecialSlot4), 60,
@@ -16699,7 +16592,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_disarm_higher_foe_scen99, std::size(kFamilySpawns_soldier_disarm_higher_foe_scen99),
       0, false, true, Exercises::Special_Soldier_4,
       kFacts_soldier_disarm_higher_foe_fixes_scen99, std::size(kFacts_soldier_disarm_higher_foe_fixes_scen99),
-      kMut_soldier_disarm_higher_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_disarm_higher_foe_fixes_scen99, {}, 1 },
 
     { "soldier_disarm_resisted_price_scen99", "scen/scen1.fss", 0x00000001u,
       kInputs_soldier_disarm_resisted_price, std::size(kInputs_soldier_disarm_resisted_price), 60,
@@ -16715,7 +16608,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_disarm_resisted_price_scen99, std::size(kFamilySpawns_soldier_disarm_resisted_price_scen99),
       0, false, true, Exercises::Special_Soldier_4 | Exercises::Special_Soldier_2,
       kFacts_soldier_disarm_resisted_price_fixes_scen99, std::size(kFacts_soldier_disarm_resisted_price_fixes_scen99),
-      kMut_soldier_disarm_resisted_price_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_disarm_resisted_price_fixes_scen99, {}, 1 },
 
     { "soldier_disarm_resisted_busy_scen99", "scen/scen1.fss", 0x00000001u,
       kInputs_soldier_disarm_resisted_busy, std::size(kInputs_soldier_disarm_resisted_busy), 58,
@@ -16731,7 +16624,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_disarm_higher_foe_scen99, std::size(kFamilySpawns_soldier_disarm_higher_foe_scen99),
       0, false, true, Exercises::Special_Soldier_4,
       kFacts_soldier_disarm_resisted_busy_fixes_scen99, std::size(kFacts_soldier_disarm_resisted_busy_fixes_scen99),
-      kMut_soldier_disarm_resisted_busy_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_disarm_resisted_busy_fixes_scen99, {}, 1 },
 
     { "elf_volley_refund_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_elf_volley_refund, std::size(kInputs_elf_volley_refund), 72,
@@ -16747,7 +16640,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elf_volley_refund_fixes_scen99, std::size(kFamilySpawns_elf_volley_refund_fixes_scen99),
       0, false, true, Exercises::Special_Elf_2,
       kFacts_elf_volley_refund_fixes_scen99, std::size(kFacts_elf_volley_refund_fixes_scen99),
-      kMut_elf_volley_refund_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elf_volley_refund_fixes_scen99, {}, 1 },
 
     { "elf_rocks_blocked_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_elf_rocks_blocked, std::size(kInputs_elf_rocks_blocked), 160,
@@ -16763,7 +16656,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elf_rocks_blocked_scen99, std::size(kFamilySpawns_elf_rocks_blocked_scen99),
       0, false, true, Exercises::Special_Elf_1,
       kFacts_elf_rocks_blocked_fixes_scen99, std::size(kFacts_elf_rocks_blocked_fixes_scen99),
-      kMut_elf_rocks_blocked_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elf_rocks_blocked_fixes_scen99, {}, 1 },
 
     { "druid_tree_blocked_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_druid_tree_blocked, std::size(kInputs_druid_tree_blocked), 160,
@@ -16779,7 +16672,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_druid_tree_blocked_scen99, std::size(kFamilySpawns_druid_tree_blocked_scen99),
       0, false, true, Exercises::Special_Druid_1,
       kFacts_druid_tree_blocked_fixes_scen99, std::size(kFacts_druid_tree_blocked_fixes_scen99),
-      kMut_druid_tree_blocked_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_druid_tree_blocked_fixes_scen99, {}, 1 },
 
     { "mage_bot_freeze_no_foe_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 200,
@@ -16795,7 +16688,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_freeze_no_foe_fixes_scen99, std::size(kFamilySpawns_mage_bot_freeze_no_foe_fixes_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_freeze_no_foe_fixes_scen99, std::size(kFacts_mage_bot_freeze_no_foe_fixes_scen99),
-      kMut_mage_bot_freeze_no_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_freeze_no_foe_fixes_scen99, {}, 1 },
 
     { "mage_bot_freeze_alone_scen99", "scen/scen1.fss", 0x00000050u,
       kInputsEmpty, std::size(kInputsEmpty), 200,
@@ -16811,7 +16704,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_freeze_alone_fixes_scen99, std::size(kFamilySpawns_mage_bot_freeze_alone_fixes_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_freeze_alone_fixes_scen99, std::size(kFacts_mage_bot_freeze_alone_fixes_scen99),
-      kMut_mage_bot_freeze_alone_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_freeze_alone_fixes_scen99, {}, 1 },
 
     { "mage_bot_freeze_engaged_scen99", "scen/scen1.fss", 0x0000004Du,
       kInputsEmpty, std::size(kInputsEmpty), 40,
@@ -16827,7 +16720,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_freeze_engaged_scen99, std::size(kFamilySpawns_mage_bot_freeze_engaged_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_freeze_engaged_fixes_scen99, std::size(kFacts_mage_bot_freeze_engaged_fixes_scen99),
-      kMut_mage_bot_freeze_engaged_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_freeze_engaged_fixes_scen99, {}, 1 },
 
     { "mage_bot_heartburst_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 150,
@@ -16843,7 +16736,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_heartburst_scen99, std::size(kFamilySpawns_mage_bot_heartburst_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_heartburst_fixes_scen99, std::size(kFacts_mage_bot_heartburst_fixes_scen99),
-      kMut_mage_bot_heartburst_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_heartburst_fixes_scen99, {}, 1 },
 
     { "cleric_turn_undead_reach_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_cleric_turn_undead_early, std::size(kInputs_cleric_turn_undead_early), 40,
@@ -16859,7 +16752,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_cleric_turn_undead_reach_scen99, std::size(kFamilySpawns_cleric_turn_undead_reach_scen99),
       0, false, true, Exercises::Special_Cleric_2,
       kFacts_cleric_turn_undead_reach_fixes_scen99, std::size(kFacts_cleric_turn_undead_reach_fixes_scen99),
-      kMut_cleric_turn_undead_reach_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_cleric_turn_undead_reach_fixes_scen99, {}, 1 },
 
     { "cleric_turn_no_undead_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_cleric_turn_undead, std::size(kInputs_cleric_turn_undead), 40,
@@ -16875,7 +16768,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_cleric_turn_no_undead_scen99, std::size(kFamilySpawns_cleric_turn_no_undead_scen99),
       0, false, true, Exercises::Special_Cleric_2,
       kFacts_cleric_turn_no_undead_fixes_scen99, std::size(kFacts_cleric_turn_no_undead_fixes_scen99),
-      kMut_cleric_turn_no_undead_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_cleric_turn_no_undead_fixes_scen99, {}, 1 },
 
     { "cleric_bot_raise_or_turn_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 130,
@@ -16891,7 +16784,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_cleric_bot_raise_or_turn_scen99, std::size(kFamilySpawns_cleric_bot_raise_or_turn_scen99),
       0, false, true, Exercises::None,
       kFacts_cleric_bot_raise_or_turn_fixes_scen99, std::size(kFacts_cleric_bot_raise_or_turn_fixes_scen99),
-      kMut_cleric_bot_raise_or_turn_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_cleric_bot_raise_or_turn_fixes_scen99, {}, 1 },
 
     { "special_cleric_heal_ally_fixes_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_special_cleric_heal_ally, std::size(kInputs_special_cleric_heal_ally), 90,
@@ -16899,7 +16792,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_special_cleric_heal_ally_scen99, std::size(kFamilySpawns_special_cleric_heal_ally_scen99),
       0, false, true, Exercises::Special_Cleric_1,
       kFacts_special_cleric_heal_ally_fixes_scen99, std::size(kFacts_special_cleric_heal_ally_fixes_scen99),
-      kMut_special_cleric_heal_ally_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_special_cleric_heal_ally_fixes_scen99, {}, 1 },
 
     { "thief_charm_nearest_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsSpecialSlot3Shift, std::size(kInputsSpecialSlot3Shift), 60,
@@ -16915,7 +16808,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_charm_nearest_fixes_scen99, std::size(kFamilySpawns_thief_charm_nearest_fixes_scen99),
       0, false, true, Exercises::Special_Thief_3,
       kFacts_thief_charm_nearest_fixes_scen99, std::size(kFacts_thief_charm_nearest_fixes_scen99),
-      kMut_thief_charm_nearest_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_charm_nearest_fixes_scen99, {}, 1 },
 
     { "thief_taunt_no_foe_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsSpecialSlot3, std::size(kInputsSpecialSlot3), 40,
@@ -16931,7 +16824,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_taunt_no_foe_scen99, std::size(kFamilySpawns_thief_taunt_no_foe_scen99),
       0, false, true, Exercises::Special_Thief_3,
       kFacts_thief_taunt_no_foe_fixes_scen99, std::size(kFacts_thief_taunt_no_foe_fixes_scen99),
-      kMut_thief_taunt_no_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_taunt_no_foe_fixes_scen99, {}, 1 },
 
     { "thief_bot_charm_or_taunt_scen99", "scen/scen1.fss", 0x0000001Bu,
       kInputsEmpty, std::size(kInputsEmpty), 20,
@@ -16947,7 +16840,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_bot_charm_or_taunt_scen99, std::size(kFamilySpawns_thief_bot_charm_or_taunt_scen99),
       0, false, true, Exercises::None,
       kFacts_thief_bot_charm_or_taunt_fixes_scen99, std::size(kFacts_thief_bot_charm_or_taunt_fixes_scen99),
-      kMut_thief_bot_charm_or_taunt_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_bot_charm_or_taunt_fixes_scen99, {}, 1 },
 
     { "thief_bot_charm_hero_scen99", "scen/scen1.fss", 0x00000009u,
       kInputsEmpty, std::size(kInputsEmpty), 90,
@@ -16963,7 +16856,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_bot_charm_hero_scen99, std::size(kFamilySpawns_thief_bot_charm_hero_scen99),
       0, false, true, Exercises::None,
       kFacts_thief_bot_charm_hero_fixes_scen99, std::size(kFacts_thief_bot_charm_hero_fixes_scen99),
-      kMut_thief_bot_charm_hero_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_bot_charm_hero_fixes_scen99, {}, 1 },
 
     { "ghost_scare_no_foe_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsSpecialSlot1, std::size(kInputsSpecialSlot1), 22,
@@ -16979,7 +16872,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_ghost_scare_no_foe_scen99, std::size(kFamilySpawns_ghost_scare_no_foe_scen99),
       0, false, true, Exercises::Special_Ghost_1,
       kFacts_ghost_scare_no_foe_fixes_scen99, std::size(kFacts_ghost_scare_no_foe_fixes_scen99),
-      kMut_ghost_scare_no_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_ghost_scare_no_foe_fixes_scen99, {}, 1 },
 
     { "orc_howl_no_foe_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsSpecialSlot1, std::size(kInputsSpecialSlot1), 40,
@@ -16995,7 +16888,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_howl_no_foe_scen99, std::size(kFamilySpawns_orc_howl_no_foe_scen99),
       0, false, true, Exercises::Special_Orc_1,
       kFacts_orc_howl_no_foe_fixes_scen99, std::size(kFacts_orc_howl_no_foe_fixes_scen99),
-      kMut_orc_howl_no_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_howl_no_foe_fixes_scen99, {}, 1 },
 
     { "archmage_summon_no_room_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_archmage_summon_no_room, std::size(kInputs_archmage_summon_no_room), 60,
@@ -17011,7 +16904,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archmage_summon_no_room_fixes_scen99, std::size(kFamilySpawns_archmage_summon_no_room_fixes_scen99),
       0, false, true, Exercises::Special_Archmage_3 | Exercises::Special_Archmage_2,
       kFacts_archmage_summon_no_room_fixes_scen99, std::size(kFacts_archmage_summon_no_room_fixes_scen99),
-      kMut_archmage_summon_no_room_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archmage_summon_no_room_fixes_scen99, {}, 1 },
 
     { "archmage_mind_control_berserk_scen99", "scen/scen1.fss", 0x000000C6u,
       kInputsSpecialSlot4, std::size(kInputsSpecialSlot4), 40,
@@ -17027,7 +16920,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archmage_mind_control_berserk_scen99, std::size(kFamilySpawns_archmage_mind_control_berserk_scen99),
       0, false, true, Exercises::Special_Archmage_4,
       kFacts_archmage_mind_control_berserk_fixes_scen99, std::size(kFacts_archmage_mind_control_berserk_fixes_scen99),
-      kMut_archmage_mind_control_berserk_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archmage_mind_control_berserk_fixes_scen99, {}, 1 },
 
     { "archmage_bot_summon_no_foe_scen99", "scen/scen1.fss", 0x0000002Du,
       kInputsEmpty, std::size(kInputsEmpty), 150,
@@ -17043,7 +16936,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archmage_bot_summon_no_foe_fixes_scen99, std::size(kFamilySpawns_archmage_bot_summon_no_foe_fixes_scen99),
       0, false, true, Exercises::None,
       kFacts_archmage_bot_summon_no_foe_fixes_scen99, std::size(kFacts_archmage_bot_summon_no_foe_fixes_scen99),
-      kMut_archmage_bot_summon_no_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archmage_bot_summon_no_foe_fixes_scen99, {}, 1 },
 
     { "archmage_bot_mind_control_hero_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17059,7 +16952,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archmage_bot_mind_control_hero_scen99, std::size(kFamilySpawns_archmage_bot_mind_control_hero_scen99),
       0, false, true, Exercises::None,
       kFacts_archmage_bot_mind_control_hero_fixes_scen99, std::size(kFacts_archmage_bot_mind_control_hero_fixes_scen99),
-      kMut_archmage_bot_mind_control_hero_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archmage_bot_mind_control_hero_fixes_scen99, {}, 1 },
 
     { "archmage_hit_stale_shift_scen99", "scen/scen1.fss", 0x0000000Cu,
       kInputs_archmage_hit_stale_shift, std::size(kInputs_archmage_hit_stale_shift), 60,
@@ -17075,7 +16968,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archmage_hit_stale_shift_scen99, std::size(kFamilySpawns_archmage_hit_stale_shift_scen99),
       0, false, true, Exercises::None,
       kFacts_archmage_hit_stale_shift_fixes_scen99, std::size(kFacts_archmage_hit_stale_shift_fixes_scen99),
-      kMut_archmage_hit_stale_shift_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archmage_hit_stale_shift_fixes_scen99, {}, 1 },
 
     { "archmage_bot_struck_scen99", "scen/scen1.fss", 0x0000001Cu,
       kInputsEmpty, std::size(kInputsEmpty), 9,
@@ -17091,7 +16984,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archmage_bot_struck_scen99, std::size(kFamilySpawns_archmage_bot_struck_scen99),
       0, false, true, Exercises::None,
       kFacts_archmage_bot_struck_fixes_scen99, std::size(kFacts_archmage_bot_struck_fixes_scen99),
-      kMut_archmage_bot_struck_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archmage_bot_struck_fixes_scen99, {}, 1 },
 
     { "soldier_bot_charge_unaimed_scen99", "scen/scen1.fss", 0x0000000Au,
       kInputsEmpty, std::size(kInputsEmpty), 5,
@@ -17107,7 +17000,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_bot_charge_unaimed_scen99, std::size(kFamilySpawns_soldier_bot_charge_unaimed_scen99),
       0, false, true, Exercises::None,
       kFacts_soldier_bot_charge_unaimed_fixes_scen99, std::size(kFacts_soldier_bot_charge_unaimed_fixes_scen99),
-      kMut_soldier_bot_charge_unaimed_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_bot_charge_unaimed_fixes_scen99, {}, 1 },
 
     { "soldier_bot_boomerang_far_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17123,7 +17016,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_bot_boomerang_far_scen99, std::size(kFamilySpawns_soldier_bot_boomerang_far_scen99),
       0, false, true, Exercises::None,
       kFacts_soldier_bot_boomerang_far_fixes_scen99, std::size(kFacts_soldier_bot_boomerang_far_fixes_scen99),
-      kMut_soldier_bot_boomerang_far_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_bot_boomerang_far_fixes_scen99, {}, 1 },
 
     { "soldier_bot_whirlwind_one_foe_scen99", "scen/scen1.fss", 0x00000005u,
       kInputsEmpty, std::size(kInputsEmpty), 30,
@@ -17139,7 +17032,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_bot_whirlwind_one_foe_scen99, std::size(kFamilySpawns_soldier_bot_whirlwind_one_foe_scen99),
       0, false, true, Exercises::None,
       kFacts_soldier_bot_whirlwind_one_foe_fixes_scen99, std::size(kFacts_soldier_bot_whirlwind_one_foe_fixes_scen99),
-      kMut_soldier_bot_whirlwind_one_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_bot_whirlwind_one_foe_fixes_scen99, {}, 1 },
 
     { "soldier_bot_disarm_front_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 5,
@@ -17155,7 +17048,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_bot_disarm_front_scen99, std::size(kFamilySpawns_soldier_bot_disarm_front_scen99),
       0, false, true, Exercises::None,
       kFacts_soldier_bot_disarm_front_fixes_scen99, std::size(kFacts_soldier_bot_disarm_front_fixes_scen99),
-      kMut_soldier_bot_disarm_front_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_bot_disarm_front_fixes_scen99, {}, 1 },
 
     { "elf_bot_rocks_far_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 4,
@@ -17171,7 +17064,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elf_bot_rocks_far_scen99, std::size(kFamilySpawns_elf_bot_rocks_far_scen99),
       0, false, true, Exercises::None,
       kFacts_elf_bot_rocks_far_fixes_scen99, std::size(kFacts_elf_bot_rocks_far_fixes_scen99),
-      kMut_elf_bot_rocks_far_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elf_bot_rocks_far_fixes_scen99, {}, 1 },
 
     { "archer_bot_ring_one_foe_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 20,
@@ -17187,7 +17080,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_bot_ring_one_foe_scen99, std::size(kFamilySpawns_archer_bot_ring_one_foe_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_bot_ring_one_foe_fixes_scen99, std::size(kFacts_archer_bot_ring_one_foe_fixes_scen99),
-      kMut_archer_bot_ring_one_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_bot_ring_one_foe_fixes_scen99, {}, 1 },
 
     { "archer_bot_bolt_at_blows_scen99", "scen/scen1.fss", 0x00000005u,
       kInputsEmpty, std::size(kInputsEmpty), 30,
@@ -17203,7 +17096,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_bot_bolt_at_blows_scen99, std::size(kFamilySpawns_archer_bot_bolt_at_blows_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_bot_bolt_at_blows_fixes_scen99, std::size(kFacts_archer_bot_bolt_at_blows_fixes_scen99),
-      kMut_archer_bot_bolt_at_blows_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_bot_bolt_at_blows_fixes_scen99, {}, 1 },
 
     { "mage_bot_marker_home_scen99", "scen/scen1.fss", 0x0000001Du,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17219,7 +17112,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_marker_home_scen99, std::size(kFamilySpawns_mage_bot_marker_home_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_marker_home_fixes_scen99, std::size(kFacts_mage_bot_marker_home_fixes_scen99),
-      kMut_mage_bot_marker_home_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_marker_home_fixes_scen99, {}, 1 },
 
     { "mage_bot_warp_two_at_blows_scen99", "scen/scen1.fss", 0x00000011u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17235,7 +17128,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_warp_two_at_blows_scen99, std::size(kFamilySpawns_mage_bot_warp_two_at_blows_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_warp_two_at_blows_fixes_scen99, std::size(kFacts_mage_bot_warp_two_at_blows_fixes_scen99),
-      kMut_mage_bot_warp_two_at_blows_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_warp_two_at_blows_fixes_scen99, {}, 1 },
 
     { "archmage_bot_image_one_foe_scen99", "scen/scen1.fss", 0x00000005u,
       kInputsEmpty, std::size(kInputsEmpty), 40,
@@ -17251,7 +17144,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archmage_bot_image_one_foe_scen99, std::size(kFamilySpawns_archmage_bot_image_one_foe_scen99),
       0, false, true, Exercises::None,
       kFacts_archmage_bot_image_one_foe_fixes_scen99, std::size(kFacts_archmage_bot_image_one_foe_fixes_scen99),
-      kMut_archmage_bot_image_one_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archmage_bot_image_one_foe_fixes_scen99, {}, 1 },
 
     { "cleric_bot_mace_alone_scen99", "scen/scen1.fss", 0x00000009u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17267,7 +17160,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_cleric_bot_mace_alone_scen99, std::size(kFamilySpawns_cleric_bot_mace_alone_scen99),
       0, false, true, Exercises::None,
       kFacts_cleric_bot_mace_alone_fixes_scen99, std::size(kFacts_cleric_bot_mace_alone_fixes_scen99),
-      kMut_cleric_bot_mace_alone_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_cleric_bot_mace_alone_fixes_scen99, {}, 1 },
 
     { "cleric_bot_resurrect_foe_stain_scen99", "scen/scen1.fss", 0x0000014Au,
       kInputsEmpty, std::size(kInputsEmpty), 250,
@@ -17283,7 +17176,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_cleric_bot_resurrect_foe_stain_scen99, std::size(kFamilySpawns_cleric_bot_resurrect_foe_stain_scen99),
       0, false, true, Exercises::None,
       kFacts_cleric_bot_resurrect_foe_stain_fixes_scen99, std::size(kFacts_cleric_bot_resurrect_foe_stain_fixes_scen99),
-      kMut_cleric_bot_resurrect_foe_stain_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_cleric_bot_resurrect_foe_stain_fixes_scen99, {}, 1 },
 
     { "thief_bot_bomb_far_scen99", "scen/scen1.fss", 0x00000009u,
       kInputsEmpty, std::size(kInputsEmpty), 12,
@@ -17299,7 +17192,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_bot_bomb_far_scen99, std::size(kFamilySpawns_thief_bot_bomb_far_scen99),
       0, false, true, Exercises::None,
       kFacts_thief_bot_bomb_far_fixes_scen99, std::size(kFacts_thief_bot_bomb_far_fixes_scen99),
-      kMut_thief_bot_bomb_far_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_bot_bomb_far_fixes_scen99, {}, 1 },
 
     { "thief_bot_bomb_ally_scen99", "scen/scen1.fss", 0x00000023u,
       kInputsEmpty, std::size(kInputsEmpty), 60,
@@ -17315,7 +17208,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_bot_bomb_ally_scen99, std::size(kFamilySpawns_thief_bot_bomb_ally_scen99),
       0, false, true, Exercises::None,
       kFacts_thief_bot_bomb_ally_fixes_scen99, std::size(kFacts_thief_bot_bomb_ally_fixes_scen99),
-      kMut_thief_bot_bomb_ally_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_bot_bomb_ally_fixes_scen99, {}, 1 },
 
     { "thief_bot_cloud_alone_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17331,7 +17224,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_bot_cloud_alone_scen99, std::size(kFamilySpawns_thief_bot_cloud_alone_scen99),
       0, false, true, Exercises::None,
       kFacts_thief_bot_cloud_alone_fixes_scen99, std::size(kFacts_thief_bot_cloud_alone_fixes_scen99),
-      kMut_thief_bot_cloud_alone_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_bot_cloud_alone_fixes_scen99, {}, 1 },
 
     { "druid_bot_tree_behind_scen99", "scen/scen1.fss", 0x00000005u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17347,7 +17240,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_druid_bot_tree_behind_scen99, std::size(kFamilySpawns_druid_bot_tree_behind_scen99),
       0, false, true, Exercises::None,
       kFacts_druid_bot_tree_behind_fixes_scen99, std::size(kFacts_druid_bot_tree_behind_fixes_scen99),
-      kMut_druid_bot_tree_behind_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_druid_bot_tree_behind_fixes_scen99, {}, 1 },
 
     { "druid_bot_faerie_alone_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 40,
@@ -17363,7 +17256,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_druid_bot_faerie_alone_scen99, std::size(kFamilySpawns_druid_bot_faerie_alone_scen99),
       0, false, true, Exercises::None,
       kFacts_druid_bot_faerie_alone_fixes_scen99, std::size(kFacts_druid_bot_faerie_alone_fixes_scen99),
-      kMut_druid_bot_faerie_alone_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_druid_bot_faerie_alone_fixes_scen99, {}, 1 },
 
     { "druid_bot_protection_idle_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 40,
@@ -17379,7 +17272,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_druid_bot_protection_idle_scen99, std::size(kFamilySpawns_druid_bot_protection_idle_scen99),
       0, false, true, Exercises::None,
       kFacts_druid_bot_protection_idle_fixes_scen99, std::size(kFacts_druid_bot_protection_idle_fixes_scen99),
-      kMut_druid_bot_protection_idle_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_druid_bot_protection_idle_fixes_scen99, {}, 1 },
 
     { "barbarian_bot_boulder_far_scen99", "scen/scen1.fss", 0x00000005u,
       kInputsEmpty, std::size(kInputsEmpty), 6,
@@ -17395,7 +17288,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_barbarian_bot_boulder_far_scen99, std::size(kFamilySpawns_barbarian_bot_boulder_far_scen99),
       0, false, true, Exercises::None,
       kFacts_barbarian_bot_boulder_far_fixes_scen99, std::size(kFacts_barbarian_bot_boulder_far_fixes_scen99),
-      kMut_barbarian_bot_boulder_far_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_barbarian_bot_boulder_far_fixes_scen99, {}, 1 },
 
     { "barbarian_bot_explode_lone_scen99", "scen/scen1.fss", 0x00000011u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17411,7 +17304,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_barbarian_bot_explode_lone_scen99, std::size(kFamilySpawns_barbarian_bot_explode_lone_scen99),
       0, false, true, Exercises::None,
       kFacts_barbarian_bot_explode_lone_fixes_scen99, std::size(kFacts_barbarian_bot_explode_lone_fixes_scen99),
-      kMut_barbarian_bot_explode_lone_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_barbarian_bot_explode_lone_fixes_scen99, {}, 1 },
 
     { "elemental_bot_starburst_one_foe_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 4,
@@ -17427,7 +17320,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elemental_bot_starburst_one_foe_scen99, std::size(kFamilySpawns_elemental_bot_starburst_one_foe_scen99),
       0, false, true, Exercises::None,
       kFacts_elemental_bot_starburst_one_foe_fixes_scen99, std::size(kFacts_elemental_bot_starburst_one_foe_fixes_scen99),
-      kMut_elemental_bot_starburst_one_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elemental_bot_starburst_one_foe_fixes_scen99, {}, 1 },
 
     { "cleric_raise_blocked_corpse_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_cleric_raise_late_slot2, std::size(kInputs_cleric_raise_late_slot2), 130,
@@ -17443,7 +17336,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_cleric_raise_blocked_corpse_scen99, std::size(kFamilySpawns_cleric_raise_blocked_corpse_scen99),
       0, false, true, Exercises::Special_Cleric_2,
       kFacts_cleric_raise_blocked_corpse_fixes_scen99, std::size(kFacts_cleric_raise_blocked_corpse_fixes_scen99),
-      kMut_cleric_raise_blocked_corpse_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_cleric_raise_blocked_corpse_fixes_scen99, {}, 1 },
 
     { "soldier_charge_front_foe_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_soldier_charge_front_foe, std::size(kInputs_soldier_charge_front_foe), 40,
@@ -17459,7 +17352,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_charge_front_foe_scen99, std::size(kFamilySpawns_soldier_charge_front_foe_scen99),
       0, false, true, Exercises::Special_Soldier_1,
       kFacts_soldier_charge_front_foe_fixes_scen99, std::size(kFacts_soldier_charge_front_foe_fixes_scen99),
-      kMut_soldier_charge_front_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_charge_front_foe_fixes_scen99, {}, 1 },
 
     { "soldier_bot_charge_door_scen99", "scen/scen1.fss", 0x00000007u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17475,7 +17368,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_bot_charge_door_fixes_scen99, std::size(kFamilySpawns_soldier_bot_charge_door_fixes_scen99),
       0, false, true, Exercises::None,
       kFacts_soldier_bot_charge_door_fixes_scen99, std::size(kFacts_soldier_bot_charge_door_fixes_scen99),
-      kMut_soldier_bot_charge_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_bot_charge_door_fixes_scen99, {}, 1 },
 
     { "elf_bot_rocks_blocked_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
@@ -17491,7 +17384,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elf_bot_rocks_blocked_scen99, std::size(kFamilySpawns_elf_bot_rocks_blocked_scen99),
       0, false, true, Exercises::None,
       kFacts_elf_bot_rocks_blocked_fixes_scen99, std::size(kFacts_elf_bot_rocks_blocked_fixes_scen99),
-      kMut_elf_bot_rocks_blocked_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elf_bot_rocks_blocked_fixes_scen99, {}, 1 },
 
     { "elf_bot_rocks_tree_pad_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
@@ -17506,7 +17399,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elf_bot_rocks_tree_pad_scen99, std::size(kFamilySpawns_elf_bot_rocks_tree_pad_scen99),
       0, false, true, Exercises::None,
       kFacts_elf_bot_rocks_tree_pad_fixes_scen99, std::size(kFacts_elf_bot_rocks_tree_pad_fixes_scen99),
-      kMut_elf_bot_rocks_tree_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elf_bot_rocks_tree_pad_fixes_scen99, {}, 1 },
     { "soldier_bot_refused_roll_acts_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 12,
       CompareMode::SemanticParity, false,
@@ -17521,7 +17414,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_bot_refused_roll_acts_scen99, std::size(kFamilySpawns_soldier_bot_refused_roll_acts_scen99),
       0, false, true, Exercises::None,
       kFacts_soldier_bot_refused_roll_acts_fixes_scen99, std::size(kFacts_soldier_bot_refused_roll_acts_fixes_scen99),
-      kMut_soldier_bot_refused_roll_acts_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_bot_refused_roll_acts_fixes_scen99, {}, 1 },
     { "orc_stale_shove_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 90,
       CompareMode::SemanticParity, false,
@@ -17535,7 +17428,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_stale_shove_scen99, std::size(kFamilySpawns_orc_stale_shove_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_stale_shove_fixes_scen99, std::size(kFacts_orc_stale_shove_fixes_scen99),
-      kMut_orc_stale_shove_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_stale_shove_fixes_scen99, {}, 1 },
     { "orc_right_walk_potion_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 150,
       CompareMode::SemanticParity, false,
@@ -17549,7 +17442,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_right_walk_potion_scen99, std::size(kFamilySpawns_orc_right_walk_potion_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_right_walk_potion_fixes_scen99, std::size(kFacts_orc_right_walk_potion_fixes_scen99),
-      kMut_orc_right_walk_potion_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_right_walk_potion_fixes_scen99, {}, 1 },
     { "player_slide_potion_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_player_slide_potion, std::size(kInputs_player_slide_potion), 10,
       CompareMode::SemanticParity, false,
@@ -17563,7 +17456,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_player_slide_potion_scen99, std::size(kFamilySpawns_player_slide_potion_scen99),
       0, false, true, Exercises::None,
       kFacts_player_slide_potion_fixes_scen99, std::size(kFacts_player_slide_potion_fixes_scen99),
-      kMut_player_slide_potion_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_player_slide_potion_fixes_scen99, {}, 1 },
     { "soldier_charge_ally_scen99", "scen/scen1.fss", 0x00000018u,
       kInputs_soldier_charge_ally, std::size(kInputs_soldier_charge_ally), 30,
       CompareMode::SemanticParity, false,
@@ -17577,7 +17470,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_charge_ally_fixes_scen99, std::size(kFamilySpawns_soldier_charge_ally_fixes_scen99),
       255, false, true, Exercises::None,
       kFacts_soldier_charge_ally_fixes_scen99, std::size(kFacts_soldier_charge_ally_fixes_scen99),
-      kMut_soldier_charge_ally_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_charge_ally_fixes_scen99, {}, 1 },
     { "druid_bot_faerie_pad_body_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -17591,7 +17484,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_druid_bot_faerie_pad_body_scen99, std::size(kFamilySpawns_druid_bot_faerie_pad_body_scen99),
       0, false, true, Exercises::None,
       kFacts_druid_bot_faerie_pad_body_fixes_scen99, std::size(kFacts_druid_bot_faerie_pad_body_fixes_scen99),
-      kMut_druid_bot_faerie_pad_body_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_druid_bot_faerie_pad_body_fixes_scen99, {}, 1 },
     { "druid_bot_faerie_room_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -17605,7 +17498,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_druid_bot_faerie_room_scen99, std::size(kFamilySpawns_druid_bot_faerie_room_scen99),
       0, false, true, Exercises::None,
       kFacts_druid_bot_faerie_room_fixes_scen99, std::size(kFacts_druid_bot_faerie_room_fixes_scen99),
-      kMut_druid_bot_faerie_room_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_druid_bot_faerie_room_fixes_scen99, {}, 1 },
     { "archer_bot_barrage_pad_body_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -17619,7 +17512,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_bot_barrage_pad_body_scen99, std::size(kFamilySpawns_archer_bot_barrage_pad_body_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_bot_barrage_pad_body_fixes_scen99, std::size(kFacts_archer_bot_barrage_pad_body_fixes_scen99),
-      kMut_archer_bot_barrage_pad_body_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_bot_barrage_pad_body_fixes_scen99, {}, 1 },
     { "barbarian_bot_boulder_pad_body_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -17633,7 +17526,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_barbarian_bot_boulder_pad_body_scen99, std::size(kFamilySpawns_barbarian_bot_boulder_pad_body_scen99),
       0, false, true, Exercises::None,
       kFacts_barbarian_bot_boulder_pad_body_fixes_scen99, std::size(kFacts_barbarian_bot_boulder_pad_body_fixes_scen99),
-      kMut_barbarian_bot_boulder_pad_body_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_barbarian_bot_boulder_pad_body_fixes_scen99, {}, 1 },
     { "mage_bot_wave_pad_body_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -17647,7 +17540,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_wave_pad_body_scen99, std::size(kFamilySpawns_mage_bot_wave_pad_body_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_wave_pad_body_fixes_scen99, std::size(kFacts_mage_bot_wave_pad_body_fixes_scen99),
-      kMut_mage_bot_wave_pad_body_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_wave_pad_body_fixes_scen99, {}, 1 },
     { "druid_bot_tree_pad_body_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -17661,7 +17554,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_druid_bot_tree_pad_body_scen99, std::size(kFamilySpawns_druid_bot_tree_pad_body_scen99),
       0, false, true, Exercises::None,
       kFacts_druid_bot_tree_pad_body_fixes_scen99, std::size(kFacts_druid_bot_tree_pad_body_fixes_scen99),
-      kMut_druid_bot_tree_pad_body_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_druid_bot_tree_pad_body_fixes_scen99, {}, 1 },
     { "elemental_struck_short_pool_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 60,
       CompareMode::SemanticParity, false,
@@ -17675,7 +17568,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elemental_struck_short_pool_scen99, std::size(kFamilySpawns_elemental_struck_short_pool_scen99),
       0, false, true, Exercises::None,
       kFacts_elemental_struck_short_pool_fixes_scen99, std::size(kFacts_elemental_struck_short_pool_fixes_scen99),
-      kMut_elemental_struck_short_pool_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elemental_struck_short_pool_fixes_scen99, {}, 1 },
     { "elf_rocks_edge_pad_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_elf_rocks_edge_pad, std::size(kInputs_elf_rocks_edge_pad), 40,
       CompareMode::SemanticParity, false,
@@ -17689,7 +17582,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elf_rocks_edge_pad_fixes_scen99, std::size(kFamilySpawns_elf_rocks_edge_pad_fixes_scen99),
       0, false, true, Exercises::None,
       kFacts_elf_rocks_edge_pad_fixes_scen99, std::size(kFacts_elf_rocks_edge_pad_fixes_scen99),
-      kMut_elf_rocks_edge_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elf_rocks_edge_pad_fixes_scen99, {}, 1 },
     { "thief_charm_tent_troop_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_thief_charm_tent_troop, std::size(kInputs_thief_charm_tent_troop), 440,
       CompareMode::SemanticParity, false,
@@ -17703,7 +17596,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_charm_tent_troop_fixes_scen99, std::size(kFamilySpawns_thief_charm_tent_troop_fixes_scen99),
       0, false, true, Exercises::None,
       kFacts_thief_charm_tent_troop_fixes_scen99, std::size(kFacts_thief_charm_tent_troop_fixes_scen99),
-      kMut_thief_charm_tent_troop_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_charm_tent_troop_fixes_scen99, {}, 1 },
     { "elf_forest_haste_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_elf_forest_haste, std::size(kInputs_elf_forest_haste), 20,
       CompareMode::SemanticParity, false,
@@ -17717,7 +17610,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elf_forest_haste_scen99, std::size(kFamilySpawns_elf_forest_haste_scen99),
       0, false, true, Exercises::None,
       kFacts_elf_forest_haste_fixes_scen99, std::size(kFacts_elf_forest_haste_fixes_scen99),
-      kMut_elf_forest_haste_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elf_forest_haste_fixes_scen99, {}, 1 },
     { "archer_bolt_edge_pad_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_archer_bolt_edge_pad, std::size(kInputs_archer_bolt_edge_pad), 60,
       CompareMode::SemanticParity, false,
@@ -17731,7 +17624,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_bolt_edge_pad_fixes_scen99, std::size(kFamilySpawns_archer_bolt_edge_pad_fixes_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_bolt_edge_pad_fixes_scen99, std::size(kFacts_archer_bolt_edge_pad_fixes_scen99),
-      kMut_archer_bolt_edge_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_bolt_edge_pad_fixes_scen99, {}, 1 },
     { "archer_barrage_edge_pad_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_archer_barrage_edge_pad, std::size(kInputs_archer_barrage_edge_pad), 60,
       CompareMode::SemanticParity, false,
@@ -17745,7 +17638,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_barrage_edge_pad_scen99, std::size(kFamilySpawns_archer_barrage_edge_pad_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_barrage_edge_pad_fixes_scen99, std::size(kFacts_archer_barrage_edge_pad_fixes_scen99),
-      kMut_archer_barrage_edge_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_barrage_edge_pad_fixes_scen99, {}, 1 },
     { "archer_barrage_pad_body_scen99", "scen/scen1.fss", 0x00000002u,
       kInputs_archer_barrage_pad_body, std::size(kInputs_archer_barrage_pad_body), 14,
       CompareMode::SemanticParity, false,
@@ -17759,7 +17652,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_barrage_pad_body_scen99, std::size(kFamilySpawns_archer_barrage_pad_body_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_barrage_pad_body_fixes_scen99, std::size(kFacts_archer_barrage_pad_body_fixes_scen99),
-      kMut_archer_barrage_pad_body_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_barrage_pad_body_fixes_scen99, {}, 1 },
     { "barbarian_boulder_edge_pad_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_barbarian_boulder_edge_pad, std::size(kInputs_barbarian_boulder_edge_pad), 50,
       CompareMode::SemanticParity, false,
@@ -17773,7 +17666,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_barbarian_boulder_edge_pad_scen99, std::size(kFamilySpawns_barbarian_boulder_edge_pad_scen99),
       0, false, true, Exercises::None,
       kFacts_barbarian_boulder_edge_pad_fixes_scen99, std::size(kFacts_barbarian_boulder_edge_pad_fixes_scen99),
-      kMut_barbarian_boulder_edge_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_barbarian_boulder_edge_pad_fixes_scen99, {}, 1 },
     { "mage_wave_edge_pad_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_mage_wave_edge_pad, std::size(kInputs_mage_wave_edge_pad), 60,
       CompareMode::SemanticParity, false,
@@ -17787,7 +17680,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_wave_edge_pad_scen99, std::size(kFamilySpawns_mage_wave_edge_pad_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_wave_edge_pad_fixes_scen99, std::size(kFacts_mage_wave_edge_pad_fixes_scen99),
-      kMut_mage_wave_edge_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_wave_edge_pad_fixes_scen99, {}, 1 },
     { "orc_bot_faces_foe_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 11,
       CompareMode::SemanticParity, false,
@@ -17801,7 +17694,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_faces_foe_scen99, std::size(kFamilySpawns_orc_bot_faces_foe_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_faces_foe_fixes_scen99, std::size(kFacts_orc_bot_faces_foe_fixes_scen99),
-      kMut_orc_bot_faces_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_faces_foe_fixes_scen99, {}, 1 },
     { "thief_bomb_colour_score_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsSpecialSlot1, std::size(kInputsSpecialSlot1), 100,
       CompareMode::SemanticParity, false,
@@ -17815,7 +17708,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_bomb_colour_score_scen99, std::size(kFamilySpawns_thief_bomb_colour_score_scen99),
       1, false, true, Exercises::None,
       kFacts_thief_bomb_colour_score_fixes_scen99, std::size(kFacts_thief_bomb_colour_score_fixes_scen99),
-      kMut_thief_bomb_colour_score_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_bomb_colour_score_fixes_scen99, {}, 1 },
     { "mage_bot_far_foe_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 11,
       CompareMode::SemanticParity, false,
@@ -17829,7 +17722,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_far_foe_scen99, std::size(kFamilySpawns_mage_bot_far_foe_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_far_foe_fixes_scen99, std::size(kFacts_mage_bot_far_foe_fixes_scen99),
-      kMut_mage_bot_far_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_far_foe_fixes_scen99, {}, 1 },
     { "archer_charmed_arrow_in_flight_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_archer_charmed_arrow_in_flight, std::size(kInputs_archer_charmed_arrow_in_flight), 40,
       CompareMode::SemanticParity, false,
@@ -17843,7 +17736,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_charmed_arrow_in_flight_scen99, std::size(kFamilySpawns_archer_charmed_arrow_in_flight_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_charmed_arrow_in_flight_fixes_scen99, std::size(kFacts_archer_charmed_arrow_in_flight_fixes_scen99),
-      kMut_archer_charmed_arrow_in_flight_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_charmed_arrow_in_flight_fixes_scen99, {}, 1 },
     { "thief_bomb_charmed_thrower_scen99", "scen/scen1.fss", 0x0000000Cu,
       kInputs_thief_bomb_charmed_thrower, std::size(kInputs_thief_bomb_charmed_thrower), 80,
       CompareMode::SemanticParity, false,
@@ -17857,7 +17750,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_bomb_charmed_thrower_scen99, std::size(kFamilySpawns_thief_bomb_charmed_thrower_scen99),
       0, false, true, Exercises::None,
       kFacts_thief_bomb_charmed_thrower_fixes_scen99, std::size(kFacts_thief_bomb_charmed_thrower_fixes_scen99),
-      kMut_thief_bomb_charmed_thrower_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_bomb_charmed_thrower_fixes_scen99, {}, 1 },
     { "thief_bomb_dead_thrower_scen99", "scen/scen1.fss", 0x0000000Cu,
       kInputs_thief_bomb_dead_thrower, std::size(kInputs_thief_bomb_dead_thrower), 60,
       CompareMode::SemanticParity, false,
@@ -17871,7 +17764,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_bomb_dead_thrower_scen99, std::size(kFamilySpawns_thief_bomb_dead_thrower_scen99),
       0, false, true, Exercises::None,
       kFacts_thief_bomb_dead_thrower_fixes_scen99, std::size(kFacts_thief_bomb_dead_thrower_fixes_scen99),
-      kMut_thief_bomb_dead_thrower_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_bomb_dead_thrower_fixes_scen99, {}, 1 },
     { "tower_foe_between_spots_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 9,
       CompareMode::SemanticParity, false,
@@ -17885,7 +17778,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_tower_foe_between_spots_scen99, std::size(kFamilySpawns_tower_foe_between_spots_scen99),
       0, false, true, Exercises::None,
       kFacts_tower_foe_between_spots_fixes_scen99, std::size(kFacts_tower_foe_between_spots_fixes_scen99),
-      kMut_tower_foe_between_spots_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_tower_foe_between_spots_fixes_scen99, {}, 1 },
     { "orc_attack_order_blows_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 38,
       CompareMode::SemanticParity, false,
@@ -17899,7 +17792,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_attack_order_blows_scen99, std::size(kFamilySpawns_orc_attack_order_blows_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_attack_order_blows_fixes_scen99, std::size(kFacts_orc_attack_order_blows_fixes_scen99),
-      kMut_orc_attack_order_blows_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_attack_order_blows_fixes_scen99, {}, 1 },
     { "orc_refused_shot_turn_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 9,
       CompareMode::SemanticParity, false,
@@ -17913,7 +17806,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_refused_shot_turn_scen99, std::size(kFamilySpawns_orc_refused_shot_turn_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_refused_shot_turn_fixes_scen99, std::size(kFacts_orc_refused_shot_turn_fixes_scen99),
-      kMut_orc_refused_shot_turn_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_refused_shot_turn_fixes_scen99, {}, 1 },
     { "tower_foe_behind_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 8,
       CompareMode::SemanticParity, false,
@@ -17927,7 +17820,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_tower_foe_behind_door_scen99, std::size(kFamilySpawns_tower_foe_behind_door_scen99),
       0, false, true, Exercises::None,
       kFacts_tower_foe_behind_door_fixes_scen99, std::size(kFacts_tower_foe_behind_door_fixes_scen99),
-      kMut_tower_foe_behind_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_tower_foe_behind_door_fixes_scen99, {}, 1 },
     { "orc_bot_bumps_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
       CompareMode::SemanticParity, false,
@@ -17941,7 +17834,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_bumps_door_scen99, std::size(kFamilySpawns_orc_bot_bumps_door_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_bumps_door_fixes_scen99, std::size(kFacts_orc_bot_bumps_door_fixes_scen99),
-      kMut_orc_bot_bumps_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_bumps_door_fixes_scen99, {}, 1 },
     { "tower_blow_names_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_tower_blow_names_door, std::size(kInputs_tower_blow_names_door), 24,
       CompareMode::SemanticParity, false,
@@ -17955,7 +17848,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_tower_blow_names_door_scen99, std::size(kFamilySpawns_tower_blow_names_door_scen99),
       255, false, true, Exercises::None,
       kFacts_tower_blow_names_door_fixes_scen99, std::size(kFacts_tower_blow_names_door_fixes_scen99),
-      kMut_tower_blow_names_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_tower_blow_names_door_fixes_scen99, {}, 1 },
     { "cleric_shield_door_tree_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsShieldProjectileAbsorb, std::size(kInputsShieldProjectileAbsorb), 2,
       CompareMode::SemanticParity, false,
@@ -17969,7 +17862,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_cleric_shield_door_tree_scen99, std::size(kFamilySpawns_cleric_shield_door_tree_scen99),
       0, false, true, Exercises::None,
       kFacts_cleric_shield_door_tree_fixes_scen99, std::size(kFacts_cleric_shield_door_tree_fixes_scen99),
-      kMut_cleric_shield_door_tree_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_cleric_shield_door_tree_fixes_scen99, {}, 1 },
     { "soldier_boomerang_door_tree_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsBoomerangProjectileAbsorb, std::size(kInputsBoomerangProjectileAbsorb), 2,
       CompareMode::SemanticParity, false,
@@ -17983,7 +17876,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_boomerang_door_tree_scen99, std::size(kFamilySpawns_soldier_boomerang_door_tree_scen99),
       0, false, true, Exercises::None,
       kFacts_soldier_boomerang_door_tree_fixes_scen99, std::size(kFacts_soldier_boomerang_door_tree_fixes_scen99),
-      kMut_soldier_boomerang_door_tree_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_boomerang_door_tree_fixes_scen99, {}, 1 },
     { "druid_bot_grow_tree_tree_pad_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -17997,7 +17890,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_druid_bot_grow_tree_tree_pad_scen99, std::size(kFamilySpawns_druid_bot_grow_tree_tree_pad_scen99),
       0, false, true, Exercises::None,
       kFacts_druid_bot_grow_tree_tree_pad_fixes_scen99, std::size(kFacts_druid_bot_grow_tree_tree_pad_fixes_scen99),
-      kMut_druid_bot_grow_tree_tree_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_druid_bot_grow_tree_tree_pad_fixes_scen99, {}, 1 },
     { "barbarian_bot_boulder_tree_pad_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -18011,7 +17904,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_barbarian_bot_boulder_tree_pad_scen99, std::size(kFamilySpawns_barbarian_bot_boulder_tree_pad_scen99),
       0, false, true, Exercises::None,
       kFacts_barbarian_bot_boulder_tree_pad_fixes_scen99, std::size(kFacts_barbarian_bot_boulder_tree_pad_fixes_scen99),
-      kMut_barbarian_bot_boulder_tree_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_barbarian_bot_boulder_tree_pad_fixes_scen99, {}, 1 },
     { "mage_bot_wave_door_pad_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -18025,7 +17918,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_wave_door_pad_scen99, std::size(kFamilySpawns_mage_bot_wave_door_pad_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_wave_door_pad_fixes_scen99, std::size(kFacts_mage_bot_wave_door_pad_fixes_scen99),
-      kMut_mage_bot_wave_door_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_wave_door_pad_fixes_scen99, {}, 1 },
     { "archer_bot_bolt_door_pad_scen99", "scen/scen1.fss", 0x00000005u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -18039,7 +17932,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_bot_bolt_door_pad_scen99, std::size(kFamilySpawns_archer_bot_bolt_door_pad_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_bot_bolt_door_pad_fixes_scen99, std::size(kFacts_archer_bot_bolt_door_pad_fixes_scen99),
-      kMut_archer_bot_bolt_door_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_bot_bolt_door_pad_fixes_scen99, {}, 1 },
     { "orc_bot_route_door_fence_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 90,
       CompareMode::SemanticParity, false,
@@ -18053,7 +17946,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_route_door_fence_scen99, std::size(kFamilySpawns_orc_bot_route_door_fence_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_route_door_fence_fixes_scen99, std::size(kFacts_orc_bot_route_door_fence_fixes_scen99),
-      kMut_orc_bot_route_door_fence_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_route_door_fence_fixes_scen99, {}, 1 },
     { "orc_bots_shove_at_door_fence_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 150,
       CompareMode::SemanticParity, false,
@@ -18067,7 +17960,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bots_shove_at_door_fence_scen99, std::size(kFamilySpawns_orc_bots_shove_at_door_fence_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bots_shove_at_door_fence_fixes_scen99, std::size(kFacts_orc_bots_shove_at_door_fence_fixes_scen99),
-      kMut_orc_bots_shove_at_door_fence_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bots_shove_at_door_fence_fixes_scen99, {}, 1 },
     { "orc_bot_foe_in_door_ring_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 80,
       CompareMode::SemanticParity, false,
@@ -18081,7 +17974,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_foe_in_door_ring_scen99, std::size(kFamilySpawns_orc_bot_foe_in_door_ring_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_foe_in_door_ring_fixes_scen99, std::size(kFacts_orc_bot_foe_in_door_ring_fixes_scen99),
-      kMut_orc_bot_foe_in_door_ring_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_foe_in_door_ring_fixes_scen99, {}, 1 },
     { "orc_bot_handed_foe_let_go_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_orc_bot_handed_foe_let_go, std::size(kInputs_orc_bot_handed_foe_let_go), 100,
       CompareMode::SemanticParity, false,
@@ -18095,7 +17988,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_handed_foe_let_go_scen99, std::size(kFamilySpawns_orc_bot_handed_foe_let_go_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_handed_foe_let_go_fixes_scen99, std::size(kFacts_orc_bot_handed_foe_let_go_fixes_scen99),
-      kMut_orc_bot_handed_foe_let_go_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_handed_foe_let_go_fixes_scen99, {}, 1 },
     { "orc_bot_near_ring_crowded_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 100,
       CompareMode::SemanticParity, false,
@@ -18109,7 +18002,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_near_ring_crowded_scen99, std::size(kFamilySpawns_orc_bot_near_ring_crowded_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_near_ring_crowded_fixes_scen99, std::size(kFacts_orc_bot_near_ring_crowded_fixes_scen99),
-      kMut_orc_bot_near_ring_crowded_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_near_ring_crowded_fixes_scen99, {}, 1 },
     { "archer_bot_shot_past_door_fence_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 60,
       CompareMode::SemanticParity, false,
@@ -18123,7 +18016,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_bot_shot_past_door_fence_scen99, std::size(kFamilySpawns_archer_bot_shot_past_door_fence_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_bot_shot_past_door_fence_fixes_scen99, std::size(kFacts_archer_bot_shot_past_door_fence_fixes_scen99),
-      kMut_archer_bot_shot_past_door_fence_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_bot_shot_past_door_fence_fixes_scen99, {}, 1 },
     { "soldier_bot_outside_ring_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 40,
       CompareMode::SemanticParity, false,
@@ -18137,7 +18030,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_bot_outside_ring_scen99, std::size(kFamilySpawns_soldier_bot_outside_ring_scen99),
       0, false, true, Exercises::None,
       kFacts_soldier_bot_outside_ring_fixes_scen99, std::size(kFacts_soldier_bot_outside_ring_fixes_scen99),
-      kMut_soldier_bot_outside_ring_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_bot_outside_ring_fixes_scen99, {}, 1 },
     { "archer_bot_ring_no_cast_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 16,
       CompareMode::SemanticParity, false,
@@ -18151,7 +18044,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_bot_ring_no_cast_scen99, std::size(kFamilySpawns_archer_bot_ring_no_cast_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_bot_ring_no_cast_fixes_scen99, std::size(kFacts_archer_bot_ring_no_cast_fixes_scen99),
-      kMut_archer_bot_ring_no_cast_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_bot_ring_no_cast_fixes_scen99, {}, 1 },
     { "orc_bot_keyed_at_wall_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 120,
       CompareMode::SemanticParity, false,
@@ -18165,7 +18058,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_keyed_at_wall_scen99, std::size(kFamilySpawns_orc_bot_keyed_at_wall_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_keyed_at_wall_fixes_scen99, std::size(kFacts_orc_bot_keyed_at_wall_fixes_scen99),
-      kMut_orc_bot_keyed_at_wall_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_keyed_at_wall_fixes_scen99, {}, 1 },
     { "orc_bot_breaks_ring_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 40,
       CompareMode::SemanticParity, false,
@@ -18179,7 +18072,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_breaks_ring_door_scen99, std::size(kFamilySpawns_orc_bot_breaks_ring_door_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_breaks_ring_door_fixes_scen99, std::size(kFacts_orc_bot_breaks_ring_door_fixes_scen99),
-      kMut_orc_bot_breaks_ring_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_breaks_ring_door_fixes_scen99, {}, 1 },
     { "orc_bot_lets_door_go_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_orc_bot_lets_door_go, std::size(kInputs_orc_bot_lets_door_go), 120,
       CompareMode::SemanticParity, false,
@@ -18193,7 +18086,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_lets_door_go_scen99, std::size(kFamilySpawns_orc_bot_lets_door_go_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_lets_door_go_fixes_scen99, std::size(kFacts_orc_bot_lets_door_go_fixes_scen99),
-      kMut_orc_bot_lets_door_go_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_lets_door_go_fixes_scen99, {}, 1 },
     { "orc_bot_two_rings_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 100,
       CompareMode::SemanticParity, false,
@@ -18207,7 +18100,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_two_rings_scen99, std::size(kFamilySpawns_orc_bot_two_rings_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_two_rings_fixes_scen99, std::size(kFacts_orc_bot_two_rings_fixes_scen99),
-      kMut_orc_bot_two_rings_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_two_rings_fixes_scen99, {}, 1 },
     { "orc_bot_keyed_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 80,
       CompareMode::SemanticParity, false,
@@ -18221,7 +18114,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_keyed_door_scen99, std::size(kFamilySpawns_orc_bot_keyed_door_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_keyed_door_fixes_scen99, std::size(kFacts_orc_bot_keyed_door_fixes_scen99),
-      kMut_orc_bot_keyed_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_keyed_door_fixes_scen99, {}, 1 },
     { "orc_bot_routes_to_held_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 100,
       CompareMode::SemanticParity, false,
@@ -18235,7 +18128,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_routes_to_held_door_scen99, std::size(kFamilySpawns_orc_bot_routes_to_held_door_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_routes_to_held_door_fixes_scen99, std::size(kFacts_orc_bot_routes_to_held_door_fixes_scen99),
-      kMut_orc_bot_routes_to_held_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_routes_to_held_door_fixes_scen99, {}, 1 },
     { "orc_bot_handed_door_replans_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_orc_bot_handed_door_replans, std::size(kInputs_orc_bot_handed_door_replans), 40,
       CompareMode::SemanticParity, false,
@@ -18249,7 +18142,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_handed_door_replans_scen99, std::size(kFamilySpawns_orc_bot_handed_door_replans_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_handed_door_replans_fixes_scen99, std::size(kFacts_orc_bot_handed_door_replans_fixes_scen99),
-      kMut_orc_bot_handed_door_replans_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_handed_door_replans_fixes_scen99, {}, 1 },
     { "orc_bot_held_door_start_cell_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 50,
       CompareMode::SemanticParity, false,
@@ -18263,7 +18156,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_held_door_start_cell_scen99, std::size(kFamilySpawns_orc_bot_held_door_start_cell_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_held_door_start_cell_fixes_scen99, std::size(kFacts_orc_bot_held_door_start_cell_fixes_scen99),
-      kMut_orc_bot_held_door_start_cell_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_held_door_start_cell_fixes_scen99, {}, 1 },
     { "orc_bot_hops_into_held_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 30,
       CompareMode::SemanticParity, false,
@@ -18277,7 +18170,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_held_door_start_cell_scen99, std::size(kFamilySpawns_orc_bot_held_door_start_cell_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_hops_into_held_door_fixes_scen99, std::size(kFacts_orc_bot_hops_into_held_door_fixes_scen99),
-      kMut_orc_bot_hops_into_held_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_hops_into_held_door_fixes_scen99, {}, 1 },
     { "orc_bot_room_opens_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_orc_bot_room_opens, std::size(kInputs_orc_bot_room_opens), 23,
       CompareMode::SemanticParity, false,
@@ -18291,7 +18184,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_room_opens_scen99, std::size(kFamilySpawns_orc_bot_room_opens_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_room_opens_fixes_scen99, std::size(kFacts_orc_bot_room_opens_fixes_scen99),
-      kMut_orc_bot_room_opens_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_room_opens_fixes_scen99, {}, 1 },
     { "archer_bot_random_act_keeps_door_scen99", "scen/scen1.fss", 0x00000110u,
       kInputs_archer_bot_random_act_keeps_door, std::size(kInputs_archer_bot_random_act_keeps_door), 46,
       CompareMode::SemanticParity, false,
@@ -18305,7 +18198,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_bot_random_act_keeps_door_scen99, std::size(kFamilySpawns_archer_bot_random_act_keeps_door_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_bot_random_act_keeps_door_fixes_scen99, std::size(kFacts_archer_bot_random_act_keeps_door_fixes_scen99),
-      kMut_archer_bot_random_act_keeps_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_bot_random_act_keeps_door_fixes_scen99, {}, 1 },
     { "archer_arrows_at_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_archer_arrows_at_door, std::size(kInputs_archer_arrows_at_door), 16,
       CompareMode::SemanticParity, false,
@@ -18319,7 +18212,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_arrows_at_door_scen99, std::size(kFamilySpawns_archer_arrows_at_door_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_arrows_at_door_fixes_scen99, std::size(kFacts_archer_arrows_at_door_fixes_scen99),
-      kMut_archer_arrows_at_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_arrows_at_door_fixes_scen99, {}, 1 },
     { "orc_swings_at_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_orc_swings_at_door, std::size(kInputs_orc_swings_at_door), 24,
       CompareMode::SemanticParity, false,
@@ -18333,7 +18226,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_swings_at_door_scen99, std::size(kFamilySpawns_orc_swings_at_door_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_swings_at_door_fixes_scen99, std::size(kFacts_orc_swings_at_door_fixes_scen99),
-      kMut_orc_swings_at_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_swings_at_door_fixes_scen99, {}, 1 },
     { "archer_arrow_door_hit_points_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_archer_arrow_door_hit_points, std::size(kInputs_archer_arrow_door_hit_points), 8,
       CompareMode::SemanticParity, false,
@@ -18347,30 +18240,10 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_arrow_door_hit_points_scen99, std::size(kFamilySpawns_archer_arrow_door_hit_points_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_arrow_door_hit_points_fixes_scen99, std::size(kFacts_archer_arrow_door_hit_points_fixes_scen99),
-      kMut_archer_arrow_door_hit_points_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_arrow_door_hit_points_fixes_scen99, {}, 1 },
 };
 
 inline constexpr std::size_t kScenarioCount = std::size(kScenarios);
-
-// The header-only stub fixture: three bytes of "FSS" magic and nothing else.
-// It has never loaded and is not meant to. The four rows below point at it on
-// purpose and build their whole arena from spawns and floor paints instead —
-// snapshot_dirty_bits_scen9301, z_stair_up_scen9301, z_fall_through_air_scen9301
-// and z_fall_two_story_scen9301.
-inline constexpr std::string_view kStubLevelFixture = "scen/scen9301.fss";
-
-// Is a failed level load expected for this row?
-//
-// Every OTHER row loads a real .fss, so a stub run there means the campaign
-// mount or the PhysFS search path is broken and the dump describes an empty
-// arena. `is_branch_internal` used to stand in for this test and does not
-// answer it: treasure_exit_open_prompt_scen99 is branch-internal AND loads the
-// real scen1.fss, so it was silently exempted from the one check that would
-// have caught its level going missing.
-inline constexpr bool builds_its_own_arena(const ScenarioSpec& s)
-{
-    return s.scenario_file == kStubLevelFixture;
-}
 
 // Number of scenarios that have (or will have) a master-side golden file.
 inline constexpr std::size_t kMasterComparableScenarioCount = []() {

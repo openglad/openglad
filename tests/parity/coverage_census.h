@@ -35,7 +35,7 @@ inline void require(bool condition, const std::string& reason)
 inline void append(ObservedUnion& result, const ScenarioSpec& spec,
                    const RunOutcome& outcome)
 {
-    if (!outcome.loaded && !builds_its_own_arena(spec))
+    if (!outcome.loaded)
         result.unloaded.emplace_back(spec.id);
     const auto& source = outcome.coverage;
     auto& target = result.obs;

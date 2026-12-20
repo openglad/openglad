@@ -31,10 +31,10 @@ void seeds(const std::filesystem::path& directory)
     for (int version : {9, 10, 11, 12}) {
         og::fuzz::Input input;
         auto& world = *input.world;
-        // A level is one floor: the writer writes no other. Version 12 adds
-        // its stack links and the interior mark. (An old file of two floors,
-        // corpus/scenario/v10_two_floors.fss, loads as a mission of two
-        // levels.)
+        // A level file holds one level: the writer writes no other.
+        // Version 12 adds its stack links and the interior mark. (An old
+        // file of two floors, corpus/scenario/v10_two_floors.fss, loads as
+        // a mission of two levels.)
         world.grid = plane(PIX_GRASS1);
         world.title = "Fuzz scenario";
         if (version >= 11)

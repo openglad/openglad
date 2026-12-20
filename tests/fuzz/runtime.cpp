@@ -59,7 +59,8 @@ public:
         og::resources::refresh_pack_scripts();
         restore_default_campaigns();
 
-        // Real PNG inputs let v10/v11 seeds exercise floor and decor loading.
+        // Real PNG inputs let v10/v11 seeds exercise decor loading and the
+        // import of an old file's second floor (fuzz_f1).
         // These are fixed auxiliary assets, never a second scenario parser.
         for (const char* name : {"fuzz", "fuzz_f1", "fuzz_d0", "fuzz_d1",
                                  "scen0099", "scen0123", "grid", "grid_fil"}) {

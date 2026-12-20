@@ -346,22 +346,10 @@ int main(int argc, char** argv)
     // disagreed with every golden. Refuse to publish anything instead: the
     // caller that matters (scripts/parity/run_mutation_canary.sh) already
     // aborts on a nonzero exit, and aborting loudly beats a corpus-wide
-    // phantom drift.
-    //
-    // Exempt from the load half are the rows that build their own arena from
-    // the header-only stub fixture, exactly as in test_parity_scenarios: the
-    // three Z-axis scen9301 rows (snapshot_dirty_bits_scen9301 now loads the
-    // real scen1.fss and is no longer among them).
-    // Those rows are branch-internal, so the mutation canary never walks them
-    // (canary_plan.py excludes branch-internal rows exactly as
-    // lint.parse_scenarios does); failing them here would break the suites
-    // that DO run them over a stub that is by design. Every other
-    // row — branch-internal ones included, since
-    // treasure_exit_open_prompt_scen99 loads the real scen1.fss — must load.
-    // A failed bootstrap still refuses for every row: that is the signal that
-    // says the environment, not the row, is broken.
-    if (!boot.ok() ||
-        (!outcome.loaded && !og::parity::builds_its_own_arena(*spec)))
+    // phantom drift. Every row loads a real level file, the branch-internal
+    // ones included, and a failed bootstrap refuses for every row: that is
+    // the signal that says the environment, not the row, is broken.
+    if (!boot.ok() || !outcome.loaded)
     {
         std::fprintf(stderr,
             "parity_runner_smoke: refusing to write a dump for scenario '%s'\n"

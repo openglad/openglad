@@ -132,7 +132,7 @@ struct ExpectedLevel
     int arc_radius = 0;                  // three-point distance, PIXELS
                                          // from each rim center
     TilePos jump_ball;                   // center-court jump-ball tile
-    int decor_cells = 0;                 // exact nonzero floor-0 decor cells
+    int decor_cells = 0;                 // exact nonzero decor cells
     int water_cells = -1;                // exact water tiles; -1 = no pin
     // Documented substrings of reachability-audit failures this level is
     // allowed to keep (deliberate design, e.g. teleporter-served vaults).
@@ -170,8 +170,8 @@ bool save_level(GameWorld& world, const ExpectedLevel& row);
 // staging pix/ dir.
 void copy_vendored_pix(const std::string& pkg, const std::string& name);
 
-// Write the floor-0 decor plane member when the world carries a nonzero
-// plane (same predicate as the .fss v11 writer).
+// Write the decor plane member when the world carries a nonzero plane
+// (same predicate as the .fss v11 writer).
 void write_decor_plane(GameWorld& world, int out_id);
 
 // Mount/unmount a vendored data directory (data/<pkg>) at the virtual
