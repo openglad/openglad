@@ -56,6 +56,10 @@ void sync_headless_server_save_data_from_world(SaveData& save,
 // every launch shape share one copy (the SDL and text clients' inline twins
 // collapse onto this).
 void spawn_team_from_save(GameWorld& world, const SaveData& save);
+// The completed-level purge of a load (the VISIT walk-through of a level the
+// save marks completed): everything dies except living members of team 0 or
+// carrying a character, exits and teleporters, in every level of a mission.
+void apply_completed_level_cleanup(GameWorld& world);
 // `authoritative` marks a SERVER world load: it rolls the per-level weather
 // after the level is prepared. Client mirror worlds (curses/text displays
 // that reuse this loader) MUST pass false — they receive the weather kind

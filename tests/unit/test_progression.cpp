@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <openglad/gameplay/mission.h>
 #include <openglad/core/constants.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
@@ -738,7 +739,7 @@ TEST(VersusXp, merge_owned_guys_preserve_keeps_disk_exp_and_level)
 
     SaveData versus_save;
     make_disk_save(versus_save);
-    versus_save.merge_owned_guys_from(world.oblist, std::uint8_t{0},
+    versus_save.merge_owned_guys_from(og::mission::heroes(world), std::uint8_t{0},
                                       /*preserve_exp_level=*/true);
     ASSERT_EQ(1, static_cast<int>(versus_save.team_size));
     ASSERT_NE(nullptr, versus_save.team_list[0]);
@@ -748,7 +749,7 @@ TEST(VersusXp, merge_owned_guys_preserve_keeps_disk_exp_and_level)
 
     SaveData classic_save;
     make_disk_save(classic_save);
-    classic_save.merge_owned_guys_from(world.oblist, std::uint8_t{0});
+    classic_save.merge_owned_guys_from(og::mission::heroes(world), std::uint8_t{0});
     ASSERT_EQ(1, static_cast<int>(classic_save.team_size));
     ASSERT_NE(nullptr, classic_save.team_list[0]);
     EXPECT_EQ(500000u, classic_save.team_list[0]->exp)

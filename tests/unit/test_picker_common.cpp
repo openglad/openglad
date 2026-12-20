@@ -50,6 +50,7 @@
 #include <utility>
 #include <vector>
 #include "../test_save_state_guard.h"
+#include "walker_list_view.h"
 
 std::string get_asset_path();
 
@@ -5756,7 +5757,7 @@ TEST(BaseCampRoster, positional_rows_refresh_after_update_guys_reorder)
         w->set_owned_myguy(std::move(g));
         oblist.push_back(std::move(w));
     }
-    save.update_guys(oblist);
+    save.update_guys(walkers_of(oblist));
 
     // Post-fold: pass 1 copies the survivor into slot 0, pass 2 appends the
     // held-back member — the display order FLIPPED; a stale pre-fold row

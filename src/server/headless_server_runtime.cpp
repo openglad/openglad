@@ -6,9 +6,11 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/game_server.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/script/campaign_hooks.h>
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/statistics.h>
+#include <openglad/gameplay/team_start.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/interface/level_runtime_data.h>
 #include <openglad/resources/campaign_io.h>
@@ -167,26 +169,6 @@ void sync_world_from_save_data(GameWorld& world, const SaveData& save)
     world.withdraw_level = -1;
 }
 
-walker* find_first_of(GameWorld& world,
-                      Order order,
-                      unsigned char family,
-                      int team_num = -1)
-{
-    for (const auto& entity : world.oblist)
-    {
-        walker* const walker_ptr = entity.get();
-        if (walker_ptr == nullptr || walker_ptr->dead())
-            continue;
-        if (walker_ptr->query_order() != order || walker_ptr->family() != family)
-            continue;
-        if (team_num != -1 && walker_ptr->team_num() != team_num)
-            continue;
-        return walker_ptr;
-    }
-
-    return nullptr;
-}
-
 void clear_battle_stats(guy& member)
 {
     member.scen_damage = 0.0f;
@@ -220,6 +202,11 @@ namespace og::server {
 
 void spawn_team_from_save(GameWorld& world, const SaveData& save)
 {
+    // Start markers are team-owned: in a mission, those of every level in
+    // index order. A missing/exhausted exact marker falls back to a neutral
+    // teleport in the entry level, never another team's start.
+    og::team_start::TeamStart start(world);
+
     // Cycle through the team list ..
     for (const auto& member : save.team_list)
     {
@@ -235,50 +222,34 @@ void spawn_team_from_save(GameWorld& world, const SaveData& save)
         if (!member->deployed)
             continue;
 
-        walker* const created = create_team_walker(world, *member);
-        if (created == nullptr || created->myguy == nullptr)
+        const og::team_start::StartSpot spot = start.claim(
+            static_cast<int>(member->teamnum),
+            og::team_start::MarkerChoice::OwnTeam);
+        // The member is made in the level of the marker it takes.
+        walker* const created = start.make_in(spot, [&member](GameWorld& level) {
+            walker* const made = create_team_walker(level, *member);
+            return (made != nullptr && made->myguy != nullptr) ? made : nullptr;
+        });
+        if (created == nullptr)
             continue;
 
         // Clear the new guy's battle data
         clear_battle_stats(*created->myguy);
 
-        // Start markers are team-owned. A missing/exhausted exact marker
-        // falls back to a neutral teleport, never another team's start.
-        walker* marker = find_first_of(
-            world,
-            Order::Special,
-            static_cast<unsigned char>(FAMILY_RESERVED_TEAM),
-            static_cast<int>(member->teamnum));
-
-        if (marker != nullptr)
-        {
-            // Inherit the marker's floor so the team spawns on the authored floor
-            // in multi-floor levels. set_floor MUST precede setxy (setxy re-buckets
-            // the floor-keyed obmap). Single-floor safe: markers are floor 0.
-            created->set_floor(marker->floor());
-            created->setxy(marker->xpos(), marker->ypos());
-            marker->set_dead(1);
-        }
-        else
-        {
-            // Scatter the overflowing characters..
-            created->teleport();
-        }
+        // Inherit the marker's floor so the team spawns on the authored floor
+        // in multi-floor levels.
+        // Scatter the overflowing characters..
+        start.place(*created, spot);
         // Record the level-entry spawn point (the classic respawn feature
         // revives heroes here). Read back from the walker so the RNG teleport
-        // fallback position is captured exactly.
+        // fallback position is captured exactly. In a mission its floor byte
+        // names the level.
         created->set_spawn_point(created->xpos(), created->ypos(),
-                                 static_cast<std::uint8_t>(created->floor()));
+                                 og::team_start::spawn_floor_byte(*created));
     }
 
     // Destroy all player markers (by setting them to dead)
-    while (walker* marker = find_first_of(
-               world,
-               Order::Special,
-               static_cast<unsigned char>(FAMILY_RESERVED_TEAM)))
-    {
-        marker->set_dead(1);
-    }
+    start.finish();
 }
 
 } // namespace og::server
@@ -316,13 +287,6 @@ void clear_completed_level_entities(EntityList& entities)
     }
 }
 
-void apply_completed_level_cleanup(GameWorld& world)
-{
-    clear_completed_level_entities(world.oblist);
-    clear_completed_level_entities(world.weaplist);
-    clear_completed_level_entities(world.fxlist);
-}
-
 std::uint32_t calculate_headless_time_bonus(const GameWorld& world,
                                             const SaveData& save,
                                             int player_index)
@@ -346,6 +310,18 @@ void prepare_world_for_gameplay(LevelRuntimeData& level_data,
 } // namespace
 
 namespace og::server {
+
+void apply_completed_level_cleanup(GameWorld& world)
+{
+    // A completed mission is purged in every level.
+    for (int index = 0; index < og::mission::level_count(world); ++index)
+    {
+        GameWorld& level = *og::mission::level_at(world, index);
+        clear_completed_level_entities(level.oblist);
+        clear_completed_level_entities(level.weaplist);
+        clear_completed_level_entities(level.fxlist);
+    }
+}
 
 void copy_headless_server_save_data(SaveData& destination,
                                     const SaveData& source)

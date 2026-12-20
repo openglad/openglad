@@ -125,6 +125,7 @@ set(OG_GAMEPLAY_WORLD_SOURCES
     ${SRC_DIR}/gameplay/sim_control_policy.cpp
     ${SRC_DIR}/gameplay/smooth.cpp
     ${SRC_DIR}/gameplay/stats.cpp
+    ${SRC_DIR}/gameplay/team_start.cpp
 )
 
 # resources: level/save/campaign serialization and the sprite asset readers.

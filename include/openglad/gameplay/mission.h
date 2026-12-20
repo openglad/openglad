@@ -167,6 +167,10 @@ Mission& make_root(GameWorld& world);
 [[nodiscard]] bool tracks(GameWorld& world, const walker* candidate) noexcept;
 // The level whose lists hold `w`, or null.
 [[nodiscard]] GameWorld* level_of(const walker& w) noexcept;
+// The level a body's work runs in (a seat's input, the spectator's cycle, a
+// respawn): in a mission of several levels, the level whose lists hold `w`;
+// else `world` itself (a lone world, no walker, or a walker in no level).
+[[nodiscard]] GameWorld& level_holding(GameWorld& world, const walker* w) noexcept;
 
 // The stack: the levels a level's stack links name inside its mission (null
 // when there is no link or the named level is not in the mission), and the
@@ -210,6 +214,30 @@ void rebind_levels(GameWorld& root);
 // MissionLevelScope; on a world with no mission, on the world itself.
 void for_each_level(GameWorld& world, const std::function<void(GameWorld&)>& fn);
 
+// Every level of the mission `world` belongs to, in index order (a lone
+// world alone). Opens no scope.
+[[nodiscard]] std::vector<const GameWorld*> levels(const GameWorld& world);
+// Every walker in the object list of every level of `world`'s mission (the
+// world alone when it has none): levels in index order, each list in its
+// order. Opens no scope: for scans that read, and for writes that do not need
+// the walker's level to be "the world". fn may add to a level's list (a list
+// keeps its order and the new walker is visited when its turn comes).
+void for_each_object(const GameWorld& world, const std::function<void(walker&)>& fn);
+// The first walker, in for_each_object's order, for which pred holds; null
+// when none does.
+[[nodiscard]] walker* find_object(const GameWorld& world,
+                                  const std::function<bool(const walker&)>& pred);
+// The walkers of the mission that carry a character (myguy), dead or alive,
+// in for_each_object's order: the team the end of a mission folds into the
+// save.
+[[nodiscard]] std::vector<walker*> heroes(const GameWorld& world);
+// `world` first, then every other level of its mission in index order: the
+// first level for which find answers a walker gives the answer; null when no
+// level does. Opens no scope. The search for a character a seat may take
+// looks in the seat's own level first this way.
+[[nodiscard]] walker* search_from(GameWorld& world,
+                                  const std::function<walker*(GameWorld& level)>& find);
+
 // Queues a move of `mover` to (x, y) of `target`, applied after every level's
 // turn this tick (design 6.2). One request per walker per tick: the first
 // wins. False (nothing queued) for a walker that is in no level of the
@@ -247,6 +275,19 @@ private:
     GameWorld* previous_ = nullptr;  // current_game->world before
     og::sim::SimEventLog* log_ = nullptr;
     std::uint8_t previous_stamp_ = 0;
+};
+
+// The MissionLevelScope of `level` when `level` belongs to a mission of more
+// than one level; nothing at all for a lone world, which runs as it always
+// has (no scope, whatever world is current). For code that runs the same in
+// both: a seat's input, a respawn, a team's start.
+class LevelScopeInMission
+{
+public:
+    explicit LevelScopeInMission(GameWorld& level);
+
+private:
+    std::optional<MissionLevelScope> scope_;
 };
 
 }  // namespace og::mission

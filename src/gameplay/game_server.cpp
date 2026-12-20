@@ -11,6 +11,7 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/input_state_net.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/net_constants.h>
 #include <openglad/gameplay/possession.h>
 #include <openglad/gameplay/sim_control_policy.h>
@@ -454,22 +455,15 @@ bool has_living_member_for_any_bound_team(
     for (const og::sim::DisconnectedPlayer& disconnected : disconnected_players)
         track_team(disconnected.team_num);
 
-    for (const auto& uptr : world.oblist)
-    {
-        const walker* const entity = uptr.get();
-        if (entity == nullptr || entity->dead() ||
-            entity->query_order() != Order::Living)
-        {
-            continue;
-        }
-
-        const unsigned char team_num = entity->team_num();
-        if (team_num < tracked_teams.size() && tracked_teams[team_num])
-            return true;
-    }
-
-    return false;
+    // Every level of the mission: the team is wiped only when no level holds
+    // a living member.
+    return og::mission::find_object(world, [&tracked_teams](const walker& entity) {
+               const unsigned char team_num = entity.team_num();
+               return !entity.dead() && entity.query_order() == Order::Living &&
+                      team_num < tracked_teams.size() && tracked_teams[team_num];
+           }) != nullptr;
 }
+
 
 std::string player_name_from_control(const walker* control,
                                      std::size_t player_index)
@@ -1012,29 +1006,14 @@ void GameServer::bind_player(PeerId peer_id,
         // identity than team_num.
         if ((world_.type & GameWorld::TYPE_SCRIPTED) != 0)
         {
-            for (const auto& uptr : world_.oblist)
-            {
-                walker* w = uptr.get();
-                if (w == nullptr || w->dead() ||
-                    w->query_order() != Order::Living)
-                {
-                    continue;
-                }
-                if (w->user() != -1)
-                    continue;
+            // Every level of the mission, the entry level first.
+            control = og::mission::find_object(world_, [this, player_index](const walker& w) {
                 // With Gameplay Fixes on, a seat never claims a walker a
                 // charm has borrowed (#354).
-                if (!og::sim::seat_may_claim(world_, *w))
-                    continue;
-                if (w->myguy == nullptr ||
-                    w->myguy->owner_player_index !=
-                        static_cast<std::uint8_t>(player_index))
-                {
-                    continue;
-                }
-                control = w;
-                break;
-            }
+                return !w.dead() && w.query_order() == Order::Living && w.user() == -1 &&
+                       og::sim::seat_may_claim(world_, w) && w.myguy != nullptr &&
+                       w.myguy->owner_player_index == static_cast<std::uint8_t>(player_index);
+            });
         }
         if (control == nullptr)
         {
@@ -1445,7 +1424,7 @@ void GameServer::process_disconnected_players(std::uint32_t expected_tick)
         if (!disconnected.ai_control_enabled &&
             disconnected.player_index < kMaxGlobalPlayers &&
             og::sim::possession_seat_to_dead_rider(
-                world_, disconnected.control,
+                og::mission::level_holding(world_, disconnected.control), disconnected.control,
                 static_cast<short>(disconnected.player_index)))
         {
             player_controls_[disconnected.player_index] = disconnected.control;
@@ -1461,14 +1440,19 @@ void GameServer::process_disconnected_players(std::uint32_t expected_tick)
         }
 
         walker* const previous_control = disconnected.control;
-        sim_process_player_input(
-            disconnected.repeated_input,
-            disconnected.control,
-            world_,
-            static_cast<short>(disconnected.player_index),
-            disconnected.team_num,
-            player_input_debounce_[disconnected.player_index],
-            &events_);
+        {
+            // The seat's input runs in the level its body stands in.
+            GameWorld& level = og::mission::level_holding(world_, disconnected.control);
+            const og::mission::LevelScopeInMission in_level(level);
+            sim_process_player_input(
+                disconnected.repeated_input,
+                disconnected.control,
+                level,
+                static_cast<short>(disconnected.player_index),
+                disconnected.team_num,
+                player_input_debounce_[disconnected.player_index],
+                &events_);
+        }
 
         player_controls_[disconnected.player_index] = disconnected.control;
         // A possession moves a parked seat too (into the body its ghost took,
@@ -2519,14 +2503,21 @@ bool GameServer::apply_polled_inputs(std::uint32_t expected_tick)
             }
         }
         const PlayerInput input = select_effective_input(seat, expected_tick);
-        const SimInputResult result = sim_process_player_input(
-            input,
-            seat.control,
-            world_,
-            static_cast<short>(player_index),
-            seat.team_num,
-            player_input_debounce_[player_index],
-            &events_);
+        SimInputResult result;
+        {
+            // The seat's input runs in the level its body stands in; every
+            // write to the server's world below waits for the scope to close.
+            GameWorld& level = og::mission::level_holding(world_, seat.control);
+            const og::mission::LevelScopeInMission in_level(level);
+            result = sim_process_player_input(
+                input,
+                seat.control,
+                level,
+                static_cast<short>(player_index),
+                seat.team_num,
+                player_input_debounce_[player_index],
+                &events_);
+        }
 
         player_controls_[player_index] = seat.control;
         if (seat.control != previous_control)
@@ -2671,17 +2662,11 @@ walker* GameServer::find_match_reclaim_control(std::size_t player_index) const
         !og::sim::classic_respawn_active(world_))
         return nullptr;
 
-    for (const auto& uptr : world_.oblist)
-    {
-        walker* const entity = uptr.get();
-        if (entity != nullptr && !entity->dead() && !entity->hidden() &&
-            entity->query_order() == Order::Living &&
-            entity->user() == static_cast<int>(player_index))
-        {
-            return entity;
-        }
-    }
-    return nullptr;
+    // Every level of the mission, the entry level first.
+    return og::mission::find_object(world_, [player_index](const walker& entity) {
+        return !entity.dead() && !entity.hidden() && entity.query_order() == Order::Living &&
+               entity.user() == static_cast<int>(player_index);
+    });
 }
 
 void GameServer::maybe_send_control_change(std::size_t player_index, walker* control)

@@ -1,5 +1,9 @@
 #include <openglad/interface/input.h>
 #include <openglad/gameplay/input_action.h>
+#include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/obmap.h>
+#include <openglad/platform/game_session.h>
+#include <openglad/resources/level_data_hooks.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/resources/gloader.h>
 #include <openglad/gameplay/walker.h>
@@ -675,5 +679,75 @@ TEST(ViewInputPaths, view_input_f3_inside_the_first_second_of_a_level_reads_the_
     s->timerstart = saved_timerstart;
     s->framecount = saved_framecount;
     v->clear_text();
+    v->control = nullptr;
+}
+
+// A view's seat whose hero stands in an interior level of a mission walks it
+// on that level's map: with no transport driving the game, the view runs the
+// seat's input itself, in the level the seat's body stands in. A session of
+// its own holds the mission, so the shared screen's world stays a lone one.
+// Break: the view passing the screen's world with no level scope (the hero
+// lands on the entry level's map).
+TEST(ViewInputPaths, view_input_walks_a_hero_in_an_interior_level_on_its_map)
+{
+    og::runtime::GameSession::Config session_config;
+    session_config.numviews = 1;
+    session_config.allocate_screen = true;
+    session_config.create_display = false;
+    session_config.allocate_prefs = true;
+    session_config.install_legacy_globals = false;
+    og::runtime::GameSession isolated_session(session_config);
+    auto isolated_scope = isolated_session.activate();
+    screen* const scr = isolated_session.screen_ptr();
+    ASSERT_NE(nullptr, scr);
+    ASSERT_FALSE(og::runtime::local_transport_active(isolated_session));
+    scr->save_data.numplayers = 1; // a seated view, not a spectator
+
+    GameWorld& root = scr->world();
+    sdl_level_data_hooks().wire_world_entity_services(&root, nullptr);
+    root.create_new_grid();
+    root.my_team = 0;
+    auto level = std::make_unique<GameWorld>(2u);
+    level->clear();
+    level->create_new_grid();
+    level->id = 2;
+    GameWorld* const inner = og::mission::make_root(root).add_level(std::move(level));
+    ASSERT_NE(nullptr, inner);
+
+    walker* hero = nullptr;
+    {
+        og::mission::MissionLevelScope in_level(*inner);
+        hero = inner->add_ob(Order::Living, FAMILY_SOLDIER);
+    }
+    ASSERT_NE(nullptr, hero);
+    hero->set_team_num(0);
+    hero->set_real_team_num(255);
+    hero->set_user(0);
+    hero->set_act_type(ACT_CONTROL);
+    hero->set_curdir(static_cast<signed char>(FACE_RIGHT)); // a step right moves it at once
+    {
+        og::mission::MissionLevelScope in_level(*inner);
+        hero->setxy(320, 320);
+    }
+
+    viewscreen* const v = scr->viewob[0].get();
+    ASSERT_NE(nullptr, v);
+    v->mynum = 0;
+    v->my_team = 0;
+    v->control = hero;
+
+    InputState right = {};
+    right.players[0].held[static_cast<int>(InputAction::MoveRight)] = true;
+    for (int i = 0; i < 4; ++i)
+        v->process_input(right);
+
+    const auto on_map = [hero](const GameWorld& world) {
+        return world.myobmap != nullptr &&
+               world.myobmap->walker_to_pos.find(hero) != world.myobmap->walker_to_pos.end();
+    };
+    EXPECT_GT(hero->xpos(), 320) << "the seat's input walks the hero";
+    EXPECT_EQ(inner, og::mission::level_of(*hero));
+    EXPECT_TRUE(on_map(*inner)) << "on the interior's map";
+    EXPECT_FALSE(on_map(root)) << "never on the entry level's";
     v->control = nullptr;
 }

@@ -47,6 +47,7 @@
 #include <openglad/interface/session_state.h>
 #include <openglad/interface/screen.h>
 #include <openglad/interface/sound.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/sim_input_handler.h>
 #include <string>
 #include <format>
@@ -1237,10 +1238,17 @@ void viewscreen::process_input(const InputState& input_state)
 	}
 
 	// Delegate all entity-driving logic to the sim layer
-	SimInputResult result = sim_process_player_input(
-		pi, control, active_screen()->world(),
-		mynum, my_team, g_viewscreen_debounce[mynum],
-		ctx().sim_events.get());
+	// (in a mission, in the level the seat's body stands in)
+	SimInputResult result;
+	{
+		GameWorld& level =
+			og::mission::level_holding(active_screen()->world(), control);
+		const og::mission::LevelScopeInMission in_level(level);
+		result = sim_process_player_input(
+			pi, control, level,
+			mynum, my_team, g_viewscreen_debounce[mynum],
+			ctx().sim_events.get());
+	}
 
 	// Handle render-layer effects from the sim result
 	if (result.endgame_requested &&

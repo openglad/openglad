@@ -26,6 +26,7 @@
 
 #include <openglad/interface/game_context.h>
 #include <openglad/interface/ability_icons.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/game_client.h>
 #include <openglad/gameplay/lobby_state.h>
@@ -2037,9 +2038,9 @@ short screen::endgame(short ending, short nextlevel)
     }
 	
     // Get guys from the battle
-    for(auto& uptr : world_.oblist)
+    // (in a mission, the heroes of every level)
+    for(walker* ob : og::mission::heroes(world_))
 	{
-	    walker* ob = uptr.get();
 		if (ob && ob->myguy)
 			after.insert(std::make_pair(ob->myguy->id, ob));
 	}

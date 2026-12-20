@@ -618,6 +618,21 @@ GameWorld* level_of(const walker& w) noexcept
     return (owner != nullptr && owner->tracks(&w)) ? owner : nullptr;
 }
 
+GameWorld& level_holding(GameWorld& world, const walker* w) noexcept
+{
+    // rule: In a mission of several levels, the work of a body runs in the level whose lists hold
+    //   it: a seat's input, a spectator's Switch Character, a respawn. A lone world, a seat with no
+    //   body and a walker in no level run in the world itself.
+    // tests: MissionTeam.a_seat_whose_hero_stands_in_an_interior_level_moves_it
+    // tests: MissionTeam.a_seat_with_no_body_reclaims_its_walker_in_another_level
+    // tests: MissionTeam.a_spectator_follows_heroes_in_every_level
+    // tests: MissionTeam.a_hero_who_dies_in_an_interior_level_respawns_at_home_when_the_spot_is_clear
+    // tests: MissionTeam.a_bot_respawns_in_its_own_level
+    // tests: SemControlPolicy.switch_character_with_nobody_else_keeps_the_visible_target_or_drops_it
+    GameWorld* const level = (w != nullptr) ? level_of(*w) : nullptr;
+    return (level != nullptr && level_count(world) > 1) ? *level : world;
+}
+
 GameWorld* level_below(GameWorld& world) noexcept
 {
     // plumbing: no link, or a link to no other level of the mission, is no level
@@ -787,6 +802,85 @@ void for_each_level(GameWorld& world, const std::function<void(GameWorld&)>& fn)
     }
 }
 
+std::vector<const GameWorld*> levels(const GameWorld& world)
+{
+    const Mission* mission = mission_of(world);
+    // plumbing: a lone world is its own only level
+    if (mission == nullptr)
+        return {&world};
+    std::vector<const GameWorld*> list;
+    // plumbing: every level in index order
+    for (int index = 0; index < mission->level_count(); ++index)
+        list.push_back(mission->level_at(index));
+    return list;
+}
+
+void for_each_object(const GameWorld& world, const std::function<void(walker&)>& fn)
+{
+    // plumbing: every level in index order
+    for (const GameWorld* level : levels(world))
+    {
+        // plumbing: each object list in its order; an empty slot is skipped
+        for (const auto& uptr : level->oblist)
+        {
+            // plumbing: (the same as above)
+            if (uptr != nullptr)
+                fn(*uptr);
+        }
+    }
+}
+
+walker* find_object(const GameWorld& world, const std::function<bool(const walker&)>& pred)
+{
+    // plumbing: every level in index order
+    for (const GameWorld* level : levels(world))
+    {
+        // plumbing: each object list in its order; the first walker pred accepts answers
+        for (const auto& uptr : level->oblist)
+        {
+            // plumbing: (the same as above)
+            if (uptr != nullptr && pred(*uptr))
+                return uptr.get();
+        }
+    }
+    return nullptr;
+}
+
+std::vector<walker*> heroes(const GameWorld& world)
+{
+    std::vector<walker*> team;
+    // rule: The team a mission's end folds into the save is every walker that carries a character,
+    //   dead or alive, of every level, in level index order and list order.
+    // tests: MissionTeam.the_win_fold_keeps_a_hero_who_ends_the_mission_in_an_interior_level
+    for_each_object(world, [&team](walker& w) {
+        if (w.myguy != nullptr)
+            team.push_back(&w);
+    });
+    return team;
+}
+
+walker* search_from(GameWorld& world, const std::function<walker*(GameWorld& level)>& find)
+{
+    // rule: A search that starts in a level asks that level first and then every other level of the
+    //   mission in index order; the first answer wins.
+    // tests: MissionTeam.switch_character_crosses_to_another_level_when_the_own_level_has_nobody
+    // tests: MissionTeam.a_dead_heros_seat_takes_a_teammate_in_another_level
+    if (walker* found = find(world))
+        return found;
+    // plumbing: every other level in index order
+    for (int index = 0; index < level_count(world); ++index)
+    {
+        GameWorld* level = level_at(world, index);
+        // plumbing: (the same as above; the level asked first is skipped)
+        if (level == &world)
+            continue;
+        // plumbing: (the same as above)
+        if (walker* found = find(*level))
+            return found;
+    }
+    return nullptr;
+}
+
 bool request_transfer(walker& mover, GameWorld& target, std::int16_t x, std::int16_t y,
                       TransferKind kind)
 {
@@ -814,6 +908,16 @@ bool move_now(walker& mover, GameWorld& target, std::int16_t x, std::int16_t y)
         return false;
     mission->move(*source, target, mover, x, y);
     return true;
+}
+
+LevelScopeInMission::LevelScopeInMission(GameWorld& level)
+{
+    // rule: Code that runs alike in a lone world and in a mission enters the level's scope only in
+    //   a mission of several levels; a lone world runs with no scope at all.
+    // tests: MissionTeam.a_seat_whose_hero_stands_in_an_interior_level_moves_it
+    // tests: MissionTeam.a_bot_respawns_in_its_own_level
+    if (level_count(level) > 1)
+        scope_.emplace(level);
 }
 
 // --- MissionLevelScope --------------------------------------------------------

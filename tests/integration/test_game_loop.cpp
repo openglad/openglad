@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>
 
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/game_client.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/game_server.h>
@@ -10229,7 +10230,7 @@ TEST(GameLoop, midgame_add_third_local_player)
     {
         EXPECT_EQ(nullptr, seat2_walker->myguy);
     }
-    server_screen->save_data.update_guys(server_screen->world().oblist);
+    server_screen->save_data.update_guys(og::mission::heroes(server_screen->world()));
     EXPECT_EQ(2, static_cast<int>(server_screen->save_data.team_size));
     int roster_members = 0;
     for (const auto& member : server_screen->save_data.team_list)

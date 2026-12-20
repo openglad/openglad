@@ -17,6 +17,7 @@
 #include <openglad/gameplay/families/specials_view.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/input_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/possession.h>
 #include <openglad/gameplay/sim_control_policy.h>
 #include <openglad/gameplay/sim_emit.h>
@@ -165,14 +166,17 @@ bool sim_arm_belt_entry(const GameWorld& level, walker& control,
     return false;
 }
 
-walker* sim_find_next_control(GameWorld& level, short my_team)
-{
-    TRACE("sim_input", "find_next_control for team %d", my_team);
+namespace {
 
+// Today's two passes of sim_find_next_control over one level's object list.
+// `seat` is the level the seat's input runs in: its settings decide.
+walker* find_next_control_in(const GameWorld& candidates, const GameWorld& seat,
+                             short my_team)
+{
     // First look for a player character, not already controlled
     // plumbing: oblist scans of sim_find_next_control; the rules are below and
     //   below
-    for (auto& uptr : level.oblist)
+    for (auto& uptr : candidates.oblist)
     {
         walker* w = uptr.get();
         // rule: A seat that needs a body takes first a player character (a hero with a company
@@ -187,7 +191,7 @@ walker* sim_find_next_control(GameWorld& level, short my_team)
             w->user() == -1 &&
             w->myguy &&
             w->team_num() == my_team &&
-            og::sim::seat_may_claim(level, *w))
+            og::sim::seat_may_claim(seat, *w))
         {
             TRACE("sim_input", "found player character '%s'", w->stats()->name.c_str());
             return w;
@@ -197,7 +201,7 @@ walker* sim_find_next_control(GameWorld& level, short my_team)
     // Second, look for anyone on our team
     // plumbing: oblist scans of sim_find_next_control; the rules are above and
     //   below
-    for (auto& uptr : level.oblist)
+    for (auto& uptr : candidates.oblist)
     {
         walker* w = uptr.get();
         // rule: With no player character left, a seat takes any eligible member of its own team
@@ -211,7 +215,7 @@ walker* sim_find_next_control(GameWorld& level, short my_team)
             w->query_order() == Order::Living &&
             w->user() == -1 &&
             w->team_num() == my_team &&
-            og::sim::seat_may_claim(level, *w))
+            og::sim::seat_may_claim(seat, *w))
         {
             TRACE("sim_input", "found team member '%s'", w->stats()->name.c_str());
             return w;
@@ -222,8 +226,31 @@ walker* sim_find_next_control(GameWorld& level, short my_team)
     // "Now try for ANYONE who's left alive." Keep the line as history, not
     // behavior: a seat may never fall through to another team. A foreign
     // company hero is an enemy, not an emergency replacement body.
-    TRACE("sim_input", "found no one");
     return nullptr;
+}
+
+// Whether a body stands in another level of the mission than the one a
+// seat's input runs in (never, in a lone world).
+[[nodiscard]] bool stands_in_another_level(GameWorld& level, const walker& w)
+{
+    return &og::mission::level_holding(level, &w) != &level;
+}
+
+} // namespace
+
+walker* sim_find_next_control(GameWorld& level, short my_team)
+{
+    TRACE("sim_input", "find_next_control for team %d", my_team);
+
+    // The seat's own level first, then every other level of the mission in
+    // index order (og::mission::search_from).
+    walker* const found = og::mission::search_from(level, [&level, my_team](GameWorld& candidates) {
+        return find_next_control_in(candidates, level, my_team);
+    });
+    // plumbing: the trace of a search that found nobody in any level
+    if (found == nullptr)
+        TRACE("sim_input", "found no one");
+    return found;
 }
 
 walker* sim_cycle_next_character(
@@ -318,6 +345,43 @@ walker* sim_cycle_next_character(
     return nullptr;
 }
 
+namespace {
+
+// One level's answer to the cycle over a mission: the plain cycle in the
+// seat's own level, the first eligible body in list order in any other.
+walker* cycle_in_level(GameWorld& candidates, const GameWorld& level, walker* current,
+                       bool reverse, const std::function<bool(const walker*)>& pred)
+{
+    // rule: Switch Character cycles the seat's own level first; in a mission, when nobody there
+    //   qualifies, it takes the first eligible body (in list order, either direction) of the other
+    //   levels in index order.
+    // tests: MissionTeam.switch_character_crosses_to_another_level_when_the_own_level_has_nobody
+    // tests: SimInputHandler.sim_input_switch_char_wraparound_forward_and_reverse
+    if (&candidates == &level)
+        return sim_cycle_next_character(candidates.oblist, current, reverse, pred);
+    const auto found = std::find_if(candidates.oblist.begin(), candidates.oblist.end(),
+                                    [&pred](const std::unique_ptr<walker>& p) {
+                                        return p != nullptr && pred(p.get());
+                                    });
+    // rule: (the rule above: the first eligible body of another level, in list order)
+    // tests: MissionTeam.switch_character_crosses_to_another_level_when_the_own_level_has_nobody
+    // tests: MissionTeam.switch_character_with_nobody_in_any_level_keeps_the_hero
+    return (found != candidates.oblist.end()) ? found->get() : nullptr;
+}
+
+} // namespace
+
+walker* sim_cycle_next_character_in_mission(
+    GameWorld& level,
+    walker* current,
+    bool reverse,
+    const std::function<bool(const walker*)>& pred)
+{
+    return og::mission::search_from(level, [&](GameWorld& candidates) {
+        return cycle_in_level(candidates, level, current, reverse, pred);
+    });
+}
+
 void sim_advance_current_special(const GameWorld& level, walker& control)
 {
     control.set_current_special(control.current_special() + 1);
@@ -394,7 +458,7 @@ walker* sim_switch_control(GameWorld& level, walker& control, walker* anchor,
                w->real_team_num() == 255 && w->user() == -1 &&
                og::sim::control_claim_allowed(level, w, player_num); // §4.4 site 1
     };
-    return sim_cycle_next_character(level.oblist, anchor, reverse, filter);
+    return sim_cycle_next_character_in_mission(level, anchor, reverse, filter);
 }
 
 bool sim_claim_control(GameWorld& level, walker& control, short player_num)
@@ -527,6 +591,19 @@ SimInputResult sim_process_player_input(
         control->set_act_type(ACT_CONTROL);
         result.control_hp_changed = true;
         result.control_hp = control->stats()->hitpoints();
+        // rule: In a mission, a seat whose new body stands in another level spends the tick on the
+        //   change: the body takes the seat, drops its queued commands, weapon and leader as any
+        //   body the seat changes to does, and does nothing else until the seat's next input,
+        //   which runs in the body's level.
+        // tests: MissionTeam.a_dead_heros_seat_takes_a_teammate_in_another_level
+        if (stands_in_another_level(level, *control))
+        {
+            // The clear the change of body gets below ("if we changed control
+            // characters"), which this return skips.
+            control->stats()->clear_command_for_control_switch(); // forced fright + charm survive (runaway-specials §4)
+            result.new_control = control;
+            return result;
+        }
     }
 
     // --- Bonus rounds ---
@@ -622,6 +699,14 @@ SimInputResult sim_process_player_input(
         // tests: SimInputUnit.sim_input_switch_char_claims_the_new_hero_in_the_same_call
         if (control->user() == -1)
             sim_claim_control(level, *control, player_num);
+        // rule: In a mission, a seat whose new body stands in another level spends the tick on the
+        //   change.
+        // tests: MissionTeam.switch_character_crosses_to_another_level_when_the_own_level_has_nobody
+        if (stands_in_another_level(level, *control))
+        {
+            result.new_control = control;
+            return result;
+        }
     }
 
     // --- A hidden hero (New Specials: dug in, or riding a body) ---
