@@ -13,24 +13,44 @@
 --     rock (his sight is held at 0, so the hunt AI only walks), and wakes
 --     when the crew comes within nine tiles of him,
 --   * walking at the crew takes him off the deck onto the sky, and he
---     falls one floor onto the asteroid: hurt and slow, the Fallen One
---     (coming down the stairs instead makes him the Stomper),
+--     falls to the asteroid: hurt and slow, the Fallen One (coming down
+--     the stairs instead makes him the Stomper),
 --   * the raider waves and the key are narrated as they come, and the last
 --     bad guy's death sets the rainbow by the big door sparkling: flashes
 --     roll across the whole arc, band by band, outer to inner, for three
 --     seconds.
 --
+-- The dream is a mission of two levels (docs/multi-level-design.md): the
+-- asteroid is the entry level, LEVEL, and the sky above it, where the
+-- Balloon Rock floats, is its interior level ROCK. The rock lies square
+-- over the asteroid, so a tile names the same spot in both. The asteroid
+-- is always awake; the rock sleeps (nothing in it acts, and its own
+-- on_load and on_tick never run) until one of the crew climbs the stair.
+-- So the hooks sit where they can always run:
+--   * LEVEL's on_load and on_tick carry every beat, the Big One's
+--     included: they reach the rock through og.in_level, which works on a
+--     sleeping level without waking it. While the rock sleeps the script
+--     walks him off the deck itself and drops him with send_to_level;
+--     once it is awake the engine walks him, and carries his fall or his
+--     way down the stair,
+--   * ROCK registers only on_entity_death, for a death up there: the Big
+--     One beaten on his own deck, or the last bad guy dying on it,
+--   * LEVEL's on_entity_death takes every death on the asteroid.
+--
 -- Determinism cookbook (docs/lua-classpacks-design.md §3): no mutable sim
 -- state in locals or upvalues (R6) — every answer re-derives from the
 -- world on each dispatch, the fall beat carries its state in the
--- golem's name, and the rainbow's countdown rides in the exit pad's cycle
--- field (the pad is on the fx list and never acts, so nothing else reads
--- it). No randomness is drawn.
+-- golem's name and the level that holds him, and the rainbow's countdown
+-- rides in the exit pad's cycle field (the pad is on the fx list and never
+-- acts, so nothing else reads it). No randomness is drawn.
 
 local C = og.C
 local posts = og.use("dream_posts")
 
 local LEVEL = 3
+-- The sky above the asteroid (1000 + 10 * LEVEL + 1): the Balloon Rock's
+-- level, square over LEVEL.
+local ROCK = 1031
 
 local FAM_GOLEM = assert(og.family_id("living", "core:#18"))
 local FX_FLASH = assert(og.family_id("fx", "core:flash"))
@@ -92,11 +112,24 @@ local RAINBOW_INNER = 3
 local RAINBOW_PERIOD = 10
 local RAINBOW_SWEEPS = 18
 
+-- The centre tile of an entity were its top-left at pixel (x, y).
+local function centre_tile(ob, x, y)
+  local cx = og.trunc(x) + og.div(og.trunc(ob:sizex()), 2)
+  local cy = og.trunc(y) + og.div(og.trunc(ob:sizey()), 2)
+  return og.div(cx, C.GRID_SIZE), og.div(cy, C.GRID_SIZE)
+end
+
 -- The centre tile of an entity.
 local function tile_of(ob)
-  local x = og.trunc(ob:xpos()) + og.div(og.trunc(ob:sizex()), 2)
-  local y = og.trunc(ob:ypos()) + og.div(og.trunc(ob:sizey()), 2)
-  return og.div(x, C.GRID_SIZE), og.div(y, C.GRID_SIZE)
+  return centre_tile(ob, ob:xpos(), ob:ypos())
+end
+
+-- fn(...) run in every level of the mission, the asteroid first.
+local function in_every_level(fn, ...)
+  local ids = og.mission_levels()
+  for i = 1, #ids do
+    og.in_level(ids[i], fn, ...)
+  end
 end
 
 local function in_rect(r, tx, ty)
@@ -153,7 +186,7 @@ local function is_live_hostile(ob)
 end
 
 -- The Big One (or the Fallen One, or the Stomper): the live, awake
--- hostile golem.
+-- hostile golem of the level being run.
 local function find_big_one()
   local obs = og.oblist()
   for i = 1, #obs do
@@ -167,10 +200,10 @@ local function find_big_one()
   return nil
 end
 
--- Any of the crew (team 0, alive, awake) within `tiles` of ob, by
--- Chebyshev tile distance on the map (any floor).
-local function crew_near(ob, tiles)
-  local gx, gy = tile_of(ob)
+-- Adds the centre tile of each of the crew (team 0, alive, awake) in the
+-- level being run to `tiles`. Handles stay in their own level; tiles mean
+-- the same spot in both.
+local function add_crew_tiles(tiles)
   local obs = og.oblist()
   for i = 1, #obs do
     local o = obs[i]
@@ -179,28 +212,42 @@ local function crew_near(ob, tiles)
         and o:dead() == 0
         and not o:dormant() then
       local tx, ty = tile_of(o)
-      local dx = math.abs(tx - gx)
-      local dy = math.abs(ty - gy)
-      if og.max(dx, dy) <= tiles then
-        return true
-      end
+      tiles[#tiles + 1] = { tx, ty }
+    end
+  end
+end
+
+-- The crew's centre tiles, in every level of the mission.
+local function crew_tiles()
+  local tiles = {}
+  in_every_level(add_crew_tiles, tiles)
+  return tiles
+end
+
+-- Any of the crew within `tiles` of tile (gx, gy), by Chebyshev tile
+-- distance on the map (either level).
+local function crew_near(gx, gy, crew, tiles)
+  for i = 1, #crew do
+    local dx = math.abs(crew[i][1] - gx)
+    local dy = math.abs(crew[i][2] - gy)
+    if og.max(dx, dy) <= tiles then
+      return true
     end
   end
   return false
 end
 
-local function new_flash(floor)
+local function new_flash()
   local f = og.add_ob("fx", FX_FLASH)
   if f == nil then
     return nil
   end
   f.ani_type = C.ANI_EXPAND_8
-  f:set_floor(floor)
   return f
 end
 
-local function flash_at(tx, ty, floor)
-  local f = new_flash(floor)
+local function flash_at(tx, ty)
+  local f = new_flash()
   if f == nil then
     return
   end
@@ -208,7 +255,7 @@ local function flash_at(tx, ty, floor)
 end
 
 local function flash_on(ob)
-  local f = new_flash(ob:floor())
+  local f = new_flash()
   if f == nil then
     return
   end
@@ -217,7 +264,7 @@ end
 
 local function flash_arc(arc)
   for i = 1, #arc do
-    flash_at(arc[i][1], arc[i][2], 0)
+    flash_at(arc[i][1], arc[i][2])
   end
 end
 
@@ -247,7 +294,7 @@ local function flash_ring(r)
   for ty = RAINBOW_Y0, RAINBOW_Y1 do
     for tx = RAINBOW_X0, RAINBOW_X1 do
       if rainbow_ring(tx, ty) == r then
-        flash_at(tx, ty, 0)
+        flash_at(tx, ty)
       end
     end
   end
@@ -291,19 +338,26 @@ local function rainbow_show(tick)
   end
 end
 
--- Every hostile live living still in the dream, dormant waves included.
-local function hostiles_left()
-  local count = 0
+-- Adds the hostile live livings of the level being run to counted.n.
+local function count_hostiles(counted)
   local obs = og.oblist()
   for i = 1, #obs do
     if is_live_hostile(obs[i]) then
-      count = count + 1
+      counted.n = counted.n + 1
     end
   end
-  return count
 end
 
--- The isle's mist: every hostile, dormant waves included, sees 7 tiles.
+-- Every hostile live living still in the dream, in either level, dormant
+-- waves included.
+local function hostiles_left()
+  local counted = { n = 0 }
+  in_every_level(count_hostiles, counted)
+  return counted.n
+end
+
+-- The isle's mist: every hostile of the level being run, dormant waves
+-- included, sees 7 tiles.
 local function mist_cap_sight()
   local obs = og.oblist()
   for i = 1, #obs do
@@ -315,14 +369,14 @@ local function mist_cap_sight()
   end
 end
 
--- The spikes bite every hostile up against the band (floor 0, awake).
+-- The spikes bite every hostile on the asteroid up against the band
+-- (awake).
 local function spikes_bite()
   local obs = og.oblist()
   for i = 1, #obs do
     local ob = obs[i]
     if is_live_hostile(ob)
-        and not ob:dormant()
-        and ob:floor() == 0 then
+        and not ob:dormant() then
       local tx, ty = tile_of(ob)
       if by_spikes(tx, ty) then
         ob.hp = ob.hp - SPIKE_DMG
@@ -337,43 +391,59 @@ local function spikes_bite()
   end
 end
 
--- The nearest of the crew (team 0, alive, awake) to ob on the map, any
--- floor, by tile distance; nil when there is none.
-local function nearest_crew(ob)
-  local gx, gy = tile_of(ob)
+-- The tile of the nearest of the crew to tile (gx, gy), by tile distance
+-- (the first found wins a tie); nil when there is none.
+local function nearest_crew(gx, gy, crew)
   local best = nil
   local best_d = 0
-  local obs = og.oblist()
-  for i = 1, #obs do
-    local o = obs[i]
-    if o:order() == C.ORDER_LIVING
-        and o:team_num() == 0
-        and o:dead() == 0
-        and not o:dormant() then
-      local tx, ty = tile_of(o)
-      local d = math.abs(tx - gx) + math.abs(ty - gy)
-      if best == nil or d < best_d then
-        best = o
-        best_d = d
-      end
+  for i = 1, #crew do
+    local d = math.abs(crew[i][1] - gx) + math.abs(crew[i][2] - gy)
+    if best == nil or d < best_d then
+      best = crew[i]
+      best_d = d
     end
   end
   return best
 end
 
--- On the rock he never throws (sight 0), and the crew coming near wakes
--- him. Awake, he walks STRAIGHT at the nearest of the crew: every tick
--- his orders are replaced by one step toward them, so the hunt AI's path
--- search (which knows the sky is no floor and would lead him round to the
--- stairs) never runs up here, and the straight walk carries him off the
--- deck onto the sky. Every foe he can want is south or west of the rock:
--- beyond it is space.
-local function big_one_on_the_rock(g)
+-- One step of his own pace along (sx, sy), walked by the script on the
+-- sleeping rock, where nothing acts. A step that puts his centre over the
+-- sky is a step off the deck: he drops to the asteroid, onto the same
+-- spot, at the end of the tick. The stair down is deck to him here.
+local function stride(g, sx, sy)
+  local x = og.trunc(g:xpos()) + sx * GOLEM_STEP
+  local y = og.trunc(g:ypos()) + sy * GOLEM_STEP
+  g:set_curdir(g:facing(sx, sy))
+  local tx, ty = centre_tile(g, x, y)
+  if og.query_genre(tx, ty) == C.TYPE_AIR then
+    g:send_to_level(LEVEL, x, y)
+    return
+  end
+  g:setxy(x, y)
+  g:animate()
+end
+
+-- Run with the rock as the level being run. On the rock he never throws
+-- (sight 0), and the crew coming near wakes him. Awake, he walks STRAIGHT
+-- at the nearest of the crew, a step a tick: on an awake rock his orders
+-- are replaced every tick by one step toward them, so the hunt AI's path
+-- search (which knows the sky holds nobody up and would lead him round to
+-- the stairs) never runs up here; on a sleeping rock the script takes the
+-- step. Either way the straight walk carries him off the deck onto the
+-- sky. Every foe he can want is south or west of the rock: beyond it is
+-- space.
+local function big_one_on_the_rock()
+  local g = find_big_one()
+  if g == nil then
+    return
+  end
   if g:lineofsight() ~= 0 then
     g:set_lineofsight(0)
   end
+  local gx, gy = tile_of(g)
+  local crew = crew_tiles()
   if g:act_type() ~= C.ACT_RANDOM then
-    if not crew_near(g, WAKE_TILES) then
+    if not crew_near(gx, gy, crew, WAKE_TILES) then
       return
     end
     g:set_act_type(C.ACT_RANDOM)
@@ -381,20 +451,30 @@ local function big_one_on_the_rock(g)
     og.emit_sound(C.SOUND_ROAR)
   end
   g:s_clear_command()
-  local prey = nearest_crew(g)
+  local prey = nearest_crew(gx, gy, crew)
   if prey == nil then
     return
   end
-  local gx, gy = tile_of(g)
-  local tx, ty = tile_of(prey)
-  g:s_set_command(C.COMMAND_WALK, 1, og.sign(tx - gx), og.sign(ty - gy))
+  local sx = og.sign(prey[1] - gx)
+  local sy = og.sign(prey[2] - gy)
+  if og.level_awake(ROCK) then
+    g:s_set_command(C.COMMAND_WALK, 1, sx, sy)
+    return
+  end
+  stride(g, sx, sy)
+end
+
+-- Run with the rock as the level being run: whether tile (tx, ty) of the
+-- rock's level is open sky.
+local function sky_above(tx, ty)
+  return og.query_genre(tx, ty) == C.TYPE_AIR
 end
 
 -- He has come down to the asteroid: by falling (sky above him) or by the
 -- stairs. Either way the name changes, so this runs once.
 local function big_one_lands(g)
   local tx, ty = tile_of(g)
-  if og.query_genre(tx, ty, 1) == C.TYPE_AIR then
+  if og.in_level(ROCK, sky_above, tx, ty) then
     g:s_set_name("Fallen One")
     g.hp = FALL_HP
     g:set_damage(FALL_DAMAGE)
@@ -422,13 +502,11 @@ local function hold_pace(g, step)
   g:set_speed_bonus_left(2)
 end
 
+-- Wherever he is: down on the asteroid, or up on the rock.
 local function the_big_one()
   local g = find_big_one()
   if g == nil then
-    return
-  end
-  if g:floor() == 1 then
-    big_one_on_the_rock(g)
+    og.in_level(ROCK, big_one_on_the_rock)
     return
   end
   local name = g:s_name()
@@ -444,8 +522,9 @@ local function the_big_one()
   end
 end
 
--- The stand-down rule (lib/dream_posts.lua) takes every hostile hunter,
--- except the Big One while he is on the rock: there the script drives him.
+-- The stand-down rule (lib/dream_posts.lua) takes every hostile hunter in
+-- either level, except the Big One while he is on the rock: there the
+-- script drives him.
 local function asteroid_reposts(ob)
   if ob:team_num() == 0 then
     return false
@@ -453,7 +532,7 @@ local function asteroid_reposts(ob)
   if ob:family() ~= FAM_GOLEM then
     return true
   end
-  return ob:floor() ~= 1
+  return og.level_id() ~= ROCK
 end
 
 local function narrate(tick)
@@ -482,7 +561,7 @@ local function narrate(tick)
 end
 
 local function on_load(level)
-  mist_cap_sight()
+  in_every_level(mist_cap_sight)
   og.emit_notification("The spikes know their own.", 120)
   og.emit_notification("Bad guys who come close get caught.", 120)
 end
@@ -493,12 +572,28 @@ local function on_tick(level, tick)
   end
   the_big_one()
   if og.mod(tick, 50) == 0 then
-    posts.stand_down(asteroid_reposts)
+    in_every_level(posts.stand_down, asteroid_reposts)
   end
   narrate(tick)
   rainbow_show(tick)
 end
 
+-- Run with the asteroid as the level being run: the rainbow lands on the
+-- big door, whichever level the last bad guy died in.
+local function land_the_rainbow()
+  og.emit_notification("All the bad guys are gone!", 100)
+  og.emit_notification("A rainbow lands on the big door.", 100)
+  og.emit_notification("Key 3 opens it. Dream won!", 100)
+  og.emit_sound(C.SOUND_MONEY)
+  local pad = exit_pad()
+  if pad == nil then
+    return
+  end
+  pad:set_cycle(RAINBOW_SWEEPS)
+  rainbow_sweep(pad)
+end
+
+-- A death in either level: the asteroid's, or the rock's.
 local function on_entity_death(ent)
   if ent:order() ~= C.ORDER_LIVING then
     return
@@ -515,20 +610,15 @@ local function on_entity_death(ent)
   if hostiles_left() > 0 then
     return
   end
-  og.emit_notification("All the bad guys are gone!", 100)
-  og.emit_notification("A rainbow lands on the big door.", 100)
-  og.emit_notification("Key 3 opens it. Dream won!", 100)
-  og.emit_sound(C.SOUND_MONEY)
-  local pad = exit_pad()
-  if pad == nil then
-    return
-  end
-  pad:set_cycle(RAINBOW_SWEEPS)
-  rainbow_sweep(pad)
+  og.in_level(LEVEL, land_the_rainbow)
 end
 
 og.register_level_hooks(LEVEL, {
   on_load = on_load,
   on_tick = on_tick,
+  on_entity_death = on_entity_death,
+})
+
+og.register_level_hooks(ROCK, {
   on_entity_death = on_entity_death,
 })

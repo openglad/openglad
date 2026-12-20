@@ -14,18 +14,25 @@
  *     Exits to 3.
  *   scen 3 "The Asteroid Castle": our castle on an asteroid in black
  *     space, ringed by spikes that catch the raiders; the Big One sits
- *     on the Balloon Rock (a second floor) until he is lured off it and
- *     falls, and the key to the big door hangs under the rock.
+ *     on the Balloon Rock (the level above the asteroid, its interior
+ *     level 1031) until he is lured off it and falls, and the key to the
+ *     big door hangs under the rock.
  * New ideas append new scens; the walk-out exit of the newest level
  * loops home to 1 until its successor exists.
  *
  * Built on the og::mapgen builder library (the authoritative authoring
  * API; the older tools keep private helper copies to protect committed
- * bytes — a NEW tool must not clone them). SDL-free; headless platform
- * glue, zips a campaign package, mounts it, and self-checks every level
- * by reloading it: exact army counts, text budgets, exit destinations,
- * and the og::mapgen audits (footing, stairs, fall lines, ground
- * reachability from the lead marker, generator spawn egress).
+ * bytes — a NEW tool must not clone them). Each level is built storey by
+ * storey (og::mapgen::StackDraft) and written as a mission
+ * (og::mapgen::finish_stack, docs/multi-level-design.md): the storey with
+ * the start markers is the entry level and keeps the scen's number, a
+ * storey above it is an interior level numbered 1000 + 10 * number + k; a
+ * scen of one storey is written as the lone level it is. SDL-free;
+ * headless platform glue, zips a campaign package, mounts it, and
+ * self-checks every mission by reloading it: exact army counts over its
+ * levels, text budgets, exit destinations, and the og::mapgen audits
+ * (footing, stairs, fall lines, ground reachability from the lead marker
+ * across the levels, generator spawn egress).
  *
  * Usage: imaginations_mapgen [output-dir]   (default: campaigns/imaginations)
  *
@@ -45,6 +52,7 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/mapgen/builders.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/script/family_hooks.h>
 #include <openglad/gameplay/script/pack_scripts.h>
 #include <openglad/gameplay/script/script_host.h>
@@ -57,6 +65,7 @@
 #include <openglad/resources/io_common.h>
 #include <openglad/resources/level_data_hooks.h>
 #include <openglad/resources/level_file_io.h>
+#include <openglad/resources/mapgen/stack_files.h>
 #include <openglad/resources/save_data.h>
 
 #include "../campaign_export.h"
@@ -68,6 +77,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <memory>
 #include <set>
 #include <string>
 #include <unistd.h>
@@ -152,65 +162,41 @@ void mend_cracked_walls(PixieData& g)
                 og::mapgen::paint(g, x, y, PIX_WALLSIDE1);
 }
 
-void save_level_files(GameWorld& world, int id, const char* title,
-                      const std::vector<std::string>& description,
-                      int par_value, int time_bonus_limit)
+using og::mapgen::StackDraft;
+
+// Makes the draft a mission and writes every level of it under temp/
+// (og::mapgen::finish_stack): the entry level as scen<id> with the title
+// and the briefing, each interior level as 1000 + 10 * id + k titled
+// "<title> (level k+1)", every grid and decor plane beside its level, each
+// file marked as tool output. A draft of one storey is the lone level it
+// always was.
+void save_mission_files(StackDraft& d, int id, const char* title,
+                        const std::vector<std::string>& description,
+                        int par_value, int time_bonus_limit)
 {
-    world.title = title;
-    world.par_value = static_cast<short>(par_value);
-    world.time_bonus_limit = static_cast<short>(time_bonus_limit);
     if (std::string(title).size() > kTitleBudget)
         fail(std::format("title '{}' overflows the {}-byte budget", title,
                          kTitleBudget));
-
-    og::data::LevelFileMetadata metadata;
-    metadata.grid_file = std::format("scen{:04d}", id);
-    metadata.generated = true; // provenance mark: this scen is tool output
     for (const std::string& line : description)
-    {
         if (line.size() > kBriefingLineBudget)
             fail(std::format("briefing line '{}' overflows the {}-char "
                              "budget", line, kBriefingLineBudget));
-        metadata.description.push_back(line);
-    }
 
-    const std::string user = get_user_path();
-    const std::string fss = user + std::format("temp/scen/scen{}.fss", id);
-    og::data::LevelFileIoError err = og::data::LevelFileIoError::None;
-    if (!og::data::save_level_scenario_file(world, fss, metadata, &err))
+    og::mapgen::StackHeader header;
+    header.title = title;
+    header.description = description;
+    header.par_value = static_cast<short>(par_value);
+    header.time_bonus_limit = static_cast<short>(time_bonus_limit);
+    std::string error;
+    const std::unique_ptr<GameWorld> root =
+        og::mapgen::finish_stack(d, id, header, &error);
+    if (root == nullptr)
     {
-        fail(std::format("failed to write {}", fss));
+        fail(error);
         return;
     }
-    const std::string base = user + "temp/pix/" + metadata.grid_file;
-    if (!write_pixie_png((base + ".png").c_str(), world.grid))
-        fail(std::format("failed to write {}.png", base));
-    // Extra floors by derived name "{grid}_f{N}".
-    for (int f = 1; f < world.floor_count(); ++f)
-    {
-        const std::string p = std::format("{}_f{}.png", base, f);
-        if (!write_pixie_png(p.c_str(), world.grid_for_floor(f)))
-            fail(std::format("failed to write {}", p));
-    }
-    // Decor planes by derived name "{grid}_d{N}" for exactly the floors the
-    // .fss payload flags as present (valid plane with a nonzero byte).
-    for (int f = 0; f < world.floor_count(); ++f)
-    {
-        const PixieData& dec = world.decor_for_floor(f);
-        if (!dec.valid())
-            continue;
-        const std::size_t cells =
-            static_cast<std::size_t>(dec.w) * static_cast<std::size_t>(dec.h);
-        bool nonzero = false;
-        for (std::size_t c = 0; c < cells && !nonzero; ++c)
-            nonzero = dec.data[c] != 0;
-        if (!nonzero)
-            continue;
-        const std::string p = std::format("{}_d{}.png", base, f);
-        if (!write_pixie_png(p.c_str(), dec))
-            fail(std::format("failed to write {}", p));
-    }
-    std::printf("imaginations_mapgen: built %d '%s'\n", id, title);
+    std::printf("imaginations_mapgen: built %d '%s' (%d levels)\n", id, title,
+                og::mission::level_count(*root));
 }
 
 // --- Scen 1: THE RASPBERRY ISLE. ---------------------------------------------
@@ -240,9 +226,9 @@ void save_level_files(GameWorld& world, int id, const char* title,
 void build_raspberry_isle()
 {
     LevelRuntimeData level(1, true, &headless_level_data_hooks());
-    GameWorld& w = level.world();
-    og::mapgen::init_world(w, 1, 64, 64);
-    PixieData& g = w.grid;
+    StackDraft draft(level.world());
+    og::mapgen::init_world(draft, 1, 64, 64);
+    PixieData& g = draft.grid(0);
     const double cx = 31.5;
     const double cy = 31.5;
 
@@ -298,7 +284,7 @@ void build_raspberry_isle()
     og::mapgen::paint_rect(g, 42, 52, 43, 53, PIX_TREE_M1);  // south field
     og::mapgen::paint_rect(g, 14, 51, 15, 52, PIX_TREE_M1);
 
-    og::mapgen::smooth_world(w);
+    og::mapgen::smooth_world(draft);
 
     // Post-smooth inert tiles: the four moat causeways and the four
     // landing piers running off the beaches into open water.
@@ -335,10 +321,10 @@ void build_raspberry_isle()
     // beat (ranged harassment over the approach) and lose the duel the
     // level's contract requires a new team to win. The orcs still live
     // deeper in: the bailey ring, the throne guard, the last wave.
-    og::mapgen::place_living(w, FAMILY_SKELETON, 1, 0, 31, 13, 1, true);
-    og::mapgen::place_living(w, FAMILY_SKELETON, 1, 0, 31, 50, 1, true);
-    og::mapgen::place_living(w, FAMILY_SKELETON, 1, 0, 13, 30, 1, true);
-    og::mapgen::place_living(w, FAMILY_SKELETON, 1, 0, 50, 30, 1, true);
+    og::mapgen::place_living(draft, FAMILY_SKELETON, 1, 0, 31, 13, 1, true);
+    og::mapgen::place_living(draft, FAMILY_SKELETON, 1, 0, 31, 50, 1, true);
+    og::mapgen::place_living(draft, FAMILY_SKELETON, 1, 0, 13, 30, 1, true);
+    og::mapgen::place_living(draft, FAMILY_SKELETON, 1, 0, 50, 30, 1, true);
     // The bailey: posted garrison on opposite ring corners and both
     // gate flanks, plus two immobile arrow turrets watching the north
     // and south gates from the ring's far corners. (The ring held six
@@ -347,18 +333,18 @@ void build_raspberry_isle()
     // out through the gate, and six-deep pile-ons wiped fresh landers
     // in the playtest sweeps. Four keeps the ring alive on every side
     // without the grinder.)
-    og::mapgen::place_living(w, FAMILY_SKELETON, 1, 0, 24, 24, 1, true);
-    og::mapgen::place_living(w, FAMILY_ORC, 1, 0, 39, 39, 1, true);
-    og::mapgen::place_living(w, FAMILY_ELF, 1, 0, 31, 24, 1, true);
-    og::mapgen::place_living(w, FAMILY_ELF, 1, 0, 32, 39, 1, true);
-    og::mapgen::place_living(w, FAMILY_TOWER1, 1, 0, 25, 31, 1, true);
-    og::mapgen::place_living(w, FAMILY_TOWER1, 1, 0, 38, 32, 1, true);
+    og::mapgen::place_living(draft, FAMILY_SKELETON, 1, 0, 24, 24, 1, true);
+    og::mapgen::place_living(draft, FAMILY_ORC, 1, 0, 39, 39, 1, true);
+    og::mapgen::place_living(draft, FAMILY_ELF, 1, 0, 31, 24, 1, true);
+    og::mapgen::place_living(draft, FAMILY_ELF, 1, 0, 32, 39, 1, true);
+    og::mapgen::place_living(draft, FAMILY_TOWER1, 1, 0, 25, 31, 1, true);
+    og::mapgen::place_living(draft, FAMILY_TOWER1, 1, 0, 38, 32, 1, true);
     // The keep: a bone ward inside three of the four gates — the west
     // gate stands unwarded, a soft way in for a bled crew (the fourth
     // ward joined the same statue-era pile-on budget).
-    og::mapgen::place_living(w, FAMILY_SKELETON, 1, 0, 31, 29, 1, true);
-    og::mapgen::place_living(w, FAMILY_SKELETON, 1, 0, 32, 34, 1, true);
-    og::mapgen::place_living(w, FAMILY_SKELETON, 1, 0, 34, 31, 1, true);
+    og::mapgen::place_living(draft, FAMILY_SKELETON, 1, 0, 31, 29, 1, true);
+    og::mapgen::place_living(draft, FAMILY_SKELETON, 1, 0, 32, 34, 1, true);
+    og::mapgen::place_living(draft, FAMILY_SKELETON, 1, 0, 34, 31, 1, true);
     // The throne: the Sea Wizard between his dais bodyguards.
     // The boss's teleport special is DISABLED (npc_flags bit0): a
     // pressed mage teleports at random, and the one thing worse than a
@@ -370,13 +356,13 @@ void build_raspberry_isle()
     // Two keeps him the strongest mage on the isle (the ward arc keys
     // on that) and beatable by the survivors of an honest assault.
     walker* boss =
-        og::mapgen::place_living(w, FAMILY_MAGE, 1, 0, 31, 31, 2,
+        og::mapgen::place_living(draft, FAMILY_MAGE, 1, 0, 31, 31, 2,
                                  /*guard=*/true, /*hold_post=*/false,
                                  /*specials_disabled=*/true);
     if (boss != nullptr)
         boss->stats()->name = "Sea Wizard"; // 10 chars: fits the 11-char field
-    og::mapgen::place_living(w, FAMILY_ORC, 1, 0, 30, 32, 1, true);
-    og::mapgen::place_living(w, FAMILY_ELF, 1, 0, 33, 31, 1, true);
+    og::mapgen::place_living(draft, FAMILY_ORC, 1, 0, 30, 32, 1, true);
+    og::mapgen::place_living(draft, FAMILY_ELF, 1, 0, 33, 31, 1, true);
     // Reinforcement waves, dormant behind the walls (WAVE HUD):
     // the bailey relief at tick 500, the throne guard at tick 800. They
     // wake mid-assault, inside the fight the crew is already carrying.
@@ -385,22 +371,22 @@ void build_raspberry_isle()
     // fixed, the full six landed exactly in a fresh crew's mid-assault
     // collapse window and wiped it in every playtest seed. Three keeps
     // the two-beat wave drama and a clearable dream.
-    og::mapgen::place_living(w, FAMILY_SKELETON, 1, 0, 26, 26, 1,
+    og::mapgen::place_living(draft, FAMILY_SKELETON, 1, 0, 26, 26, 1,
                              /*guard=*/true, /*hold_post=*/false,
                              /*specials_disabled=*/false, 500);
-    og::mapgen::place_living(w, FAMILY_SKELETON, 1, 0, 37, 37, 1,
+    og::mapgen::place_living(draft, FAMILY_SKELETON, 1, 0, 37, 37, 1,
                              /*guard=*/true, /*hold_post=*/false,
                              /*specials_disabled=*/false, 500);
-    og::mapgen::place_living(w, FAMILY_ORC, 1, 0, 34, 29, 1,
+    og::mapgen::place_living(draft, FAMILY_ORC, 1, 0, 34, 29, 1,
                              /*guard=*/true, /*hold_post=*/false,
                              /*specials_disabled=*/false, 800);
     // The wizard's colleges on the field ring, one trickle per art: the
     // mage tower northeast, the bone tent southwest, the elf treehouse
     // by the northwest grove. All on the crew's side of the moat, so
     // their roaming spawns chase over open ground.
-    og::mapgen::place_generator(w, FAMILY_TOWER, 1, 0, 43, 11, 1);
-    og::mapgen::place_generator(w, FAMILY_TENT, 1, 0, 10, 43, 1);
-    og::mapgen::place_generator(w, FAMILY_TREEHOUSE, 1, 0, 19, 11, 1);
+    og::mapgen::place_generator(draft, FAMILY_TOWER, 1, 0, 43, 11, 1);
+    og::mapgen::place_generator(draft, FAMILY_TENT, 1, 0, 10, 43, 1);
+    og::mapgen::place_generator(draft, FAMILY_TREEHOUSE, 1, 0, 19, 11, 1);
 
     // Hostile posts must WAKE — and they do by construction: hold_post is
     // an explicit place_living parameter now (no team-inferred stamping),
@@ -422,102 +408,106 @@ void build_raspberry_isle()
     // to fight and measured strictly worse — one blob feeds the whole
     // south garrison at a single causeway funnel, while the scatter
     // splits the defense into local fights the crew can win.)
-    og::mapgen::place_start(w, 0, 31, 55); // lead, south landing
-    og::mapgen::place_start(w, 0, 31, 7);  // north
-    og::mapgen::place_start(w, 0, 55, 31); // east
-    og::mapgen::place_start(w, 0, 7, 31);  // west
-    og::mapgen::place_start(w, 0, 14, 14); // the four corners of the isle
-    og::mapgen::place_start(w, 0, 48, 14);
-    og::mapgen::place_start(w, 0, 14, 48);
-    og::mapgen::place_start(w, 0, 48, 48);
-    og::mapgen::place_start(w, 0, 25, 55); // second-wave beach flanks
-    og::mapgen::place_start(w, 0, 38, 55);
-    og::mapgen::place_start(w, 0, 25, 7);
-    og::mapgen::place_start(w, 0, 38, 7);
-    og::mapgen::place_start(w, 0, 7, 25);
-    og::mapgen::place_start(w, 0, 7, 38);
-    og::mapgen::place_start(w, 0, 55, 25);
-    og::mapgen::place_start(w, 0, 55, 38);
+    og::mapgen::place_start(draft, 0, 31, 55); // lead, south landing
+    og::mapgen::place_start(draft, 0, 31, 7);  // north
+    og::mapgen::place_start(draft, 0, 55, 31); // east
+    og::mapgen::place_start(draft, 0, 7, 31);  // west
+    og::mapgen::place_start(draft, 0, 14, 14); // the four corners of the isle
+    og::mapgen::place_start(draft, 0, 48, 14);
+    og::mapgen::place_start(draft, 0, 14, 48);
+    og::mapgen::place_start(draft, 0, 48, 48);
+    og::mapgen::place_start(draft, 0, 25, 55); // second-wave beach flanks
+    og::mapgen::place_start(draft, 0, 38, 55);
+    og::mapgen::place_start(draft, 0, 25, 7);
+    og::mapgen::place_start(draft, 0, 38, 7);
+    og::mapgen::place_start(draft, 0, 7, 25);
+    og::mapgen::place_start(draft, 0, 7, 38);
+    og::mapgen::place_start(draft, 0, 55, 25);
+    og::mapgen::place_start(draft, 0, 55, 38);
 
     // --- Treasure. -----------------------------------------------------------
     // The magic: potions on the west and east causeway approaches, and
     // a flight potion by the south landing — drink it and cross the
     // moat and the wall face on wings instead of fighting for a gate.
-    og::mapgen::place(w, Order::Treasure, FAMILY_MAGIC_POTION, 0, 0, 16, 33);
-    og::mapgen::place(w, Order::Treasure, FAMILY_MAGIC_POTION, 0, 0, 47, 30);
-    og::mapgen::place(w, Order::Treasure, FAMILY_FLIGHT_POTION, 0, 0, 28, 52);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_MAGIC_POTION, 0, 0, 16,
+                      33);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_MAGIC_POTION, 0, 0, 47,
+                      30);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_FLIGHT_POTION, 0, 0, 28,
+                      52);
     // Riches hidden in the brambles and out on the pier ends.
-    og::mapgen::place(w, Order::Treasure, FAMILY_INVULNERABLE_POTION, 0, 0,
+    og::mapgen::place(draft, Order::Treasure, FAMILY_INVULNERABLE_POTION, 0, 0,
                       14, 20);
-    og::mapgen::place(w, Order::Treasure, FAMILY_SPEED_POTION, 0, 0, 48, 42);
-    og::mapgen::place(w, Order::Treasure, FAMILY_GOLD_BAR, 0, 0, 5, 12);
-    og::mapgen::place(w, Order::Treasure, FAMILY_GOLD_BAR, 0, 0, 58, 51);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_SPEED_POTION, 0, 0, 48,
+                      42);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_GOLD_BAR, 0, 0, 5, 12);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_GOLD_BAR, 0, 0, 58, 51);
     // Rations along the shore ring and the pier heads.
-    og::mapgen::place(w, Order::Treasure, FAMILY_DRUMSTICK, 0, 0, 10, 30);
-    og::mapgen::place(w, Order::Treasure, FAMILY_DRUMSTICK, 0, 0, 53, 33);
-    og::mapgen::place(w, Order::Treasure, FAMILY_DRUMSTICK, 0, 0, 31, 5);
-    og::mapgen::place(w, Order::Treasure, FAMILY_DRUMSTICK, 0, 0, 13, 53);
-    og::mapgen::place(w, Order::Treasure, FAMILY_DRUMSTICK, 0, 0, 50, 10);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_DRUMSTICK, 0, 0, 10, 30);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_DRUMSTICK, 0, 0, 53, 33);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_DRUMSTICK, 0, 0, 31, 5);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_DRUMSTICK, 0, 0, 13, 53);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_DRUMSTICK, 0, 0, 50, 10);
     // The wizard's hoard: bailey strongrooms and the court corners.
-    og::mapgen::place(w, Order::Treasure, FAMILY_GOLD_BAR, 0, 0, 23, 31);
-    og::mapgen::place(w, Order::Treasure, FAMILY_GOLD_BAR, 0, 0, 40, 32);
-    og::mapgen::place(w, Order::Treasure, FAMILY_SILVER_BAR, 0, 0, 28, 35);
-    og::mapgen::place(w, Order::Treasure, FAMILY_SILVER_BAR, 0, 0, 35, 28);
-    og::mapgen::place(w, Order::Treasure, FAMILY_GOLD_BAR, 0, 0, 28, 28);
-    og::mapgen::place(w, Order::Treasure, FAMILY_GOLD_BAR, 0, 0, 35, 35);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_GOLD_BAR, 0, 0, 23, 31);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_GOLD_BAR, 0, 0, 40, 32);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_SILVER_BAR, 0, 0, 28, 35);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_SILVER_BAR, 0, 0, 35, 28);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_GOLD_BAR, 0, 0, 28, 28);
+    og::mapgen::place(draft, Order::Treasure, FAMILY_GOLD_BAR, 0, 0, 35, 35);
     // The walk-out exit on the south landing beach, beside the lead
     // marker: clear the isle, then sail on to the next dream (scen 2).
-    og::mapgen::place_exit(w, 0, 34, 57, 2);
+    og::mapgen::place_exit(draft, 0, 34, 57, 2);
 
     // --- Set dressing (after every entity, so scatters keep clearance). -----
     // Torches on both wall rings: corners and gate flanks.
     for (const auto& t : {std::pair{22, 22}, {41, 22}, {22, 41}, {41, 41},
                           {29, 22}, {34, 22}, {29, 41}, {34, 41},
                           {22, 29}, {22, 34}, {41, 29}, {41, 34}})
-        og::mapgen::paint_decor(w, 0, t.first, t.second, DECOR_TORCH1);
+        og::mapgen::paint_decor(draft, 0, t.first, t.second, DECOR_TORCH1);
     for (const auto& t : {std::pair{27, 27}, {36, 27}, {27, 36}, {36, 36},
                           {29, 27}, {34, 27}, {29, 36}, {34, 36}})
-        og::mapgen::paint_decor(w, 0, t.first, t.second, DECOR_TORCH1);
+        og::mapgen::paint_decor(draft, 0, t.first, t.second, DECOR_TORCH1);
     // Braziers on the dais back row behind the wizard.
-    og::mapgen::paint_decor(w, 0, 30, 30, DECOR_BRAZIER);
-    og::mapgen::paint_decor(w, 0, 33, 30, DECOR_BRAZIER);
+    og::mapgen::paint_decor(draft, 0, 30, 30, DECOR_BRAZIER);
+    og::mapgen::paint_decor(draft, 0, 33, 30, DECOR_BRAZIER);
     // Old landings: bones where the causeway sentries stand watch.
-    og::mapgen::paint_decor(w, 0, 29, 13, DECOR_BONES);
-    og::mapgen::paint_decor(w, 0, 34, 50, DECOR_BONES);
-    og::mapgen::paint_decor(w, 0, 13, 33, DECOR_BONES);
-    og::mapgen::paint_decor(w, 0, 50, 33, DECOR_BONES);
+    og::mapgen::paint_decor(draft, 0, 29, 13, DECOR_BONES);
+    og::mapgen::paint_decor(draft, 0, 34, 50, DECOR_BONES);
+    og::mapgen::paint_decor(draft, 0, 13, 33, DECOR_BONES);
+    og::mapgen::paint_decor(draft, 0, 50, 33, DECOR_BONES);
     // The brambles: dense shrub over the three dark-grass groves, light
     // shrub over the whole field, pebbles on the shore meadow, and a
     // sparse boulder scatter across the open field ring.
-    og::mapgen::scatter_decor(w, kScatterSeed, 0, 12, 18, 17, 22, 2,
+    og::mapgen::scatter_decor(draft, kScatterSeed, 0, 12, 18, 17, 22, 2,
                               DECOR_SHRUB,
                               {og::mapgen::ScatterGround::DarkGrass});
-    og::mapgen::scatter_decor(w, kScatterSeed, 0, 44, 40, 50, 44, 2,
+    og::mapgen::scatter_decor(draft, kScatterSeed, 0, 44, 40, 50, 44, 2,
                               DECOR_SHRUB,
                               {og::mapgen::ScatterGround::DarkGrass});
-    og::mapgen::scatter_decor(w, kScatterSeed, 0, 24, 50, 30, 53, 2,
+    og::mapgen::scatter_decor(draft, kScatterSeed, 0, 24, 50, 30, 53, 2,
                               DECOR_SHRUB,
                               {og::mapgen::ScatterGround::DarkGrass});
-    og::mapgen::scatter_decor(w, kScatterSeed, 0, 4, 4, 59, 59, 23,
+    og::mapgen::scatter_decor(draft, kScatterSeed, 0, 4, 4, 59, 59, 23,
                               DECOR_SHRUB,
                               {og::mapgen::ScatterGround::Grass});
-    og::mapgen::scatter_decor(w, kScatterSeed, 0, 4, 4, 59, 59, 13,
+    og::mapgen::scatter_decor(draft, kScatterSeed, 0, 4, 4, 59, 59, 13,
                               DECOR_PEBBLES,
                               {og::mapgen::ScatterGround::LightGrass});
-    og::mapgen::scatter_boulders(w, kScatterSeed, 0, 4, 4, 59, 59, 41);
+    og::mapgen::scatter_boulders(draft, kScatterSeed, 0, 4, 4, 59, 59, 41);
 
-    save_level_files(w, 1, "The Raspberry Isle",
-                     {
-                         "From the dream-log of a young",
-                         "commander: an island, the sea",
-                         "all around us. We land on the",
-                         "shores and charge the middle!",
-                         "The Sea Wizard's castle waits",
-                         "beyond the moat: breach the",
-                         "bailey, storm the keep, and",
-                         "take the throne.",
-                     },
-                     2, 8000);
+    save_mission_files(draft, 1, "The Raspberry Isle",
+                       {
+                           "From the dream-log of a young",
+                           "commander: an island, the sea",
+                           "all around us. We land on the",
+                           "shores and charge the middle!",
+                           "The Sea Wizard's castle waits",
+                           "beyond the moat: breach the",
+                           "bailey, storm the keep, and",
+                           "take the throne.",
+                       },
+                       2, 8000);
 }
 
 // --- Scen 2: THE CASTLE OF GOLD. ---------------------------------------------
@@ -555,9 +545,9 @@ constexpr int kCastleOfGoldExit = 3;
 void build_castle_of_gold()
 {
     LevelRuntimeData level(2, true, &headless_level_data_hooks());
-    GameWorld& w = level.world();
-    og::mapgen::init_world(w, 1, 64, 64);
-    PixieData& g = w.grid;
+    StackDraft draft(level.world());
+    og::mapgen::init_world(draft, 1, 64, 64);
+    PixieData& g = draft.grid(0);
 
     // Terrain (genre tiles only; the autotiler shapes every face).
     // The faerie shores, light meadow on every edge.
@@ -615,7 +605,7 @@ void build_castle_of_gold()
             if (g.data[static_cast<std::size_t>(x + y * g.w)] == PIX_WATER1)
                 og::mapgen::paint(g, x, y, PIX_GRASS1);
 
-    og::mapgen::smooth_world(w);
+    og::mapgen::smooth_world(draft);
     mend_cracked_walls(g);
 
     // Post-smooth inert pavement: five bridges over each river, every one
@@ -650,7 +640,7 @@ void build_castle_of_gold()
     auto faerie = [&](int tx, int ty, int lvl, int delay, const char* name)
     {
         walker* f = og::mapgen::place_living(
-            w, FAMILY_FAERIE, 1, 0, tx, ty, lvl, /*guard=*/false,
+            draft, FAMILY_FAERIE, 1, 0, tx, ty, lvl, /*guard=*/false,
             /*hold_post=*/false, /*specials_disabled=*/false, delay);
         if (f != nullptr && name != nullptr)
             f->stats()->name = name; // <= 11 chars
@@ -674,25 +664,25 @@ void build_castle_of_gold()
 
     // --- The crew (team 0): twelve markers, the keeper FIRST, inside by
     // the gate; the rest on the battlefield around the castle.
-    og::mapgen::place_start(w, 0, 31, 38); // lead: the castle-keeper
-    og::mapgen::place_start(w, 0, 31, 47); // the causeway foot
-    og::mapgen::place_start(w, 0, 27, 47);
-    og::mapgen::place_start(w, 0, 35, 47);
-    og::mapgen::place_start(w, 0, 12, 30); // west field
-    og::mapgen::place_start(w, 0, 50, 28); // east field
-    og::mapgen::place_start(w, 0, 31, 10); // north
-    og::mapgen::place_start(w, 0, 31, 53); // south
-    og::mapgen::place_start(w, 0, 12, 12); // the corners
-    og::mapgen::place_start(w, 0, 50, 12);
-    og::mapgen::place_start(w, 0, 12, 44);
-    og::mapgen::place_start(w, 0, 50, 44);
+    og::mapgen::place_start(draft, 0, 31, 38); // lead: the castle-keeper
+    og::mapgen::place_start(draft, 0, 31, 47); // the causeway foot
+    og::mapgen::place_start(draft, 0, 27, 47);
+    og::mapgen::place_start(draft, 0, 35, 47);
+    og::mapgen::place_start(draft, 0, 12, 30); // west field
+    og::mapgen::place_start(draft, 0, 50, 28); // east field
+    og::mapgen::place_start(draft, 0, 31, 10); // north
+    og::mapgen::place_start(draft, 0, 31, 53); // south
+    og::mapgen::place_start(draft, 0, 12, 12); // the corners
+    og::mapgen::place_start(draft, 0, 50, 12);
+    og::mapgen::place_start(draft, 0, 12, 44);
+    og::mapgen::place_start(draft, 0, 50, 44);
 
     // --- Doors. The gate: team 0 at key 30 (no such key exists, so only
     // the script opens it). The strongrooms: neutral team 4 at key 13.
     auto door = [&](int tx, int ty, int team, int key)
     {
-        walker* d = og::mapgen::place(w, Order::Weapon, FAMILY_DOOR, team, 0,
-                                      tx, ty);
+        walker* d = og::mapgen::place(draft, Order::Weapon, FAMILY_DOOR, team,
+                                      0, tx, ty);
         if (d != nullptr)
             d->stats()->set_level(static_cast<short>(key));
     };
@@ -709,7 +699,8 @@ void build_castle_of_gold()
     // its line to the castle.
     auto treasure = [&](int family, int tx, int ty, int lvl)
     {
-        walker* t = og::mapgen::place(w, Order::Treasure, family, 0, 0, tx, ty);
+        walker* t = og::mapgen::place(draft, Order::Treasure, family, 0, 0,
+                                      tx, ty);
         if (t != nullptr && lvl > 0)
             t->stats()->set_level(static_cast<short>(lvl));
     };
@@ -733,7 +724,7 @@ void build_castle_of_gold()
     // tiles) on the island, one row north of its pad. Its own spawns are
     // stillborn here: ghosts are bought with gold (isle.lua's generator
     // dispatcher, gated on level 2 and team 0).
-    og::mapgen::place_generator(w, FAMILY_TENT, 0, 0, 52, 31, 1);
+    og::mapgen::place_generator(draft, FAMILY_TENT, 0, 0, 52, 31, 1);
 
     // --- The castle gold: two bars per strongroom, the ghost engine, laid
     // in the row just inside each door mouth (the first thing seen through
@@ -769,57 +760,59 @@ void build_castle_of_gold()
         treasure(FAMILY_DRUMSTICK, r.first, r.second, 0);
     treasure(FAMILY_FLIGHT_POTION, 48, 36, 0);
     // The throne on the hall dais is the way out.
-    og::mapgen::place_exit(w, 0, 31, 28, kCastleOfGoldExit);
+    og::mapgen::place_exit(draft, 0, 31, 28, kCastleOfGoldExit);
 
     // --- Set dressing (after every entity, so scatters keep clearance). -----
     // Torches on the ring's wall faces and the strongroom walls (wall
     // tiles only: a torch blocks ground).
     for (int x = 19; x <= 44; x += 4)
     {
-        og::mapgen::paint_decor(w, 0, x, 14, DECOR_TORCH1);
+        og::mapgen::paint_decor(draft, 0, x, 14, DECOR_TORCH1);
         if (x < 29 || x > 33)
-            og::mapgen::paint_decor(w, 0, x, 43, DECOR_TORCH1);
+            og::mapgen::paint_decor(draft, 0, x, 43, DECOR_TORCH1);
     }
     for (int y = 18; y <= 40; y += 4)
     {
-        og::mapgen::paint_decor(w, 0, 17, y, DECOR_TORCH1);
-        og::mapgen::paint_decor(w, 0, 46, y, DECOR_TORCH1);
+        og::mapgen::paint_decor(draft, 0, 17, y, DECOR_TORCH1);
+        og::mapgen::paint_decor(draft, 0, 46, y, DECOR_TORCH1);
     }
     for (const auto& t : {std::pair{20, 20}, {27, 20}, {36, 20}, {43, 20},
                           {20, 37}, {27, 37}, {36, 37}, {43, 37}})
-        og::mapgen::paint_decor(w, 0, t.first, t.second, DECOR_TORCH1);
+        og::mapgen::paint_decor(draft, 0, t.first, t.second, DECOR_TORCH1);
     // Braziers: the dais corners, the gate mouth, the camp, the tent's
     // west mouth.
     for (const auto& b : {std::pair{29, 26}, {33, 26}, {29, 30}, {33, 30},
                           {29, 44}, {33, 44}, {11, 48}, {16, 48}, {48, 32}})
-        og::mapgen::paint_decor(w, 0, b.first, b.second, DECOR_BRAZIER);
+        og::mapgen::paint_decor(draft, 0, b.first, b.second, DECOR_BRAZIER);
     // Two columns flank the causeway, off its funnel.
-    og::mapgen::paint_decor(w, 0, 28, 46, DECOR_COLUMN_BOTTOM);
-    og::mapgen::paint_decor(w, 0, 34, 46, DECOR_COLUMN_BOTTOM);
+    og::mapgen::paint_decor(draft, 0, 28, 46, DECOR_COLUMN_BOTTOM);
+    og::mapgen::paint_decor(draft, 0, 34, 46, DECOR_COLUMN_BOTTOM);
     // The Ghost Tent's pad is ringed with bones, but for the two under
     // the tent.
     for (int dy = -1; dy <= 1; ++dy)
         for (int dx = -1; dx <= 1; ++dx)
             if ((dx != 0 || dy != 0) && !(dy == -1 && dx >= 0))
-                og::mapgen::paint_decor(w, 0, 52 + dx, 33 + dy, DECOR_BONES);
-    og::mapgen::scatter_decor(w, kScatterSeed, 0, 3, 18, 8, 23, 2, DECOR_SHRUB,
-                              {og::mapgen::ScatterGround::DarkGrass});
-    og::mapgen::scatter_decor(w, kScatterSeed, 0, 50, 31, 55, 36, 3,
+                og::mapgen::paint_decor(draft, 0, 52 + dx, 33 + dy,
+                                        DECOR_BONES);
+    og::mapgen::scatter_decor(draft, kScatterSeed, 0, 3, 18, 8, 23, 2,
                               DECOR_SHRUB,
                               {og::mapgen::ScatterGround::DarkGrass});
-    og::mapgen::scatter_decor(w, kScatterSeed, 0, 6, 8, 57, 55, 23,
+    og::mapgen::scatter_decor(draft, kScatterSeed, 0, 50, 31, 55, 36, 3,
+                              DECOR_SHRUB,
+                              {og::mapgen::ScatterGround::DarkGrass});
+    og::mapgen::scatter_decor(draft, kScatterSeed, 0, 6, 8, 57, 55, 23,
                               DECOR_SHRUB,
                               {og::mapgen::ScatterGround::Grass});
-    og::mapgen::scatter_decor(w, kScatterSeed, 0, 0, 0, 63, 63, 11,
+    og::mapgen::scatter_decor(draft, kScatterSeed, 0, 0, 0, 63, 63, 11,
                               DECOR_PEBBLES,
                               {og::mapgen::ScatterGround::LightGrass});
     // Boulders on the open battlefield only — never in the court, on the
     // causeway or on a bridge.
-    og::mapgen::scatter_boulders(w, kScatterSeed, 0, 6, 8, 15, 55, 47);
-    og::mapgen::scatter_boulders(w, kScatterSeed, 0, 48, 19, 57, 55, 47);
-    og::mapgen::scatter_boulders(w, kScatterSeed, 0, 17, 8, 52, 12, 47);
-    og::mapgen::scatter_boulders(w, kScatterSeed, 0, 17, 45, 27, 55, 47);
-    og::mapgen::scatter_boulders(w, kScatterSeed, 0, 35, 45, 46, 55, 47);
+    og::mapgen::scatter_boulders(draft, kScatterSeed, 0, 6, 8, 15, 55, 47);
+    og::mapgen::scatter_boulders(draft, kScatterSeed, 0, 48, 19, 57, 55, 47);
+    og::mapgen::scatter_boulders(draft, kScatterSeed, 0, 17, 8, 52, 12, 47);
+    og::mapgen::scatter_boulders(draft, kScatterSeed, 0, 17, 45, 27, 55, 47);
+    og::mapgen::scatter_boulders(draft, kScatterSeed, 0, 35, 45, 46, 55, 47);
     // The Ghost Tent's water ring and its west mouth stay bare, so the blue
     // circle reads whole and the way in is clear.
     for (int y = 29; y <= 38; ++y)
@@ -828,21 +821,21 @@ void build_castle_of_gold()
             const double dx = x - 52.5;
             const double dy = y - 33.5;
             if (dx * dx + dy * dy >= 2.6 * 2.6 && dx * dx + dy * dy < 4.4 * 4.4)
-                og::mapgen::paint_decor(w, 0, x, y, DECOR_NONE);
+                og::mapgen::paint_decor(draft, 0, x, y, DECOR_NONE);
         }
 
-    save_level_files(w, 2, "The Castle of Gold",
-                     {
-                         "From the dream-log of a young",
-                         "commander: a castle of gold,",
-                         "and it is OURS. The faeries",
-                         "want in: they must find all",
-                         "twelve keys first. One of us",
-                         "keeps the castle: every gold",
-                         "bar wakes six ghosts for our",
-                         "side. Beat the faerie war!",
-                     },
-                     3, 9000);
+    save_mission_files(draft, 2, "The Castle of Gold",
+                       {
+                           "From the dream-log of a young",
+                           "commander: a castle of gold,",
+                           "and it is OURS. The faeries",
+                           "want in: they must find all",
+                           "twelve keys first. One of us",
+                           "keeps the castle: every gold",
+                           "bar wakes six ghosts for our",
+                           "side. Beat the faerie war!",
+                       },
+                       3, 9000);
 }
 
 // --- Scen 3: THE ASTEROID CASTLE. --------------------------------------------
@@ -850,10 +843,16 @@ void build_castle_of_gold()
 // walls. Bad guys ride the space wind (stardust drifts force the snow
 // weather) and think the castle is theirs; the spike band catches them.
 // The Big One, a golem, sits on the Balloon Rock: a striped deck floating
-// on floor 1 over a pit of black space, reached by a 3-wide Z-stair on
-// the north ledge. The key to the big door hangs under the rock's mast.
+// in the level above the asteroid, over a pit of black space, reached by a
+// 3-wide stair on the north ledge. The key to the big door hangs under the
+// rock's mast.
 //
-// Floor 0, 64x64: a ragged grey-rock asteroid (cobble, rust-brown dust,
+// The mission is two storeys of 64x64 tiles, the one square over the other.
+// The asteroid (storey 0, which holds the start markers) is the entry level
+// and keeps number 3; the sky above it (storey 1) is its interior level
+// 1031, asleep until one of the crew climbs the stair.
+//
+// The asteroid: a ragged grey-rock asteroid (cobble, rust-brown dust,
 // dark-rimmed craters with rubble, stardust) on PIX_VOID1 space. West
 // side: the tall castle (x 8..23, y 15..46, walls 2 thick, flagstone court)
 // with a 3-wide east gate (y 29..31), the crown of spikes (a jagged V)
@@ -867,17 +866,17 @@ void build_castle_of_gold()
 // Yard posts east of the castle, the pen (an ash square with boulder
 // faces) in the southeast, four craters, three stardust drifts, and the
 // Balloon pit (void under the whole deck except the three up-stairs).
-// Floor 1: all AIR but the striped 7x7 deck (x 46..52, y 7..13).
+// The sky: all AIR but the striped 7x7 deck (x 46..52, y 7..13).
 //
 // The dream script (packs/imaginations.dreams/scripts/asteroid.lua)
 // carries the beats: the spikes bite every hostile against the band, the Big
 // One never fires while on the rock and wakes when the crew comes within
-// nine tiles, then walks off the deck and falls (hurt and slow), and the
-// raider waves are narrated as they wake. Exit: the newest level loops
-// home to 1.
+// nine tiles, then walks off the deck and falls to the asteroid (hurt and
+// slow), and the raider waves are narrated as they wake. Exit: the newest
+// level loops home to 1.
 constexpr int kAsteroidCastleExit = 1;
 
-// Floor-0 cells inside the castle block (walls and court).
+// The asteroid's cells inside the castle block (walls and court).
 bool in_asteroid_castle(int x, int y)
 {
     return x >= 8 && x <= 23 && y >= 15 && y <= 46;
@@ -889,7 +888,7 @@ bool in_asteroid_castle(int x, int y)
 constexpr unsigned char kAsteroidRainbow[5] = {
     PIX_LAVA1, PIX_SNOW1, PIX_GRASS1, PIX_WATER1, PIX_CARPET_M};
 
-// The rainbow ring (3..7) a floor-0 cell lies on, or 0: rings centre on
+// The rainbow ring (3..7) an asteroid cell lies on, or 0: rings centre on
 // the big door's middle (tile 15, row 46) and lie only on rows 49 and down.
 int asteroid_rainbow_ring(int x, int y)
 {
@@ -906,13 +905,13 @@ int asteroid_rainbow_ring(int x, int y)
 void build_asteroid_castle()
 {
     LevelRuntimeData level(3, true, &headless_level_data_hooks());
-    GameWorld& w = level.world();
-    og::mapgen::init_world(w, 2, 64, 64);
-    PixieData& g0 = w.grid_for_floor(0);
-    PixieData& g1 = w.grid_for_floor(1);
+    StackDraft draft(level.world());
+    og::mapgen::init_world(draft, 2, 64, 64);
+    PixieData& g0 = draft.grid(0); // the asteroid
+    PixieData& g1 = draft.grid(1); // the sky above it
 
-    // --- Floor 0 genre paint: bare grey rock (the autotiler mixes the four
-    // cobble faces), cut to the asteroid's ragged outline after smoothing.
+    // --- The asteroid's genre paint: bare grey rock (the autotiler mixes
+    // the four cobble faces), cut to its ragged outline after smoothing.
     og::mapgen::paint_rect(g0, 3, 4, 60, 59, PIX_COBBLE_1);
     // The castle: walls 2 thick, the court, the east gate (3 wide, on the
     // court's centre row), the big-door row and the vestibule behind it.
@@ -921,13 +920,13 @@ void build_asteroid_castle()
     og::mapgen::paint_rect(g0, 22, 29, 23, 31, PIX_COBBLE_1);
     og::mapgen::paint_rect(g0, 14, 43, 16, 43, PIX_COBBLE_1);
     og::mapgen::paint_rect(g0, 14, 44, 16, 45, PIX_COBBLE_1);
-    // --- Floor 1 genre paint: the deck.
+    // --- The sky's genre paint: the deck.
     og::mapgen::paint_rect(g1, 46, 7, 52, 13, PIX_COBBLE_1);
 
-    og::mapgen::smooth_world(w);
+    og::mapgen::smooth_world(draft);
     mend_cracked_walls(g0);
 
-    // --- Floor 0, inert tiles (after smoothing).
+    // --- The asteroid, inert tiles (after smoothing).
     // The spike band: two tiles of jagged ground all around the walls
     // (impassable to walkers and flyers alike).
     for (int y = 13; y <= 48; ++y)
@@ -1144,14 +1143,15 @@ void build_asteroid_castle()
     // nothing ever stands under the Big One.
     og::mapgen::paint_rect(g0, 46, 7, 52, 13, PIX_VOID1);
 
-    // --- Floor 1, inert: sky everywhere, the deck striped purple and grey.
+    // --- The sky, inert: air everywhere, the deck striped purple and grey.
     og::mapgen::paint_rect(g1, 0, 0, 63, 63, PIX_AIR);
     for (int y = 7; y <= 13; ++y)
         og::mapgen::paint_rect(g1, 46, y, 52, y,
                                (y - 7) % 2 == 0 ? PIX_CARPET_M : PIX_PAVEMENT1);
-    // The 3-wide Z-stair on the north ledge: up on floor 0, down on 1.
+    // The 3-wide stair on the north ledge: up from the asteroid, down from
+    // the rock.
     for (int x = 48; x <= 50; ++x)
-        og::mapgen::stair_pair(w, 0, x, 7);
+        og::mapgen::stair_pair(draft, 0, x, 7);
 
     // The space wind needs its drifts: 40+ snow tiles force snow weather.
     {
@@ -1169,7 +1169,8 @@ void build_asteroid_castle()
     // the castle, piling up against the spikes or finding the gate.
     auto post = [&](int family, int tx, int ty)
     {
-        og::mapgen::place_living(w, family, 1, 0, tx, ty, 1, /*guard=*/true);
+        og::mapgen::place_living(draft, family, 1, 0, tx, ty, 1,
+                                 /*guard=*/true);
     };
     post(FAMILY_SKELETON, 30, 30); // the gate watcher
     post(FAMILY_ORC, 34, 24);
@@ -1181,16 +1182,16 @@ void build_asteroid_castle()
     post(FAMILY_SKELETON, 49, 48); // the pen
     post(FAMILY_SMALL_SLIME, 47, 51);
     post(FAMILY_SMALL_SLIME, 52, 51);
-    // The Big One on the Balloon Rock (floor 1), awake and visible.
+    // The Big One on the Balloon Rock (the sky above), visible from below.
     {
-        walker* golem = og::mapgen::place_living(w, FAMILY_GOLEM, 1, 1, 47,
-                                                 10, 1, /*guard=*/true);
+        walker* golem = og::mapgen::place_living(draft, FAMILY_GOLEM, 1, 1,
+                                                 47, 10, 1, /*guard=*/true);
         if (golem != nullptr)
             golem->stats()->name = "Big One";
     }
     auto raider = [&](int family, int tx, int ty, int lvl, int delay)
     {
-        return og::mapgen::place_living(w, family, 1, 0, tx, ty, lvl,
+        return og::mapgen::place_living(draft, family, 1, 0, tx, ty, lvl,
                                         /*guard=*/false, /*hold_post=*/false,
                                         /*specials_disabled=*/false, delay);
     };
@@ -1212,7 +1213,7 @@ void build_asteroid_castle()
 
     // --- Team 0: the Purple Man holds the ground beside the east gate.
     if (walker* ally = og::mapgen::place_living(
-            w, FAMILY_BARBARIAN, 0, 0, 26, 27, 2, /*guard=*/true,
+            draft, FAMILY_BARBARIAN, 0, 0, 26, 27, 2, /*guard=*/true,
             /*hold_post=*/true))
         ally->stats()->name = "Purple Man";
 
@@ -1221,19 +1222,19 @@ void build_asteroid_castle()
                           {15, 33}, {12, 27}, {18, 27}, {12, 33}, {18, 33},
                           {15, 36}, {12, 36}, {18, 36}, {15, 24}, {12, 24},
                           {18, 24}, {15, 39}})
-        og::mapgen::place_start(w, 0, s.first, s.second);
+        og::mapgen::place_start(draft, 0, s.first, s.second);
 
     // --- The big door: three neutral doors at key 3.
     for (int x = 14; x <= 16; ++x)
-        if (walker* d = og::mapgen::place(w, Order::Weapon, FAMILY_DOOR, 4, 0,
-                                          x, 43))
+        if (walker* d = og::mapgen::place(draft, Order::Weapon, FAMILY_DOOR,
+                                          4, 0, x, 43))
             d->stats()->set_level(3);
 
     // --- Treasure.
-    auto treasure = [&](int family, int floor, int tx, int ty, int lvl)
+    auto treasure = [&](int family, int storey, int tx, int ty, int lvl)
     {
-        walker* t =
-            og::mapgen::place(w, Order::Treasure, family, 0, floor, tx, ty);
+        walker* t = og::mapgen::place(draft, Order::Treasure, family, 0,
+                                      storey, tx, ty);
         if (t != nullptr && lvl > 0)
             t->stats()->set_level(static_cast<short>(lvl));
     };
@@ -1249,31 +1250,33 @@ void build_asteroid_castle()
     for (const auto& d : {std::pair{11, 30}, {20, 30}, {30, 36}, {44, 6}})
         treasure(FAMILY_DRUMSTICK, 0, d.first, d.second, 0);
     treasure(FAMILY_SPEED_POTION, 1, 46, 13, 0);
-    og::mapgen::place_exit(w, 0, 15, 45, kAsteroidCastleExit);
+    og::mapgen::place_exit(draft, 0, 15, 45, kAsteroidCastleExit);
 
     // --- Set dressing (last).
     for (const auto& t : {std::pair{8, 15}, {23, 15}, {8, 46}, {23, 46},
                           {22, 28}, {22, 32}, {13, 43}, {17, 43}, {12, 16},
                           {15, 16}, {19, 16}})
-        og::mapgen::paint_decor(w, 0, t.first, t.second, DECOR_TORCH1);
-    og::mapgen::paint_decor(w, 0, 13, 42, DECOR_BRAZIER);
-    og::mapgen::paint_decor(w, 0, 17, 42, DECOR_BRAZIER);
+        og::mapgen::paint_decor(draft, 0, t.first, t.second, DECOR_TORCH1);
+    og::mapgen::paint_decor(draft, 0, 13, 42, DECOR_BRAZIER);
+    og::mapgen::paint_decor(draft, 0, 17, 42, DECOR_BRAZIER);
     for (const auto& b : {std::pair{24, 20}, {25, 38}, {15, 13}, {6, 30},
                           {16, 48}})
-        og::mapgen::paint_decor(w, 0, b.first, b.second, DECOR_BONES);
-    og::mapgen::paint_decor(w, 0, 46, 46, DECOR_BOULDER_1);
-    og::mapgen::paint_decor(w, 0, 53, 46, DECOR_BOULDER_2);
-    og::mapgen::paint_decor(w, 0, 46, 52, DECOR_BOULDER_3);
-    og::mapgen::paint_decor(w, 0, 53, 52, DECOR_BOULDER_4);
+        og::mapgen::paint_decor(draft, 0, b.first, b.second, DECOR_BONES);
+    og::mapgen::paint_decor(draft, 0, 46, 46, DECOR_BOULDER_1);
+    og::mapgen::paint_decor(draft, 0, 53, 46, DECOR_BOULDER_2);
+    og::mapgen::paint_decor(draft, 0, 46, 52, DECOR_BOULDER_3);
+    og::mapgen::paint_decor(draft, 0, 53, 52, DECOR_BOULDER_4);
     // The mast on the Balloon Rock.
-    og::mapgen::paint_decor(w, 1, 52, 8, DECOR_COLUMN_TOP);
-    og::mapgen::paint_decor(w, 1, 52, 9, DECOR_COLUMN_BOTTOM);
+    og::mapgen::paint_decor(draft, 1, 52, 8, DECOR_COLUMN_TOP);
+    og::mapgen::paint_decor(draft, 1, 52, 9, DECOR_COLUMN_BOTTOM);
     // Boulders on the open yard, never in the landing ring around the
     // pit (44..54, 5..15), the pen or the gate apron.
-    og::mapgen::scatter_boulders(w, kScatterSeed, 0, 27, 16, 43, 58, 37);
-    og::mapgen::scatter_boulders(w, kScatterSeed, 0, 44, 16, 58, 42, 37);
-    og::mapgen::scatter_boulders(w, kScatterSeed, 0, 55, 5, 58, 15, 37);
-    og::mapgen::scatter_boulders(w, kScatterSeed, 0, 27, 6, 43, 15, 37);
+    og::mapgen::scatter_boulders(draft, kScatterSeed, 0, 27, 16, 43, 58,
+                                 37);
+    og::mapgen::scatter_boulders(draft, kScatterSeed, 0, 44, 16, 58, 42,
+                                 37);
+    og::mapgen::scatter_boulders(draft, kScatterSeed, 0, 55, 5, 58, 15, 37);
+    og::mapgen::scatter_boulders(draft, kScatterSeed, 0, 27, 6, 43, 15, 37);
     // Rubble on the crater rims (never beside a unit or a pad).
     for (const Crater& c : kCraters)
         for (int y = 0; y < 64; ++y)
@@ -1289,31 +1292,31 @@ void build_asteroid_castle()
                     continue;
                 if (hash(x, y, 35u) % 3u != 0u)
                     continue;
-                if (og::mapgen::cell_near_entity(w, 0, x, y, 1))
+                if (og::mapgen::cell_near_entity(draft, 0, x, y, 1))
                     continue;
                 og::mapgen::paint_decor(
-                    w, 0, x, y,
+                    draft, 0, x, y,
                     static_cast<unsigned char>(DECOR_BOULDER_1 +
                                                hash(x, y, 36u) % 4u));
             }
     // Gravel over the bare rock and the dust.
-    og::mapgen::scatter_decor(w, kScatterSeed, 0, 0, 0, 63, 63, 9,
+    og::mapgen::scatter_decor(draft, kScatterSeed, 0, 0, 0, 63, 63, 9,
                               DECOR_PEBBLES,
                               {og::mapgen::ScatterGround::Cobble,
                                og::mapgen::ScatterGround::Ash});
 
-    save_level_files(w, 3, "The Asteroid Castle",
-                     {
-                         "From the dream-log of a young",
-                         "commander: our castle stands on",
-                         "an asteroid, spikes all around.",
-                         "Bad guys ride the space wind and",
-                         "think it is their castle. The",
-                         "spikes catch them. The Big One",
-                         "sits on the Balloon Rock. Make",
-                         "him fall, take the key, go home.",
-                     },
-                     3, 9000);
+    save_mission_files(draft, 3, "The Asteroid Castle",
+                       {
+                           "From the dream-log of a young",
+                           "commander: our castle stands on",
+                           "an asteroid, spikes all around.",
+                           "Bad guys ride the space wind and",
+                           "think it is their castle. The",
+                           "spikes catch them. The Big One",
+                           "sits on the Balloon Rock. Make",
+                           "him fall, take the key, go home.",
+                       },
+                       3, 9000);
 }
 
 void write_campaign_yaml(const std::string& path)
@@ -1366,11 +1369,11 @@ void write_icon(const std::string& path)
         fail(std::format("cannot write {}", path));
 }
 
-// --- Self-check: reload the packaged level and audit everything. -------------
+// --- Self-check: reload the packaged mission and audit everything. -----------
 struct ExpectedLevel
 {
     int id;
-    int floors;
+    std::vector<int> levels; // the mission's level numbers, entry first
     const char* title;
     int start_markers;
     int team0_livings;
@@ -1391,9 +1394,22 @@ void self_check_level(const ExpectedLevel& ex, const std::set<int>& registered)
         return;
     }
     GameWorld& world = level.world();
-    if (world.floor_count() != ex.floors)
-        fail(std::format("self-check scen{}: floor_count {} != expected {}",
-                         ex.id, world.floor_count(), ex.floors));
+    std::vector<int> numbers;
+    for (int i = 0; i < og::mission::level_count(world); ++i)
+    {
+        GameWorld& lv = *og::mission::level_at(world, i);
+        numbers.push_back(lv.id);
+        if (!lv.grid.valid() || lv.grid.w != 64 || lv.grid.h != 64)
+            fail(std::format("self-check scen{}: level {} has no 64x64 grid",
+                             ex.id, lv.id));
+        if (i > 0 && (lv.type & GameWorld::TYPE_INTERIOR) == 0)
+            fail(std::format("self-check scen{}: level {} is not marked "
+                             "interior", ex.id, lv.id));
+    }
+    if (numbers != ex.levels)
+        fail(std::format("self-check scen{}: the mission holds {} levels, "
+                         "not the {} designed", ex.id, numbers.size(),
+                         ex.levels.size()));
     if (world.title != ex.title)
         fail(std::format("self-check scen{}: title '{}' != '{}'", ex.id,
                          world.title, ex.title));
@@ -1403,20 +1419,18 @@ void self_check_level(const ExpectedLevel& ex, const std::set<int>& registered)
                              "the {}-char budget", ex.id, line,
                              kBriefingLineBudget));
 
-    // Army audit: exact per-team living/generator/marker counts, the v10
-    // per-NPC extras round-trip, allied guards hold post, and headroom
-    // under the engine's living cap.
+    // Army audit over every level of the mission: exact per-team
+    // living/generator/marker counts, the v10 per-NPC extras round-trip,
+    // allied guards hold post, and headroom under the engine's living cap.
     int livings[MAX_TEAM + 1] = {};
     int generators[MAX_TEAM + 1] = {};
     int total_livings = 0;
     int starts = 0;
     int delayed = 0;
     int no_specials = 0;
-    for (const auto& uptr : world.oblist)
+    og::mission::for_each_object(world, [&](walker& w)
     {
-        walker* ob = uptr.get();
-        if (ob == nullptr)
-            continue;
+        walker* ob = &w;
         if (ob->spawn_delay() > 0)
             ++delayed;
         if (ob->specials_disabled())
@@ -1439,7 +1453,7 @@ void self_check_level(const ExpectedLevel& ex, const std::set<int>& registered)
                              static_cast<int>(ob->family())));
         const int team = ob->team_num();
         if (team < 0 || team > MAX_TEAM)
-            continue;
+            return;
         if (ob->query_order() == Order::Living)
         {
             ++livings[team];
@@ -1450,7 +1464,7 @@ void self_check_level(const ExpectedLevel& ex, const std::set<int>& registered)
         else if (ob->query_order() == Order::Special &&
                  ob->family() == FAMILY_RESERVED_TEAM && team == 0)
             ++starts;
-    }
+    });
     if (starts != ex.start_markers)
         fail(std::format("self-check scen{}: {} start markers, expected {}",
                          ex.id, starts, ex.start_markers));
@@ -1474,15 +1488,17 @@ void self_check_level(const ExpectedLevel& ex, const std::set<int>& registered)
                          "MAXOBS={} living cap", ex.id, total_livings,
                          MAXOBS));
 
-    // Exit-destination audit against the registered id set.
+    // Exit-destination audit against the registered id set, over the
+    // effects list of every level of the mission.
     std::vector<int> destinations;
-    for (const auto& uptr : world.fxlist)
-    {
-        walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Treasure &&
-            ob->family() == FAMILY_EXIT)
-            destinations.push_back(ob->stats()->level());
-    }
+    for (int i = 0; i < og::mission::level_count(world); ++i)
+        for (const auto& uptr : og::mission::level_at(world, i)->fxlist)
+        {
+            walker* ob = uptr.get();
+            if (ob != nullptr && ob->query_order() == Order::Treasure &&
+                ob->family() == FAMILY_EXIT)
+                destinations.push_back(ob->stats()->level());
+        }
     if (destinations != ex.exit_destinations)
         fail(std::format("self-check scen{}: exit-destination set does not "
                          "match the design ({} exits found)", ex.id,
@@ -1492,10 +1508,11 @@ void self_check_level(const ExpectedLevel& ex, const std::set<int>& registered)
             fail(std::format("self-check scen{}: exit destination {} not in "
                              "the package", ex.id, dest));
 
-    // The og::mapgen audits: footing, stair pairing/clearance, fall
-    // lines, ground reachability of every foe + generator + exit from the
-    // lead marker, and generator spawn egress. The audits swap the
-    // installed context's world themselves.
+    // The og::mapgen audits over the mission: footing, stair
+    // pairing/clearance, fall lines, ground reachability of every foe +
+    // generator + exit from the lead marker (up and down the stairs), and
+    // generator spawn egress. The audits swap the installed context's world
+    // themselves.
     for (const std::string& err : og::mapgen::audit_footing(world))
         fail(std::format("self-check scen{}: {}", ex.id, err));
     for (const std::string& err : og::mapgen::audit_stairs(world))
@@ -1504,7 +1521,8 @@ void self_check_level(const ExpectedLevel& ex, const std::set<int>& registered)
         fail(std::format("self-check scen{}: {}", ex.id, err));
     for (const std::string& err : og::mapgen::audit_reachability(world))
         fail(std::format("self-check scen{}: {}", ex.id, err));
-    for (const std::string& err : og::mapgen::audit_generator_spawn_exits(world))
+    for (const std::string& err :
+         og::mapgen::audit_generator_spawn_exits(world))
         fail(std::format("self-check scen{}: {}", ex.id, err));
 }
 
@@ -1646,30 +1664,30 @@ void self_check_castle_script()
     current_game = prev;
 }
 
-// The asteroid's dream script, end to end on the packaged level: one tick
-// runs asteroid.lua's on_load (every hostile under the seven-tile sight
-// cap, the Big One on the rock at sight 0 and still posted); a hostile on
-// the spike band loses hitpoints; a crew member three tiles from the deck
-// wakes the Big One, who walks off the rock, falls and lands crippled;
-// and the stairs branch (a golem arriving on floor 0 over the deck)
-// names him the Stomper.
+// The asteroid's dream script, end to end on the packaged mission: one tick
+// runs asteroid.lua's on_load (every hostile in either level under the
+// seven-tile sight cap, the Big One on the rock at sight 0 and still
+// posted); a hostile on the spike band loses hitpoints; a crew member three
+// tiles from the deck wakes the Big One, who walks off the sleeping rock,
+// drops to the asteroid and lands crippled; and the stairs branch (a golem
+// arriving on the asteroid under the deck) names him the Stomper.
 namespace asteroid_check {
+constexpr int kRockLevel = 1031; // the sky above the asteroid
+
 walker* find_golem(GameWorld& world)
 {
-    for (const auto& uptr : world.oblist)
+    return og::mission::find_object(world, [](const walker& ob)
     {
-        walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Living &&
-            !ob->dead() && ob->family() == FAMILY_GOLEM && ob->team_num() == 1)
-            return ob;
-    }
-    return nullptr;
+        return ob.query_order() == Order::Living && !ob.dead() &&
+               ob.family() == FAMILY_GOLEM && ob.team_num() == 1;
+    });
 }
 } // namespace asteroid_check
 
 void self_check_asteroid_script()
 {
     using asteroid_check::find_golem;
+    using asteroid_check::kRockLevel;
     for (int pass = 0; pass < 2; ++pass)
     {
         LevelRuntimeData level(3, true, &headless_level_data_hooks());
@@ -1690,6 +1708,13 @@ void self_check_asteroid_script()
             return;
         }
         GameWorld& world = level.world();
+        GameWorld* rock = og::mission::level_by_id(world, kRockLevel);
+        if (rock == nullptr)
+        {
+            fail("self-check: scen3 has no rock level above it");
+            current_game = prev;
+            return;
+        }
         world.tick();
         walker* golem = find_golem(world);
         if (golem == nullptr)
@@ -1700,20 +1725,19 @@ void self_check_asteroid_script()
         }
         if (pass == 0)
         {
-            for (const auto& uptr : world.oblist)
+            og::mission::for_each_object(world, [](walker& ob)
             {
-                walker* ob = uptr.get();
-                if (ob != nullptr && ob->query_order() == Order::Living &&
-                    ob->team_num() == 1 && ob->lineofsight() > 7)
+                if (ob.query_order() == Order::Living && ob.team_num() == 1 &&
+                    ob.lineofsight() > 7)
                     fail("self-check: a scen3 hostile escaped the sight cap");
-            }
+            });
             if (golem->lineofsight() != 0 || golem->act_type() != ACT_GUARD ||
-                golem->floor() != 1)
-                fail(std::format("self-check: the Big One on the rock has "
-                                 "sight {} act {} floor {}, expected 0/guard/1",
+                og::mission::level_of(*golem) != rock)
+                fail(std::format("self-check: the Big One has sight {} act {} "
+                                 "on the rock {}, expected 0/guard/yes",
                                  golem->lineofsight(),
                                  static_cast<int>(golem->act_type()),
-                                 golem->floor()));
+                                 og::mission::level_of(*golem) == rock));
             // The spikes: the gate watcher set down against the band.
             walker* watcher = nullptr;
             for (const auto& uptr : world.oblist)
@@ -1721,7 +1745,8 @@ void self_check_asteroid_script()
                 walker* ob = uptr.get();
                 if (ob != nullptr && ob->query_order() == Order::Living &&
                     ob->family() == FAMILY_SKELETON &&
-                    ob->xpos() == 30 * GRID_SIZE && ob->ypos() == 30 * GRID_SIZE)
+                    ob->xpos() == 30 * GRID_SIZE &&
+                    ob->ypos() == 30 * GRID_SIZE)
                     watcher = ob;
             }
             if (watcher == nullptr)
@@ -1740,7 +1765,8 @@ void self_check_asteroid_script()
             if (!(watcher->stats()->hitpoints() < hp0))
                 fail("self-check: the spike band did not bite a raider "
                      "up against it");
-            // The fall: a crew member at the pit's west edge wakes him.
+            // The fall: a crew member on the asteroid at the pit's west
+            // edge wakes him.
             walker* lure = world.add_ob(Order::Living, FAMILY_SOLDIER);
             if (lure == nullptr)
             {
@@ -1751,7 +1777,6 @@ void self_check_asteroid_script()
             lure->set_team_num(0);
             lure->set_real_team_num(0);
             lure->set_act_type(ACT_SIT);
-            lure->set_floor(0);
             lure->setxy(static_cast<short>(44 * GRID_SIZE),
                         static_cast<short>(12 * GRID_SIZE));
             lure->stats()->set_max_hitpoints(30000.0f);
@@ -1764,23 +1789,28 @@ void self_check_asteroid_script()
             for (int t = 0; t < 60 && golem->stats()->name == "Big One"; ++t)
                 world.tick();
             // Landed this tick: hp cut to 90 (one regen tick may follow).
-            if (golem->floor() != 0 || golem->stats()->name != "Fallen One" ||
+            if (og::mission::level_of(*golem) != &world ||
+                golem->stats()->name != "Fallen One" ||
                 golem->stats()->hitpoints() > 92.0f ||
                 golem->stats()->hitpoints() < 89.0f ||
                 golem->stepsize() != 4.0f || golem->lineofsight() != 7)
                 fail(std::format("self-check: the Big One did not fall "
-                                 "crippled (floor {}, name '{}', hp {}, "
-                                 "step {}, sight {})", golem->floor(),
+                                 "crippled (on the asteroid {}, name '{}', "
+                                 "hp {}, step {}, sight {})",
+                                 og::mission::level_of(*golem) == &world,
                                  golem->stats()->name,
                                  golem->stats()->hitpoints(),
                                  golem->stepsize(), golem->lineofsight()));
         }
         else
         {
-            // The stairs branch: arriving on floor 0 with the deck above.
-            golem->change_floor(0);
-            golem->setxy(static_cast<short>(48 * GRID_SIZE),
-                         static_cast<short>(7 * GRID_SIZE));
+            // The stairs branch: arriving on the asteroid with the deck
+            // above him.
+            if (!og::mission::move_now(*golem, world,
+                                       static_cast<std::int16_t>(48 * GRID_SIZE),
+                                       static_cast<std::int16_t>(7 * GRID_SIZE)))
+                fail("self-check: the Big One could not be set down on the "
+                     "asteroid");
             world.tick();
             if (golem->stats()->name != "Stomper" ||
                 golem->stats()->hitpoints() > 182.0f ||
@@ -1880,12 +1910,12 @@ int main(int argc, char* argv[])
         {
             const std::set<int> registered = {1, 2, 3};
             const ExpectedLevel expectations[] = {
-                // {id, floors, title, starts, t0 liv/gen, t1 liv/gen,
+                // {id, levels, title, starts, t0 liv/gen, t1 liv/gen,
                 //  delayed, specials-disabled, exit destinations}
-                {1, 1, "The Raspberry Isle", 16, 0, 0, 19, 3, 3, 1, {2}},
-                {2, 1, "The Castle of Gold", 12, 0, 1, 27, 0, 23, 0,
+                {1, {1}, "The Raspberry Isle", 16, 0, 0, 19, 3, 3, 1, {2}},
+                {2, {2}, "The Castle of Gold", 12, 0, 1, 27, 0, 23, 0,
                  {kCastleOfGoldExit}},
-                {3, 2, "The Asteroid Castle", 16, 1, 0, 22, 0, 11, 0,
+                {3, {3, 1031}, "The Asteroid Castle", 16, 1, 0, 22, 0, 11, 0,
                  {kAsteroidCastleExit}},
             };
             for (const ExpectedLevel& e : expectations)

@@ -161,7 +161,6 @@ local function flash_at(x, y)
     return
   end
   f.ani_type = C.ANI_EXPAND_8
-  f:set_floor(0)
   f:setxy(x, y)
 end
 
@@ -169,7 +168,7 @@ local function landing_for(ent)
   for i = 1, #LANDINGS do
     local px = LANDINGS[i][1] * C.GRID_SIZE
     local py = LANDINGS[i][2] * C.GRID_SIZE
-    if og.spawn_spot_clear(ent, px, py, 0) then
+    if og.spawn_spot_clear(ent, px, py) then
       return px, py
     end
   end
@@ -193,12 +192,11 @@ local function spawn_ghost(level, name)
   g:s_set_level(level)
   g:set_difficulty(level)
   g:s_set_name(name)
-  g:set_floor(0)
   for dy = -2, 2 do
     for dx = -2, 2 do
       local px = TENT_X + dx * C.GRID_SIZE
       local py = TENT_Y + dy * C.GRID_SIZE
-      if og.spawn_spot_clear(g, px, py, 0) then
+      if og.spawn_spot_clear(g, px, py) then
         g:setxy(px, py)
         return g
       end
