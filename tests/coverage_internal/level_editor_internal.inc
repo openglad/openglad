@@ -2808,10 +2808,10 @@ int level_editor_test_exercise_internal_helpers()
         // level above, and leaves the other level as it was (its size, its
         // tiles, its objects). The mission keeps both levels throughout.
         {
-            GameWorld& entry = data.level->world();
-            check(og::mission::level_count(entry) == 1);
+            GameWorld& root = data.level->world();
+            check(og::mission::level_count(root) == 1);
             check(data.add_level_above());
-            GameWorld* const upper = og::mission::level_at(entry, 1);
+            GameWorld* const upper = og::mission::level_at(root, 1);
             check(upper != nullptr);
             struct LevelPicture
             {
@@ -2844,20 +2844,20 @@ int level_editor_test_exercise_internal_helpers()
                                    });
             };
             // Both levels still in the mission, in their places (the level
-            // above would be gone with a mission dropped from the entry).
-            const auto mission_kept = [&entry, upper] {
-                return og::mission::level_count(entry) == 2 &&
-                       og::mission::level_at(entry, 1) == upper &&
-                       og::mission::level_above(entry) == upper;
+            // above would be gone with a mission dropped from the entry level).
+            const auto mission_kept = [&root, upper] {
+                return og::mission::level_count(root) == 2 &&
+                       og::mission::level_at(root, 1) == upper &&
+                       og::mission::level_above(root) == upper;
             };
             for (int index = 0; upper != nullptr && index < 2; ++index)
             {
                 eds().current_level = index;
                 GameWorld& edited = data.edited_level();
-                GameWorld& other = (index == 0) ? *upper : entry;
-                check(&edited == ((index == 0) ? &entry : upper));
+                GameWorld& other = (index == 0) ? *upper : root;
+                check(&edited == ((index == 0) ? &root : upper));
                 // Each level holds a soldier and a lone carpet tile.
-                for (GameWorld* level : {&entry, upper})
+                for (GameWorld* level : {&root, upper})
                 {
                     walker* soldier = level->add_ob(Order::Living, FAMILY_SOLDIER);
                     check(soldier != nullptr);
@@ -2931,11 +2931,11 @@ int level_editor_test_exercise_internal_helpers()
                 eds().current_level = 1;
                 check(data.remove_top_level());
             }
-            check(og::mission::level_count(entry) == 1);
+            check(og::mission::level_count(root) == 1);
             eds().current_level = 0;
-            entry.resize_grid(6, 6);
+            root.resize_grid(6, 6);
             data.drop_mismatched_decor_planes();
-            entry.delete_level_objects();
+            root.delete_level_objects();
             data.restart_minimap();
         }
 
