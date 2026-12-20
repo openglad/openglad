@@ -178,7 +178,7 @@ bool make_probe_kit(GameWorld& world, ProbeKit& kit)
 
 // One-tile probe at exact grid alignment: consults exactly cell (tx, ty).
 std::array<bool, 5> passability_vector(GameWorld& world, const ProbeKit& kit,
-                                       int tx, int ty, int floor)
+                                       int tx, int ty)
 {
     std::array<bool, 5> out{};
     const std::array<walker*, 5> probes = kit.all();
@@ -186,7 +186,7 @@ std::array<bool, 5> passability_vector(GameWorld& world, const ProbeKit& kit,
     {
         out[i] = world.query_grid_passable(
             static_cast<float>(tx * GRID_SIZE),
-            static_cast<float>(ty * GRID_SIZE), probes[i], floor);
+            static_cast<float>(ty * GRID_SIZE), probes[i]);
     }
     return out;
 }
@@ -194,14 +194,13 @@ std::array<bool, 5> passability_vector(GameWorld& world, const ProbeKit& kit,
 // Hidden-eligibility of a cell: the four TYPE_TREES concealment consumers
 // (forestwalk hide, weapon lineofsight decay, the draw-suppression pair) all
 // reduce to "base genre is TREES, or the decor plane conceals here".
-bool conceal_eligible(GameWorld& world, int tx, int ty, int floor)
+bool conceal_eligible(GameWorld& world, int tx, int ty)
 {
-    return world.smoother_for_floor(floor).query_genre_x_y(tx, ty) ==
-               TYPE_TREES ||
-           world.decor_conceals_at(floor, tx, ty);
+    return world.mysmoother.query_genre_x_y(tx, ty) == TYPE_TREES ||
+           world.decor_conceals_at(0, tx, ty);
 }
 
-// damage_tile semantics probe (floor 0 only — the legacy single-grid API).
+// damage_tile semantics probe.
 // NOT raw return-byte equality: damage_tile returns the tile byte, which
 // changed by construction on migrated cells. We compare "a grid transform
 // occurred" plus the resulting cell's passability class, then restore the
@@ -225,7 +224,7 @@ DamageProbe damage_probe(GameWorld& world, const ProbeKit& kit, int tx, int ty)
     (void)world.damage_tile(static_cast<short>(tx * GRID_SIZE),
                             static_cast<short>(ty * GRID_SIZE));
     result.transformed = world.grid.data[loc] != before;
-    result.post_pass = passability_vector(world, kit, tx, ty, 0);
+    result.post_pass = passability_vector(world, kit, tx, ty);
     world.grid.data[loc] = before;
     world.clear_grid_dirty_tiles();
     return result;
@@ -234,25 +233,24 @@ DamageProbe damage_probe(GameWorld& world, const ProbeKit& kit, int tx, int ty)
 // Cell-local equivalence: the audits every migrated cell must pass, and the
 // per-cell body of the post-reload proof sweep.
 bool cell_equivalent(GameWorld& old_world, GameWorld& new_world,
-                     const ProbeKit& kit, int floor, int tx, int ty,
-                     std::string* why)
+                     const ProbeKit& kit, int tx, int ty, std::string* why)
 {
-    if (passability_vector(old_world, kit, tx, ty, floor) !=
-        passability_vector(new_world, kit, tx, ty, floor))
+    if (passability_vector(old_world, kit, tx, ty) !=
+        passability_vector(new_world, kit, tx, ty))
     {
         if (why != nullptr)
             *why = "passability";
         return false;
     }
-    if (conceal_eligible(old_world, tx, ty, floor) !=
-        conceal_eligible(new_world, tx, ty, floor))
+    if (conceal_eligible(old_world, tx, ty) !=
+        conceal_eligible(new_world, tx, ty))
     {
         if (why != nullptr)
             *why = "concealment";
         return false;
     }
-    if (floor == 0 && !(damage_probe(old_world, kit, tx, ty) ==
-                        damage_probe(new_world, kit, tx, ty)))
+    if (!(damage_probe(old_world, kit, tx, ty) ==
+          damage_probe(new_world, kit, tx, ty)))
     {
         if (why != nullptr)
             *why = "damage";
@@ -272,16 +270,15 @@ bool door_frame_wall_above(GameWorld& world, walker* door)
 }
 
 // Mirror of the render-side weather outdoor vote
-// (single_floor_reads_outdoor, src/interface/render/effects.cpp): count the
-// open-sky genres over floor 0. Reported per level, never a failure — the
-// weather FX is cfg-gated OFF by default and migrated boulder cells
-// genuinely are outdoor ground.
+// (src/interface/render/effects.cpp): count the open-sky genres over the
+// level. Reported per level, never a failure — the weather FX is cfg-gated
+// OFF by default and migrated boulder cells genuinely are outdoor ground.
 int outdoor_votes(GameWorld& world)
 {
-    const PixieData& grid = world.grid_for_floor(0);
+    const PixieData& grid = world.grid;
     if (!grid.valid())
         return 0;
-    smoother& sm = world.smoother_for_floor(0);
+    smoother& sm = world.mysmoother;
     int outdoor = 0;
     for (int y = 0; y < static_cast<int>(grid.h); ++y)
         for (int x = 0; x < static_cast<int>(grid.w); ++x)
@@ -310,21 +307,21 @@ int outdoor_votes(GameWorld& world)
 // Transform: mapping application + cell-local fallback.
 // ---------------------------------------------------------------------------
 
-unsigned char* decor_cell(GameWorld& world, int floor, int tx, int ty)
+unsigned char* decor_cell(GameWorld& world, int tx, int ty)
 {
-    PixieData& dec = world.decor_for_floor(floor);
+    PixieData& dec = world.decor;
     if (!dec.valid())
         return nullptr;
     return &dec.data[static_cast<std::size_t>(tx) +
                      static_cast<std::size_t>(dec.w) * static_cast<std::size_t>(ty)];
 }
 
-void ensure_decor_plane(GameWorld& world, int floor)
+void ensure_decor_plane(GameWorld& world)
 {
-    PixieData& dec = world.decor_for_floor(floor);
+    PixieData& dec = world.decor;
     if (dec.valid())
         return;
-    const PixieData& g = world.grid_for_floor(floor);
+    const PixieData& g = world.grid;
     const std::size_t cells =
         static_cast<std::size_t>(g.w) * static_cast<std::size_t>(g.h);
     auto* buf = new unsigned char[cells];
@@ -421,8 +418,8 @@ unsigned char contextual_base(smoother& snapshot_smoother, int w, int h,
 }
 
 // Transform one level in place (work was freshly loaded from the same input
-// as old_world). Applies the mapping per floor, then reverts any cell that
-// fails a cell-local audit against the OLD world.
+// as old_world). Applies the mapping, then reverts any cell that fails a
+// cell-local audit against the OLD world.
 void migrate_world(int id, GameWorld& old_world, GameWorld& work,
                    const ProbeKit& kit, LevelReport& report)
 {
@@ -430,11 +427,9 @@ void migrate_world(int id, GameWorld& old_world, GameWorld& work,
     report.total_cells = static_cast<int>(old_world.grid.w) *
                          static_cast<int>(old_world.grid.h);
 
-    for (int f = 0; f < work.floor_count(); ++f)
+    PixieData& grid = work.grid;
+    if (grid.valid())
     {
-        PixieData& grid = work.grid_for_floor(f);
-        if (!grid.valid())
-            continue;
         const int w = grid.w;
         const int h = grid.h;
 
@@ -450,9 +445,9 @@ void migrate_world(int id, GameWorld& old_world, GameWorld& work,
                 const MappedTile* row = map_legacy_tile(grid.data[loc]);
                 if (row == nullptr || row->contextual)
                     continue;
-                ensure_decor_plane(work, f);
+                ensure_decor_plane(work);
                 grid.data[loc] = row->base;
-                *decor_cell(work, f, tx, ty) = row->decor;
+                *decor_cell(work, tx, ty) = row->decor;
                 migrated.emplace_back(tx, ty);
             }
         }
@@ -482,10 +477,10 @@ void migrate_world(int id, GameWorld& old_world, GameWorld& work,
                 const MappedTile* row = map_legacy_tile(grid.data[loc]);
                 if (row == nullptr || !row->contextual)
                     continue;
-                ensure_decor_plane(work, f);
+                ensure_decor_plane(work);
                 grid.data[loc] =
                     contextual_base(snapshot_smoother, w, h, tx, ty, *row);
-                *decor_cell(work, f, tx, ty) = row->decor;
+                *decor_cell(work, tx, ty) = row->decor;
                 migrated.emplace_back(tx, ty);
             }
         }
@@ -493,13 +488,13 @@ void migrate_world(int id, GameWorld& old_world, GameWorld& work,
         report.migrated_cells += static_cast<int>(migrated.size());
 
         // Cell-local audits with per-cell fallback to the legacy byte.
-        const PixieData& old_grid = old_world.grid_for_floor(f);
+        const PixieData& old_grid = old_world.grid;
         auto revert = [&](int tx, int ty) {
             const std::size_t loc = static_cast<std::size_t>(tx) +
                                     static_cast<std::size_t>(w) *
                                         static_cast<std::size_t>(ty);
             grid.data[loc] = old_grid.data[loc];
-            if (unsigned char* d = decor_cell(work, f, tx, ty))
+            if (unsigned char* d = decor_cell(work, tx, ty))
                 *d = DECOR_NONE;
             ++report.reverted_cells;
             --report.migrated_cells;
@@ -507,38 +502,35 @@ void migrate_world(int id, GameWorld& old_world, GameWorld& work,
         for (const auto& [tx, ty] : migrated)
         {
             std::string why;
-            if (!cell_equivalent(old_world, work, kit, f, tx, ty, &why))
+            if (!cell_equivalent(old_world, work, kit, tx, ty, &why))
             {
                 std::fprintf(stderr,
-                             "grid_migrate: scen%d floor %d cell (%d, %d): "
+                             "grid_migrate: scen%d cell (%d, %d): "
                              "%s mismatch — reverting to legacy byte\n",
-                             id, f, tx, ty, why.c_str());
+                             id, tx, ty, why.c_str());
                 revert(tx, ty);
             }
         }
 
-        // Door-frame genre audit (floor 0 doors; the load-time and runtime
-        // checks share the predicate): a migration must never flip the
-        // TYPE_WALL-ness of the cell above a door.
-        if (f == 0)
+        // Door-frame genre audit (the load-time and runtime checks share the
+        // predicate): a migration must never flip the TYPE_WALL-ness of the
+        // cell above a door.
+        for (auto& uptr : old_world.weaplist)
         {
-            for (auto& uptr : old_world.weaplist)
+            walker* door = uptr.get();
+            if (door == nullptr || door->family() != FAMILY_DOOR)
+                continue;
+            if (door_frame_wall_above(old_world, door) !=
+                door_frame_wall_above(work, door))
             {
-                walker* door = uptr.get();
-                if (door == nullptr || door->family() != FAMILY_DOOR)
-                    continue;
-                if (door_frame_wall_above(old_world, door) !=
-                    door_frame_wall_above(work, door))
-                {
-                    const int tx = door->xpos() / GRID_SIZE;
-                    const int ty = (door->ypos() / GRID_SIZE) - 1;
-                    std::fprintf(stderr,
-                                 "grid_migrate: scen%d door at (%d, %d): "
-                                 "frame genre flip — reverting cell above\n",
-                                 id, tx, ty + 1);
-                    if (tx >= 0 && ty >= 0 && tx < w && ty < h)
-                        revert(tx, ty);
-                }
+                const int tx = door->xpos() / GRID_SIZE;
+                const int ty = (door->ypos() / GRID_SIZE) - 1;
+                std::fprintf(stderr,
+                             "grid_migrate: scen%d door at (%d, %d): "
+                             "frame genre flip — reverting cell above\n",
+                             id, tx, ty + 1);
+                if (tx >= 0 && ty >= 0 && tx < w && ty < h)
+                    revert(tx, ty);
             }
         }
     }
@@ -563,7 +555,6 @@ struct EntityRecord
     int team;
     int x;
     int y;
-    int floor;
     float worldz;
     int level;
     std::string name;
@@ -599,7 +590,6 @@ record_list(const std::list<std::unique_ptr<walker>>& list)
             static_cast<int>(ob->team_num()),
             static_cast<int>(ob->xpos()),
             static_cast<int>(ob->ypos()),
-            static_cast<int>(ob->floor()),
             ob->worldz(),
             static_cast<int>(ob->stats()->level()),
             std::move(written_name),
@@ -657,17 +647,16 @@ void check_entity_streams(int id, GameWorld& old_world, GameWorld& new_world)
 // Byte-identity audit: every cell is either an exact copy of the legacy
 // byte (decor 0) or a product of the mapping table. Catches "the tool wrote
 // something the table does not sanction" and stale-plane classes outright.
-void check_cell_bytes(int id, GameWorld& old_world, GameWorld& new_world,
-                      int floor)
+void check_cell_bytes(int id, GameWorld& old_world, GameWorld& new_world)
 {
-    const PixieData& og = old_world.grid_for_floor(floor);
-    const PixieData& ng = new_world.grid_for_floor(floor);
-    const PixieData& nd = new_world.decor_for_floor(floor);
+    const PixieData& og = old_world.grid;
+    const PixieData& ng = new_world.grid;
+    const PixieData& nd = new_world.decor;
     const bool has_decor = nd.valid();
     if (has_decor && (nd.w != ng.w || nd.h != ng.h))
     {
-        fail(std::format("scen{} floor {}: decor plane dims {}x{} != grid "
-                         "{}x{}", id, floor, nd.w, nd.h, ng.w, ng.h));
+        fail(std::format("scen{}: decor plane dims {}x{} != grid {}x{}", id,
+                         nd.w, nd.h, ng.w, ng.h));
         return;
     }
     for (int ty = 0; ty < ng.h; ++ty)
@@ -683,17 +672,16 @@ void check_cell_bytes(int id, GameWorld& old_world, GameWorld& new_world,
                                                        : DECOR_NONE;
             if (decor_byte >= DECOR_MAX)
             {
-                fail(std::format("scen{} floor {} cell ({}, {}): decor byte "
-                                 "{} out of range", id, floor, tx, ty,
-                                 decor_byte));
+                fail(std::format("scen{} cell ({}, {}): decor byte {} out "
+                                 "of range", id, tx, ty, decor_byte));
                 continue;
             }
             if (decor_byte != DECOR_NONE &&
                 (new_byte == PIX_AIR || new_byte == PIX_ZSTAIR_UP ||
                  new_byte == PIX_ZSTAIR_DOWN || new_byte == PIX_VOID1))
             {
-                fail(std::format("scen{} floor {} cell ({}, {}): decor over "
-                                 "air/stair/void base {}", id, floor, tx, ty,
+                fail(std::format("scen{} cell ({}, {}): decor over "
+                                 "air/stair/void base {}", id, tx, ty,
                                  new_byte));
                 continue;
             }
@@ -710,9 +698,9 @@ void check_cell_bytes(int id, GameWorld& old_world, GameWorld& new_world,
             if (!exact_copy && !table_product)
             {
                 fail(std::format(
-                    "scen{} floor {} cell ({}, {}): byte {} -> base {} decor "
-                    "{} is neither a copy nor a mapping product", id, floor,
-                    tx, ty, old_byte, new_byte, decor_byte));
+                    "scen{} cell ({}, {}): byte {} -> base {} decor {} is "
+                    "neither a copy nor a mapping product", id, tx, ty,
+                    old_byte, new_byte, decor_byte));
             }
         }
     }
@@ -736,12 +724,6 @@ void check_equivalence(int id, GameWorld& old_world, GameWorld& new_world,
                          old_world.par_value, old_world.time_bonus_limit,
                          new_world.par_value, new_world.time_bonus_limit));
     }
-    if (old_world.floor_count() != new_world.floor_count())
-    {
-        fail(std::format("scen{}: floor_count {} != {}", id,
-                         old_world.floor_count(), new_world.floor_count()));
-        return;
-    }
     if (old_world.pixmaxx != new_world.pixmaxx ||
         old_world.pixmaxy != new_world.pixmaxy)
     {
@@ -753,28 +735,25 @@ void check_equivalence(int id, GameWorld& old_world, GameWorld& new_world,
 
     check_entity_streams(id, old_world, new_world);
 
-    for (int f = 0; f < old_world.floor_count(); ++f)
+    const PixieData& og = old_world.grid;
+    const PixieData& ng = new_world.grid;
+    if (!og.valid() || !ng.valid() || og.w != ng.w || og.h != ng.h)
     {
-        const PixieData& og = old_world.grid_for_floor(f);
-        const PixieData& ng = new_world.grid_for_floor(f);
-        if (!og.valid() || !ng.valid() || og.w != ng.w || og.h != ng.h)
-        {
-            fail(std::format("scen{} floor {}: grid dims mismatch", id, f));
-            continue;
-        }
-        check_cell_bytes(id, old_world, new_world, f);
+        fail(std::format("scen{}: grid dims mismatch", id));
+    }
+    else
+    {
+        check_cell_bytes(id, old_world, new_world);
         int bad_cells = 0;
         for (int ty = 0; ty < og.h && bad_cells < 8; ++ty)
         {
             for (int tx = 0; tx < og.w && bad_cells < 8; ++tx)
             {
                 std::string why;
-                if (!cell_equivalent(old_world, new_world, kit, f, tx, ty,
-                                     &why))
+                if (!cell_equivalent(old_world, new_world, kit, tx, ty, &why))
                 {
-                    fail(std::format(
-                        "scen{} floor {} cell ({}, {}): {} mismatch", id, f,
-                        tx, ty, why));
+                    fail(std::format("scen{} cell ({}, {}): {} mismatch", id,
+                                     tx, ty, why));
                     ++bad_cells;
                 }
             }
@@ -827,10 +806,10 @@ void check_equivalence(int id, GameWorld& old_world, GameWorld& new_world,
                 continue;
             const bool old_footing = old_world.query_grid_passable(
                 static_cast<float>(old_ob->xpos()),
-                static_cast<float>(old_ob->ypos()), old_ob, old_ob->floor());
+                static_cast<float>(old_ob->ypos()), old_ob);
             const bool new_footing = new_world.query_grid_passable(
                 static_cast<float>(new_ob->xpos()),
-                static_cast<float>(new_ob->ypos()), new_ob, new_ob->floor());
+                static_cast<float>(new_ob->ypos()), new_ob);
             if (old_footing != new_footing)
             {
                 fail(std::format(

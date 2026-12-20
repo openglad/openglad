@@ -17,8 +17,7 @@
 
 namespace {
 
-// Two walkers (one on a non-zero floor, so the optional "floor" key is
-// exercised), one effect, three events (the middle one carrying an escaped
+// Two walkers, one effect, three events (the middle one carrying an escaped
 // quote the path scanner has to cross), one weapon and two weapon-track
 // samples — one instance of every array the canonical emitter writes, in the
 // canonical order capture_state_dump would have left them in.
@@ -39,11 +38,11 @@ og::parity::StateDump make_synthetic_dump()
     d.walkers.push_back(og::parity::WalkerEntry{
         /*id*/ 1, /*family*/ "FAMILY_SOLDIER", /*team*/ 0, /*xpos*/ 100,
         /*ypos*/ 120, /*hp*/ 36.0f, /*max_hp*/ 40.0f, /*weapons_left*/ 2,
-        /*alive*/ true, /*floor*/ 0});
+        /*alive*/ true});
     d.walkers.push_back(og::parity::WalkerEntry{
         /*id*/ 2, /*family*/ "FAMILY_ORC", /*team*/ 1, /*xpos*/ 160,
         /*ypos*/ 120, /*hp*/ 12.5f, /*max_hp*/ 20.0f, /*weapons_left*/ 0,
-        /*alive*/ true, /*floor*/ 1});
+        /*alive*/ true});
 
     d.effects.push_back(og::parity::EffectEntry{
         /*id*/ 3, /*family*/ "FAMILY_EXPLOSION", /*xpos*/ 130, /*ypos*/ 120,
@@ -76,7 +75,7 @@ og::parity::StateDump make_synthetic_dump()
 // canonical_serialize(make_synthetic_dump()), pinned. Printed once and pasted;
 // test 1 is the guard that keeps it honest when the emitter moves.
 const std::string kBaseJson =
-    R"JSON({"effects":[{"family":"FAMILY_EXPLOSION","id":3,"xpos":130,"ypos":120}],"events":[{"a":11,"b":0,"kind":"play_sound","sequence":0,"text":"","tick":1},{"a":1,"b":0,"kind":"notification","sequence":0,"text":"he said \"go\"","tick":2},{"a":0,"b":113,"kind":"score_change","sequence":1,"text":"","tick":2}],"level_done":0,"level_tick_count":3,"rng_state":"0x2D0FD00D","schema_version":"v1","score_per_team":[5,0,0,0],"tick":3,"walkers":[{"alive":true,"family":"FAMILY_SOLDIER","hp":36.000000,"id":1,"max_hp":40.000000,"team":0,"weapons_left":2,"xpos":100,"ypos":120},{"alive":true,"family":"FAMILY_ORC","floor":1,"hp":12.500000,"id":2,"max_hp":20.000000,"team":1,"weapons_left":0,"xpos":160,"ypos":120}],"weapon_tracks":[{"family":"FAMILY_KNIFE","seq":0,"tick":1,"xpos":104,"ypos":120},{"family":"FAMILY_KNIFE","seq":0,"tick":2,"xpos":108,"ypos":120}],"weapons":[{"family":"FAMILY_KNIFE","id":4,"team":0,"xpos":110,"ypos":120}]}
+    R"JSON({"effects":[{"family":"FAMILY_EXPLOSION","id":3,"xpos":130,"ypos":120}],"events":[{"a":11,"b":0,"kind":"play_sound","sequence":0,"text":"","tick":1},{"a":1,"b":0,"kind":"notification","sequence":0,"text":"he said \"go\"","tick":2},{"a":0,"b":113,"kind":"score_change","sequence":1,"text":"","tick":2}],"level_done":0,"level_tick_count":3,"rng_state":"0x2D0FD00D","schema_version":"v1","score_per_team":[5,0,0,0],"tick":3,"walkers":[{"alive":true,"family":"FAMILY_SOLDIER","hp":36.000000,"id":1,"max_hp":40.000000,"team":0,"weapons_left":2,"xpos":100,"ypos":120},{"alive":true,"family":"FAMILY_ORC","hp":12.500000,"id":2,"max_hp":20.000000,"team":1,"weapons_left":0,"xpos":160,"ypos":120}],"weapon_tracks":[{"family":"FAMILY_KNIFE","seq":0,"tick":1,"xpos":104,"ypos":120},{"family":"FAMILY_KNIFE","seq":0,"tick":2,"xpos":108,"ypos":120}],"weapons":[{"family":"FAMILY_KNIFE","id":4,"team":0,"xpos":110,"ypos":120}]}
 )JSON";
 
 // Byte offsets of the divergences the tests below plant, computed once from

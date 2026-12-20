@@ -59,18 +59,9 @@ void run_one_scenario(const og::parity::ScenarioSpec& spec,
         og::parity::run_scenario(spec, observe_final_world);
     // An unloaded level still dumps — as an empty arena — so a broken PhysFS
     // search path used to read as every golden drifting at once. Say what
-    // actually happened before comparing anything.
-    //
-    // Exempt on purpose are the rows that point at the three-byte
-    // "FSS"-header-only fixture — the three Z-axis arenas — which has never
-    // loaded and is not meant to: they build their whole arena from
-    // floor_paints + spawns instead. (snapshot_dirty_bits_scen9301 used to be
-    // the fourth; it now loads the real scen1.fss and spawns its own
-    // soldiers.) The exemption used
-    // to key on is_branch_internal, which is a different set: there are FIVE
-    // branch-internal rows, and the fifth (treasure_exit_open_prompt_scen99)
-    // loads the real scen1.fss like everything else.
-    ASSERT_TRUE(outcome.loaded || og::parity::builds_its_own_arena(spec))
+    // actually happened before comparing anything. Every row loads a real
+    // level file, the branch-internal ones included.
+    ASSERT_TRUE(outcome.loaded)
         << "scenario " << spec.id << " never loaded its level file ("
         << spec.scenario_file << "); the dump below describes an empty arena, "
            "not the scenario. Check the campaign mount / PhysFS search path.";
@@ -226,9 +217,6 @@ OG_PARITY_TEST(scripted_input_scen9301)
 // snapshot_dirty_bits_scen9301 is hand-written below: the canary measures
 // a row by running `Parity.<scenario_id>` and nothing else, so the row's
 // own test has to BE the dirty-bit check, not just the dump compare.
-OG_PARITY_TEST(z_stair_up_scen9301)
-OG_PARITY_TEST(z_fall_through_air_scen9301)
-OG_PARITY_TEST(z_fall_two_story_scen9301)
 OG_PARITY_TEST(smoke_empty_scen99)
 OG_PARITY_TEST(smoke_nonempty_scen99)
 OG_PARITY_TEST(smoke_nonempty_scen99_inputs)
@@ -732,96 +720,13 @@ TEST(Parity, smoke_inputs_diverge_from_no_inputs)
         << "apply_inputs_at_tick is not reaching the player walker";
 }
 
-// Z-axis / multi-floor: run both branch-internal scenarios and assert the
-// soldier ends up on the expected floor via the teethed WalkerOnFloor
-// predicate. The stair soldier climbs floor 0 -> 1; the air soldier falls
-// floor 1 -> 0. The opposite-floor checks demonstrate the predicate's teeth.
-TEST(Parity, z_multifloor_walker_floor_transitions)
-{
-    const og::parity::ScenarioSpec* stair =
-        find_scenario("z_stair_up_scen9301");
-    const og::parity::ScenarioSpec* fall =
-        find_scenario("z_fall_through_air_scen9301");
-    if (stair == nullptr || fall == nullptr)
-    {
-        GTEST_SKIP() << "z multi-floor scenarios not present in kScenarios; "
-                        "Parity.coverage_gate* is the responsible gate.";
-        return;
-    }
-
-    using og::parity::evaluate_one;
-    namespace pred = og::parity::pred;
-
-    const auto stair_out = og::parity::run_scenario(*stair);
-    const auto fall_out = og::parity::run_scenario(*fall);
-
-    // Stair: the soldier must have climbed to floor 1 and survived.
-    const auto stair_on_1 =
-        evaluate_one(pred::WalkerOnFloor(FAMILY_SOLDIER, 1, 1), stair_out.dump);
-    EXPECT_TRUE(stair_on_1.ok)
-        << "z_stair_up: soldier should be alive on floor 1: "
-        << stair_on_1.message;
-
-    // Fall: the soldier must have fallen to floor 0 and survived (not pit-died).
-    const auto fall_on_0 =
-        evaluate_one(pred::WalkerOnFloor(FAMILY_SOLDIER, 0, 0), fall_out.dump);
-    EXPECT_TRUE(fall_on_0.ok)
-        << "z_fall_through_air: soldier should be alive on floor 0: "
-        << fall_on_0.message;
-
-    // Teeth: the predicate distinguishes the two outcomes — the stair soldier is
-    // NOT on floor 0, and the fall soldier is NOT on floor 1.
-    EXPECT_FALSE(
-        evaluate_one(pred::WalkerOnFloor(FAMILY_SOLDIER, 0, 0), stair_out.dump).ok)
-        << "z_stair_up: soldier unexpectedly still on floor 0";
-    EXPECT_FALSE(
-        evaluate_one(pred::WalkerOnFloor(FAMILY_SOLDIER, 1, 1), fall_out.dump).ok)
-        << "z_fall_through_air: soldier unexpectedly still on floor 1";
-
-    // Fall DAMAGE teeth (walker::resolve_fall_landing). One story is FREE:
-    // the existing 1-story fall soldier must finish at FULL HP (120.00 ->
-    // 12000 cents, exact — no damage, no regen in play).
-    const auto fall_full_hp = evaluate_one(
-        pred::WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000),
-        fall_out.dump);
-    EXPECT_TRUE(fall_full_hp.ok)
-        << "z_fall_through_air: a 1-story fall must be free (full HP): "
-        << fall_full_hp.message;
-
-    // Two stories cost 15% of max HP: 120 - 18 = 102.00. regen_delay (50)
-    // exceeds the remaining tick budget, so the value is exact; the band
-    // [10199, 10201] absorbs float-formatting jitter only.
-    const og::parity::ScenarioSpec* fall2 =
-        find_scenario("z_fall_two_story_scen9301");
-    ASSERT_NE(fall2, nullptr)
-        << "z_fall_two_story_scen9301 missing from kScenarios";
-    const auto fall2_out = og::parity::run_scenario(*fall2);
-    const auto fall2_on_0 =
-        evaluate_one(pred::WalkerOnFloor(FAMILY_SOLDIER, 0, 0), fall2_out.dump);
-    EXPECT_TRUE(fall2_on_0.ok)
-        << "z_fall_two_story: soldier should be alive on floor 0: "
-        << fall2_on_0.message;
-    const auto fall2_hp = evaluate_one(
-        pred::WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 10199, 10201),
-        fall2_out.dump);
-    EXPECT_TRUE(fall2_hp.ok)
-        << "z_fall_two_story: soldier must land at 85% max HP (15% fall "
-           "damage for the second story): "
-        << fall2_hp.message;
-    // Teeth: the band rejects the free-fall outcome.
-    EXPECT_FALSE(evaluate_one(
-        pred::WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000),
-        fall2_out.dump).ok)
-        << "z_fall_two_story: soldier unexpectedly took no fall damage";
-}
-
 // Branch-internal Invariant rows skip fact evaluation in run_one_scenario --
 // that path only re-runs the dumper and asserts determinism, because there is
 // no master golden to evaluate the other side against. Their expected_facts[]
-// therefore need a hand-written assertion, exactly as the z-axis rows above
-// get one. treasure_exit_open_prompt_scen99 is Invariant because the companion
-// records RequestExitConfirmation only inside its withdraw block and its exit
-// arm calls endgame() from inside eat_me, so no comparable master dump exists;
+// therefore need a hand-written assertion. treasure_exit_open_prompt_scen99
+// is Invariant because the companion records RequestExitConfirmation only
+// inside its withdraw block and its exit arm calls endgame() from inside
+// eat_me, so no comparable master dump exists;
 // the branch behaviour is still worth pinning, and without this test its
 // mutation (treasure_navigation.lua:65 `if can_exit_now then` -> `if false
 // then`) has nothing to flip in the suite.
