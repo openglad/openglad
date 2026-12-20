@@ -818,6 +818,23 @@ void share_settings(GameWorld& world)
         hand_settings(root, *member);
 }
 
+namespace {
+
+// Scales every walker `level` placed to its own level and the difficulty the
+// level holds (scale_placed_walkers runs it under the level's scope).
+void scale_level_walkers(GameWorld& level)
+{
+    // plumbing: every placed walker of the level, in list order
+    for (const auto& uptr : level.oblist)
+    {
+        // plumbing: an empty slot holds no walker
+        if (uptr != nullptr)
+            uptr->set_difficulty(static_cast<std::uint32_t>(uptr->stats()->level()));
+    }
+}
+
+}  // namespace
+
 void scale_placed_walkers(GameWorld& world)
 {
     share_settings(world);
@@ -825,15 +842,8 @@ void scale_placed_walkers(GameWorld& world)
     //   once, every level of the mission under its scope (so each reads the mission's difficulty),
     //   before the team is placed.
     // tests: MissionPlay.after_the_server_load_every_level_holds_the_settings_and_every_foe_is_scaled_once
-    for_each_level(world, [](GameWorld& level) {
-        // plumbing: every placed walker of the level, in list order
-        for (const auto& uptr : level.oblist)
-        {
-            // plumbing: an empty slot holds no walker
-            if (uptr != nullptr)
-                uptr->set_difficulty(static_cast<std::uint32_t>(uptr->stats()->level()));
-        }
-    });
+    // tests: SdlMission.the_saved_games_load_scales_the_foes_of_every_level_once
+    for_each_level(world, scale_level_walkers);
 }
 
 void rebind_levels(GameWorld& root)
