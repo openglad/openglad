@@ -74,8 +74,17 @@ using og::data::LevelFileMetadata;
 // are written as 0 and not read. The writer emits v12 only for a level with
 // a stack link and otherwise keeps the v11/v10/v9 cascade, so every level
 // without one saves to the same bytes as before.
+//
+// A level is one floor now. A v10 or v11 file of several floors still loads:
+// as a mission of one level per floor (docs/multi-level-design.md 3.4, see
+// import_floors below). Nothing writes several floors any more: the floor
+// count byte is always 1 and no "{grid}_fN" plane is written.
 constexpr char kScenarioVersion = 12;
 constexpr short kMaxScenarioObjects = 4096;
+// An old file of several floors becomes its entry level and one interior level
+// for each number of the reserved band: at most 17 floors.
+constexpr int kMaxImportedFloors =
+    1 + (kImportedInteriorLevelLast - kImportedInteriorLevelFirst + 1);
 
 bool rw_read_exact_or_log(og::io::OgFile& file, void* dst, size_t size,
                           size_t count)
@@ -144,14 +153,343 @@ GameWorld::StackLink read_stack_link(short level_id, short dx, short dy)
     return GameWorld::StackLink{level_id, dx, dy};
 }
 
+// A number of the reserved import band: an interior level made from a floor of
+// an old file of several floors. No file has one.
+bool in_import_band(int level_id)
+{
+    return level_id >= kImportedInteriorLevelFirst && level_id <= kImportedInteriorLevelLast;
+}
+
 // A stack link as the writer writes it: a link to a number of the reserved
 // import band (no file has one) is written as no link.
 GameWorld::StackLink written_stack_link(const GameWorld::StackLink& link)
 {
-    if (!link.present() || (link.level_id >= kImportedInteriorLevelFirst &&
-                            link.level_id <= kImportedInteriorLevelLast))
+    if (!link.present() || in_import_band(link.level_id))
         return GameWorld::StackLink{};
     return link;
+}
+
+// Points the installed gameplay context (if any) at the level being read, as
+// LevelRuntimeData::load does for its scratch world: the walkers a level's
+// file makes register in that level's collision map (setxy) and its spawn
+// hooks resolve that level. Restores the context's world when done.
+class LevelReadBinding
+{
+public:
+    LevelReadBinding()
+        : context_(current_game),
+          original_(context_ != nullptr ? context_->world : nullptr)
+    {
+    }
+    LevelReadBinding(const LevelReadBinding&) = delete;
+    LevelReadBinding& operator=(const LevelReadBinding&) = delete;
+    ~LevelReadBinding() { restore(); }
+
+    void bind(GameWorld& level)
+    {
+        if (context_ != nullptr)
+            context_->world = &level;
+    }
+    void restore()
+    {
+        if (context_ != nullptr)
+            context_->world = original_;
+    }
+
+private:
+    GameplayContext* context_ = nullptr;
+    GameWorld* original_ = nullptr;
+};
+
+// One object of a level file as it was read, before it is made in its level.
+struct ObjectRecord
+{
+    unsigned char order = 0;
+    unsigned char family = 0;
+    short x = 0;
+    short y = 0;
+    unsigned char team = 0;
+    char facing = 0;
+    char command = 0;
+    short level = 0;
+    std::string name;
+    std::array<char, 20> reserved{};
+};
+
+// Makes `object` in `level` (the 2002 reader made each object as it read it;
+// the file's floor count, which says which level an object belongs to, comes
+// after the objects, so they are read first and made here).
+bool make_object(GameWorld& level, const ObjectRecord& object, short version,
+                 LevelFileIoError& err)
+{
+    const auto temporder = object.order;
+    const auto tempfamily = object.family;
+    const auto& reserved = object.reserved;
+
+    // A treasure goes in the effects list in every version. The 2002
+    // version-3 loader alone put it at the top of the object list ("add
+    // to top of list"; version 4 had already gone back). No format the
+    // writer emits can say which list a treasure was in, so a version-3
+    // level came back from its first save with its treasures in the
+    // effects list and in another place in the file.
+    walker* new_guy = nullptr;
+    if (static_cast<Order>(temporder) == Order::Treasure)
+    {
+        new_guy = level.add_fx_ob(static_cast<Order>(temporder),
+                                  tempfamily);
+    }
+    else
+    {
+        new_guy = level.add_ob(static_cast<Order>(temporder), tempfamily);
+    }
+
+    if (new_guy == nullptr)
+    {
+        Log("Error creating object when loading.\n");
+        err = LevelFileIoError::ParseFailed;
+        return false;
+    }
+
+    // v10 repurposes the first 3 reserved/filler bytes for the object's
+    // floor + sub-floor z. v2-9 leave these as legacy filler, so z defaults
+    // to 0 (legacy flat behavior). The floor byte names the level of an old
+    // file of several floors the object is made in (import_floors); the
+    // height is applied BEFORE setxy, as it always was. A v12 file is one
+    // level: its objects' floor and height bytes are not read.
+    if (version >= 10 && version < 12)
+    {
+        short obj_z = 0;
+        std::memcpy(&obj_z, &reserved[1], sizeof(short));
+        new_guy->set_worldz(static_cast<float>(obj_z));
+    }
+    new_guy->setxy(object.x, object.y);
+    new_guy->set_team_num(sanitize_loaded_team_num(object.team));
+
+    // Honor the authored per-object command byte — for Livings, and only
+    // the GUARD command (A11). The byte has been round-tripped by the
+    // writer since the original 2002 format but was read-and-dropped by
+    // every loader, so authored guards roamed for 24 years. Restoring is
+    // deliberately narrow: no stock campaign ships a non-zero Living
+    // command (scan: 0 across gladiator/tryxian/arenas/ctf/concept), so
+    // legacy levels and parity goldens are byte-identical; non-Living
+    // command bytes are serialization noise (e.g. treasures default act
+    // 2) and stay ignored; ACT_CONTROL is never applied from files (a
+    // hostile level could steal player control).
+    if (static_cast<Order>(temporder) == Order::Living &&
+        object.command == ACT_GUARD)
+        new_guy->set_act_type(ACT_GUARD);
+
+    if (version >= 3)
+        new_guy->stats()->set_level(object.level);
+
+    if (version >= 4)
+    {
+        new_guy->stats()->name = object.name;
+        if (new_guy->stats()->name.size() > 1)
+            new_guy->stats()->set_bit_flags(BIT_NAMED, 1);
+    }
+
+    if (version >= 10)
+    {
+        // (The height was applied above, before setxy.)
+        // v10 also carries per-placed-NPC extras: npc_flags at reserved[3]
+        // (bit 0 = specials disabled, bit 1 = guard "hold post" policy,
+        // bit 2 = SAVE_ALL "protected") and a uint16 delayed-spawn tick
+        // count at reserved[4..5]. The v10 writer zero-fills the reserved
+        // tail, so files authored before these fields read back as
+        // defaults (a zero hold-post bit = the wake-on-sight policy).
+        const unsigned char npc_flags =
+            static_cast<unsigned char>(reserved[3]);
+        new_guy->set_specials_disabled((npc_flags & 0x01u) != 0u);
+        new_guy->set_guard_hold_post((npc_flags & 0x02u) != 0u);
+        new_guy->set_save_all_protected((npc_flags & 0x04u) != 0u);
+        std::uint16_t spawn_delay = 0;
+        std::memcpy(&spawn_delay, &reserved[4], sizeof(spawn_delay));
+        new_guy->set_spawn_delay(spawn_delay);
+        // A delayed walker starts the level dormant. Only oblist-resident
+        // orders ever go dormant: GameWorld::tick's oblist act phase is
+        // what wakes them, so a weapon (weaplist) or treasure (fxlist)
+        // carrying a delay would sleep forever. (The level editor still
+        // draws and edits dormant walkers; only gameplay hides them.)
+        const Order loaded_order = static_cast<Order>(temporder);
+        if (spawn_delay > 0 && loaded_order != Order::Weapon &&
+            loaded_order != Order::Treasure)
+            new_guy->set_dormant(true);
+    }
+
+    // Record the authored placement as the object's level-entry spawn
+    // point (the classic respawn feature revives level-authored livings
+    // here), on the level it is made in: floor byte 0.
+    new_guy->set_spawn_point(object.x, object.y, 0);
+    return true;
+}
+
+// Reads one floor's planes into `level`: its grid ("{grid}.png" for floor 0,
+// "{grid}_fN.png" for floor N of an old file of several floors), the doors'
+// frames against it, and its decor plane "{grid}_dN.png" when the file flags
+// one.
+bool read_level_planes(GameWorld& level, short version, const std::string& grid_name,
+                       int floor, bool decor_flagged, LevelFileIoError& err,
+                       bool require_valid_grid)
+{
+    const std::string gridpix = ensure_png_extension(
+        (floor == 0) ? grid_name : std::format("{}_f{}", grid_name, floor));
+    level.grid = read_pixie_file(gridpix.c_str());
+    if (!level.grid.valid())
+    {
+        // A declared floor plane that fails to load is corruption (the old
+        // writer always emitted every plane the floor_count implies):
+        // shipping the level with a void story strands gameplay on an
+        // impassable floor. Hard-fail so the caller (or the tower heal path)
+        // can regenerate/report instead. The editor bridge
+        // (require_valid_grid == false) keeps its fix-it-up leniency.
+        LogError("Failed to load scenario grid file: {}\n", gridpix);
+        if (require_valid_grid)
+        {
+            err = LevelFileIoError::ParseFailed;
+            return false;
+        }
+        level.pixmaxx = 0;
+        level.pixmaxy = 0;
+        return true;
+    }
+
+    level.pixmaxx = level.grid.w * GRID_SIZE;
+    level.pixmaxy = level.grid.h * GRID_SIZE;
+
+    if (version >= 5)
+    {
+        level.mysmoother.set_target(level.grid);
+
+        // Fix up doors, etc.
+        for (auto& uptr : level.weaplist)
+        {
+            walker* w = uptr.get();
+            if (w != nullptr && w->family() == FAMILY_DOOR)
+            {
+                if (level.mysmoother.query_genre_x_y(
+                        w->xpos() / GRID_SIZE,
+                        (w->ypos() / GRID_SIZE) - 1) == TYPE_WALL)
+                {
+                    w->set_frame(1);
+                }
+            }
+        }
+    }
+
+    // v11: decor planes. The file carries uint8 decor_present[floor_count]
+    // immediately after the floor_count byte (read with the rest of the
+    // tail), then each flagged floor loads "{grid}_dN.png". Hostile-file
+    // hardening (mirrors the editor's out-of-range grid clamp / ani_count
+    // posture): planes whose dims mismatch the floor's grid are dropped with a
+    // log, and any byte >= DECOR_MAX clamps to DECOR_NONE. v2..v10 files never
+    // flag one, so their decor planes stay invalid — byte-identical behavior.
+    if (!decor_flagged)
+        return true;
+    const std::string dpix =
+        ensure_png_extension(std::format("{}_d{}", grid_name, floor));
+    PixieData dp = read_pixie_file(dpix.c_str());
+    if (!dp.valid() || dp.w != level.grid.w || dp.h != level.grid.h)
+    {
+        Log("Dropping decor plane {}: missing or dims mismatch\n", dpix);
+        return true;
+    }
+    const std::size_t cells =
+        static_cast<std::size_t>(dp.w) * static_cast<std::size_t>(dp.h);
+    for (std::size_t c = 0; c < cells; ++c)
+    {
+        if (dp.data[c] >= DECOR_MAX)
+            dp.data[c] = DECOR_NONE;
+    }
+    level.decor = std::move(dp);
+    return true;
+}
+
+// `world` takes the place of `entry`, the entry level an old file's floors
+// were assembled into: its level fields, planes and objects (with the
+// collision map they stand in), then the mission it is the root of. `entry`
+// is left an empty lone world.
+void take_entry_level(GameWorld& entry, GameWorld& world)
+{
+    world.id = entry.id;
+    world.title = std::move(entry.title);
+    world.type = entry.type;
+    world.par_value = entry.par_value;
+    world.time_bonus_limit = entry.time_bonus_limit;
+    world.below_link = entry.below_link;
+    world.above_link = entry.above_link;
+    world.grid = std::move(entry.grid);
+    world.decor = std::move(entry.decor);
+    world.pixmaxx = entry.pixmaxx;
+    world.pixmaxy = entry.pixmaxy;
+    world.myobmap = std::move(entry.myobmap);
+    world.move_entities_from(entry);
+    world.living_count = entry.living_count;
+    world.rebind_smoothers();
+    og::mission::carry_mission(entry, world);
+}
+
+// An old file of several floors (version 10 or 11) loads as a mission built in
+// `world` (docs/multi-level-design.md 3.4). Each floor is read into a level of
+// its own, its objects are made in it (an object goes to the floor its floor
+// byte names, a byte not below the floor count to floor 0, in the file's
+// order), and og::mission::assemble_stack makes the stack a mission: the floor
+// with the most team-0 start markers (the lowest on a tie, floor 0 with none)
+// is the entry level and keeps `world`'s number; the k-th other floor, bottom
+// to top, is interior level 32000 + k - 1; neighbours are linked with offset 0.
+// `world` then takes the entry level's place.
+bool import_floors(GameWorld& world, short version, const std::vector<ObjectRecord>& objects,
+                   int floor_count, const std::vector<unsigned char>& decor_present,
+                   const std::string& grid_name, LevelFileIoError& err,
+                   bool require_valid_grid)
+{
+    std::vector<std::unique_ptr<GameWorld>> storeys;
+    for (int floor = 0; floor < floor_count; ++floor)
+    {
+        auto storey = std::make_unique<GameWorld>(0u);
+        storey->clear();
+        storey->id = world.id;
+        // A floor's objects are made with the services of the world given and
+        // read its settings as they are made (a door's hit points read
+        // Gameplay Fixes); the levels take the mission's own when the stack
+        // is assembled.
+        storey->entity_factory = world.entity_factory;
+        storey->entity_configurator = world.entity_configurator;
+        storey->entity_derived_stats = world.entity_derived_stats;
+        storey->scenario_title_provider = world.scenario_title_provider;
+        og::mission::hand_settings(world, *storey);
+        storey->title = world.title;
+        storey->type = world.type;
+        storey->par_value = world.par_value;
+        storey->time_bonus_limit = world.time_bonus_limit;
+        storeys.push_back(std::move(storey));
+    }
+
+    LevelReadBinding binding;
+    for (const ObjectRecord& object : objects)
+    {
+        const int floor = static_cast<unsigned char>(object.reserved[0]);
+        GameWorld& storey = *storeys[static_cast<std::size_t>((floor < floor_count) ? floor : 0)];
+        binding.bind(storey);
+        if (!make_object(storey, object, version, err))
+            return false;
+    }
+    binding.restore();
+
+    for (int floor = 0; floor < floor_count; ++floor)
+    {
+        const bool decor_flagged =
+            version >= 11 && decor_present[static_cast<std::size_t>(floor)] != 0;
+        if (!read_level_planes(*storeys[static_cast<std::size_t>(floor)], version, grid_name,
+                               floor, decor_flagged, err, require_valid_grid))
+            return false;
+    }
+
+    std::unique_ptr<GameWorld> entry = og::mission::assemble_stack(
+        std::move(storeys), world.id,
+        [](int k) { return kImportedInteriorLevelFirst + k - 1; });
+    take_entry_level(*entry, world);
+    return true;
 }
 
 bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
@@ -281,8 +619,11 @@ bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
     }
 
     // Now read in the objects one at a time
+    std::vector<ObjectRecord> objects;
+    objects.reserve(static_cast<std::size_t>(listsize));
     for (short i = 0; i < listsize; ++i)
     {
+        ObjectRecord& object = objects.emplace_back();
         READ_OR_FAIL(&temporder, 1, 1);
         READ_OR_FAIL(&tempfamily, 1, 1);
         READ_OR_FAIL(&currentx, 2, 1);
@@ -290,130 +631,35 @@ bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
         READ_OR_FAIL(&tempteam, 1, 1);
         READ_OR_FAIL(&tempfacing, 1, 1);
         READ_OR_FAIL(&tempcommand, 1, 1);
+        object.order = temporder;
+        object.family = tempfamily;
+        object.x = currentx;
+        object.y = currenty;
+        object.team = tempteam;
+        object.facing = tempfacing;
+        object.command = tempcommand;
 
         if (version >= 7)
+        {
             READ_OR_FAIL(&shortlevel, 2, 1);
+            object.level = shortlevel;
+        }
         else if (version >= 3)
+        {
             READ_OR_FAIL(&templevel, 1, 1);
+            object.level = templevel;
+        }
 
-        std::string obj_name;
         if (version >= 4)
         {
             READ_OR_FAIL(tempname.data(), 12, 1);
             tempname[12] = '\0';
-            obj_name = std::string(tempname.data(),
-                                   strnlen(tempname.data(), 12));
+            object.name = std::string(tempname.data(),
+                                      strnlen(tempname.data(), 12));
         }
 
         const int reserved_width = (version == 2) ? 11 : 10;
-        std::array<char, 20> reserved{};
-        READ_OR_FAIL(reserved.data(), static_cast<size_t>(reserved_width), 1);
-
-        // A treasure goes in the effects list in every version. The 2002
-        // version-3 loader alone put it at the top of the object list ("add
-        // to top of list"; version 4 had already gone back). No format the
-        // writer emits can say which list a treasure was in, so a version-3
-        // level came back from its first save with its treasures in the
-        // effects list and in another place in the file.
-        walker* new_guy = nullptr;
-        if (static_cast<Order>(temporder) == Order::Treasure)
-        {
-            new_guy = world.add_fx_ob(static_cast<Order>(temporder),
-                                      tempfamily);
-        }
-        else
-        {
-            new_guy = world.add_ob(static_cast<Order>(temporder), tempfamily);
-        }
-
-        if (new_guy == nullptr)
-        {
-            Log("Error creating object when loading.\n");
-            err = LevelFileIoError::ParseFailed;
-            return false;
-        }
-
-        // v10 repurposes the first 3 reserved/filler bytes for the object's
-        // floor + sub-floor z. v2-9 leave these as legacy filler, so floor/z
-        // default to 0 (legacy flat behavior). The floor MUST be applied
-        // BEFORE setxy: the collision obmap is floor-keyed and setxy is what
-        // registers the walker in it, so the old set-floor-after-setxy order
-        // left every upper-story object bucketed on floor 0 — a never-moving
-        // treasure there (a tower top-story EXIT) was uneatable from its own
-        // floor, and a hold-post guard was a collision ghost. v<10 objects
-        // stay on floor 0 and take the identical code path. A v12 file is
-        // one level: its objects' floor and height bytes are not read.
-        if (version >= 10 && version < 12)
-        {
-            new_guy->set_floor(static_cast<short>(
-                static_cast<unsigned char>(reserved[0])));
-            short obj_z = 0;
-            std::memcpy(&obj_z, &reserved[1], sizeof(short));
-            new_guy->set_worldz(static_cast<float>(obj_z));
-        }
-        new_guy->setxy(currentx, currenty);
-        new_guy->set_team_num(sanitize_loaded_team_num(tempteam));
-
-        // Honor the authored per-object command byte — for Livings, and only
-        // the GUARD command (A11). The byte has been round-tripped by the
-        // writer since the original 2002 format but was read-and-dropped by
-        // every loader, so authored guards roamed for 24 years. Restoring is
-        // deliberately narrow: no stock campaign ships a non-zero Living
-        // command (scan: 0 across gladiator/tryxian/arenas/ctf/concept), so
-        // legacy levels and parity goldens are byte-identical; non-Living
-        // command bytes are serialization noise (e.g. treasures default act
-        // 2) and stay ignored; ACT_CONTROL is never applied from files (a
-        // hostile level could steal player control).
-        if (static_cast<Order>(temporder) == Order::Living &&
-            tempcommand == ACT_GUARD)
-            new_guy->set_act_type(ACT_GUARD);
-
-        if (version >= 7)
-            new_guy->stats()->set_level(shortlevel);
-        else if (version >= 3)
-            new_guy->stats()->set_level(templevel);
-
-        if (version >= 4)
-        {
-            new_guy->stats()->name = obj_name;
-            if (new_guy->stats()->name.size() > 1)
-                new_guy->stats()->set_bit_flags(BIT_NAMED, 1);
-        }
-
-        if (version >= 10)
-        {
-            // (Floor + worldz were applied above, before setxy.)
-            // v10 also carries per-placed-NPC extras: npc_flags at reserved[3]
-            // (bit 0 = specials disabled, bit 1 = guard "hold post" policy,
-            // bit 2 = SAVE_ALL "protected") and a uint16 delayed-spawn tick
-            // count at reserved[4..5]. The v10 writer zero-fills the reserved
-            // tail, so files authored before these fields read back as
-            // defaults (a zero hold-post bit = the wake-on-sight policy).
-            const unsigned char npc_flags =
-                static_cast<unsigned char>(reserved[3]);
-            new_guy->set_specials_disabled((npc_flags & 0x01u) != 0u);
-            new_guy->set_guard_hold_post((npc_flags & 0x02u) != 0u);
-            new_guy->set_save_all_protected((npc_flags & 0x04u) != 0u);
-            std::uint16_t spawn_delay = 0;
-            std::memcpy(&spawn_delay, &reserved[4], sizeof(spawn_delay));
-            new_guy->set_spawn_delay(spawn_delay);
-            // A delayed walker starts the level dormant. Only oblist-resident
-            // orders ever go dormant: GameWorld::tick's oblist act phase is
-            // what wakes them, so a weapon (weaplist) or treasure (fxlist)
-            // carrying a delay would sleep forever. (The level editor still
-            // draws and edits dormant walkers; only gameplay hides them.)
-            const Order loaded_order = static_cast<Order>(temporder);
-            if (spawn_delay > 0 && loaded_order != Order::Weapon &&
-                loaded_order != Order::Treasure)
-                new_guy->set_dormant(true);
-        }
-
-        // Record the authored placement as the object's level-entry spawn
-        // point (the classic respawn feature revives level-authored livings
-        // here). Uses the final floor: v10+ files set it above, older files
-        // leave the default floor 0.
-        new_guy->set_spawn_point(currentx, currenty,
-                                 static_cast<std::uint8_t>(new_guy->floor()));
+        READ_OR_FAIL(object.reserved.data(), static_cast<size_t>(reserved_width), 1);
     }
 
     metadata.description.clear();
@@ -470,6 +716,24 @@ bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
             return false;
         }
         loaded_floor_count = (fc < 1) ? 1 : static_cast<short>(fc);
+        // An old file of several floors becomes a mission of one level per
+        // floor, numbered from the reserved band: one with more floors than
+        // the band has numbers does not load, nor does one read as a level of
+        // another world's mission.
+        if (loaded_floor_count > kMaxImportedFloors)
+        {
+            Log("A level file of {} floors cannot be read: at most {}\n",
+                static_cast<int>(loaded_floor_count), kMaxImportedFloors);
+            err = LevelFileIoError::ParseFailed;
+            return false;
+        }
+        if (loaded_floor_count > 1 && world.mission_root() != nullptr)
+        {
+            Log("A level file of {} floors cannot be a level of another mission\n",
+                static_cast<int>(loaded_floor_count));
+            err = LevelFileIoError::ParseFailed;
+            return false;
+        }
     }
 
     // v11: uint8 decor_present[floor_count] right after the floor_count byte.
@@ -495,115 +759,22 @@ bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
         world.above_link = read_stack_link(links[3], links[4], links[5]);
     }
 
-    // Now read the grid file...
-    const std::string gridpix = ensure_png_extension(newgrid.data());
-    world.grid = read_pixie_file(gridpix.c_str());
-    if (!world.grid.valid())
-    {
-        LogError("Failed to load scenario grid file: {}\n", gridpix);
-        if (require_valid_grid)
-        {
-            err = LevelFileIoError::ParseFailed;
-            return false;
-        }
-        world.pixmaxx = 0;
-        world.pixmaxy = 0;
-        return true;
-    }
-
-    world.pixmaxx = world.grid.w * GRID_SIZE;
-    world.pixmaxy = world.grid.h * GRID_SIZE;
-
-    if (version >= 5)
-    {
-        world.mysmoother.set_target(world.grid);
-
-        // Fix up doors, etc.
-        for (auto& uptr : world.weaplist)
-        {
-            walker* w = uptr.get();
-            if (w != nullptr && w->family() == FAMILY_DOOR)
-            {
-                if (world.mysmoother.query_genre_x_y(
-                        w->xpos() / GRID_SIZE,
-                        (w->ypos() / GRID_SIZE) - 1) == TYPE_WALL)
-                {
-                    w->set_frame(1);
-                }
-            }
-        }
-    }
-
-    if (version >= 10 && loaded_floor_count > 1)
-    {
-        world.set_floor_count(loaded_floor_count);
-        for (int f = 1; f < loaded_floor_count; ++f)
-        {
-            const std::string fname =
-                std::string(newgrid.data()) + "_f" + std::to_string(f);
-            const std::string fpix = ensure_png_extension(fname.c_str());
-            PixieData fg = read_pixie_file(fpix.c_str());
-            if (!fg.valid())
-            {
-                // A declared floor plane that fails to load is corruption
-                // (the writer always emits every plane the floor_count
-                // implies): shipping the level with a void story strands
-                // gameplay on an impassable floor. Hard-fail so the caller
-                // (or the tower heal path) can regenerate/report instead.
-                // The editor bridge (require_valid_grid == false) keeps its
-                // fix-it-up leniency, mirroring the base grid above.
-                LogError("Failed to load floor {} grid plane: {}\n", f, fpix);
-                if (require_valid_grid)
-                {
-                    err = LevelFileIoError::ParseFailed;
-                    return false;
-                }
-                continue;
-            }
-            world.grid_for_floor(f) = std::move(fg);
-            world.smoother_for_floor(f).set_target(world.grid_for_floor(f));
-        }
-    }
-
-    // v11: decor planes. The file carries uint8 decor_present[floor_count]
-    // immediately after the floor_count byte (read above, with the rest of
-    // the tail), then each flagged floor loads "{grid}_dN.png". Hostile-file
-    // hardening (mirrors the editor's out-of-range grid clamp / ani_count
-    // posture): planes whose dims mismatch the floor's grid are dropped with a
-    // log, and any byte >= DECOR_MAX clamps to DECOR_NONE. v2..v10 files never
-    // reach this arm, so their decor planes stay invalid — byte-identical
-    // behavior.
-    if (version >= 11)
-    {
-        for (int f = 0; f < loaded_floor_count; ++f)
-        {
-            if (decor_present[static_cast<std::size_t>(f)] == 0)
-                continue;
-            const std::string dname =
-                std::string(newgrid.data()) + "_d" + std::to_string(f);
-            const std::string dpix = ensure_png_extension(dname.c_str());
-            PixieData dp = read_pixie_file(dpix.c_str());
-            const PixieData& floor_grid = world.grid_for_floor(f);
-            if (!dp.valid() || !floor_grid.valid() ||
-                dp.w != floor_grid.w || dp.h != floor_grid.h)
-            {
-                Log("Dropping decor plane {}: missing or dims mismatch\n",
-                    dpix);
-                continue;
-            }
-            const std::size_t cells =
-                static_cast<std::size_t>(dp.w) * static_cast<std::size_t>(dp.h);
-            for (std::size_t c = 0; c < cells; ++c)
-            {
-                if (dp.data[c] >= DECOR_MAX)
-                    dp.data[c] = DECOR_NONE;
-            }
-            world.decor_for_floor(f) = std::move(dp);
-        }
-    }
-
 #undef READ_OR_FAIL
-    return true;
+
+    // Now read the grid file... One floor is the level itself; an old file of
+    // several floors is a mission of one level per floor.
+    const std::string grid_name(newgrid.data());
+    if (loaded_floor_count > 1)
+        return import_floors(world, version, objects, loaded_floor_count, decor_present,
+                             grid_name, err, require_valid_grid);
+    for (const ObjectRecord& object : objects)
+    {
+        if (!make_object(world, object, version, err))
+            return false;
+    }
+    return read_level_planes(world, version, grid_name, 0,
+                             version >= 11 && decor_present[0] != 0, err,
+                             require_valid_grid);
 }
 
 short load_version_bridge(og::io::OgFile& infile, GameWorld* world,
@@ -715,14 +886,14 @@ bool load_level(const std::string& path,
 
 namespace {
 
-// True when `floor`'s decor plane is valid AND carries at least one nonzero
-// byte. Shared by the writer's version cascade / presence flags and by
-// save_level's "_dN" plane emission so the two always agree. An allocated
+// True when the level's decor plane is valid AND carries at least one nonzero
+// byte. Shared by the writer's version cascade / presence flag and by
+// save_level's "_d0" plane emission so the two always agree. An allocated
 // all-zero plane counts as empty: erasing decor in the editor downgrades the
 // format again (parity-friendly byte-identity for decor-free levels).
-bool floor_decor_nonempty(const GameWorld& world, int floor)
+bool decor_nonempty(const GameWorld& world)
 {
-    const PixieData& dp = world.decor_for_floor(floor);
+    const PixieData& dp = world.decor;
     if (!dp.valid())
         return false;
     const std::size_t cells =
@@ -730,16 +901,6 @@ bool floor_decor_nonempty(const GameWorld& world, int floor)
     for (std::size_t c = 0; c < cells; ++c)
     {
         if (dp.data[c] != 0)
-            return true;
-    }
-    return false;
-}
-
-bool world_has_decor(const GameWorld& world)
-{
-    for (int f = 0; f < world.floor_count(); ++f)
-    {
-        if (floor_decor_nonempty(world, f))
             return true;
     }
     return false;
@@ -764,10 +925,10 @@ bool write_scenario_payload(og::io::OgFile& outfile,
 
     const std::array<char, 3> header = {'F', 'S', 'S'};
     // Levels with all-default data save as v9 (byte-identical to pre-Z); only
-    // genuine multi-floor levels — or levels using the per-NPC extras stored in
-    // the v10 reserved-block layout (specials-disabled / guard hold-post /
-    // delayed spawn / protected) — emit v10. This is the key guard against
-    // re-encoding the ~180 parity scenarios.
+    // levels using the per-NPC extras stored in the v10 reserved-block layout
+    // (specials-disabled / guard hold-post / delayed spawn / protected) emit
+    // v10. This is the key guard against re-encoding the ~180 parity
+    // scenarios.
     auto list_has_npc_extras =
         [](const std::list<std::unique_ptr<walker>>& list) {
             for (const auto& uptr : list)
@@ -783,27 +944,20 @@ bool write_scenario_payload(og::io::OgFile& outfile,
     const bool has_npc_extras = list_has_npc_extras(world.oblist) ||
                                 list_has_npc_extras(world.fxlist) ||
                                 list_has_npc_extras(world.weaplist);
-    // Version cascade: v11 only when some floor carries decor; otherwise the
+    // Version cascade: v11 only when the level carries decor; otherwise the
     // v10/v9 downgrade above keeps decor-free levels emitting today's exact
     // bytes (protects the parity scenarios and every editor round-trip).
-    const bool has_decor = world_has_decor(world);
+    const bool has_decor = decor_nonempty(world);
     // One more rung on top: v12 for a level with a stack link (a link to the
-    // reserved import band is written as none, so it does not count). A
-    // level that still holds several floors keeps today's format, which has
-    // no room for links: those are not written.
+    // reserved import band is written as none, so it does not count).
     const GameWorld::StackLink below_link = written_stack_link(world.below_link);
     const GameWorld::StackLink above_link = written_stack_link(world.above_link);
     const bool has_link = below_link.present() || above_link.present();
-    if (has_link && world.is_multifloor())
-        Log("A level with several floors cannot hold stack links: {} is "
-            "saved without them.\n", path_for_log);
-    char temp_version = (has_link && !world.is_multifloor())
+    char temp_version = has_link
         ? static_cast<char>(12)
         : (has_decor
             ? static_cast<char>(11)
-            : ((world.is_multifloor() || has_npc_extras)
-                   ? static_cast<char>(10)
-                   : static_cast<char>(9)));
+            : (has_npc_extras ? static_cast<char>(10) : static_cast<char>(9)));
     std::array<char, 20> temp_grid = {};
     std::array<char, 30> scentitle = {};
     std::array<char, 20> filler = {'M', 'S', 'T', 'R', 'M', 'S', 'T', 'R',
@@ -893,13 +1047,13 @@ bool write_scenario_payload(og::io::OgFile& outfile,
             // specials disabled, bit 1 = guard "hold post" policy, bit 2 =
             // SAVE_ALL "protected"), [4..5] uint16 delayed-spawn ticks,
             // [6..9] zero padding reserved for future per-object fields.
-            // v12 writes the floor and height bytes as 0 (one level).
+            // A level is one floor: the floor byte is always 0. v12 writes
+            // the height bytes as 0 too.
             std::array<char, 10> obj_reserved{};
             if (temp_version >= 10)
             {
                 if (temp_version < 12)
                 {
-                    obj_reserved[0] = static_cast<char>(ob->floor());
                     short zval = static_cast<short>(ob->worldz());
                     std::memcpy(&obj_reserved[1], &zval, sizeof(short));
                 }
@@ -962,26 +1116,22 @@ bool write_scenario_payload(og::io::OgFile& outfile,
         }
     }
 
+    // The floor count: a level is one floor.
     if (temp_version >= 10)
     {
-        std::uint8_t floor_count_byte =
-            static_cast<std::uint8_t>(world.floor_count());
+        const std::uint8_t floor_count_byte = 1;
         if (!write_field(&floor_count_byte, 1, 1))
             return false;
     }
 
-    // v11: uint8 decor_present[floor_count] immediately after the floor_count
-    // byte. save_level writes a "{grid}_dN.png" plane for exactly the flagged
-    // floors (same floor_decor_nonempty predicate).
+    // v11: the one floor's decor_present flag right after the floor_count
+    // byte. save_level writes the "{grid}_d0.png" plane exactly when it is
+    // set (same decor_nonempty predicate).
     if (temp_version >= 11)
     {
-        for (int f = 0; f < world.floor_count(); ++f)
-        {
-            const std::uint8_t present =
-                floor_decor_nonempty(world, f) ? 1 : 0;
-            if (!write_field(&present, 1, 1))
-                return false;
-        }
+        const std::uint8_t present = has_decor ? 1 : 0;
+        if (!write_field(&present, 1, 1))
+            return false;
     }
 
     // v12: the two stack links after the v11 tail.
@@ -1067,27 +1217,14 @@ bool save_level(GameWorld& world,
         return false;
     }
 
-    // Extra floor grids use derived names "{grid}_f{N}".
-    for (int f = 1; f < world.floor_count(); ++f)
+    // The v11 decor plane uses the derived name "{grid}_d0", written exactly
+    // when the payload flagged it as present. A level whose decor was erased
+    // downgrades below v11 and simply stops writing the plane; any previously
+    // written "_dN" file is inert to v<=10 loaders.
+    if (decor_nonempty(world))
     {
-        const std::string fname = metadata.grid_file + "_f" + std::to_string(f);
-        if (!save_grid_file(fname.c_str(), world.grid_for_floor(f)))
-        {
-            set_error(out_error, LevelFileIoError::OpenWriteFailed);
-            return false;
-        }
-    }
-
-    // v11 decor planes use derived names "{grid}_d{N}" (including floor 0),
-    // written for exactly the floors the payload flagged as present. A level
-    // whose decor was erased downgrades below v11 and simply stops writing
-    // planes; any previously written "_dN" file is inert to v<=10 loaders.
-    for (int f = 0; f < world.floor_count(); ++f)
-    {
-        if (!floor_decor_nonempty(world, f))
-            continue;
-        const std::string dname = metadata.grid_file + "_d" + std::to_string(f);
-        if (!save_grid_file(dname.c_str(), world.decor_for_floor(f)))
+        const std::string dname = metadata.grid_file + "_d0";
+        if (!save_grid_file(dname.c_str(), world.decor))
         {
             set_error(out_error, LevelFileIoError::OpenWriteFailed);
             return false;
@@ -1343,34 +1480,20 @@ bool save_level_to_user_dir(GameWorld& world,
     if (!save_level_scenario_file(world, fss, metadata, out_error))
         return false;
 
-    // Floor 0 grid, then extra floors by derived name "{grid}_f{N}", then
-    // decor planes "{grid}_d{N}" for exactly the floors the payload flagged
-    // as present — mirrors save_level's emission set byte-for-byte.
+    // The grid, then the decor plane "{grid}_d0" exactly when the payload
+    // flagged it as present — mirrors save_level's emission set
+    // byte-for-byte.
     const std::string pix_base = user + "pix/" + metadata.grid_file;
     if (!write_pixie_png((pix_base + ".png").c_str(), world.grid))
     {
         set_error(out_error, LevelFileIoError::OpenWriteFailed);
         return false;
     }
-    for (int f = 1; f < world.floor_count(); ++f)
+    if (decor_nonempty(world) &&
+        !write_pixie_png((pix_base + "_d0.png").c_str(), world.decor))
     {
-        const std::string p = std::format("{}_f{}.png", pix_base, f);
-        if (!write_pixie_png(p.c_str(), world.grid_for_floor(f)))
-        {
-            set_error(out_error, LevelFileIoError::OpenWriteFailed);
-            return false;
-        }
-    }
-    for (int f = 0; f < world.floor_count(); ++f)
-    {
-        if (!floor_decor_nonempty(world, f))
-            continue;
-        const std::string p = std::format("{}_d{}.png", pix_base, f);
-        if (!write_pixie_png(p.c_str(), world.decor_for_floor(f)))
-        {
-            set_error(out_error, LevelFileIoError::OpenWriteFailed);
-            return false;
-        }
+        set_error(out_error, LevelFileIoError::OpenWriteFailed);
+        return false;
     }
 
     // Persist through IDBFS on Emscripten (native no-op) — tower floors must
@@ -1554,38 +1677,6 @@ bool level_is_interior(int level_id)
 
 namespace {
 
-// Points the installed gameplay context (if any) at the level being read, as
-// LevelRuntimeData::load does for its scratch world: the walkers a level's
-// file makes register in that level's collision map (setxy) and its spawn
-// hooks resolve that level. Restores the context's world when done.
-class LevelReadBinding
-{
-public:
-    LevelReadBinding()
-        : context_(current_game),
-          original_(context_ != nullptr ? context_->world : nullptr)
-    {
-    }
-    LevelReadBinding(const LevelReadBinding&) = delete;
-    LevelReadBinding& operator=(const LevelReadBinding&) = delete;
-    ~LevelReadBinding() { restore(); }
-
-    void bind(GameWorld& level)
-    {
-        if (context_ != nullptr)
-            context_->world = &level;
-    }
-    void restore()
-    {
-        if (context_ != nullptr)
-            context_->world = original_;
-    }
-
-private:
-    GameplayContext* context_ = nullptr;
-    GameWorld* original_ = nullptr;
-};
-
 // The level numbers the exit pads of `level` lead to, in object order.
 std::vector<int> pad_destinations(const GameWorld& level)
 {
@@ -1615,6 +1706,16 @@ public:
         // Build up the file name (scen#.fss)
         if (!load_level(std::format("scen{}.fss", entry_id), root_, metadata, &io_error))
             return fail(MissionLoadError::LevelFile, entry_id, 0, io_error);
+        // An old file of several floors arrives as a mission already built
+        // (import_floors): its other levels have no files of their own, and
+        // their metadata names each grid by its level's number.
+        for (int index = 1; index < og::mission::level_count(root_); ++index)
+        {
+            LevelFileMetadata imported;
+            imported.grid_file = level_grid_name(og::mission::level_at(root_, index)->id);
+            imported.generated = metadata.generated;
+            report_.member_metadata.push_back(std::move(imported));
+        }
 
         // Breadth first: a level's index is the order it was found in, so the
         // walk over the indexes is the queue.
@@ -1679,8 +1780,11 @@ private:
             return true;
         const int target_id = link.level_id;
         unsigned char type = 0;
+        // A number of the import band has no file: none is opened for it.
         const LevelFileIoError peek =
-            load_scenario_type_with_error(std::format("scen{}", target_id), type);
+            in_import_band(target_id)
+                ? LevelFileIoError::OpenReadFailed
+                : load_scenario_type_with_error(std::format("scen{}", target_id), type);
         MissionLoadError why = MissionLoadError::None;
         if (peek != LevelFileIoError::None)
             why = MissionLoadError::MissingLevel;
@@ -1697,11 +1801,12 @@ private:
     }
 
     // A pad pulls in the level it leads to only when that level is interior;
-    // any other pad leads out of the mission.
+    // any other pad leads out of the mission, as does a pad to a number of
+    // the import band that is not in it (no file is opened for one).
     bool follow_pad(const GameWorld& level, int destination)
     {
         if (og::mission::level_by_id(root_, destination) != nullptr ||
-            !level_is_interior(destination))
+            in_import_band(destination) || !level_is_interior(destination))
             return true;
         if (og::mission::level_count(root_) >= og::mission::kMaxLevels)
             return refuse(level, MissionLinkKind::Pad, destination,

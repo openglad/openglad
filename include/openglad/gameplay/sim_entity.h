@@ -63,12 +63,13 @@ public:
         mark_dirty(og::dirty::BIT_SIZEY);
     }
 
-    // --- Z-axis / multi-floor (default 0 == legacy flat single-floor) -------
-    // worldz: authoritative sub-floor height in pixels (rendering subtracts it
-    // from the screen y). Public like xpos/sizex (no snapped counterpart, no
-    // setxy-style invariant to protect). floor: which stacked floor the entity
-    // occupies. sizez: cylinder height; 0 is the "full/unbounded height"
-    // sentinel so legacy entities always overlap in z (collision unchanged).
+    // --- Height ----------------------------------------------------------------
+    // worldz: authoritative height in pixels above the ground (rendering
+    // subtracts it from the screen y; a thrown weapon's arc). Public like
+    // xpos/sizex (no snapped counterpart, no setxy-style invariant to
+    // protect). A level is one floor: an entity is always on floor 0 and has
+    // no cylinder height (0, the "full height" sentinel, so every pair of
+    // entities overlaps in height and collision is unchanged).
     [[nodiscard]] float worldz() const noexcept { return worldz_value_; }
     void set_worldz(float value) noexcept
     {
@@ -76,19 +77,11 @@ public:
         mark_dirty(og::dirty::BIT_WORLDZ);
     }
 
-    [[nodiscard]] short floor() const noexcept { return floor_; }
-    void set_floor(short value) noexcept
-    {
-        floor_ = value;
-        mark_dirty(og::dirty::BIT_FLOOR);
-    }
+    [[nodiscard]] short floor() const noexcept { return 0; }  // floor shim: delete with its last caller
+    void set_floor(short /*value*/) noexcept {}  // floor shim: delete with its last caller
 
-    [[nodiscard]] short sizez() const noexcept { return sizez_; }
-    void set_sizez(short value) noexcept
-    {
-        sizez_ = value;
-        mark_dirty(og::dirty::BIT_SIZEZ);
-    }
+    [[nodiscard]] short sizez() const noexcept { return 0; }  // floor shim: delete with its last caller
+    void set_sizez(short /*value*/) noexcept {}  // floor shim: delete with its last caller
 
     [[nodiscard]] unsigned char team_num() const noexcept { return team_num_; }
     void set_team_num(unsigned char value) noexcept
@@ -268,8 +261,6 @@ private:
     short ypos_ = 0;
     short sizex_ = 0;
     short sizey_ = 0;
-    short floor_ = 0;   // stacked floor index (0 == ground / single-floor)
-    short sizez_ = 0;   // cylinder height; 0 == full/unbounded sentinel
     // Zardus: FIX: lets make these unsigned so that real_team_num doesn't
     // wrap around from 255 to -1 :-)
     unsigned char team_num_ = 0;

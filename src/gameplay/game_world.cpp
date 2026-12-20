@@ -1878,31 +1878,6 @@ bool GameWorld::clear_sight_line(const walker* from, const walker* to)
     return true;
 }
 
-void GameWorld::set_floor_count(int count)
-{
-    // rule: A level always has at least one floor; asking for fewer clamps to one, and shrinking
-    //   drops the upper floors' grids.
-    // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
-    // tests: WalkerSpecialsUnit.teleport_reaches_all_floors_on_multifloor_levels
-    // tests: ZAxis.collision_is_floor_separated
-    // tests: SemWorld.shrinking_the_floor_count_drops_the_upper_floors
-    if (count < 1)
-        count = 1;
-    reach_maps.note_terrain(); const std::size_t extra = static_cast<std::size_t>(count - 1);
-    if (extra < extra_floors_.size())
-    {
-        extra_floors_.resize(extra);
-        return;
-    }
-    // plumbing: grow extra floors; see above
-    while (extra_floors_.size() < extra)
-    {
-        ExtraFloor new_floor;
-        new_floor.floor_smoother.set_rng(&rng_);
-        extra_floors_.push_back(std::move(new_floor));
-    }
-}
-
 walker* GameWorld::find_near_foe(walker* ob)
 {
     // plumbing: null searcher -> nullptr + log

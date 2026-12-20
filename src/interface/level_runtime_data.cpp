@@ -295,26 +295,19 @@ void replace_loaded_world_state(LevelRuntimeData* level, GameWorld& loaded_world
     dst.move_entities_from(loaded_world);
     dst.living_count = loaded_world.living_count;
     dst.grid = std::move(loaded_world.grid);
-    // Floor-0 decor plane rides along with its grid (extra-floor decor moves
-    // inside extra_floors_ below). dst.decor was released by delete_grid().
+    // The decor plane rides along with its grid. dst.decor was released by
+    // delete_grid().
     dst.decor = std::move(loaded_world.decor);
     dst.pixmaxx = loaded_world.pixmaxx;
     dst.pixmaxy = loaded_world.pixmaxy;
     dst.myobmap = std::move(loaded_world.myobmap);
     if (!dst.myobmap)
         dst.myobmap = std::make_unique<obmap>();
-    // Z-axis: carry the loaded stacked floors across too.
-    dst.extra_floors_ = std::move(loaded_world.extra_floors_);
-    // Re-bind BOTH borrowed pointers of every smoother, floor 0 and stacked,
-    // to dst. The span must follow the moved buffer, and the RNG must follow
-    // the OWNER: set_floor_count bound the stacked smoothers to
-    // loaded_world.rng_, and loaded_world is a stack local of
-    // LevelRuntimeData::load that dies the moment this returns. Leaving that
-    // binding in place strands every stacked floor on a destroyed world's
-    // RNG, so the next grass/carpet stroke on floor >= 1 -- terrain brush,
-    // "Resmooth terrain", any autotile branch that draws a variant -- reads
-    // through a dangling pointer. Same borrowed-pointer bug as the stale grid
-    // target in issue #12, one member over.
+    // Re-bind BOTH borrowed pointers of the smoother to dst. The span must
+    // follow the moved buffer, and the RNG must follow the OWNER: loaded_world
+    // is a stack local of LevelRuntimeData::load that dies the moment this
+    // returns. Same borrowed-pointer bug as the stale grid target in issue
+    // #12, one member over.
     dst.rebind_smoothers();
     // The other levels of the loaded world's mission come along last, once
     // dst holds its services, bindings and settings: each is handed them.

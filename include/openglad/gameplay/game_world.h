@@ -243,12 +243,9 @@ public:
     // Keep a list of dead guys so weapons can still have valid owners
     EntityList dead_list;
 
-    // Spatial data. floors_[0] is represented by the legacy single
-    // grid/mysmoother/myobmap members below (kept as-is so single-floor levels
-    // run byte-identical code). Stacked floors 1..N live in extra_floors_;
-    // per-floor access goes through grid_for_floor/smoother_for_floor/
-    // obmap_for_floor. All floors share pixmaxx/pixmaxy (same footprint).
-    // See docs/z-axis-design.md.
+    // Spatial data: the level's one grid, decor plane, smoother and collision
+    // map. A level is one floor; the levels of a mission stack as storeys
+    // (og::mission, docs/multi-level-design.md).
     std::unique_ptr<obmap> myobmap;
     PixieData grid;
     // Decor plane for floor 0: bytes are decor ids (core/decordefs.h), 0 =
@@ -260,26 +257,10 @@ public:
     std::int32_t pixmaxx = 0;
     std::int32_t pixmaxy = 0;
 
-    // Additional stacked floors (index 1..N). Empty for single-floor levels.
-    // Collision uses ONE floor-keyed obmap (myobmap) whose spatial-hash buckets
-    // incorporate the entity's floor (see obmap.cpp), so floor 0's buckets stay
-    // byte-identical and entities on different floors never collide. Only grid +
-    // smoother are genuinely per-floor.
-    struct ExtraFloor {
-        PixieData grid;
-        PixieData decor;
-        smoother floor_smoother;
-    };
-    std::vector<ExtraFloor> extra_floors_;
-
-    [[nodiscard]] int floor_count() const noexcept
-    {
-        return 1 + static_cast<int>(extra_floors_.size());
-    }
-    [[nodiscard]] bool is_multifloor() const noexcept
-    {
-        return !extra_floors_.empty();
-    }
+    // A level is one floor. The stacked-floor storage is gone; these answer
+    // as a level of one floor until their callers are gone too.
+    [[nodiscard]] int floor_count() const noexcept { return 1; }  // floor shim: delete with its last caller
+    [[nodiscard]] bool is_multifloor() const noexcept { return false; }  // floor shim: delete with its last caller
 
     // True when any walker on the level carries the npc_flags bit-2
     // "protected" mark (loaded from v10+ level files). Scopes the
@@ -292,60 +273,11 @@ public:
     // The same probe over this level's own lists only.
     [[nodiscard]] bool holds_save_all_protected() const;
 
-    // Per-floor accessors. An out-of-range floor falls back to floor 0; this
-    // doubles as the untrusted-floor clamp for snapshot/save-supplied indices.
-    [[nodiscard]] bool valid_floor(int floor) const noexcept
-    {
-        return floor > 0 && floor <= static_cast<int>(extra_floors_.size());
-    }
-    [[nodiscard]] PixieData& grid_for_floor(int floor) noexcept
-    {
-        // rule: Every per-floor lookup with a floor index outside 1..extra floors (including
-        //   negative or too-large indices from a hostile snapshot/save) falls back to floor 0's
-        //   grid, decor and smoother, so an untrusted floor can never index out of bounds.
-        // tests: MapgenBuilders.stair_pair_paints_aligned_up_down
-        // tests: DecorFormatTest.v11_round_trip_multifloor_planes_and_presence_flags
-        // tests: SemWorld.a_floor_index_outside_the_stacked_floors_reads_floor_zero
-        return valid_floor(floor)
-                   ? extra_floors_[static_cast<std::size_t>(floor - 1)].grid
-                   : grid;
-    }
-    [[nodiscard]] const PixieData& grid_for_floor(int floor) const noexcept
-    {
-        // rule: Every per-floor lookup with a floor index outside 1..extra floors (including
-        //   negative or too-large indices from a hostile snapshot/save) falls back to floor 0's
-        //   grid, decor and smoother, so an untrusted floor can never index out of bounds.
-        // tests: MapgenBuilders.stair_pair_paints_aligned_up_down
-        // tests: DecorFormatTest.v11_round_trip_multifloor_planes_and_presence_flags
-        // tests: SemWorld.a_floor_index_outside_the_stacked_floors_reads_floor_zero
-        return valid_floor(floor)
-                   ? extra_floors_[static_cast<std::size_t>(floor - 1)].grid
-                   : grid;
-    }
-    [[nodiscard]] PixieData& decor_for_floor(int floor) noexcept
-    {
-        // rule: Every per-floor lookup with a floor index outside 1..extra floors (including
-        //   negative or too-large indices from a hostile snapshot/save) falls back to floor 0's
-        //   grid, decor and smoother, so an untrusted floor can never index out of bounds.
-        // tests: MapgenBuilders.stair_pair_paints_aligned_up_down
-        // tests: DecorFormatTest.v11_round_trip_multifloor_planes_and_presence_flags
-        // tests: SemWorld.a_floor_index_outside_the_stacked_floors_reads_floor_zero
-        return valid_floor(floor)
-                   ? extra_floors_[static_cast<std::size_t>(floor - 1)].decor
-                   : decor;
-    }
-    [[nodiscard]] const PixieData& decor_for_floor(int floor) const noexcept
-    {
-        // rule: Every per-floor lookup with a floor index outside 1..extra floors (including
-        //   negative or too-large indices from a hostile snapshot/save) falls back to floor 0's
-        //   grid, decor and smoother, so an untrusted floor can never index out of bounds.
-        // tests: MapgenBuilders.stair_pair_paints_aligned_up_down
-        // tests: DecorFormatTest.v11_round_trip_multifloor_planes_and_presence_flags
-        // tests: SemWorld.a_floor_index_outside_the_stacked_floors_reads_floor_zero
-        return valid_floor(floor)
-                   ? extra_floors_[static_cast<std::size_t>(floor - 1)].decor
-                   : decor;
-    }
+    // The level's own planes, asked for by a floor that no longer exists.
+    [[nodiscard]] PixieData& grid_for_floor(int /*floor*/) noexcept { return grid; }  // floor shim: delete with its last caller
+    [[nodiscard]] const PixieData& grid_for_floor(int /*floor*/) const noexcept { return grid; }  // floor shim: delete with its last caller
+    [[nodiscard]] PixieData& decor_for_floor(int /*floor*/) noexcept { return decor; }  // floor shim: delete with its last caller
+    [[nodiscard]] const PixieData& decor_for_floor(int /*floor*/) const noexcept { return decor; }  // floor shim: delete with its last caller
     // True when the decor plane for `floor` is valid and the cell (grid
     // coords) carries a concealing decor id (registry `conceals`; SHRUB only
     // in v1). Shared by the four TYPE_TREES concealment consumers (living
@@ -369,24 +301,13 @@ public:
             dec.data[static_cast<std::size_t>(grid_x + dec.w * grid_y)];
         return d < DECOR_MAX && kDecorRegistry[d].conceals;
     }
-    [[nodiscard]] smoother& smoother_for_floor(int floor) noexcept
-    {
-        // rule: Every per-floor lookup with a floor index outside 1..extra floors (including
-        //   negative or too-large indices from a hostile snapshot/save) falls back to floor 0's
-        //   grid, decor and smoother, so an untrusted floor can never index out of bounds.
-        // tests: MapgenBuilders.stair_pair_paints_aligned_up_down
-        // tests: DecorFormatTest.v11_round_trip_multifloor_planes_and_presence_flags
-        // tests: SemWorld.a_floor_index_outside_the_stacked_floors_reads_floor_zero
-        return valid_floor(floor)
-                   ? extra_floors_[static_cast<std::size_t>(floor - 1)].floor_smoother
-                   : mysmoother;
-    }
-    // The grid/smoother sync invariant, in one place (issue #12). Every
-    // smoother holds a NON-OWNING view of its floor's grid buffer, so each
+    [[nodiscard]] smoother& smoother_for_floor(int /*floor*/) noexcept { return mysmoother; }  // floor shim: delete with its last caller
+    // The grid/smoother sync invariant, in one place (issue #12). The
+    // smoother holds a NON-OWNING view of the level's grid buffer, so each
     // site that frees or replaces a grid -- delete_grid, create_new_grid,
     // resize_grid, the .fss reader, the world handoff in LevelRuntimeData,
-    // the mapgen builders and the editor's add_level_above -- must re-target that
-    // floor's smoother, or reset it when the grid is gone. A stranded
+    // the mapgen builders and the editor's add_level_above -- must re-target
+    // the smoother, or reset it when the grid is gone. A stranded
     // smoother reads AND writes freed memory the next time a terrain-brush
     // stroke smooths; that is the 2013 editor crash the reporter of issue #12
     // hit after resizing a new level to 30x30 and painting a wall. Nothing in
@@ -394,45 +315,29 @@ public:
     //
     // A smoother borrows TWO pointers and both are checked here: the grid view
     // above, and the RNG its autotile variants are drawn from, which must be
-    // this world's own rng_. Floors moved in from another GameWorld -- the
-    // stack-local one LevelRuntimeData::load builds a level in -- keep the
-    // lender's RNG unless whoever moves them rebinds it.
+    // this world's own rng_. A grid moved in from another GameWorld -- the
+    // stack-local one LevelRuntimeData::load builds a level in -- keeps the
+    // lender's RNG unless whoever moves it rebinds it.
     [[nodiscard]] bool smoothers_in_sync() const noexcept
     {
-        // plumbing: smoothers_in_sync: invariant oracle (every floor's smoother targets its own
-        //   grid and the world's RNG); no game rule, read by tests
+        // plumbing: smoothers_in_sync: invariant oracle (the smoother targets the level's grid and
+        //   the world's RNG); no game rule, read by tests
         //   (test_level_editor_issue12_wall_crash.cpp asserts true after create/resize/load).
         if (grid.valid() ? !mysmoother.targets(grid) : mysmoother.has_target())
             return false;
-        if (!mysmoother.uses_rng(&rng_))
-            return false;
-        for (const ExtraFloor& floor : extra_floors_)
-        {
-            // plumbing: smoothers_in_sync: invariant oracle (every floor's smoother targets its own
-            //   grid and the world's RNG); no game rule, read by tests
-            //   (test_level_editor_issue12_wall_crash.cpp asserts true after create/resize/load).
-            if (floor.grid.valid() ? !floor.floor_smoother.targets(floor.grid)
-                                   : floor.floor_smoother.has_target())
-                return false;
-            // plumbing: smoothers_in_sync: invariant oracle (every floor's smoother targets its own
-            //   grid and the world's RNG); no game rule, read by tests
-            //   (test_level_editor_issue12_wall_crash.cpp asserts true after create/resize/load).
-            if (!floor.floor_smoother.uses_rng(&rng_))
-                return false;
-        }
-        return true;
+        return mysmoother.uses_rng(&rng_);
     }
-    // The restore side of that invariant, in ONE place: point every smoother
-    // -- floor 0 and each stacked floor -- back at this world's own grid
-    // buffers and RNG. Any caller that moves grids or floors INTO a GameWorld
-    // calls this afterwards; smoothers_in_sync() above is its oracle.
+    // The restore side of that invariant, in ONE place: point the smoother
+    // back at this world's own grid buffer and RNG. Any caller that moves a
+    // grid INTO a GameWorld calls this afterwards; smoothers_in_sync() above
+    // is its oracle.
     void rebind_smoothers() noexcept
     {
         // The grids moved in are new terrain to og::reach's maps.
         reach_maps.note_terrain();
         mysmoother.set_rng(&rng_);
-        // plumbing: rebind_smoothers: re-targets each floor's smoother at its grid (or resets it
-        //   when the grid is gone) and the world RNG after a world handoff
+        // plumbing: rebind_smoothers: re-targets the smoother at the grid (or resets it when the
+        //   grid is gone) and the world RNG after a world handoff
         //   (level_runtime_data.cpp,625); oracle smoothers_in_sync, asserted in
         //   TEST(Issue12EditorWallCrash,
         //   level_smoothers_follow_their_own_world_rng_across_a_mission_load).
@@ -440,19 +345,6 @@ public:
             mysmoother.set_target(grid);
         else
             mysmoother.reset();
-        for (ExtraFloor& floor : extra_floors_)
-        {
-            floor.floor_smoother.set_rng(&rng_);
-            // plumbing: rebind_smoothers: re-targets each floor's smoother at its grid (or resets
-            //   it when the grid is gone) and the world RNG after a world handoff
-            //   (level_runtime_data.cpp,625); oracle smoothers_in_sync, asserted in
-            //   TEST(Issue12EditorWallCrash,
-            //   level_smoothers_follow_their_own_world_rng_across_a_mission_load).
-            if (floor.grid.valid())
-                floor.floor_smoother.set_target(floor.grid);
-            else
-                floor.floor_smoother.reset();
-        }
     }
     // Single floor-keyed obmap (the floor arg is accepted for symmetry but the
     // one obmap buckets all floors via ob->floor()).
@@ -461,10 +353,8 @@ public:
         return myobmap.get();
     }
 
-    // Grow/shrink the floor stack to exactly `count` floors (>=1). Floor 0 is
-    // the legacy members; extra floors get a fresh obmap + RNG-wired smoother.
-    // Grids are sized/filled and smoothers re-targeted by the caller after.
-    void set_floor_count(int count);
+    // A level is one floor: there is no stack of floors to size.
+    void set_floor_count(int /*count*/) noexcept {}  // floor shim: delete with its last caller
 
     walker* add_ob(Order order, std::int32_t family, bool atstart = false);
     walker* add_fx_ob(Order order, std::int32_t family);

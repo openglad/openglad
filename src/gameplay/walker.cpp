@@ -3219,37 +3219,6 @@ void walker::set_dormant(bool value)
 }
 
 // Center us on target walker
-// Relocate this entity to a different stacked floor, re-bucketing it in the
-// single floor-keyed obmap (remove from the old floor's buckets, then re-add at
-// the new floor). Lands on the new floor plane (worldz 0).
-void walker::change_floor(short new_floor)
-{
-	// rule: Changing floor moves a walker into the new floor's collision buckets and onto that
-	//   floor's plane (worldz 0); dormant, hidden and ignored walkers stay unregistered across the
-	//   move. Asking for the floor it is already on changes nothing (worldz kept).
-	// tests: ZAxis.collision_is_floor_separated
-	// tests: NpcScenarioFlags.repositioning_a_dormant_walker_keeps_it_unregistered
-	// tests: KitSeams.hidden_walker_is_inert_and_skipped_by_every_finder
-	// tests: SemWalker2.a_floor_change_lands_at_height_0_leaves_the_old_floor_and_same_floor_is_a_no_op
-	if (new_floor == floor())
-		return;
-	// plumbing: change_floor null guards for world and obmap.
-	GameWorld* w = (current_game != nullptr) ? current_game->world : nullptr;
-	obmap* m = (w != nullptr) ? w->myobmap.get() : nullptr;
-	if (m != nullptr)
-		m->remove(this);
-	set_floor(new_floor);
-	set_worldz(0.0f);
-	// rule: Changing floor moves a walker into the new floor's collision buckets and onto that
-	//   floor's plane (worldz 0).
-	// tests: ZAxis.collision_is_floor_separated
-	// tests: NpcScenarioFlags.repositioning_a_dormant_walker_keeps_it_unregistered
-	// tests: KitSeams.hidden_walker_is_inert_and_skipped_by_every_finder
-	// tests: SemWalker2.a_floor_change_lands_at_height_0_leaves_the_old_floor_and_same_floor_is_a_no_op
-	if (m != nullptr && !ignore() && !dormant() && !hidden()) // dormant: stay unregistered
-		m->add(this, xpos(), ypos());
-}
-
 // A5/B2: deterministic arrival nudge for cross-floor landings. When the
 // aligned arrival spot on the target floor is blocked (wall top, or an
 // occupant), probe outward from the walker's centre cell in a FIXED
