@@ -185,14 +185,14 @@ crew 1 — that is the anchor of the whole table.
 |----|-------|--------|-----------|-----------|-------|
 | 1  | Mud Pay              | spring | **1** | kill    | tutorial-gentle; MUST gate at crew 1 |
 | 2  | The Ferry Right      | spring | **1** | defense | hold the causeway; MUST gate at crew 1 |
-| 3  | Saltmere Bell (opt)  | spring | 2  | kill    | multifloor dive; optional +1 rule |
+| 3  | Saltmere Bell (opt)  | spring | 2  | kill    | two-level dive (a mission); optional +1 rule |
 | 4  | The Assessor         | spring | 2  | kill    | SAVE_ALL: Assessor (bit2); type 4 = kill-all win; HUB EXIT CHOICE |
 | 5  | Two Banners          | summer | 3  | kill    | fields, guards, waves |
 | 6  | The Hay War          | summer | 3  | kill    | generator camps; fire decor |
 | 7  | Grey Tolls (opt)     | summer | 4  | defense | toll fort; rejoins at 8; fort returns in 14 |
 | 8  | The Paymaster Vanishes | summer | 4 | kill   | boss: Long Tom + guards; treasure chest |
 | 9  | Ashfall Fair         | summer | 5  | defense | riot; protect the strongroom; Kettle placed |
-| 10 | The Ledger Debt      | autumn | 5  | kill    | forced contract; 2-floor Undermill |
+| 10 | The Ledger Debt      | autumn | 5  | kill    | forced contract; two-level Undermill (a mission) |
 | 11 | Cold Seams           | autumn | 5-6 | kill   | lava-vein visuals; seams warm to touch |
 | 12 | The Old Count's Vault (opt) | autumn | 6-7 | kill | hardest optional; loot to match |
 | 13 | The Smelter's Road   | autumn | 6  | exit    | wagon escort under ambush; first snow dusting |
@@ -200,7 +200,7 @@ crew 1 — that is the anchor of the whole table.
 | 15 | Wolf Winter          | winter | 7  | kill    | SAVE_ALL: The Reeve (bit2); dusk wolf waves |
 | 16 | The Frozen Ford      | winter | 7-8 | exit   | CAN_EXIT run; collapsing ice route |
 | 17 | Ashfall Gate         | reckoning | **8** | kill | creditors' camp; gate-ward boss beat |
-| 18 | The Warm Mint        | reckoning | **8** | exit | FINALE: 3 floors, CAN_EXIT climb; only team-1 level |
+| 18 | The Warm Mint        | reckoning | **8** | exit | FINALE: three levels (a mission), CAN_EXIT climb; only team-1 level |
 | 19 | Settlement Day       | epilogue | **8-9** | kill | dessert, NEVER spikes; exit loops to 1 |
 
 Curve rules the level docs must respect:
@@ -445,7 +445,7 @@ gates all pass (17, 18).
 
 16 → 17 (the road ends at the gate); 17 → 18 (the gate) + backtrack → 16
 (withdraw); 18 → 19 (the master ledger) + backtrack → 17 (withdraw,
-floor-0 doors); 19 → 1 (the loop — no backtrack; the mint burns behind).
+through the entry level's doors); 19 → 1 (the loop — no backtrack; the mint burns behind).
 The hub/branch graph for 1-16 belongs to those levels' sections; the skeleton
 is binding: 3, 7, 12 are optional contracts, 4 is the first HUB EXIT
 CHOICE, and every withdraw is "declining continued work" in the ledger.
@@ -477,7 +477,7 @@ method): the company starts as nobodies.
 - 2 "The Ferry Right" — hold a flooded causeway (marsh decor, water) against
   river bandits so the toll-ferry runs. First odd coin appears in pay.
 - 3 "Saltmere Bell" — OPTIONAL contract: dive the sunken bell-tower
-  (multifloor: tower top above water, flooded floor below) for the temple.
+  (two levels: tower top above water, flooded parish below) for the temple.
 - 4 "The Assessor" — escort the crown assessor through bandit country
   (SAVE_ALL named NPC "The Assessor", the campaign's first protect job).
   He pays in the warm coin and won't say who minted it. HUB EXIT CHOICE.
@@ -496,9 +496,9 @@ method): the company starts as nobodies.
   (dense civilians-as-NPCs? use low-level neutral-team... keep: chaotic
   brawl vs looters, protect the fair's strongroom).
 
-### AUTUMN — the under contracts (mines/catacombs, multifloor)
+### AUTUMN — the under contracts (mines/catacombs, levels stacked as missions)
 - 10 "The Ledger Debt" — the company's OWN debt is bought by the Foundry;
-  forced contract: clear the Undermill (2-floor mill over race channels).
+  forced contract: clear the Undermill (two-level mill over race channels).
 - 11 "Cold Seams" — deep mine sweep; the seams are warm to the touch
   (lava veins visual, first hint the metal is wrong). OPTIONAL branch 12.
 - 12 "The Old Count's Vault" — OPTIONAL: crack a dead lord's vault
@@ -517,7 +517,7 @@ method): the company starts as nobodies.
 ### THE RECKONING — the foundry-city (ash/lava finale arc)
 - 17 "Ashfall Gate" — the foundry-city gates: every unpaid company of the
   season is here demanding coin; fight through the creditors' camp (ash).
-- 18 "The Warm Mint" — FINALE: 3-floor foundry (lava channels, brazier
+- 18 "The Warm Mint" — FINALE: three-level foundry (lava channels, brazier
   decor, cycled-flame everywhere): the mint has been coining the city's own
   foundations; the vault floor is collapsing into the melt. Objective: reach
   the master ledger at the crucible floor (exit at the top) while the
@@ -540,7 +540,7 @@ Cast: The Sergeant (player-facing narrator voice in briefings, never placed),
 "The Reeve" (15, SAVE_ALL), the Foundry Master (18, named enemy archmage).
 
 Uses everything we built: marsh/snow/lava/ash tiles, Snow weather, decor
-set-dressing per season, guards, delayed waves + WAVE HUD, multifloor,
+set-dressing per season, guards, delayed waves + WAVE HUD, stacked levels,
 SAVE_ALL, CAN_EXIT runs, hub branches, withdraw-as-declining-work.
 Calibration: Wave F method from day one — fresh team beats 1-2 at L1.
 
@@ -551,13 +551,22 @@ One section per level, in campaign order. These are the design docs the
 army tables, briefings and calibration gates below are normative for the
 generator.
 
+A level built of several storeys ships as a mission: the storey the crew
+starts in is the entry level and keeps the level's number, and every other
+storey is an interior level, numbered 1000 + 10 x N + k for the k-th of
+them (Saltmere Bell 3 and its belfry 1031; The Ledger Debt 10 and its loft
+1101; Cold Seams 11, entered at its upper gallery, and its deep seams 1111;
+The Warm Mint 18, its vault 1181 and its crucible deck 1182). The stairs
+carry the crew between them, and an interior level sleeps until one of the
+crew stands in it. The docs below name each storey by its level number.
+
 ### Level 01 — Mud Pay
 
 - id: 1
 - title: "Mud Pay" (7 bytes)
 - type_bits: 0 (kill-all, then walk to the exit). No protected bit —
   nobody named is placed; the first protect job is level 4.
-- floors: 1
+- levels: 1
 - grid: 60 x 40
 - par_value: 2
 - time_bonus_limit: 3000
@@ -567,7 +576,7 @@ drowned orchard north, the granary the company is paid (in grain) to keep.
 Gentle opener — the campaign's Wave-F contract starts a FRESH team here:
 this level MUST gate at crew 1.
 
-#### TERRAIN PLAN (floor 0 only; longseason_mapgen, clone of westlands API)
+#### TERRAIN PLAN (one level; longseason_mapgen, clone of westlands API)
 
 init_world(level, 1, 60, 40) — base fill grass.
 
@@ -620,7 +629,7 @@ Decor ambience (non-blocking scatter_decor AFTER entity placement):
 
 #### ARMIES (team 2 — the drowned vermin)
 
-| # | team | family | count | level | guard | placement (floor 0, tile) | spawn_delay | specials_off |
+| # | team | family | count | level | guard | placement (tile) | spawn_delay | specials_off |
 |---|------|--------|-------|-------|-------|---------------------------|-------------|--------------|
 | 1 | 2 | FAMILY_SMALL_SLIME | 6 | 1 | no | spur tips: (13,33),(13,31) A; (29,35),(29,33) B; (45,32),(45,30) C | 0 | no |
 | 2 | 2 | FAMILY_MEDIUM_SLIME | 3 | 1 | no | spur mids: (13,28),(29,29),(45,28) | 0 | no |
@@ -666,9 +675,9 @@ placed until level 4. All team-0 slots come from start markers.
 
 #### EXITS
 
-| floor | cell | destination |
+| in level | cell | destination |
 |-------|------|-------------|
-| 0 | (58, 20) | 2 — east road end (downriver, to the ferry) |
+| 1 | (58, 20) | 2 — east road end (downriver, to the ferry) |
 
 No backtrack — level 1 has no predecessor. Walkable route: lead (18,20)
 east along road rows 20-21 to (58,20); pure path tiles.
@@ -716,7 +725,7 @@ the later warm coin will be measured against.
 - type_bits: 0 (kill-all + exits; a hold-the-causeway defense in shape).
   No protected bit — the ferrymen are unnamed allies; losing them costs
   coin, not the mission.
-- floors: 1
+- levels: 1
 - grid: 80 x 40
 - par_value: 3
 - time_bonus_limit: 4500 (wave fight runs ~1500-2500 ticks)
@@ -726,7 +735,7 @@ toll-ferry runs; river bandits want the toll. THE FIRST WARM COIN
 appears in this level's pay — the campaign's mystery opens here.
 Gates at CREW 1 (the second half of the fresh-team start).
 
-#### TERRAIN PLAN (floor 0 only)
+#### TERRAIN PLAN (one level)
 
 init_world(level, 1, 80, 40).
 
@@ -787,7 +796,7 @@ npc_flags bit1)
 ##### Team 2 — the river bandits (bounded waves; NO generators — every
 beat is authored, calibratable at crew 1)
 
-| # | team | family | count | level | guard | placement (floor 0) | spawn_delay | specials_off |
+| # | team | family | count | level | guard | placement (tile) | spawn_delay | specials_off |
 |---|------|--------|-------|-------|-------|---------------------|-------------|--------------|
 | 1 | 2 | FAMILY_THIEF (knifemen on the span) | 4 | 1 | no | causeway west half: (31,19),(31,21),(33,20),(35,20) | 0 | no |
 | 2 | 2 | FAMILY_SOLDIER (brigands) | 2 | 1 | no | west approach: (24,19),(24,21) | 0 | no |
@@ -839,11 +848,11 @@ east mouth, in front of the ferrymen; all anchors 2x2-clear)
 
 #### EXITS (the briefing names both forward roads in-fiction)
 
-| floor | cell | destination |
+| in level | cell | destination |
 |-------|------|-------------|
-| 0 | (78, 30) | 4 — east branch road end (the assessor's country) |
-| 0 | (56, 3)  | 3 — the temple jetty (board the boat: the OPTIONAL dive) |
-| 0 | (54, 36) | 1 — backtrack, south road end (the road home to Weycombe) |
+| 2 | (78, 30) | 4 — east branch road end (the assessor's country) |
+| 2 | (56, 3)  | 3 — the temple jetty (board the boat: the OPTIONAL dive) |
+| 2 | (54, 36) | 1 — backtrack, south road end (the road home to Weycombe) |
 
 Walkable routes from lead (50,20): landing lane to the east road x54-55;
 north to the jetty pavement (56,3); south to (54,36); east branch rows
@@ -895,14 +904,15 @@ the MEMORY of the ledger; level 4's briefing picks the thread up.)
 - title: "Saltmere Bell" (13 bytes)
 - type_bits: 0 (kill-all + exits; treasure-heavy per the optional-pays-
   it-back rule). No protected bit.
-- floors: 2 — the flooded parish below, the belfry above the water
+- levels: 2 — a mission: the flooded parish below is level 3, the entry
+  level; the belfry above the water is level 1031, an interior level
 - grid: 50 x 50
 - par_value: 3
 - time_bonus_limit: 4000
 
 The OPTIONAL spring contract: the temple's boat rows the company out to
-the sunken bell-tower of Saltmere. Floor 0 is the drowned parish (open
-water everywhere the streets aren't); floor 1 is the belfry over it,
+the sunken bell-tower of Saltmere. Level 3 is the drowned parish (open
+water everywhere the streets aren't); level 1031 is the belfry over it,
 with an open bell-eye looking down into the nave. Optional rule: +1
 harder than the act's median (gates at CREW 2), and the hoard pays it.
 
@@ -910,7 +920,7 @@ harder than the act's median (gates at CREW 2), and the hoard pays it.
 
 init_world(level, 2, 50, 50).
 
-##### Floor 0 — the drowned parish, pre-smooth:
+##### Level 3 — the drowned parish, pre-smooth:
 1. Everything under water: paint_rect(0, 0, 49, 49, PIX_WATER1)
 2. The boat landing (SW islet): paint_rect(4, 40, 12, 46, PIX_DIRT_1)
 3. The processional street, just proud of the flood (painted after the
@@ -922,13 +932,13 @@ init_world(level, 2, 50, 50).
    - crypt spur, west: paint_rect(12, 16, 19, 19, PIX_DIRT_1)
    - graveyard spur, east: paint_rect(39, 14, 45, 18, PIX_DIRT_1)
 
-##### Floor 1 — the belfry, pre-smooth:
+##### Level 1031 — the belfry, pre-smooth:
 7. paint_rect(0, 0, 49, 49, PIX_AIR) — open sky over the flood
 8. paint_rect(24, 12, 33, 21, PIX_WALL2) — the tower's upper story
 
 smooth_world(w), then post-smooth:
 
-##### Floor 0:
+##### Level 3:
 9. The nave (tower interior, ankle-deep): marsh_fill(25, 13, 32, 20)
    (PIX_MARSH1/2 checker); the bell dais paint_pavement(27, 15, 30, 18)
 10. Tower door, south face: paint_pavement(28, 21, 29, 21)
@@ -942,21 +952,21 @@ smooth_world(w), then post-smooth:
 13. Torches flanking the tower door: paint(27, 22, PIX_TORCH1);
     paint(30, 22, PIX_TORCH1) — door lane x28-29 stays open
 
-##### Floor 1:
+##### Level 1031:
 14. Belfry interior: paint_pavement(25, 13, 32, 20)
 15. The bell-eye — open center over the dais:
     paint_rect(28, 16, 29, 17, PIX_AIR)
-    FALL-LINE RULE: every floor-1 walkable cell adjacent to this AIR
-    drops onto the floor-0 DAIS (pavement (27,15)-(30,18) covers the
+    FALL-LINE RULE: every level 1031 walkable cell adjacent to this AIR
+    drops onto the level 3 DAIS (pavement (27,15)-(30,18) covers the
     full projection) — standable ground, legal. The outside AIR is
     sealed off by the wall shell (never walkable-adjacent).
 16. Belfry braziers: paint(25, 20, PIX_BRAZIER1);
     paint(32, 13, PIX_BRAZIER1)
 
 ##### Stairs:
-17. stair_pair(w, 0, 25, 19) — floor-0 cell is nave marsh (standable),
-    floor-1 cell is belfry pavement. Exactly one aligned pair on the
-    single floor boundary — self-check satisfied, no opt-out.
+17. stair_pair(w, 0, 25, 19) — level 3 cell is nave marsh (standable),
+    level 1031 cell is belfry pavement. Exactly one aligned pair on the
+    one link of the stack — self-check satisfied, no opt-out.
 
 Decor ambience (non-blocking, after entity placement):
 18. DECOR_BONES on the mound and both spurs: mound (20,10)-(38,26)
@@ -968,21 +978,21 @@ Decor ambience (non-blocking, after entity placement):
 
 #### ARMIES (team 2 — the drowned)
 
-| # | team | family | count | level | guard | floor | placement | spawn_delay | specials_off |
+| # | team | family | count | level | guard | in level | placement | spawn_delay | specials_off |
 |---|------|--------|-------|-------|-------|-------|-----------|-------------|--------------|
-| 1 | 2 | FAMILY_SKELETON (street risers) | 4 | 1 | no | 0 | street: (18,43),(24,43),(33,38),(33,30) | 0 | no |
-| 2 | 2 | FAMILY_SKELETON (churchyard watch) | 4 | 2 | YES | 0 | mound: (22,23),(35,23),(22,11),(36,12) | 0 | no |
-| 3 | 2 | FAMILY_GHOST (drifters) | 3 | 2 | no | 0 | (33,34) street, (24,25) mound, (36,16) graveyard lane | 0 | no |
-| 4 | 2 | FAMILY_SMALL_SLIME (nave scum) | 4 | 1 | no | 0 | nave marsh: (26,14),(30,14),(26,19),(30,19) | 0 | no |
-| 5 | 2 | FAMILY_SKELETON (crypt guards) | 3 | 2 | YES | 0 | crypt spur: (13,16),(16,16),(18,18) | 0 | no |
-| 6 | 2 | FAMILY_GIANT_SKELETON ("the Ringer" — UNNAMED boss beat) | 1 | 3 | YES | 1 | (30,16) — beside the bell-eye | 0 | no |
-| 7 | 2 | FAMILY_SKELETON (belfry wards) | 2 | 2 | YES | 1 | (27,19) stair-head, (26,13) north side | 0 | no |
-| 8 | 2 | FAMILY_GHOST (the deep answers the bell) | 2 | 3 | no | 0 | water's edge: (34,25) mound rim, (12,18) crypt spur | 500 | no |
+| 1 | 2 | FAMILY_SKELETON (street risers) | 4 | 1 | no | 3 | street: (18,43),(24,43),(33,38),(33,30) | 0 | no |
+| 2 | 2 | FAMILY_SKELETON (churchyard watch) | 4 | 2 | YES | 3 | mound: (22,23),(35,23),(22,11),(36,12) | 0 | no |
+| 3 | 2 | FAMILY_GHOST (drifters) | 3 | 2 | no | 3 | (33,34) street, (24,25) mound, (36,16) graveyard lane | 0 | no |
+| 4 | 2 | FAMILY_SMALL_SLIME (nave scum) | 4 | 1 | no | 3 | nave marsh: (26,14),(30,14),(26,19),(30,19) | 0 | no |
+| 5 | 2 | FAMILY_SKELETON (crypt guards) | 3 | 2 | YES | 3 | crypt spur: (13,16),(16,16),(18,18) | 0 | no |
+| 6 | 2 | FAMILY_GIANT_SKELETON ("the Ringer" — UNNAMED boss beat) | 1 | 3 | YES | 1031 | (30,16) — beside the bell-eye | 0 | no |
+| 7 | 2 | FAMILY_SKELETON (belfry wards) | 2 | 2 | YES | 1031 | (27,19) stair-head, (26,13) north side | 0 | no |
+| 8 | 2 | FAMILY_GHOST (the deep answers the bell) | 2 | 3 | no | 3 | water's edge: (34,25) mound rim, (12,18) crypt spur | 500 | no |
 
 Generators (the endgame texture — ghosts rise until it's smashed):
-| family | team | level | floor/cell |
+| family | team | level | in level/cell |
 |--------|------|-------|------------|
-| FAMILY_BONES | 2 | 2 | 0 / (42, 15) — the open grave on the graveyard spur |
+| FAMILY_BONES | 2 | 2 | 3 / (42, 15) — the open grave on the graveyard spur |
 
 Totals: 23 team-2 livings + 1 generator. Delayed spawns: 2.
 Guards: 10. MAXOBS ledger: 23 livings + 1 gen + 8 markers +
@@ -993,7 +1003,7 @@ Footing + reachability: every ground unit on dirt/marsh/path/pavement;
 NOTHING anchored on open water — the ghost drifters (flyers) are
 deliberately placed on standable street/mound cells so the A*
 reachability self-check passes with an EMPTY allowlist (the Westlands
-water-locked-ghost lesson). Floor-1 units reachable via the stair at
+water-locked-ghost lesson). Level 1031 units reachable via the stair at
 (25,19); no ground unit over PIX_AIR.
 
 #### HEROES / NAMED
@@ -1017,21 +1027,21 @@ islet; all anchors 2x2-clear on the dirt)
 #### TREASURE (the optional contract PAYS — hoard placement is the reward
 curve)
 
-- Floor 1, the bell hoard (ringing the bell-eye): FAMILY_GOLD_BAR at
+- Level 1031, the bell hoard (ringing the bell-eye): FAMILY_GOLD_BAR at
   (28,15),(29,15),(28,18),(29,18); FAMILY_MAGIC_POTION at (26,16)
-- Floor 0, the crypt: FAMILY_SILVER_BAR at (15,18),(17,16),(19,18);
+- Level 3, the crypt: FAMILY_SILVER_BAR at (15,18),(17,16),(19,18);
   FAMILY_INVIS_POTION at (19,17) — the diver's trick
-- Floor 0, the graveyard: FAMILY_SILVER_BAR at (40,15);
+- Level 3, the graveyard: FAMILY_SILVER_BAR at (40,15);
   FAMILY_DRUMSTICK at (40,17),(44,17)
-- Floor 0, the dais (visible through the bell-eye from above):
+- Level 3, the dais (visible through the bell-eye from above):
   FAMILY_MAGIC_POTION at (28,17)
 
 #### EXITS (both on the landing islet — the boat is the only way in or out)
 
-| floor | cell | destination |
+| in level | cell | destination |
 |-------|------|-------------|
-| 0 | (5, 41) | 4 — the temple's boat rows you east to the high road |
-| 0 | (5, 45) | 2 — backtrack: back downriver to the ferry |
+| 3 | (5, 41) | 4 — the temple's boat rows you east to the high road |
+| 3 | (5, 45) | 2 — backtrack: back downriver to the ferry |
 
 Walkable routes: trivial from every marker (same islet). The forward
 exit means a company can take the dive AFTER the ferry and still make
@@ -1072,8 +1082,8 @@ spring median)
   dormant at 300 (delay 500 round-trips, holds level_done 0); the
   Ringer alive at 300 (guard, upstairs, unreachable by the smoke crew).
 - Recipe C: A* lead -> both exits; lead -> crypt guards, generator
-  cell, and the floor-1 Ringer (proves street, both lanes, door, and
-  stair chain); footing audit incl. no ground unit over floor-1 AIR
+  cell, and the level 1031 Ringer (proves street, both lanes, door, and
+  stair chain); footing audit incl. no ground unit over level 1031 AIR
   and giant-skeleton 2x2 footprint inside the belfry pavement.
 - Stairs: exactly one aligned pair (25,19) on boundary 0-1.
 
@@ -1083,7 +1093,7 @@ spring median)
 - title: "The Assessor" (12 bytes)
 - type_bits: SCEN_TYPE_SAVE_ALL (4) — kill-all win stays; the protect
   scope is pinned by npc_flags bit2 (see PROTECTED-BIT PLAN).
-- floors: 1
+- levels: 1
 - grid: 80 x 45
 - par_value: 4
 - time_bonus_limit: 5000
@@ -1112,7 +1122,7 @@ dive, take it now or never mind). Gates at CREW 2.
   forced Westlands' raw-rock redoubts does not exist here. A walled
   waystation + lvl-4 door-wards is sufficient protection at crew 2.
 
-#### TERRAIN PLAN (floor 0 only)
+#### TERRAIN PLAN (one level)
 
 init_world(level, 1, 80, 45).
 
@@ -1179,7 +1189,7 @@ reserved[3] values: Assessor = 6 (guard+protected); Kettle and wards = 2
 
 ##### Team 2 — bandit country
 
-| # | family | count | level | guard | placement (floor 0) | spawn_delay | specials_off |
+| # | family | count | level | guard | placement (tile) | spawn_delay | specials_off |
 |---|--------|-------|-------|-------|---------------------|-------------|--------------|
 | 1 | FAMILY_THIEF (road rocks, west) | 3 | 2 | YES | (10,20),(16,23),(24,20) | 0 | no |
 | 2 | FAMILY_ARCHER (ford watch) | 2 | 2 | YES | east bank: (63,20),(63,23) | 0 | no |
@@ -1193,9 +1203,9 @@ reserved[3] values: Assessor = 6 (guard+protected); Kettle and wards = 2
 | 10 | FAMILY_SOLDIER (the push's second rank) | 3 | 2 | no | (72,19),(72,24),(78,24) | 1100 | no |
 
 Generators (the diggers' camp — the coin they dig for is the arc's):
-| family | team | level | floor/cell |
+| family | team | level | in level/cell |
 |--------|------|-------|------------|
-| FAMILY_TENT | 2 | 2 | 0 / (24, 8) — barrow field; spawns ground skeletons ONLY (no flyers, keeps the protect job honest at crew 2) |
+| FAMILY_TENT | 2 | 2 | 4 / (24, 8) — barrow field; spawns ground skeletons ONLY (no flyers, keeps the protect job honest at crew 2) |
 
 Totals: 32 team-2 livings + 4 team-0 placed = 36 livings, 1 generator.
 Delayed spawns: 13. Guards: 11 team-2 posts + 4 team-0.
@@ -1235,10 +1245,10 @@ waystation around the wagon; all anchors 2x2-clear pavement)
 #### EXITS (THE HUB — the briefing names both roads; per the campaign
 graph this level exits FORWARD to 5 and BACK to the optional 3 only)
 
-| floor | cell | destination |
+| in level | cell | destination |
 |-------|------|-------------|
-| 0 | (78, 21) | 5 — east road end, over the ford: the summer war roads |
-| 0 | (33, 43) | 3 — south lane's end at the water meadows: the Saltmere jetty (take the dive contract now, or come back for the bell) |
+| 4 | (78, 21) | 5 — east road end, over the ford: the summer war roads |
+| 4 | (33, 43) | 3 — south lane's end at the water meadows: the Saltmere jetty (take the dive contract now, or come back for the bell) |
 
 Walkable routes from lead (40,21): east gate lane -> east road -> ford
 path (58,21)-(62,22) -> (78,21); west gate -> road to x33 -> south lane
@@ -1300,13 +1310,13 @@ map.) Line 6 names the hub branches in-fiction: 5 east, 3 south.
 - title: "Two Banners" (11 bytes)
 - type_bits: 0 (kill-all, then walk to exit). Protected-bit plan: NONE —
   no team-0 named NPC placed, no bit2 anywhere.
-- floors: 1 (no PIX_AIR; fall-line rule trivially satisfied)
+- levels: 1 (no PIX_AIR; fall-line rule trivially satisfied)
 - grid: 60x40
 - par_value: 3
 - time_bonus_limit: 4000
 - weather: roll (zero snow tiles; summer fields)
 
-#### TERRAIN PLAN (floor 0, the only floor)
+#### TERRAIN PLAN (one level)
 
 Concept: a wheat valley between two hired armies. The company deploys at the
 blue camp's apron (west edge) and clears the russet skirmish line east across
@@ -1339,7 +1349,7 @@ smooth_world(w), then post-smooth decor (autotiler-inert):
 
 #### ARMIES (team 2 = the russet banner; team 1 EMPTY per convention)
 
-| # | team | family | count | level | guard | placement (floor 0, tile) | spawn_delay | specials_off |
+| # | team | family | count | level | guard | placement (tile) | spawn_delay | specials_off |
 |---|------|--------|-------|-------|-------|---------------------------|-------------|--------------|
 | 1 | 2 | SOLDIER (pickets) | 5 | 1+(i%2) | no | strip A (x16-29): (18,8),(22,12),(18,28),(22,32),(25,26) | 0 | no |
 | 2 | 2 | BARBARIAN (ford mercs) | 3 | 3 | no | east bank: (33,18),(34,21),(36,20) | 0 | no |
@@ -1371,10 +1381,10 @@ marker's 2x2 footprint checked cell-by-cell).
 
 #### EXITS
 
-| floor | cell | destination |
+| in level | cell | destination |
 |-------|------|-------------|
-| 0 | (56,20) | 6 (inside the russet camp — take their muster road on) |
-| 0 | (1,19)  | 4 (backtrack: the assessor's road west) |
+| 5 | (56,20) | 6 (inside the russet camp — take their muster road on) |
+| 5 | (1,19)  | 4 (backtrack: the assessor's road west) |
 
 Walkable route (lead -> forward exit): (5,20) east on road rows 19-20 ->
 west hedge gap (x14-15 open y17-22) -> strip A -> ford (x30-31 open y17-22)
@@ -1437,13 +1447,13 @@ have 2x2 footing between hedge and palisade (columns 46-47 clear, y10-30).
   with no sim consumer, so the objective is enforced de facto: the levy
   respawns until every camp is torched, so extermination REQUIRES killing
   the generators. Protected-bit plan: NONE (no team-0 NPCs).
-- floors: 1 (no PIX_AIR)
+- levels: 1 (no PIX_AIR)
 - grid: 60x60
 - par_value: 3
 - time_bonus_limit: 4500
 - weather: roll (zero snow tiles)
 
-#### TERRAIN PLAN (floor 0)
+#### TERRAIN PLAN (one level)
 
 Concept: a dirt-road cross through four hay quarters. Three walled harvest
 depots (NW, NE, S) each hold a muster tent (TENT generator) — the "camps to
@@ -1486,7 +1496,7 @@ smooth_world(w), then post-smooth decor:
 
 #### ARMIES (team 2 = the enemy levy; team 1 EMPTY)
 
-| # | team | family | count | level | guard | placement (floor 0) | spawn_delay | specials_off |
+| # | team | family | count | level | guard | placement (tile) | spawn_delay | specials_off |
 |---|------|--------|-------|-------|-------|---------------------|-------------|--------------|
 | 1 | 2 | SOLDIER | 3 | 2 | YES | NW depot: (10,10),(14,10),(12,13) | 0 | no |
 | 2 | 2 | ARCHER  | 2 | 3 | YES | NW depot: (9,12),(15,12) | 0 | no |
@@ -1498,7 +1508,7 @@ smooth_world(w), then post-smooth decor:
 | 8 | 2 | SOLDIER (relief column) | 6 | 3 | no | dormant, east road: (53,29),(55,28),(57,29),(53,31),(55,31),(57,30) | 600 | no |
 
 Generators (the camps to burn):
-| family | team | level | cell (floor 0) |
+| family | team | level | cell |
 |--------|------|-------|----------------|
 | TENT (levy muster) | 2 | 2 | (12,11) — NW depot interior |
 | TENT (levy muster) | 2 | 2 | (46,11) — NE depot interior |
@@ -1528,11 +1538,11 @@ south hedge — all 2x2 clear.)
 
 #### EXITS
 
-| floor | cell | destination |
+| in level | cell | destination |
 |-------|------|-------------|
-| 0 | (57,30) | 8 (mainline east: the paymaster's road) |
-| 0 | (29,2)  | 7 (OPTIONAL north: the toll road to the Grey Tolls) |
-| 0 | (2,30)  | 5 (backtrack: west to the Two Banners field) |
+| 6 | (57,30) | 8 (mainline east: the paymaster's road) |
+| 6 | (29,2)  | 7 (OPTIONAL north: the toll road to the Grey Tolls) |
+| 6 | (2,30)  | 5 (backtrack: west to the Two Banners field) |
 
 Branch note: 6 is the summer hub — completing it unlocks BOTH 7 and 8
 (get_accessible_levels expands all exits of completed levels); 7 rejoins
@@ -1598,7 +1608,7 @@ dormant.
 - type_bits: 0 (kill-all win; the "defense" is a playtest band, not a type
   bit — no SAVE_ALL interplay at all). Protected-bit plan: NONE; the
   toll-warders are deliberately UNNAMED team-0 guards and carry no bit2.
-- floors: 1 (no PIX_AIR)
+- levels: 1 (no PIX_AIR)
 - grid: 50x60
 - par_value: 4
 - time_bonus_limit: 5000
@@ -1607,7 +1617,7 @@ dormant.
   promises), so the layout below is written to be re-usable by the L14
   builder with snow fill + Snow weather.
 
-#### TERRAIN PLAN (floor 0)
+#### TERRAIN PLAN (one level)
 
 Concept: a mountain toll fort astride a north-south pass road. Cliffs wall
 both sides; the company garrisons the bailey beside the standing toll-watch
@@ -1705,10 +1715,10 @@ posts, the strongbox shell (17,26)-(21,29), the larder treasure at
 
 #### EXITS
 
-| floor | cell | destination |
+| in level | cell | destination |
 |-------|------|-------------|
-| 0 | (24,3)  | 8 (north: down to the paymaster's road — rejoin mainline) |
-| 0 | (24,56) | 6 (backtrack: the toll road south to the Hay War cross) |
+| 7 | (24,3)  | 8 (north: down to the paymaster's road — rejoin mainline) |
+| 7 | (24,56) | 6 (backtrack: the toll road south to the Hay War cross) |
 
 Backtrack note: (24,56) sits between wave-4 spawn cells (captain (24,57) is
 adjacent but dormant until tick 1400; exits are fx objects, no footing
@@ -1780,13 +1790,13 @@ waves 2-4 + flankers dormant at 300; garrison >= 5 alive.
   route to the forward exit — the crew walks through the coin to leave.
   Protected-bit plan: NONE (no team-0 NPC; "Long Tom" is a NAMED TEAM-2
   boss — SAVE_ALL semantics never touch enemy teams).
-- floors: 1 (no PIX_AIR)
+- levels: 1 (no PIX_AIR)
 - grid: 60x60
 - par_value: 4
 - time_bonus_limit: 5000
 - weather: roll (zero snow tiles; dry summer hills)
 
-#### TERRAIN PLAN (floor 0)
+#### TERRAIN PLAN (one level)
 
 Concept: goat tracks switchbacking up dry hills to a rock hollow where
 Long Tom sits on the army's pay chest. Three cliff bands force the S-climb
@@ -1832,7 +1842,7 @@ smooth_world(w), then post-smooth decor:
 
 #### ARMIES (team 2 = Long Tom's hillmen + war deserters; team 1 EMPTY)
 
-| # | team | family | count | level | guard | placement (floor 0) | spawn_delay | specials_off |
+| # | team | family | count | level | guard | placement (tile) | spawn_delay | specials_off |
 |---|------|--------|-------|-------|-------|---------------------|-------------|--------------|
 | 1 | 2 | THIEF (scrub ambush) | 6 | 3 | no | lower apron: (18,52),(30,52),(24,48),(44,50),(48,54),(40,56) | 0 | no |
 | 2 | 2 | SOLDIER (deserters) | 4 | 3 | no | terrace 1: (10,36),(22,40),(34,36),(44,40) | 0 | no |
@@ -1874,10 +1884,10 @@ walkable, markers only need footing + 2x2 clearance, both hold.)
 
 #### EXITS
 
-| floor | cell | destination |
+| in level | cell | destination |
 |-------|------|-------------|
-| 0 | (18,8)  | 9 (inside the hollow: Tom's own bolt-track down to Ashfall) |
-| 0 | (57,57) | 6 (backtrack: the goat track back to the hay cross) |
+| 8 | (18,8)  | 9 (inside the hollow: Tom's own bolt-track down to Ashfall) |
+| 8 | (57,57) | 6 (backtrack: the goat track back to the hay cross) |
 
 Forward exit placement: INSIDE the hollow, 2 cells east of the chest —
 the crew must break the guard ring to leave, and walks over the recovered
@@ -1946,13 +1956,13 @@ by 500 (round-trips the 450 delay); hollow ring all alive.
   story bible (the campaign's bit2 SAVE_ALL protectees are exactly the
   Assessor in 4 and the Reeve in 15): his death is a ledger line, not a
   mission failure. The two strongroom wardens are UNNAMED and unprotected.
-- floors: 1 (no PIX_AIR)
+- levels: 1 (no PIX_AIR)
 - grid: 60x50
 - par_value: 3
 - time_bonus_limit: 4500
 - weather: roll (zero snow tiles)
 
-#### TERRAIN PLAN (floor 0)
+#### TERRAIN PLAN (one level)
 
 Concept: the war ends mid-fair; the fairground riots. A cobbled market
 square with two stall rows, the town strongroom on its north side (Kettle
@@ -2055,10 +2065,10 @@ mob — protect-first posture from tick 0.)
 
 #### EXITS
 
-| floor | cell | destination |
+| in level | cell | destination |
 |-------|------|-------------|
-| 0 | (57,24) | 10 (east: the Foundry's road — autumn buys our debt next) |
-| 0 | (2,24)  | 8 (backtrack: west road into the hills) |
+| 9 | (57,24) | 10 (east: the Foundry's road — autumn buys our debt next) |
+| 9 | (2,24)  | 8 (backtrack: west road into the hills) |
 
 Backtrack note: the west wave spawns dormant on cells adjacent to (2,24)
 until tick 250; exits are fx objects (no footing conflict), and an early
@@ -2143,8 +2153,9 @@ the campaign: from here the company works for its creditor.
   and the scoping rule never engages. "The Factor" (team-0 named soldier) is
   deliberately expendable: if he dies the mission does NOT fail (the briefing
   voice would only dock the company's fee in fiction).
-- floors: 2 (floor 0 = yard + mill ground floor + race channels;
-  floor 1 = the grain loft over the mill footprint, PIX_AIR outside it)
+- levels: 2, a mission (level 10, the entry level = yard + mill ground
+  floor + race channels; level 1101, an interior level = the grain loft
+  over the mill footprint, PIX_AIR outside it)
 - grid: 58x44
 - par_value: 3
 - time_bonus_limit: 4000
@@ -2154,7 +2165,7 @@ mainline crew arrives here at crew level 5 (the meta table's rung).
 
 #### TERRAIN PLAN
 
-##### Floor 0 — the yard, the mill, the races
+##### Level 10 — the yard, the mill, the races
 1. Fill stays init grass.
 2. Autumn ground (pre-smooth): PIX_GRASS_DARK_1 patches
    paint_rect(3,30,14,40) and paint_rect(46,3,56,12).
@@ -2179,28 +2190,28 @@ mainline crew arrives here at crew level 5 (the meta table's rung).
      tail-race on the pavement bridge at x44-47).
 7. scatter_boulders(w,0, 0,0, 18,16, 31) — a few mossy yard stones.
 
-##### Floor 1 — the grain loft
+##### Level 1101 — the grain loft
 1. Fill: paint_rect(0,0,57,43, PIX_AIR).
-2. Upper-storey wall ring over the floor-0 wall line: perimeter of
+2. Upper-storey wall ring over the level 10 wall line: perimeter of
    (20,8)-(41,36) in PIX_WALL2. (FALL-LINE RULE: the ring means no walkable
    loft cell is ever adjacent to AIR that sits over an unstandable wall
    cell; the only falls are the hatches, below.)
 3. Loft floor: paint_rect(21,9,40,35, PIX_FLOOR1).
 4. Grain hatches (PIX_AIR, post-fill):
-   - hatch 1: (28,21)-(29,22) — every cell sits over the floor-0 pit
+   - hatch 1: (28,21)-(29,22) — every cell sits over the level 10 pit
      CATWALK pavement (28,20)-(29,23): standable below, legal fall.
-   - hatch 2: (34,28)-(35,29) — over floor-0 south-hall PIX_FLOOR1.
+   - hatch 2: (34,28)-(35,29) — over level 10 south-hall PIX_FLOOR1.
 5. The Miller's den: PIX_CARPET_M paint_rect(24,10,30,14) (inert dressing).
 6. smooth_world already ran; carpet/hatches painted after are inert.
 
-##### Stairs (aligned pairs, both cells interior floor on BOTH floors)
+##### Stairs (aligned pairs, both cells interior floor on BOTH levels)
 - stair_pair(w, 0, 38, 10) — NE stair, ground floor north hall up to loft.
 - stair_pair(w, 0, 23, 34) — SW stair, south hall up to loft.
 
 ##### Decor ambience
-- DECOR_TORCH1 flanking the doors inside: f0 (29,9),(32,9),(29,35),(32,35);
-  loft stairheads f1 (37,11),(24,33).
-- DECOR_BRAZIER f1 (22,10),(39,10) — the squatters' fires in the den.
+- DECOR_TORCH1 flanking the doors inside: level 10 (29,9),(32,9),(29,35),(32,35);
+  loft stairheads level 1101 (37,11),(24,33).
+- DECOR_BRAZIER level 1101 (22,10),(39,10) — the squatters' fires in the den.
 - DECOR_PEBBLES mod 13 over the paths (rects (4,4)-(31,7) and
   (30,37)-(54,39), Path ground class).
 - DECOR_BONES mod 7 along the race banks OUTSIDE the mill (rects
@@ -2213,27 +2224,27 @@ mainline crew arrives here at crew level 5 (the meta table's rung).
 #### ARMIES
 
 ##### Team 2 — squatters up top, slime below (33 livings incl. The Miller, 0 generators)
-| group | family | count | level | guard | floor | placement | spawn_delay |
+| group | family | count | level | guard | in level | placement | spawn_delay |
 |-------|--------|-------|-------|-------|-------|-----------|-------------|
-| yard pickets (roam) | THIEF | 3 | 3 | no | 0 | (14,10),(44,10),(16,28) | 0 |
-| bank vermin | SMALL_SLIME | 6 | 3 | no | 0 | (6,18),(15,18),(49,18),(6,25),(16,25),(50,25) | 0 |
-| bank vermin | MEDIUM_SLIME | 4 | 4 | no | 0 | (8,17),(52,17),(8,27),(52,27) | 0 |
-| tail-race mothers | SLIME | 2 | 5 | YES | 0 | (42,30) west bank, (50,30) east bank | 0 |
-| north hall squat | THIEF | 4 | 4 | no | 0 | (24,12),(36,14),(26,17),(34,17) | 0 |
-| south hall squat | THIEF | 3 | 4 | no | 0 | (25,27),(35,28),(30,31) | 0 |
-| pit-crept slime | SLIME | 2 | 4 | no | 0 | (23,25),(38,25) | 0 |
-| loft crew (roam) | THIEF | 4 | 5 | no | 1 | (24,16),(36,12),(26,30),(36,32) | 0 |
-| the night shift returns | THIEF | 4 | 4 | no | 0 | yard edges (2,12),(4,14),(54,10),(56,12) | 500 |
+| yard pickets (roam) | THIEF | 3 | 3 | no | 10 | (14,10),(44,10),(16,28) | 0 |
+| bank vermin | SMALL_SLIME | 6 | 3 | no | 10 | (6,18),(15,18),(49,18),(6,25),(16,25),(50,25) | 0 |
+| bank vermin | MEDIUM_SLIME | 4 | 4 | no | 10 | (8,17),(52,17),(8,27),(52,27) | 0 |
+| tail-race mothers | SLIME | 2 | 5 | YES | 10 | (42,30) west bank, (50,30) east bank | 0 |
+| north hall squat | THIEF | 4 | 4 | no | 10 | (24,12),(36,14),(26,17),(34,17) | 0 |
+| south hall squat | THIEF | 3 | 4 | no | 10 | (25,27),(35,28),(30,31) | 0 |
+| pit-crept slime | SLIME | 2 | 4 | no | 10 | (23,25),(38,25) | 0 |
+| loft crew (roam) | THIEF | 4 | 5 | no | 1101 | (24,16),(36,12),(26,30),(36,32) | 0 |
+| the night shift returns | THIEF | 4 | 4 | no | 10 | yard edges (2,12),(4,14),(54,10),(56,12) | 500 |
 
 Named enemy (place_living + the L8 "Long Tom" place_named_foe helper):
-| name | family | team | level | floor,cell | guard |
+| name | family | team | level | in level,cell | guard |
 |------|--------|------|-------|------------|-------|
-| "The Miller" (10 ch) | THIEF | 2 | 6 | f1 (27,12) on the den carpet | YES |
+| "The Miller" (10 ch) | THIEF | 2 | 6 | 1101 (27,12) on the den carpet | YES |
 
 ##### Team 0 — the creditor's witness
-| name | family | team | level | floor,cell | guard | specials_off | spawn_delay | bit2 |
+| name | family | team | level | in level,cell | guard | specials_off | spawn_delay | bit2 |
 |------|--------|------|-------|------------|-------|--------------|-------------|------|
-| "The Factor" (10 ch) | SOLDIER | 0 | 5 | f0 (5,6) by the backtrack gate | YES | yes | 0 | NO |
+| "The Factor" (10 ch) | SOLDIER | 0 | 5 | 10 (5,6) by the backtrack gate | YES | yes | 0 | NO |
 
 Totals: 33 team-2 livings (28 placed + 4 night shift + The Miller) +
 1 team-0 ally = 34 livings; 0 generators (finite kill-all set-piece, per
@@ -2245,12 +2256,12 @@ MAXOBS ledger: 34 livings + 0 gens + 10 markers + 16 treasures + 2 exits
 #### TREASURE
 
 - The Miller's hoard (loft den, skip cells under his footprint via
-  cell_near_entity): GOLD_BAR x6 checkerboard over f1 (24,10)-(30,14);
-  SILVER_BAR x4 over f1 (32,10)-(35,12).
-- DRUMSTICK x5: f0 (22,28),(24,33),(37,33); f1 (38,30); yard f0 (33,3).
-- MAGIC_POTION x1: f1 (39,34) — behind the SW stairhead.
+  cell_near_entity): GOLD_BAR x6 checkerboard over level 1101 (24,10)-(30,14);
+  SILVER_BAR x4 over level 1101 (32,10)-(35,12).
+- DRUMSTICK x5: level 10 (22,28),(24,33),(37,33); level 1101 (38,30); yard level 10 (33,3).
+- MAGIC_POTION x1: level 1101 (39,34) — behind the SW stairhead.
 
-#### START MARKERS (10, floor 0 yard; lead FIRST, 2x2 shoulder room)
+#### START MARKERS (10, level 10 yard; lead FIRST, 2x2 shoulder room)
 
 lead (30,6) — on the north approach path facing the door; then
 (28,4),(32,4),(26,6),(34,6),(28,2),(32,2),(24,4),(36,4),(22,2).
@@ -2259,10 +2270,10 @@ clear of The Factor (5,6) and both exits.
 
 #### EXITS
 
-| floor | cell    | destination |
+| in level | cell    | destination |
 |-------|---------|-------------|
-| 0 | (3,4)   | 9  (backtrack: the road back to Ashfall — the Foundry's men watch it) |
-| 0 | (55,38) | 11 (the ore-track east, down to the Foundry's deep mine) |
+| 10 | (3,4)   | 9  (backtrack: the road back to Ashfall — the Foundry's men watch it) |
+| 10 | (55,38) | 11 (the ore-track east, down to the Foundry's deep mine) |
 
 Walkable route (lead -> 11): (30,6) → east around the mill's north side
 (x42-57, y0-19 all open) → east ore-bridge (52,20)-(53,23) → south-east
@@ -2319,8 +2330,9 @@ old built vaults (the branch to optional 12).
 - type_bits: 0 (kill-all, then walk to an exit). PROTECTED-BIT PLAN: no
   npc_flags bit2 anywhere; no team-0 NPCs at all on this level — the
   company goes down alone.
-- floors: 2 (floor 1 = the upper gallery / adit level, ENTRY floor;
-  floor 0 = the deep seams with the lava-vein visuals)
+- levels: 2, a mission (level 11 = the upper gallery / adit, the ENTRY
+  level; level 1111, an interior level below it = the deep seams with the
+  lava-vein visuals)
 - grid: 62x48
 - par_value: 4
 - time_bonus_limit: 4500
@@ -2329,7 +2341,7 @@ Entered from 10 (the ore-track). Curve position: crew level 5.
 
 #### TERRAIN PLAN
 
-##### Floor 1 — the upper gallery (entry)
+##### Level 11 — the upper gallery (entry)
 1. Fill: paint_rect(0,0,61,47, PIX_WALL2) — solid rock.
 2. Carve PIX_DIRT_DARK_1 (pre-smooth):
    - adit mouth + entry hall (4,20)-(14,28)
@@ -2339,7 +2351,7 @@ Entered from 10 (the ore-track). Curve position: crew level 5.
    - east winch room (47,18)-(58,30)
 3. smooth_world(w).
 
-##### Floor 0 — the deep seams
+##### Level 1111 — the deep seams
 1. Fill: paint_rect(0,0,61,47, PIX_WALL2).
 2. Carve PIX_DIRT_DARK_1:
    - the deep crossing (24,18)-(40,30) (central)
@@ -2350,7 +2362,7 @@ Entered from 10 (the ore-track). Curve position: crew level 5.
    - east seam (41,20)-(56,30)
    - south seam (20,31)-(44,40)
    - shaft room (50,32)-(58,42), link carve (52,31)-(53,31)
-3. smooth_world already ran per-floor via the shared call; then
+3. smooth_world already ran per-level via the shared call; then
 4. WARM SEAMS — lava veins (PIX_LAVA1, POST-smooth impassable ribbons;
    solid to ground walkers, flyers/projectiles cross; each leaves a
    trodden gap on the required route):
@@ -2362,7 +2374,7 @@ Entered from 10 (the ore-track). Curve position: crew level 5.
    - vein D (53,40)-(56,42), shaft room SE corner (decorative glow,
      severs nothing; the forward exit sits at (56,34), clear of it)
 
-##### Stairs (aligned pairs; the cell is carved on BOTH floors)
+##### Stairs (aligned pairs; the cell is carved on BOTH levels)
 - stair_pair(w, 0, 28, 24) — the main winze: deep crossing (f0) up to the
   main gallery (f1).
 - stair_pair(w, 0, 50, 28) — the winch shaft: east seam (f0) up to the
@@ -2372,7 +2384,7 @@ Entered from 10 (the ore-track). Curve position: crew level 5.
 - DECOR_TORCH1: f1 entry hall mouth (5,21),(5,27); winch room (48,19),
   (57,19); f1 stairheads (27,23),(49,27) shoulder cells; f0 stair
   landings (30,25),(52,27).
-- DECOR_PEBBLES mod 9 over all carved dirt, both floors (DirtDark class).
+- DECOR_PEBBLES mod 9 over all carved dirt, both levels (DirtDark class).
 - DECOR_BONES mod 6 over the dead-miner workings: f0 north seam gallery
   (26,6)-(48,17) and the deep crossing (24,18)-(40,30); f1 timber hall
   (24,8)-(40,18).
@@ -2382,7 +2394,7 @@ Entered from 10 (the ore-track). Curve position: crew level 5.
 
 #### ARMIES (team 2 = the mine's dead + the warm nests; 39 livings, 1 gen)
 
-##### Floor 1 — the upper gallery
+##### Level 11 — the upper gallery
 | group | family | count | level | guard | placement | spawn_delay |
 |-------|--------|-------|-------|-------|-----------|-------------|
 | adit watch (roam) | SKELETON | 3 | 4 | no | (17,23),(19,25),(21,23) | 0 |
@@ -2394,11 +2406,11 @@ Entered from 10 (the ore-track). Curve position: crew level 5.
 | winch light (posted) | GHOST | 1 | 5 | YES | (55,28) | 0 |
 
 Generators:
-| family | team | level | floor,cell | note |
+| family | team | level | in level,cell | note |
 |--------|------|-------|------------|------|
-| BONES | 2 | 3 | f1 (25,9) | 3x3 footprint (25-27, 9-11) inside the timber hall; LOW level per the generator-flood lesson — a trickle, not a stream |
+| BONES | 2 | 3 | 11 (25,9) | 3x3 footprint (25-27, 9-11) inside the timber hall; LOW level per the generator-flood lesson — a trickle, not a stream |
 
-##### Floor 0 — the deep seams
+##### Level 1111 — the deep seams
 | group | family | count | level | guard | placement | spawn_delay |
 |-------|--------|-------|-------|-------|-----------|-------------|
 | dead miners (roam) | SKELETON | 8 | 5 | no | (26,20),(34,22),(38,28),(30,14),(44,10),(48,24),(30,34),(38,39) | 0 |
@@ -2417,20 +2429,20 @@ MAXOBS ledger: 39 livings + 1 gen + 10 markers + 21 treasures + 3 exits
 
 #### TREASURE
 
-- Ore-glints (the warm metal, in situ): SILVER_BAR x8 — f0 (28,7),(44,7),
+- Ore-glints (the warm metal, in situ): SILVER_BAR x8 — level 1111 (28,7),(44,7),
   (44,15),(54,22),(54,29),(22,33),(43,39),(28,29).
 - The shift-boss's pay chest: GOLD_BAR x4 — f1 winch room (56,21),(57,22);
   f0 shaft room (57,33),(57,35).
 - DRUMSTICK x6 (the miners' cache): f1 stores (21,28),(24,33),(30,33);
   f0 crossing (25,19),(39,19); f0 west drift (10,21).
 - MAGIC_POTION x2: f1 timber hall (39,9); f0 south seam (21,39).
-- FLIGHT_POTION x1: f0 (42,33) — by vein C; fly the veins, once.
+- FLIGHT_POTION x1: level 1111 (42,33) — by vein C; fly the veins, once.
 
 #### HEROES / NAMED
 
 None. No team-0 placements; the named cast is elsewhere this act.
 
-#### START MARKERS (10, floor 1 entry hall; lead FIRST, 2x2 clearance)
+#### START MARKERS (10, level 11 entry hall; lead FIRST, 2x2 clearance)
 
 lead (13,24) — at the hall's east mouth facing the main gallery; then
 (11,21),(11,24),(11,27),(9,21),(9,24),(9,27),(7,21),(7,24),(7,27).
@@ -2438,11 +2450,11 @@ Backtrack exit (4,20) stays clear of every footprint.
 
 #### EXITS (the briefing names the branch)
 
-| floor | cell    | destination |
+| in level | cell    | destination |
 |-------|---------|-------------|
-| 1 | (4,20)  | 10 (backtrack: the adit out to the Undermill track) |
-| 0 | (5,34)  | 12 (OPTIONAL: through the breach, into the Old Count's vault) |
-| 0 | (56,34) | 13 (main: the ore shaft down to the Smelter's Road) |
+| 11 | (4,20)  | 10 (backtrack: the adit out to the Undermill track) |
+| 1111 | (5,34)  | 12 (OPTIONAL: through the breach, into the Old Count's vault) |
+| 1111 | (56,34) | 13 (main: the ore shaft down to the Smelter's Road) |
 
 Walkable route (lead -> 13): (13,24) → main gallery → winze stair (28,24)
 down → deep crossing → east seam via x41 band, around vein B through the
@@ -2467,8 +2479,8 @@ fiction: "old vaults. Your call." = the 12 exit.)
 
 #### BALANCE NOTES
 
-Battle shape: floor 1 is the approach act (skeleton pickets, a low BONES
-trickle to snuff in the timber hall, store slimes), floor 0 the real sweep:
+Battle shape: level 11 is the approach act (skeleton pickets, a low BONES
+trickle to snuff in the timber hall, store slimes), level 1111 the real sweep:
 roaming dead miners meet the crew in the crossing, fire elementals hold the
 vein gaps the routes must thread (first "the metal is wrong" beat delivered
 as a fight), vein ghosts harass from over the lava where melee can't answer
@@ -2491,8 +2503,8 @@ Calibration gate (kill-all; curve crew 5):
 
 The mine's west wall broke into a dead lord's burial vault. Two hundred
 years of grave-goods — minted from the SAME warm metal, which means the
-wrongness is old, not new. Single floor of WORKED STONE (deliberate
-contrast with 11's raw dirt and with the two-floor delve shape Westlands
+wrongness is old, not new. One level of WORKED STONE (deliberate
+contrast with 11's raw dirt and with the two-level delve shape Westlands
 used): a concentric guard puzzle — outer gallery ring, gated inner
 precinct, walled rotunda — held by the Count's household dead.
 
@@ -2501,7 +2513,7 @@ precinct, walled rotunda — held by the Count's household dead.
 - type_bits: 0 (kill-all, then walk out). PROTECTED-BIT PLAN: no npc_flags
   bit2, no team-0 NPCs. "The Count" is a NAMED ENEMY (team 2) via the
   place_named_foe helper — named foes never interact with SAVE_ALL.
-- floors: 1
+- levels: 1
 - grid: 56x44
 - par_value: 4
 - time_bonus_limit: 4500
@@ -2511,7 +2523,7 @@ median (the meta table pins 12 at 6-7: arrive at crew 6 off the 5-6 mine,
 plays like a crew-7 level) and pays it back in treasure — the act's
 biggest hoard.
 
-#### TERRAIN PLAN (single floor; fill first, carve rooms, wall lines matter)
+#### TERRAIN PLAN (one level; fill first, carve rooms, wall lines matter)
 
 1. Fill: paint_rect(0,0,55,43, PIX_WALL2).
 2. Carve PIX_FLOOR1 (worked stone, not dirt):
@@ -2620,10 +2632,10 @@ covering rows 18-19).
 
 #### EXITS
 
-| floor | cell    | destination |
+| in level | cell    | destination |
 |-------|---------|-------------|
-| 0 | (2,16)  | 11 (backtrack: the breach, back into the mine) |
-| 0 | (45,37) | 13 (the Count's stair — up to the Smelter's Road; the
+| 12 | (2,16)  | 11 (backtrack: the breach, back into the mine) |
+| 12 | (45,37) | 13 (the Count's stair — up to the Smelter's Road; the
               optional branch rejoins the mainline) |
 
 Walkable route (lead -> 13): (8,22) → west link → ring (either way) →
@@ -2690,7 +2702,7 @@ first snow dusts the shoulders — autumn is ending.
   mission-fail: lose it and the ledger loses the pay, but the road
   still ends at the smelter. "Spare Cart" and the two drovers are
   team-0 losses the ledger absorbs without comment.
-- floors: 1
+- levels: 1
 - grid: 50x60 (tall; north = mine gate, south = smelter gate)
 - par_value: 3
 - time_bonus_limit: 4000
@@ -2817,10 +2829,10 @@ at (29,1) with footprint rows 1-4; all markers clear of band A (y12).
 
 #### EXITS
 
-| floor | cell    | destination |
+| in level | cell    | destination |
 |-------|---------|-------------|
-| 0 | (26,1)  | 11 (backtrack: the mine gate — refusing the road) |
-| 0 | (24,58) | 14 (the smelter gate; winter's contract begins) |
+| 13 | (26,1)  | 11 (backtrack: the mine gate — refusing the road) |
+| 13 | (24,58) | 14 (the smelter gate; winter's contract begins) |
 
 Walkable route (lead -> 14): (24,8) → east on y6-7 → gap A (x39-49,
 y12-15) → west on y20-21 → gap B (x0-11, y26-29) → east on y34-35 →
@@ -2868,7 +2880,7 @@ Calibration gate (exit type; curve crew 6; 8-mixed roster primary):
   documented harness artifact);
 - Spare Cart / drover deaths are NOT gated (nothing on this map is bit2;
   no death here fails the mission);
-- structural: snow-tile count 36 <= 39 per floor (no forced Snow weather
+- structural: snow-tile count 36 <= 39 per level (no forced Snow weather
   — pinned); dormant census 10 at tick 0, wakes 400/800; exit
   destinations {11, 14} in package; footing audit (both golems' full
   footprints on open terrace); no PIX_AIR (fall-line trivial); shrub
@@ -2883,7 +2895,7 @@ Calibration gate (exit type; curve crew 6; 8-mixed roster primary):
   garrison are unnamed team-0 posts, so no protected-bit is set anywhere
   (protected-bit plan: none; the first bit2 walker of winter is the Reeve
   in 15).
-- floors: 1 (no PIX_AIR anywhere; fall-line rule trivially satisfied)
+- levels: 1 (no PIX_AIR anywhere; fall-line rule trivially satisfied)
 - grid: 60 x 60
 - par_value: 5
 - time_bonus_limit: 6000
@@ -2907,7 +2919,7 @@ those three landmarks in 7 and the callback lands for free.
 Warm-coin thread: the toll chest is entirely warm coin this year — the
 briefing says so, and the strongroom's gold bars are the physical prop.
 
-#### TERRAIN PLAN (floor 0, the only floor)
+#### TERRAIN PLAN (one level)
 
 Concept: an east-west pass corridor between two cliff bands, with the
 toll fort straddling the road at center. The crew holds the fort;
@@ -2968,14 +2980,14 @@ smooth_world(w), then post-smooth (autotiler-inert):
 
 Team 0 — the winter watch (unnamed garrison; guard via npc_flags bit1):
 
-| # | team | family | count | level | guard | placement (floor 0) | spawn_delay | spec.dis |
+| # | team | family | count | level | guard | placement (tile) | spawn_delay | spec.dis |
 |---|------|--------|-------|-------|-------|---------------------|-------------|----------|
 | 1 | 0 | SOLDIER (gate watch) | 4 | 6 | YES | (26,28),(26,31) west gate; (35,28),(35,31) east gate | 0 | no |
 | 2 | 0 | ARCHER (wall watch) | 2 | 5 | YES | courtyard corners (27,26),(34,33) | 0 | no |
 
 Team 2 — wolves first, then the toll-breakers in four waves:
 
-| # | team | family | count | level | guard | placement (floor 0) | spawn_delay | spec.dis |
+| # | team | family | count | level | guard | placement (tile) | spawn_delay | spec.dis |
 |---|------|--------|-------|-------|-------|---------------------|-------------|----------|
 | 3 | 2 | ORC (wolf strays) | 6 | 4 | no | pass floor: (12,24),(16,35),(20,26),(42,25),(48,28),(54,35) | 0 | no |
 | 4 | 2 | GHOST (the frozen watch) | 2 | 4 | no | gully pocket: (6,6),(12,9) | 0 | no |
@@ -2991,7 +3003,7 @@ Team 2 — wolves first, then the toll-breakers in four waves:
 
 Generators:
 
-| family | team | level | cell (floor 0) | note |
+| family | team | level | cell | note |
 |--------|------|-------|----------------|------|
 | BONES (ghosts — the frozen watch rises) | 2 | 3 | (9,7) gully pocket | LOW level: the post-obmap-fix rule (a lvl-5+ generator outbreeds a curve crew); destroying it is the kill-all's last errand |
 
@@ -3029,10 +3041,10 @@ each marker has 2x2 shoulder room on open pavement.)
 
 #### EXITS
 
-| floor | cell | destination |
+| in level | cell | destination |
 |-------|------|-------------|
-| 0 | (57, 34) | 15 — east mouth, the road down to Thornby (clear of the tarn x44..52 and of east wave cells y26..33... wave cells are y24..33 at x55..58; (57,34) sits one row south of the lowest wave cell (58,33) — no footprint overlap) |
-| 0 | (2, 36)  | 14->13 backtrack — west mouth south shoulder, the switchbacks back to the Smelter's Road (west wave cells are y24..33 at x1..3; (2,36) is 3 rows clear) |
+| 14 | (57, 34) | 15 — east mouth, the road down to Thornby (clear of the tarn x44..52 and of east wave cells y26..33... wave cells are y24..33 at x55..58; (57,34) sits one row south of the lowest wave cell (58,33) — no footprint overlap) |
+| 14 | (2, 36)  | 14->13 backtrack — west mouth south shoulder, the switchbacks back to the Smelter's Road (west wave cells are y24..33 at x1..3; (2,36) is 3 rows clear) |
 
 Reachability: lead (29,30) -> west gate -> west mouth is a flat road
 walk; east gate -> east mouth likewise; the gully generator + ghosts are
@@ -3089,7 +3101,7 @@ mainline crew enters winter at 7 (the meta table's rung, off 13's crew
   override reports WeatherKind::Snow.
 - Pins to add (test_longseason_levels.cpp): roster row {14, t0 6, t2 35,
   gens 1, markers 10, exits {15, 13}}, delayed-spawn count 27, briefing
-  6 lines, strongroom gold present, aligned-stairs N/A (1 floor).
+  6 lines, strongroom gold present, aligned-stairs N/A (1 level).
 
 ### Level 15 — Wolf Winter (SAVE_ALL: The Reeve; dusk waves)
 
@@ -3104,7 +3116,7 @@ mainline crew enters winter at 7 (the meta table's rung, off 13's crew
   named "Phantom". The Reeve is also the ONLY NAMED team-0 walker on the
   map (belt and braces: even under legacy any-named scoping the loss
   condition would be him alone).
-- floors: 1 (no PIX_AIR; fall-line rule trivially satisfied)
+- levels: 1 (no PIX_AIR; fall-line rule trivially satisfied)
 - grid: 60 x 60
 - par_value: 5
 - time_bonus_limit: 5000
@@ -3120,7 +3132,7 @@ knows WHOSE ledger it balances. He talks after the wolves are dead
 (i.e. the reveal is 16's and 17's fuel; here he only has to LIVE).
 Pay for this contract is not coin at all — it is the Reeve's word.
 
-#### TERRAIN PLAN (floor 0, the only floor)
+#### TERRAIN PLAN (one level)
 
 Concept: a palisaded village on a green, forest to the north and south,
 the toll road in from the west (from 14) and out east (toward the ford).
@@ -3179,7 +3191,7 @@ smooth_world(w), then post-smooth (autotiler-inert):
 
 Team 0 — Thornby's own (all UNNAMED except the Reeve; guard = npc_flags bit1):
 
-| # | team | family | count | level | guard | placement (floor 0) | spawn_delay | spec.dis | bit2 |
+| # | team | family | count | level | guard | placement (tile) | spawn_delay | spec.dis | bit2 |
 |---|------|--------|-------|-------|-------|---------------------|-------------|----------|------|
 | 1 | 0 | CLERIC "The Reeve" (9 chars) | 1 | 6 | YES | moot-house, hearth corner (29,28) — off the door's line of sight | 0 | YES | **YES (the only one)** |
 | 2 | 0 | SOLDIER (door wards, unnamed) | 2 | 7 | YES | inside the door: (30,31),(31,31) | 0 | no | no |
@@ -3194,7 +3206,7 @@ chasing a heal.
 
 Team 2 — the packs (ORC = wolves, BIG_ORC = dire wolves, per convention):
 
-| # | team | family | count | level | guard | placement (floor 0) | spawn_delay | spec.dis |
+| # | team | family | count | level | guard | placement (tile) | spawn_delay | spec.dis |
 |---|------|--------|-------|-------|-------|---------------------|-------------|----------|
 | 4 | 2 | ORC (field roamers) | 8 | 5 | no | (8,22),(13,25),(10,34),(16,37),(46,24),(52,27),(46,44),(24,40) | 0 | no |
 | 5 | 2 | ORC (dusk wave 1, north treeline) | 6 | 5 | no | (22,8),(26,8),(32,8),(36,8),(24,9),(34,9) | 400 | no |
@@ -3222,7 +3234,7 @@ marker; self-check reachability allowlist EMPTY.
 
 - "The Reeve" (9 chars, fits the 11-char field) — FAMILY_CLERIC, team 0,
   level 6, guard=YES, specials_disabled=YES, spawn_delay 0, npc_flags
-  bit2 PROTECTED, floor 0 at (29,28) inside the moot-house by the
+  bit2 PROTECTED, at (29,28) inside the moot-house by the
   hearth. SAVE_ALL watches him and ONLY him from tick 0.
 
 #### START MARKERS (10; lead FIRST; on the green around the moot-house, 2x2 clearance, clear of walls/torches/wards)
@@ -3247,10 +3259,10 @@ hall walls.)
 
 #### EXITS
 
-| floor | cell | destination |
+| in level | cell | destination |
 |-------|------|-------------|
-| 0 | (57, 33) | 16 — the east road, down to the ford (south shoulder, clear of the road posts and wave lanes) |
-| 0 | (2, 35)  | 15->14 backtrack — the west road up to the Grey Tolls (3 rows south of wave-3 cells y26..32) |
+| 15 | (57, 33) | 16 — the east road, down to the ford (south shoulder, clear of the road posts and wave lanes) |
+| 15 | (2, 35)  | 15->14 backtrack — the west road up to the Grey Tolls (3 rows south of wave-3 cells y26..32) |
 
 Reachability: both exits sit on open snow adjoining the road; flat walks
 from the lead marker.
@@ -3314,7 +3326,7 @@ x rosters {A, B}.
 - type_bits: 1 (SCEN_TYPE_CAN_EXIT) — run, don't win: the exit works
   while foes remain. NO SAVE_ALL (the Reeve stays in Thornby; nothing on
   this map carries npc_flags bit2 — protected-bit plan: none).
-- floors: 1 (no PIX_AIR; fall-line rule trivially satisfied — the
+- levels: 1 (no PIX_AIR; fall-line rule trivially satisfied — the
   "collapse" is authored ice geometry + pursuit, not Z holes)
 - grid: 90 x 40 (wide crossing, the level-2-of-Westlands run shape)
 - par_value: 4
@@ -3340,7 +3352,7 @@ lingering gets more dangerous the longer the crossing takes, and
 (c) CAN_EXIT so the crew never has to clear the map. Same honest recipe
 as Westlands' flight levels.
 
-#### TERRAIN PLAN (floor 0, the only floor)
+#### TERRAIN PLAN (one level)
 
 Concept: west bank (muster) -> the river (x29..63, open water with three
 snow-ice causeways braided by connectors) -> east bank (the climb-out
@@ -3406,7 +3418,7 @@ the paint rects above.
 
 #### ARMIES (team 2; guards via npc_flags bit1; every dormant wave wakes BEHIND the lead marker)
 
-| # | team | family | count | level | guard | placement (floor 0) | spawn_delay | spec.dis |
+| # | team | family | count | level | guard | placement (tile) | spawn_delay | spec.dis |
 |---|------|--------|-------|-------|-------|---------------------|-------------|----------|
 | 1 | 2 | ORC (bank wolves, lane-mouth tolls) | 6 | 3 | YES | N mouth (30,8),(30,11); M mouth (30,19),(30,22); S mouth (30,30),(30,33) — 2x2 bodies at lane EDGES, each 4-wide lane keeps 2 clear tiles for a sprinting 2x2 runner | 0 | no |
 | 2 | 2 | GHOST (ice wraiths) | 4 | 4 | YES | ON the lanes: (40,9) north, (38,20) mid-west, (56,21) mid-east, (44,31) south | 0 | YES |
@@ -3466,10 +3478,10 @@ is the one breather where the company risks only itself).
 
 #### EXITS
 
-| floor | cell | destination |
+| in level | cell | destination |
 |-------|------|-------------|
-| 0 | (86, 20) | 17 — east bank, the road up to Ashfall Gate (CAN_EXIT: usable while foes remain) |
-| 0 | (5, 27)  | 16->15 backtrack — the Thornby road, west bank (clear of pursuit cells x1..4/y16..23 and of all markers; declining the crossing = the withdraw flow) |
+| 16 | (86, 20) | 17 — east bank, the road up to Ashfall Gate (CAN_EXIT: usable while foes remain) |
+| 16 | (5, 27)  | 16->15 backtrack — the Thornby road, west bank (clear of pursuit cells x1..4/y16..23 and of all markers; declining the crossing = the withdraw flow) |
 
 #### INTERCEPT GEOMETRY (verify on the built package with the A* solve)
 
@@ -3547,7 +3559,7 @@ Bracket sweep at {6, 7, 8} x seeds {42, 1337, 2025} x rosters {A, B}.
   team-0 NPCs are placed at all (Kettle appears only in 4/9/18 per the
   skeleton cast list), so an accidental SAVE_ALL bit could never scope
   correctly anyway; the bit stays off.
-- floors: 1
+- levels: 1
 - grid: 70 x 44 (x 0..69, y 0..43)
 - par_value: 7
 - time_bonus_limit: 5500
@@ -3558,7 +3570,7 @@ own kind to present its bill first. The slag runnels leaking out under the
 wall are the first sight of the melt — the warm coin's source, one level
 early.
 
-#### TERRAIN PLAN (floor 0 only)
+#### TERRAIN PLAN (one level)
 
 init_world(level, 1, 70, 44) — base fill grass (walls smooth against it).
 
@@ -3619,7 +3631,7 @@ Decor (paint AFTER armies are placed; blocking decor off all routes):
 
 #### ARMIES (team 2 — the creditor companies + the city's gate wards)
 
-All floor 0. 48 livings + 2 generators; MAXOBS ledger: 48 livings +
+All in the one level. 48 livings + 2 generators; MAXOBS ledger: 48 livings +
 2 gens + 10 markers + 11 treasures + 2 exits = 73 objects — ample
 headroom under 150 for the two lvl-3 trickles.
 
@@ -3642,10 +3654,10 @@ fight is the level's boss beat.
 
 Generators:
 
-| family | team | level | floor/cell | note |
+| family | team | level | in level/cell | note |
 |--------|------|-------|------------|------|
-| FAMILY_TENT (skeletons) | 2 | 3 | 0 / (24, 8) — 4x4 inside north camp (24..27, 8..11) | camp trickle |
-| FAMILY_TOWER (mages) | 2 | 3 | 0 / (21, 39) — 4x4 behind the south palisade (21..24, 39..42) | camp trickle |
+| FAMILY_TENT (skeletons) | 2 | 3 | 17 / (24, 8) — 4x4 inside north camp (24..27, 8..11) | camp trickle |
+| FAMILY_TOWER (mages) | 2 | 3 | 17 / (21, 39) — 4x4 behind the south palisade (21..24, 39..42) | camp trickle |
 
 Footing: every placement on ash/path; nothing on lava/wall/tower cells;
 all 2x2 footprints checked pairwise non-overlapping (incl. the TENT 4x4 vs
@@ -3677,10 +3689,10 @@ dormant until 700 and wake with a flash behind the crew's line.)
 
 #### EXITS
 
-| floor | cell | destination |
+| in level | cell | destination |
 |-------|------|-------------|
-| 0 | (67, 21) | **18** — through the gate, into the Warm Mint |
-| 0 | (1, 26)  | **16** — backtrack, the road back to the Frozen Ford (withdraw = declining the reckoning) |
+| 17 | (67, 21) | **18** — through the gate, into the Warm Mint |
+| 17 | (1, 26)  | **16** — backtrack, the road back to the Frozen Ford (withdraw = declining the reckoning) |
 
 Walkable route: lead (6,21) → road y21-22 → wagon corridor (8 wide) →
 road band between the runnels → approach channel (60..63, 19..24, through
@@ -3734,7 +3746,7 @@ Calibration gates (kill-all, curve 8; bracket sweep {7,8,9} x seeds
   reaches the gate early; the boss beat keeps.
 - Delayed spawns round-trip: census 14 dormant at tick 300 (8@350 not yet
   woken at the 300 checkpoint, 6@700), and they hold level_done open.
-- Static pins: floors=1, grid 70x44, 10 markers, team2 livings 48 (±3),
+- Static pins: levels=1, grid 70x44, 10 markers, team2 livings 48 (±3),
   2 generators, exits dests {18, 16}, footing audit clean, fall-line
   audit clean (no PIX_AIR on the level at all).
 - Recipe C reachability: A* lead (6,21) → (67,21) and → (1,26) non-empty;
@@ -3753,8 +3765,8 @@ Calibration gates (kill-all, curve 8; bracket sweep {7,8,9} x seeds
   and npc_flags bit2 is set on NOBODY. (The campaign's bit2 SAVE_ALL
   protectees are exactly the Assessor in 4 and the Reeve in 15; Kettle
   is never a loss condition, here or anywhere.)
-- floors: **3**
-- grid: **64 x 44** (x 0..63, y 0..43) per floor
+- levels: **3** (a mission: the entry level 18, the vault 1181 over it, the crucible deck 1182 on top)
+- grid: **64 x 44** (x 0..63, y 0..43) per level
 - par_value: **9**, time_bonus_limit: **7000**
   (longseason's save_level_files takes explicit par/time, westlands-style)
 
@@ -3769,9 +3781,9 @@ IS the settlement.
 
 Interior level: no weather. BRAZIER/FLAME decor everywhere is the finale's
 signature — every door, stair, and hall is fire-lit, and the lava channels
-carry the cycled-flame band through all three floors.
+carry the cycled-flame band through all three levels.
 
-##### Floor 0 — the gatehall and the casting floor
+##### Level 18 — the gatehall and the casting floor
 
 Pre-smooth (PIX_WALL2):
 1. Shell: paint_rect(0,0,63,1), paint_rect(0,42,63,43), paint_rect(0,0,1,43),
@@ -3796,10 +3808,10 @@ smooth_world(w), then post-smooth:
    Bands: N y2..7, band1 y10..19, band2 y22..31, band3 y34..41. The west
    doors open onto band1/band2; the east door (52, 19..24) is reachable
    from band1 at (51,19) and band2 at (51,22..24) — both routes >=2 wide.
-7. `stair_pair(w, 0, 57, 21)` — UP in the stair chamber / DOWN on floor 1
+7. `stair_pair(w, 0, 57, 21)` — UP in the stair chamber / DOWN on level 1181
    at the same cell. Painted after decor.
 
-Decor floor 0 (after armies; blocking decor off every route):
+Decor level 18 (after armies; blocking decor off every route):
 8. Brazier lines (DECOR_BRAZIER) — braziers block ground, so every cell
    below is PAVEMENT beside (never in) a door lane or bridge gap:
    - gatehall door flanks: (16,9),(16,14),(16,25),(16,30)
@@ -3816,14 +3828,14 @@ Decor floor 0 (after armies; blocking decor off every route):
     casting floor `(19,2)-(51,41)` mod 17 {Pavement}; old bones where the
     companies already died at the doors `(2,2)-(17,41)` mod 19 {Pavement}.
 
-##### Floor 1 — the vault floor (collapsing into the melt)
+##### Level 1181 — the vault floor (collapsing into the melt)
 
-Pre-smooth: same shell as floor 0; internal walls paint_rect(18,2,18,41)
+Pre-smooth: same shell as level 18; internal walls paint_rect(18,2,18,41)
 and paint_rect(52,2,52,41).
 
 smooth_world already ran once for the whole world — NOTE for the builder:
-paint all three floors' pre-smooth walls BEFORE the single smooth_world
-call (westlands convention), then do every post-smooth step per floor.
+paint all three levels' pre-smooth walls BEFORE the single smooth_world
+call (westlands convention), then do every post-smooth step per level.
 
 Post-smooth:
 1. Pave: counting rooms (2..17, 2..41), vault hall (19..51, 2..41), east
@@ -3831,26 +3843,26 @@ Post-smooth:
 2. Doors: counting←vault (18, 12..15) and (18, 28..31); vault←landing
    (52, 19..24).
 3. THE COLLAPSE — PIX_AIR holes punched through the vault floor. Every
-   hole sits over OPEN FLOOR-0 PAVEMENT (never over a casting channel or
-   a wall — the fall-line rule; a faller lands standing, one floor down,
+   hole sits over OPEN LEVEL 18 PAVEMENT (never over a casting channel or
+   a wall — the fall-line rule; a faller lands standing, one level down,
    in the middle of the creditors' war):
-   - H1: paint_rect(30, 13, 33, 16, PIX_AIR)  → floor-0 band1, clear
-   - H2: paint_rect(40, 24, 43, 27, PIX_AIR)  → floor-0 band2, clear
-   - H3: paint_rect(22, 35, 25, 38, PIX_AIR)  → floor-0 band3, clear
-   - H4: paint_rect(44, 4, 46, 6, PIX_AIR)    → floor-0 N band, clear
-   (Floor-0 entity placements under the holes were audited: nothing
+   - H1: paint_rect(30, 13, 33, 16, PIX_AIR)  → level 18 band1, clear
+   - H2: paint_rect(40, 24, 43, 27, PIX_AIR)  → level 18 band2, clear
+   - H3: paint_rect(22, 35, 25, 38, PIX_AIR)  → level 18 band3, clear
+   - H4: paint_rect(44, 4, 46, 6, PIX_AIR)    → level 18 N band, clear
+   (Level 18 entity placements under the holes were audited: nothing
    dormant or guarded stands beneath a hole footprint.)
 4. Melt burn-throughs (paint_lava — the floor already gone liquid):
    pool P1 (19,20)-(22,23); pool P2 (47,30)-(50,33); pool P3 (33,20)-(36,22).
-5. `stair_pair(w, 1, 9, 21)` — UP in the counting rooms / DOWN on floor 2
-   at the same cell. The climb zigzags: east on floor 0, west on floor 1,
-   east again on floor 2.
+5. `stair_pair(w, 1, 9, 21)` — UP in the counting rooms / DOWN on level 1182
+   at the same cell. The climb zigzags: east on level 18, west on level 1181,
+   east again on level 1182.
    Route check (>=2 wide throughout): landing (57,21) → door (52,19..24)
    → vault along y17..19 north of P3 (H1 caps at y16, P3 starts x33 —
    the y17..19 lane threads between them) → west door (18,12..15) →
    counting rooms → stair (9,21). The south door (18,28..31) serves the
    heap-looting loop.
-6. Decor floor 1: braziers at the vault doors (17,11),(17,16),(17,27),
+6. Decor level 1181: braziers at the vault doors (17,11),(17,16),(17,27),
    (17,32) and landing corners (54,4),(60,4),(54,39),(60,39); torch lines
    in the counting rooms (3,6),(3,12),(3,30),(3,36); ambience: spilled
    coin reads as pebble-glitter — scatter_decor DECOR_PEBBLES
@@ -3858,7 +3870,7 @@ Post-smooth:
    DECOR_BONES `(19,2)-(51,41)` mod 19 {Pavement}. scatter_decor skips
    the holes (air) and the stair cells by construction.
 
-##### Floor 2 — the crucible floor
+##### Level 1182 — the crucible floor
 
 Pre-smooth:
 1. paint_rect(0, 0, 63, 43, PIX_AIR) — open heat-haze void.
@@ -3872,10 +3884,10 @@ Post-smooth:
 5. LAVA SEAL RING (the westlands E5 fall-line lesson, applied from the
    start): paint_lava(3, 13, 60, 14), paint_lava(3, 29, 60, 30),
    paint_lava(3, 15, 4, 28), paint_lava(59, 15, 60, 28). The deck's outer
-   edge runs with fire — NO walkable cell on floor 2 is adjacent to
+   edge runs with fire — NO walkable cell on level 1182 is adjacent to
    PIX_AIR, so the only fall lines in the level are the four authored
    vault holes. Ground units cannot step off; flyers can cross.
-6. Decor floor 2: braziers at the dais corners (51,16),(51,27),(57,16),
+6. Decor level 1182: braziers at the dais corners (51,16),(51,27),(57,16),
    (57,27); NO decor on the two 3-wide walks (finale fight lanes stay
    clean). The master ledger's lectern is the exit object itself.
 
@@ -3888,9 +3900,9 @@ Post-smooth:
 (6,21) gatehall → east doors (18,10..13 or 18,26..29) through the
 creditors' push → casting floor bands past the furnace-men and the
 channel-gap elementals → east door (52,19..24) → golem-warded stair
-chamber → UP (57,21) → floor-1 landing → vault hall, threading holes and
+chamber → UP (57,21) → level 1181 landing → vault hall, threading holes and
 melt pools, past the heap wards → west doors → counting rooms → UP (9,21)
-→ floor-2 west landing → north or south walk (each held by a lvl-9 fire
+→ level 1182 west landing → north or south walk (each held by a lvl-9 fire
 elemental) → the dais, The Founder, and the master ledger. Self-check
 must A*-solve lead → both stair cells and lead → both exits.
 
@@ -3899,7 +3911,7 @@ must A*-solve lead → both stair cells and lead → both exits.
 ##### Team 1 — the creditor companies (28 livings; the campaign's only
 team-1 use — hostile to the mint AND to us; the war "rages below")
 
-All floor 0.
+All in the one level.
 
 | # | family | count | level | guard | placement | delay | spec.dis |
 |---|--------|-------|-------|-------|-----------|-------|----------|
@@ -3911,30 +3923,30 @@ All floor 0.
 
 ##### Team 2 — the mint (33 livings + 1 generator)
 
-| # | family | count | level | guard | floor / placement | delay | spec.dis |
+| # | family | count | level | guard | in level / placement | delay | spec.dis |
 |---|--------|-------|-------|-------|-------------------|-------|----------|
-| 1 | BIG_ORC (furnace-men) | 6 | 7 | no | 0: (22,5),(34,5),(46,5),(26,38),(34,37),(46,37) | 0 | no |
-| 2 | FIREELEMENTAL | 2 | 8 | YES | 0: on the channel-B bridge gaps: (26,20),(45,20) | 0 | no |
-| 3 | GOLEM (stair wards, warm metal) | 2 | 8 | YES | 0: (55,19),(55,24), flanking the stair | 0 | no |
-| 4 | SKELETON (the furnace dead wake) | 6 | 7 | no | 0: (24,15),(36,15),(48,15),(24,26),(36,26),(48,26) | 400 | no |
-| 5 | GOLEM (heap wards) | 4 | 9 | YES | 1: one per treasure heap: (27,7),(46,16),(25,32),(43,38) | 0 | no |
-| 6 | SKELETON (vault dead) | 6 | 7 | no | 1: (30,8),(38,10),(22,25),(46,25),(30,34),(38,31) | 0 | no |
-| 7 | MAGE (the counting-room clerks) | 2 | 7 | YES | 1: (12,8),(12,34) | 0 | no |
-| 8 | FIREELEMENTAL | 2 | 9 | YES | 2: mid-walks: (30,16),(30,27) | 0 | no |
-| 9 | GHOST | 2 | 8 | no | 2: hovering OVER the crucible melt: (24,21),(40,22) — flyers, legal footing | 0 | no |
-| 10 | **The Founder** (named ARCHMAGE) | 1 | 10 | YES | 2: the dais: (52,21) | 0 | no |
+| 1 | BIG_ORC (furnace-men) | 6 | 7 | no | 18: (22,5),(34,5),(46,5),(26,38),(34,37),(46,37) | 0 | no |
+| 2 | FIREELEMENTAL | 2 | 8 | YES | 18: on the channel-B bridge gaps: (26,20),(45,20) | 0 | no |
+| 3 | GOLEM (stair wards, warm metal) | 2 | 8 | YES | 18: (55,19),(55,24), flanking the stair | 0 | no |
+| 4 | SKELETON (the furnace dead wake) | 6 | 7 | no | 18: (24,15),(36,15),(48,15),(24,26),(36,26),(48,26) | 400 | no |
+| 5 | GOLEM (heap wards) | 4 | 9 | YES | 1181: one per treasure heap: (27,7),(46,16),(25,32),(43,38) | 0 | no |
+| 6 | SKELETON (vault dead) | 6 | 7 | no | 1181: (30,8),(38,10),(22,25),(46,25),(30,34),(38,31) | 0 | no |
+| 7 | MAGE (the counting-room clerks) | 2 | 7 | YES | 1181: (12,8),(12,34) | 0 | no |
+| 8 | FIREELEMENTAL | 2 | 9 | YES | 1182: mid-walks: (30,16),(30,27) | 0 | no |
+| 9 | GHOST | 2 | 8 | no | 1182: hovering OVER the crucible melt: (24,21),(40,22) — flyers, legal footing | 0 | no |
+| 10 | **The Founder** (named ARCHMAGE) | 1 | 10 | YES | 1182: the dais: (52,21) | 0 | no |
 
 Generator:
 
-| family | team | level | floor / cell |
+| family | team | level | in level / cell |
 |--------|------|-------|--------------|
-| FAMILY_TOWER (mages) | 2 | 4 | 1 / (47, 4) — 4x4 at (47..50, 4..7), beside (not under) hole H4 |
+| FAMILY_TOWER (mages) | 2 | 4 | 1181 / (47, 4) — 4x4 at (47..50, 4..7), beside (not under) hole H4 |
 
 NAMED FOE NOTE: "The Founder" is **11 chars — exactly fills** the 12-byte
 .fss name field (the skeleton's "Foundry Master" is 14 and does NOT fit;
 briefing text may say "the Foundry Master" only where 33 chars allow —
 this doc's briefing doesn't need it). The longseason mapgen clone needs a
-`place_named_foe(w, family, team, floor, tx, ty, level, name, guard)`
+`place_named_foe(d, family, team, storey, tx, ty, level, name, guard)`
 helper (westlands precedent: The Lurker / Moon Warden).
 
 Census: t1 = 28 livings (6 delayed); t2 = 33 livings (6 delayed) + 1
@@ -3943,9 +3955,9 @@ generator; t0 placed = 1 (Kettle). Total placed 62 + trickle headroom
 
 #### HEROES / NAMED (team 0)
 
-| name | chars | family | level | floor | cell | guard | delay |
+| name | chars | family | level | in level | cell | guard | delay |
 |------|-------|--------|-------|-------|------|-------|-------|
-| Kettle | 6 | SOLDIER | 8 | 0 | (3, 33) | YES | 0 |
+| Kettle | 6 | SOLDIER | 8 | 18 | (3, 33) | YES | 0 |
 
 (FAMILY_SOLDIER, matching his 4 and 9 placements — the quartermaster
 keeps one face all year.) Kettle holds the door pocket beside the
@@ -3969,22 +3981,22 @@ but nobody deploys in contact.
 
 #### TREASURE (the season's pay, heaped where the vault is breaking)
 
-Floor 1 — four heaps, one golem ward each (12 GOLD_BAR, 6 SILVER_BAR):
+Level 1181 — four heaps, one golem ward each (12 GOLD_BAR, 6 SILVER_BAR):
 - Heap 1 (NW): GOLD (25,5),(26,6),(27,5); SILVER (25,7)
 - Heap 2 (NE): GOLD (44,14),(45,15),(46,14); SILVER (44,16)
 - Heap 3 (SW): GOLD (23,30),(24,31),(25,30); SILVER (23,32)
 - Heap 4 (SE): GOLD (41,36),(42,37),(43,36); SILVER (41,38)
 - Loose: SILVER (57,25) at the landing; SILVER (12,10) counting room
 - DRUMSTICK (12,12),(12,30) — the clerks' suppers, still warm too
-- INVULNERABLE_POTION (7,19) — beside the floor-1 stair, for the summit
-Floor 0: MAGIC_POTION (33,14) on the casting floor (band1, off the gap).
+- INVULNERABLE_POTION (7,19) — beside the level 1181 stair, for the summit
+Level 18: MAGIC_POTION (33,14) on the casting floor (band1, off the gap).
 
 #### EXITS
 
-| floor | cell | destination |
+| in level | cell | destination |
 |-------|------|-------------|
-| 2 | (55, 21) | **19** — THE MASTER LEDGER: reading the book settles the season; on to Settlement Day |
-| 0 | (2, 36)  | **17** — backtrack, the doors behind us (withdraw = declining to collect; 17 is always completed by now, so this is the withdraw prompt, never a completion) |
+| 1182 | (55, 21) | **19** — THE MASTER LEDGER: reading the book settles the season; on to Settlement Day |
+| 18 | (2, 36)  | **17** — backtrack, the doors behind us (withdraw = declining to collect; 17 is always completed by now, so this is the withdraw prompt, never a completion) |
 
 The dais exit sits 3 tiles east of The Founder's guard post — the ledger
 is read over his body or not at all. CAN_EXIT means a ghost-ahead player
@@ -4010,11 +4022,11 @@ is the city's stripped foundations, still cooling).
 Curve position: crew power 8 (finale). Level type: **exit (CAN_EXIT)**.
 
 Battle shape: three-way. The team-1 push and the team-2 furnace line
-grind each other on floor 0 while the crew picks its moment — the door
+grind each other on level 18 while the crew picks its moment — the door
 fight is REAL (t1 ranks stand between the markers and the casting floor)
 but both hostile teams bleed each other all run. The climb is three gated
-fights: stair-ward golems (floor 0), heap wards + vault dead among the
-holes (floor 1 — falling through a hole is survivable and drops you into
+fights: stair-ward golems (level 18), heap wards + vault dead among the
+holes (level 1181 — falling through a hole is survivable and drops you into
 the war, a punishment but not a death), and the rim duel: two lvl-9
 elementals, two crucible ghosts, then The Founder at the book. Wave
 beats: the furnace dead (t2, 400) wake as the crew crosses the casting
@@ -4033,22 +4045,22 @@ rosters):
 - Three-way sanity: BOTH hostile teams' alive counts strictly decline by
   tick 3000 in unattended runs (the war must actually rage — if t1 and
   t2 never engage, the door/band geometry has a pathing dead zone).
-- Climb-freshness: all floor-1/floor-2 guards alive at tick 900 in
+- Climb-freshness: all level 1181/level 1182 guards alive at tick 900 in
   unattended runs (the war stays downstairs).
 
 300-tick smoke (stand-in crew 4x lvl 8 on markers 1-4, 3 seeds):
 - Team 0 not extinct; Kettle scen_min_hp > 0.
-- t1 alive < 22 AND t2 floor-0 non-dormant alive < 10 → the two hostile
+- t1 alive < 22 AND t2 level 18 non-dormant alive < 10 → the two hostile
   teams are fighting each other, not just us.
 - All 9 upstairs guards (4+2 golems... precisely: heap golems 4, clerks
   2, rim elementals 2, The Founder 1) alive at 300.
 - Delayed round-trip: 12 dormant at 300 (6 t2 @400, 6 t1 @600), holding
   level_done open; WAVE HUD shows the t2 wave first.
-- Static pins: floors=3, grid 64x44, 10 markers, t0 livings 1, t1
+- Static pins: levels=3, grid 64x44, 10 markers, t0 livings 1, t1
   livings 28 (±3), t2 livings 33 (±3), 1 generator, exits dests {19,17},
   aligned stair pairs at (57,21) and (9,21), footing audit clean (the
   crucible ghosts are the only over-lava entities — flyers), fall-line
-  audit: the four vault holes all land on open floor-0 pavement; floor 2
+  audit: the four vault holes all land on open level 18 pavement; level 1182
   has zero walkable-adjacent AIR (lava seal ring).
 - Recipe C: A* lead (6,21) → (55,21) f2, → (2,36) f0, → (57,21) f0,
   → (9,21) f1 all non-empty. Reachability of every living/generator from
@@ -4062,7 +4074,7 @@ rosters):
 - title: `Settlement Day` (14 bytes, <=30 OK)
 - type_bits: **0** (kill-all, then walk to the winter-quarters exit).
   PROTECTED-BIT PLAN: none — no named NPCs are placed, so no bit2 anywhere.
-- floors: 1
+- levels: 1
 - grid: **44 x 30** (x 0..43, y 0..29) — deliberately tiny; dessert
 - par_value: 2
 - time_bonus_limit: 2500
@@ -4079,7 +4091,7 @@ helper turns out practical (granary shell + dike path + marsh belt), take
 it, but do not block either level on it. The briefing's "first thaw
 again" line is the load-bearing callback.
 
-#### TERRAIN PLAN (floor 0 only)
+#### TERRAIN PLAN (one level)
 
 init_world(level, 1, 44, 30) — base fill grass.
 
@@ -4117,7 +4129,7 @@ Decor (after armies; blocking decor off the dike, lanes, and doors):
 
 #### ARMIES (team 2 — what the flood left, one last time)
 
-16 livings, 0 generators. All floor 0.
+16 livings, 0 generators. All in the one level.
 
 | # | team | family | count | level | guard | placement | delay | spec.dis |
 |---|------|--------|-------|-------|-------|-----------|-------|----------|
@@ -4159,9 +4171,9 @@ footprint edge; the fight starts on the dike, as it did in spring.
 
 #### EXITS
 
-| floor | cell | destination |
+| in level | cell | destination |
 |-------|------|-------------|
-| 0 | (37, 10) | **1** — the winter quarters; the ledger closes, and next spring it opens on Mud Pay again (the campaign loop) |
+| 19 | (37, 10) | **1** — the winter quarters; the ledger closes, and next spring it opens on Mud Pay again (the campaign loop) |
 
 The exit sits INSIDE the house (interior 35..39 x 9..12, door at 37,13),
 between the pay bars — collecting the season and ending it are the same
@@ -4216,7 +4228,7 @@ kill gate because it must never wall anyone off from the loop):
   the player's walk-in, as with the westlands-25 chief).
 - Delayed round-trip: 4 dormant at 300 boundary (wake tick 300 —
   assert dormant at tick 299 / awake by 350), holding level_done open.
-- Static pins: floors=1, grid 44x30, 8 markers, team2 livings 16 (exact
+- Static pins: levels=1, grid 44x30, 8 markers, team2 livings 16 (exact
   — small enough to pin without tolerance), 0 generators, exit dest {1},
   footing audit clean, no PIX_AIR anywhere.
 - Recipe C: A* lead (4,18) → exit (37,10) non-empty; every living
