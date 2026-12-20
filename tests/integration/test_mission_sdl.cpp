@@ -167,8 +167,8 @@ TEST_F(SdlMission, a_completed_mission_loads_with_the_foes_of_every_level_purged
 // local transport shadow: the authority holds every level, and the seat's
 // hero, set on the up stair, is in the level above on the next frame,
 // latched on the paired stair, while the frames go on.
-// Break: the shadow seeding its authority from the entry level alone (no
-// level above to arrive in).
+// Break: the root's tick running the entry level alone (the move the stair
+// asks for is never applied).
 TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
 {
     write_company(scr());
@@ -217,9 +217,6 @@ TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
                   static_cast<int>(game_frame_with_result(scr(), st, deps)))
             << "frame " << i << " after the stair";
     EXPECT_EQ(&above, og::mission::level_of(*hero));
-    std::fprintf(stderr, "[mission sdl] display level count %d, display oblist %zu, view control %p\n",
-                 og::mission::level_count(scr().world()), scr().world().oblist.size(),
-                 static_cast<void*>(scr().viewob[0] ? scr().viewob[0]->control : nullptr));
 
     scr().world().end = 0;
     og::runtime::clear_local_transport_shadow(session);
