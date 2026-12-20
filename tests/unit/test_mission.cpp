@@ -967,6 +967,13 @@ TEST_F(Mission, a_request_of_a_walker_that_left_its_level_is_dropped)
     EXPECT_EQ(TransferOutcome::Dropped, mission().last_outcome(hero->entity_id()));
     EXPECT_TRUE(in_list(third.oblist, hero));
 
+    walker* flash = root().add_fx_ob(Order::FX, FAMILY_FLASH);
+    ASSERT_TRUE(og::mission::request_transfer(*flash, member, 200, 200, TransferKind::Script));
+    tick();
+    EXPECT_EQ(TransferOutcome::Dropped, mission().last_outcome(flash->entity_id()))
+        << "only the object list's walkers change level";
+    EXPECT_TRUE(in_list(root().fxlist, flash));
+
     walker* ignored = spawn(root(), 0, 96, 64);
     ignored->set_ignore(1);
     ASSERT_TRUE(og::mission::request_transfer(*ignored, member, 200, 200, TransferKind::Pad));
@@ -1040,15 +1047,15 @@ TEST_F(Mission, only_a_fall_lands_on_air)
     GameWorld& member = hold_open(2);
     wall(member, 30, 30, PIX_AIR);
 
-    ASSERT_TRUE(og::mission::request_transfer(*faller, member, 480, 480, TransferKind::Fall));
-    tick();
-    EXPECT_EQ(480, faller->xpos());
-    EXPECT_EQ(480, faller->ypos());
-
     ASSERT_TRUE(og::mission::request_transfer(*climber, member, 480, 480, TransferKind::Stair));
     tick();
     EXPECT_EQ(464, climber->xpos()) << "cell (29, 29), not the air of (30, 30)";
     EXPECT_EQ(464, climber->ypos());
+
+    ASSERT_TRUE(og::mission::request_transfer(*faller, member, 480, 480, TransferKind::Fall));
+    tick();
+    EXPECT_EQ(480, faller->xpos()) << "a fall lands on the air it was sent to";
+    EXPECT_EQ(480, faller->ypos());
 
     ASSERT_TRUE(og::mission::request_transfer(*scripted, member, 480, 480, TransferKind::Script));
     tick();

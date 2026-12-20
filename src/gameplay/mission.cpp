@@ -284,7 +284,7 @@ TransferOutcome Mission::apply(const TransferRequest& request)
     walker* mover = source.find_by_id(request.entity_id);
     // rule: A queued move is dropped, with no retry, when its walker is dead, ignored, or no longer
     //   in the object list of the level it was queued in.
-    // tests: Mission.a_request_of_a_walker_that_dies_later_in_the_tick_is_dropped
+    // tests: Mission.a_request_of_a_walker_that_dies_before_the_moves_are_applied_is_dropped
     // tests: Mission.a_request_of_a_walker_that_left_its_level_is_dropped
     if (mover == nullptr || mover->dead() || mover->ignore() || !in_object_list(source, *mover))
         return TransferOutcome::Dropped;
