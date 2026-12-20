@@ -15,15 +15,20 @@
 #include <gtest/gtest.h>
 
 #include <openglad/core/constants.h>
+#include <openglad/core/decordefs.h>
 #include <openglad/core/order.h>
+#include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/lobby_server.h>
 #include <openglad/gameplay/lobby_state.h>
 #include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/net_transport_inprocess.h>
+#include <openglad/gameplay/replay.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
+#include <openglad/gameplay/world_snapshot.h>
+#include <openglad/interface/replay_runtime.h>
 #include <openglad/interface/screen.h>
 #include <openglad/platform/game_loop.h>
 #include <openglad/platform/game_session.h>
@@ -36,6 +41,7 @@
 #include "test_live_game.h"
 #include "test_save_state_guard.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -54,7 +60,7 @@ void write_company(screen& s)
                           {FAMILY_SOLDIER, FAMILY_SOLDIER, FAMILY_SOLDIER, FAMILY_SOLDIER}, 6);
 }
 
-walker* foe_in(GameWorld& level)
+walker* foe_in(const GameWorld& level)
 {
     for (const auto& uptr : level.oblist)
     {
@@ -169,12 +175,13 @@ TEST_F(SdlMission, the_sync_from_the_save_hands_the_settings_to_every_level)
 }
 
 // The local game's authority loads the mission itself and is then seeded
-// with the display's entry level only: its interior foes are scaled at the
-// player's difficulty all the same, so they match the entry level's foe and
-// the display's own interior foes.
-// Break: the authority's session keeping the default difficulty (the interior
-// foes have half the hit points).
-TEST_F(SdlMission, the_local_games_authority_scales_the_interior_foes_at_the_players_difficulty)
+// with the display's first keyframe, which carries every level: each foe of
+// every level has the display's id and hit points, at the player's
+// difficulty, and a foe the display has wounded and moved in an interior
+// level is wounded and moved on the authority too.
+// Break: apply_snapshot applying the entry level's records only (the
+// authority's interior foes keep the hit points its own load gave them).
+TEST_F(SdlMission, the_local_games_first_keyframe_seeds_every_level_of_the_authority)
 {
     write_company(scr());
     og::runtime::current_session->current_difficulty_ = 2;  // 200 %
@@ -182,26 +189,93 @@ TEST_F(SdlMission, the_local_games_authority_scales_the_interior_foes_at_the_pla
     ASSERT_TRUE(og::runtime::current_game_session != nullptr);
     og::runtime::GameSession& session = *og::runtime::current_game_session;
     ASSERT_TRUE(og::runtime::local_transport_active(session));
-    screen* const server = og::runtime::local_transport_shadow_testing_server_screen(session);
+    screen* server = og::runtime::local_transport_shadow_testing_server_screen(session);
     ASSERT_NE(nullptr, server);
-    GameWorld& authority = server->world();
     GameWorld& display = scr().world();
-    ASSERT_EQ(4, og::mission::level_count(authority));
+    ASSERT_EQ(4, og::mission::level_count(server->world()));
     ASSERT_EQ(4, og::mission::level_count(display));
-    const float entry_hp = foe_in(authority)->stats()->max_hitpoints();
-    ASSERT_EQ(foe_in(display)->stats()->max_hitpoints(), entry_hp);
-    for (int id : {kBelow, kAbove, kFar})
+    const float entry_hp = foe_in(display)->stats()->max_hitpoints();
+    for (int index = 0; index < og::mission::level_count(display); ++index)
     {
-        const walker* foe = foe_in(*og::mission::level_by_id(authority, id));
-        ASSERT_NE(nullptr, foe) << id;
-        EXPECT_EQ(entry_hp, foe->stats()->max_hitpoints()) << id;
-        EXPECT_EQ(foe_in(*og::mission::level_by_id(display, id))->stats()->max_hitpoints(),
-                  foe->stats()->max_hitpoints())
-            << id;
+        GameWorld& shown = *og::mission::level_at(display, index);
+        const GameWorld& run = *og::mission::level_at(server->world(), index);
+        ASSERT_EQ(shown.id, run.id);
+        EXPECT_EQ(200, run.difficulty) << run.id;
+        const walker* const foe = foe_in(shown);
+        ASSERT_NE(nullptr, foe) << shown.id;
+        EXPECT_EQ(entry_hp, foe->stats()->max_hitpoints()) << shown.id;
+        const walker* const twin = run.find_by_id(foe->entity_id());
+        ASSERT_NE(nullptr, twin) << "the authority runs the display's foe of level " << run.id;
+        EXPECT_EQ(foe->stats()->max_hitpoints(), twin->stats()->max_hitpoints()) << run.id;
+        EXPECT_EQ(foe->stats()->hitpoints(), twin->stats()->hitpoints()) << run.id;
     }
+
+    // The next round's install seeds the authority again from the display.
+    walker* const far_foe = foe_in(*og::mission::level_by_id(display, kFar));
+    const std::uint32_t far_id = far_foe->entity_id();
+    far_foe->stats()->set_hitpoints(37.0f);
+    far_foe->setxy(static_cast<short>(far_foe->xpos() + GRID_SIZE),
+                   static_cast<short>(far_foe->ypos() + GRID_SIZE));
+    og::runtime::reset_local_transport_shadow(session, scr());
+    server = og::runtime::local_transport_shadow_testing_server_screen(session);
+    ASSERT_NE(nullptr, server);
+    const walker* const seeded =
+        og::mission::level_by_id(server->world(), kFar)->find_by_id(far_id);
+    ASSERT_NE(nullptr, seeded);
+    EXPECT_EQ(37.0f, seeded->stats()->hitpoints());
+    EXPECT_EQ(far_foe->xpos(), seeded->xpos());
+    EXPECT_EQ(far_foe->ypos(), seeded->ypos());
 
     scr().world().end = 0;
     og::runtime::clear_local_transport_shadow(session);
+}
+
+// A replay of a mission plays back at the difficulty it was recorded at,
+// whatever the session's is now: every level holds it, and each level's foe
+// stands as recorded, scaled once at that difficulty, the wounded one of the
+// level above wounded.
+// Break: apply_snapshot applying the entry level's records only (the foe
+// above stands unwounded, as the playback's own load placed it).
+TEST_F(SdlMission, a_replay_of_a_mission_plays_back_every_level_at_the_recorded_difficulty)
+{
+    write_company(scr());
+    og::runtime::current_session->current_difficulty_ = 2;  // 200 %
+    ASSERT_EQ(LoadSavedGameError::None, load_saved_game_with_error(nullptr, &scr()));
+    GameWorld& root = scr().world();
+    ASSERT_EQ(4, og::mission::level_count(root));
+    const float recorded_max = foe_in(root)->stats()->max_hitpoints();
+    walker* const wounded = foe_in(*og::mission::level_by_id(root, kAbove));
+    ASSERT_NE(nullptr, wounded);
+    wounded->stats()->set_hitpoints(41.0f);
+    const std::uint32_t wounded_id = wounded->entity_id();
+
+    og::runtime::begin_replay_recording(scr());
+    ASSERT_TRUE(og::runtime::current_session->replay_recorder_.has_value());
+    const std::vector<std::uint8_t> bytes =
+        og::runtime::current_session->replay_recorder_->serialize();
+    og::runtime::current_session->replay_recorder_.reset();
+    og::sim::ReplayPlayer player;
+    og::sim::ReplayIoError io_error = og::sim::ReplayIoError::None;
+    ASSERT_TRUE(player.load_bytes(bytes, &io_error));
+    ASSERT_EQ(200, player.header().difficulty);
+
+    og::runtime::current_session->current_difficulty_ = 1;  // 100 %
+    ASSERT_TRUE(og::runtime::initialize_replay_screen(scr(), player));
+    og::runtime::current_session->replay_playback_active_ = false;
+    GameWorld& played = scr().world();
+    ASSERT_EQ(4, og::mission::level_count(played));
+    for (int index = 0; index < og::mission::level_count(played); ++index)
+    {
+        const GameWorld& level = *og::mission::level_at(played, index);
+        EXPECT_EQ(200, level.difficulty) << level.id;
+        const walker* const foe = foe_in(level);
+        ASSERT_NE(nullptr, foe) << level.id;
+        EXPECT_EQ(recorded_max, foe->stats()->max_hitpoints()) << level.id;
+    }
+    const walker* const replayed =
+        og::mission::level_by_id(played, kAbove)->find_by_id(wounded_id);
+    ASSERT_NE(nullptr, replayed);
+    EXPECT_EQ(41.0f, replayed->stats()->hitpoints());
 }
 
 // A hosted game that adopts a staged mission writes the host's team and
@@ -298,6 +372,54 @@ TEST_F(SdlMission, a_completed_mission_loads_with_the_foes_of_every_level_purged
     }
     EXPECT_EQ(4, team);
     EXPECT_EQ(3, pads);
+}
+
+// The display damages a tile in the level of the mission the server damaged
+// it in: a blast in the level below chars that level's grass and leaves the
+// entry level's same cell as it was; a level the mission lacks damages none.
+// Break: the dispatch damaging the entry level's tile (screen::damage_tile).
+TEST_F(SdlMission, a_tile_damaged_in_an_interior_level_is_damaged_there_on_the_display)
+{
+    write_company(scr());
+    ASSERT_EQ(LoadSavedGameError::None, load_saved_game_with_error(nullptr, &scr()));
+    GameWorld& root = scr().world();
+    ASSERT_EQ(4, og::mission::level_count(root));
+    GameWorld& below = *og::mission::level_by_id(root, kBelow);
+    constexpr int kCellX = 5;
+    constexpr int kCellY = 5;
+    std::vector<unsigned char> before;
+    for (int index = 0; index < og::mission::level_count(root); ++index)
+    {
+        GameWorld& level = *og::mission::level_at(root, index);
+        const std::size_t cell = static_cast<std::size_t>(kCellY * level.grid.w + kCellX);
+        level.grid.data[cell] = PIX_GRASS2;
+        if (level.decor.valid())
+            level.decor.data[cell] = DECOR_NONE;
+        before.push_back(level.grid.data[cell]);
+    }
+
+    og::sim::GameFlowEventBatch batch;
+    og::sim::Event blast;
+    blast.kind = og::sim::EventKind::DamageTile;
+    blast.a = static_cast<std::uint32_t>(kCellX * GRID_SIZE + 3);
+    blast.b = static_cast<std::uint32_t>(kCellY * GRID_SIZE + 3);
+    blast.level = static_cast<std::uint8_t>(og::mission::index_of(below));
+    batch.events.push_back(blast);
+    og::sim::Event outside = blast;
+    outside.level = 9;
+    batch.events.push_back(outside);
+    scr().dispatch_game_flow_events(batch);
+
+    for (int index = 0; index < og::mission::level_count(root); ++index)
+    {
+        const GameWorld& level = *og::mission::level_at(root, index);
+        const unsigned char tile =
+            level.grid.data[static_cast<std::size_t>(kCellY * level.grid.w + kCellX)];
+        if (&level == &below)
+            EXPECT_EQ(PIX_GRASS1_DAMAGED, tile) << "the level the blast was in";
+        else
+            EXPECT_EQ(before[static_cast<std::size_t>(index)], tile) << level.id;
+    }
 }
 
 // The game start loads the company into the mission and runs it through the
