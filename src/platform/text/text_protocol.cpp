@@ -659,10 +659,10 @@ int run_text_protocol_session(const TextProtocolArgs& args)
             w->set_difficulty(static_cast<std::uint32_t>(w->stats()->level()));
     }
 
-    // Create team walkers and add to the level. Each member is made in the
-    // level of the start marker it will take (the entry level of a mission
-    // when none is left), claimed here in the crew's order: team-0 markers
-    // first, then any team's.
+    // Create team walkers and add to the level
+    // Each member is made in the level of the start marker it will take (the
+    // entry level of a mission when none is left), claimed here in the crew's
+    // order: team-0 markers first, then any team's.
     og::team_start::TeamStart start(world);
     std::vector<std::pair<walker*, og::team_start::StartSpot>> crew;
     for (size_t i = 0; i < args.team_families.size(); i++) {

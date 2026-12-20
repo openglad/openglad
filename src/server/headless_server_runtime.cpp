@@ -237,7 +237,8 @@ void spawn_team_from_save(GameWorld& world, const SaveData& save)
         clear_battle_stats(*created->myguy);
 
         // Inherit the marker's floor so the team spawns on the authored floor
-        // in multi-floor levels; scatter the overflowing characters..
+        // in multi-floor levels.
+        // Scatter the overflowing characters..
         start.place(*created, spot);
         // Record the level-entry spawn point (the classic respawn feature
         // revives heroes here). Read back from the walker so the RNG teleport
