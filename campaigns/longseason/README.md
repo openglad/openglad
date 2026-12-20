@@ -2266,7 +2266,9 @@ mainline crew arrives here at crew level 5 (the meta table's rung).
 ##### Decor ambience
 - DECOR_TORCH1 flanking the doors inside: level 10 (29,9),(32,9),(29,35),(32,35);
   loft stairheads level 1101 (37,11),(24,33).
-- DECOR_BRAZIER level 1101 (22,10),(39,10) — the squatters' fires in the den.
+- DECOR_BRAZIER level 1101 (22,10),(40,10) — the squatters' fires in the den
+  (the east fire stood at (39,10), beside the NE stair at (38,10), until the
+  stair audit moved it one cell east).
 - DECOR_PEBBLES mod 13 over the paths (rects (4,4)-(31,7) and
   (30,37)-(54,39), Path ground class).
 - DECOR_BONES mod 7 along the race banks OUTSIDE the mill (rects

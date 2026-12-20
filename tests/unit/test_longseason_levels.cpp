@@ -245,10 +245,10 @@ const std::vector<ShippedLevel>& shipped_levels()
         {16, "The Frozen Ford", {16}, 90, 40, 1, 10, 0, 0, 0, 0, 26, 0, 10, 10,
          {17, 15}},
         // THE RECKONING: the gate, the three-way mint climb, settlement.
-        // The gatehall and casting floor, the vault over it, the crucible
-        // deck on top.
         {17, "Ashfall Gate", {17}, 70, 44, 0, 10, 0, 0, 0, 0, 48, 2, 14, 0,
          {18, 16}},
+        // The gatehall and casting floor, the vault over it, the crucible
+        // deck on top.
         {18, "The Warm Mint", {18, 1181, 1182}, 64, 44, 1, 10, 1, 0, 28, 0, 33,
          1, 12, 0, {19, 17}},
         {19, "Settlement Day", {19}, 44, 30, 0, 8, 0, 0, 0, 0, 16, 0, 4, 0,
@@ -1358,9 +1358,10 @@ TEST_F(LongseasonCampaignTest, shipped_missions_pass_the_generator_audits)
 }
 
 // Every level the campaign ships, the interior levels of its missions with
-// the entry levels, saves back to the bytes it shipped with: the level file
-// holds the whole of what the generator wrote, its stack links included, so
-// the editor and the drift check read the same level the game plays.
+// the entry levels, saves back to the bytes it shipped with: the level file,
+// its grid image and its decor image hold the whole of what the generator
+// wrote, its stack links included, so the editor and the drift check read
+// the same level the game plays.
 TEST_F(LongseasonCampaignTest, every_shipped_level_saves_to_the_bytes_it_shipped_with)
 {
     const std::string user = get_user_path();
@@ -1370,6 +1371,7 @@ TEST_F(LongseasonCampaignTest, every_shipped_level_saves_to_the_bytes_it_shipped
     create_dir(user + "temp/pix");
     int resaved_id = 9861;
     int levels = 0;
+    int levels_with_decor = 0;
     for (const ShippedLevel& expected : shipped_levels())
         for (const int id : expected.levels)
         {
@@ -1389,6 +1391,18 @@ TEST_F(LongseasonCampaignTest, every_shipped_level_saves_to_the_bytes_it_shipped
             const std::vector<std::uint8_t> grid =
                 og::resources::read_file(("pix/" + metadata.grid_file + ".png").c_str());
             ASSERT_FALSE(grid.empty());
+            // The decor plane (braziers, torches, bones, pebbles) ships
+            // beside the grid when the level has any decor.
+            const std::string decor_file = "pix/" + metadata.grid_file + "_d0.png";
+            const bool ships_decor = og::resources::exists(decor_file.c_str());
+            const std::vector<std::uint8_t> decor =
+                ships_decor ? og::resources::read_file(decor_file.c_str())
+                            : std::vector<std::uint8_t>{};
+            if (ships_decor)
+            {
+                ++levels_with_decor;
+                EXPECT_FALSE(decor.empty());
+            }
 
             // Saved under a scratch number into the write dir, beside (never
             // over) the mounted campaign.
@@ -1398,14 +1412,22 @@ TEST_F(LongseasonCampaignTest, every_shipped_level_saves_to_the_bytes_it_shipped
             const std::string pix_path = user + "temp/pix/" + metadata.grid_file;
             const std::vector<std::uint8_t> written = read_disk_file(scen_path);
             const std::vector<std::uint8_t> written_grid = read_disk_file(pix_path + ".png");
+            const bool wrote_decor = std::filesystem::exists(pix_path + "_d0.png");
+            const std::vector<std::uint8_t> written_decor =
+                read_disk_file(pix_path + "_d0.png");
             std::error_code ec;
             std::filesystem::remove(scen_path, ec);
             std::filesystem::remove(pix_path + ".png", ec);
             std::filesystem::remove(pix_path + "_d0.png", ec);
             EXPECT_EQ(shipped, written);
             EXPECT_EQ(grid, written_grid);
+            EXPECT_EQ(ships_decor, wrote_decor)
+                << "the save writes a decor plane exactly when the level shipped one";
+            EXPECT_EQ(decor, written_decor) << "the decor plane saves to the bytes it shipped with";
         }
     EXPECT_EQ(24, levels) << "nineteen entry levels and five interior levels";
+    EXPECT_EQ(23, levels_with_decor)
+        << "every level ships a decor plane but Saltmere Bell's belfry (1031)";
 }
 
 // ---------------------------------------------------------------------------
