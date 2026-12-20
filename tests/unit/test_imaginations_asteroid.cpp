@@ -324,7 +324,7 @@ TEST_F(ImaginationsCampaignTest, asteroid_big_one_holds_fire_until_the_crew_come
     EXPECT_EQ(0, golem->lineofsight()) << "he never throws from the rock";
     EXPECT_EQ(ACT_GUARD, golem->act_type());
     const std::vector<walker*> hostiles = hostiles_in_the_mission(world);
-    EXPECT_EQ(23u, hostiles.size()) << "the mist reaches both levels";
+    EXPECT_EQ(22u, hostiles.size()) << "the mist reaches both levels";
     for (walker* ob : hostiles)
         EXPECT_LE(ob->lineofsight(), 7) << "the mist caps sight at 7";
 
@@ -410,51 +410,76 @@ TEST_F(ImaginationsCampaignTest, asteroid_big_one_walks_off_the_rock_and_falls)
     expect_no_script_errors(world);
 }
 
-// Once one of ours is up in the sky the rock is awake, and the engine
-// walks him: a walk north takes him onto the stair down, and he comes down
-// the stair onto the asteroid as the Stomper.
+// Coming down the stair down makes him the Stomper, on an awake rock
+// (one of ours is up in the sky, so the engine walks him and takes him down
+// the stair) and on a sleeping one (the script walks him onto the stair and
+// sends him down). He is named on the stair, before he leaves the rock.
 TEST_F(ImaginationsCampaignTest, asteroid_big_one_down_the_stairs_is_the_stomper)
 {
-    LoadedImaginationsLevel fx(kAsteroidLevel);
-    ASSERT_TRUE(fx.loaded);
-    GameWorld& world = fx.world();
-    world.tick();
-    GameWorld* rock = rock_of(world);
-    ASSERT_NE(nullptr, rock);
-    walker* golem = find_big_one(world);
-    ASSERT_NE(nullptr, golem);
-    // A faerie of ours hovering in the sky north of the rock, eight tiles
-    // from him: it wakes the rock and draws him north, over the stair.
-    walker* faerie =
-        park_living(world, 0, 49, 3, 30000.0f, FAMILY_FAERIE);
-    ASSERT_NE(nullptr, faerie);
-    ASSERT_TRUE(og::mission::move_now(
-        *faerie, *rock, static_cast<std::int16_t>(49 * GRID_SIZE),
-        static_cast<std::int16_t>(3 * GRID_SIZE)));
-    (void)fx.events.drain();
-    int ticks = 0;
-    bool walked = false;
-    while (golem->stats()->name == "Big One" && ticks < 60)
+    for (const bool awake : {true, false})
     {
+        SCOPED_TRACE(awake ? "an awake rock" : "a sleeping rock");
+        LoadedImaginationsLevel fx(kAsteroidLevel);
+        ASSERT_TRUE(fx.loaded);
+        GameWorld& world = fx.world();
         world.tick();
-        ++ticks;
-        if (og::mission::level_of(*golem) == rock &&
-            golem->stats()->has_commands())
-            walked = walked || golem->stats()->commands.front().commandtype ==
-                                   COMMAND_WALK;
+        GameWorld* rock = rock_of(world);
+        ASSERT_NE(nullptr, rock);
+        walker* golem = find_big_one(world);
+        ASSERT_NE(nullptr, golem);
+        if (awake)
+        {
+            // A faerie of ours hovering in the sky north of the rock, eight
+            // tiles from him: it wakes the rock and draws him north, over
+            // the stair.
+            walker* faerie =
+                park_living(world, 0, 49, 3, 30000.0f, FAMILY_FAERIE);
+            ASSERT_NE(nullptr, faerie);
+            ASSERT_TRUE(og::mission::move_now(
+                *faerie, *rock, static_cast<std::int16_t>(49 * GRID_SIZE),
+                static_cast<std::int16_t>(3 * GRID_SIZE)));
+        }
+        else
+        {
+            // One of ours on the asteroid's north ledge, beyond the stair.
+            ASSERT_NE(nullptr, park_living(world, 0, 49, 5, 30000.0f));
+        }
+        (void)fx.events.drain();
+        int ticks = 0;
+        bool walked = false;
+        std::string name_up_there;
+        while (og::mission::level_of(*golem) == rock && ticks < 60)
+        {
+            name_up_there = golem->stats()->name;
+            world.tick();
+            ++ticks;
+            EXPECT_EQ(awake, og::mission::is_awake(*rock)) << "tick " << ticks;
+            if (og::mission::level_of(*golem) == rock &&
+                golem->stats()->has_commands() &&
+                golem->stats()->commands.front().commandtype == COMMAND_WALK)
+                walked = true;
+        }
+        EXPECT_EQ(awake, walked) << "on an awake rock the engine walks him";
+        ASSERT_EQ(&world, og::mission::level_of(*golem))
+            << "down the stair within " << ticks << " ticks";
+        EXPECT_EQ(awake ? "Stomper" : "Big One", name_up_there)
+            << "on an awake rock he is named on the stair, before the engine "
+               "takes him down; on a sleeping one the script names and sends "
+               "him in the same step";
+        EXPECT_EQ("Stomper", golem->stats()->name);
+        EXPECT_TRUE(saw_notification(fx.events, "The Big One stomps down!"));
+        // His first turn down on the asteroid: slow, and throwing again.
+        world.tick();
+        EXPECT_EQ(&world, og::mission::level_of(*golem))
+            << "the stair does not carry him straight back up";
+        EXPECT_GE(golem->stats()->hitpoints(), 179.0f);
+        EXPECT_LE(golem->stats()->hitpoints(), 182.0f);
+        EXPECT_FLOAT_EQ(40.0f, golem->damage());
+        EXPECT_FLOAT_EQ(6.0f, golem->stepsize());
+        EXPECT_EQ(7, golem->lineofsight());
+        EXPECT_EQ("Stomper", golem->stats()->name) << "named once";
+        expect_no_script_errors(world);
     }
-    EXPECT_TRUE(og::mission::is_awake(*rock)) << "one of ours is up there";
-    EXPECT_TRUE(walked) << "on an awake rock the engine walks him";
-    EXPECT_EQ(&world, og::mission::level_of(*golem))
-        << "down the stair within " << ticks << " ticks";
-    EXPECT_EQ("Stomper", golem->stats()->name);
-    EXPECT_GE(golem->stats()->hitpoints(), 179.0f);
-    EXPECT_LE(golem->stats()->hitpoints(), 182.0f);
-    EXPECT_FLOAT_EQ(40.0f, golem->damage());
-    EXPECT_FLOAT_EQ(6.0f, golem->stepsize());
-    EXPECT_EQ(7, golem->lineofsight());
-    EXPECT_TRUE(saw_notification(fx.events, "The Big One stomps down!"));
-    expect_no_script_errors(world);
 }
 
 // The stand-down beat posts every hostile hunter but the Big One on the

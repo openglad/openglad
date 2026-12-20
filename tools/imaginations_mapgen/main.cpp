@@ -1669,8 +1669,9 @@ void self_check_castle_script()
 // seven-tile sight cap, the Big One on the rock at sight 0 and still
 // posted); a hostile on the spike band loses hitpoints; a crew member three
 // tiles from the deck wakes the Big One, who walks off the sleeping rock,
-// drops to the asteroid and lands crippled; and the stairs branch (a golem
-// arriving on the asteroid under the deck) names him the Stomper.
+// drops to the asteroid and lands crippled; and the stairs branch (a crew
+// member on the ledge beyond the stair) walks him down the stair as the
+// Stomper.
 namespace asteroid_check {
 constexpr int kRockLevel = 1031; // the sky above the asteroid
 
@@ -1804,15 +1805,29 @@ void self_check_asteroid_script()
         }
         else
         {
-            // The stairs branch: arriving on the asteroid with the deck
-            // above him.
-            if (!og::mission::move_now(*golem, world,
-                                       static_cast<std::int16_t>(48 * GRID_SIZE),
-                                       static_cast<std::int16_t>(7 * GRID_SIZE)))
-                fail("self-check: the Big One could not be set down on the "
-                     "asteroid");
+            // The stairs branch: a crew member on the asteroid's north
+            // ledge draws him over the stair down.
+            walker* lure = world.add_ob(Order::Living, FAMILY_SOLDIER);
+            if (lure == nullptr)
+            {
+                fail("self-check: scen3 lure refused");
+                current_game = prev;
+                return;
+            }
+            lure->set_team_num(0);
+            lure->set_real_team_num(0);
+            lure->set_act_type(ACT_SIT);
+            lure->setxy(static_cast<short>(49 * GRID_SIZE),
+                        static_cast<short>(5 * GRID_SIZE));
+            lure->stats()->set_max_hitpoints(30000.0f);
+            lure->stats()->set_hitpoints(30000.0f);
+            for (int t = 0; t < 60 && og::mission::level_of(*golem) == rock;
+                 ++t)
+                world.tick();
+            // His first turn down on the asteroid.
             world.tick();
-            if (golem->stats()->name != "Stomper" ||
+            if (og::mission::level_of(*golem) != &world ||
+                golem->stats()->name != "Stomper" ||
                 golem->stats()->hitpoints() > 182.0f ||
                 golem->stats()->hitpoints() < 179.0f ||
                 golem->stepsize() != 6.0f || golem->lineofsight() != 7)

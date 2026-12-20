@@ -30,9 +30,11 @@
 --   * LEVEL's on_load and on_tick carry every beat, the Big One's
 --     included: they reach the rock through og.in_level, which works on a
 --     sleeping level without waking it. While the rock sleeps the script
---     walks him off the deck itself and drops him with send_to_level;
---     once it is awake the engine walks him, and carries his fall or his
---     way down the stair,
+--     walks him itself, and takes him off the deck or down the stair with
+--     send_to_level; once it is awake the engine walks him, and carries
+--     his fall or his way down the stair. Either way the script names him
+--     the Stomper while he stands on the stair down, and he lands as the
+--     Fallen One when he comes down any other way,
 --   * ROCK registers only on_entity_death, for a death up there: the Big
 --     One beaten on his own deck, or the last bad guy dying on it,
 --   * LEVEL's on_entity_death takes every death on the asteroid.
@@ -406,16 +408,38 @@ local function nearest_crew(gx, gy, crew)
   return best
 end
 
+-- Run with the rock as the level being run: he stands on the stair down
+-- and is about to take it. The Big One goes down angry: the Stomper, still
+-- slower than on the rock. The name changes, so this runs once. His sight
+-- stays 0 until he is down.
+local function stomps_down(g)
+  if g:s_name() ~= "Big One" then
+    return
+  end
+  g:s_set_name("Stomper")
+  g.hp = STAIR_HP
+  g:set_damage(STAIR_DAMAGE)
+  og.emit_notification("The Big One stomps down!", 90)
+  og.emit_sound(C.SOUND_ROAR)
+end
+
 -- One step of his own pace along (sx, sy), walked by the script on the
 -- sleeping rock, where nothing acts. A step that puts his centre over the
--- sky is a step off the deck: he drops to the asteroid, onto the same
--- spot, at the end of the tick. The stair down is deck to him here.
+-- sky is a step off the deck, and one onto the stair down takes the
+-- stair: either way he goes down to the asteroid, onto the same spot (or
+-- the nearest clear one), at the end of the tick.
 local function stride(g, sx, sy)
   local x = og.trunc(g:xpos()) + sx * GOLEM_STEP
   local y = og.trunc(g:ypos()) + sy * GOLEM_STEP
   g:set_curdir(g:facing(sx, sy))
   local tx, ty = centre_tile(g, x, y)
-  if og.query_genre(tx, ty) == C.TYPE_AIR then
+  local genre = og.query_genre(tx, ty)
+  if genre == C.TYPE_AIR then
+    g:send_to_level(LEVEL, x, y)
+    return
+  end
+  if genre == C.TYPE_ZSTAIRS then
+    stomps_down(g)
     g:send_to_level(LEVEL, x, y)
     return
   end
@@ -441,6 +465,12 @@ local function big_one_on_the_rock()
     g:set_lineofsight(0)
   end
   local gx, gy = tile_of(g)
+  -- An awake rock's walk left him on the stair down: the engine takes him
+  -- down it in his turn this tick.
+  if og.query_genre(gx, gy) == C.TYPE_ZSTAIRS then
+    stomps_down(g)
+    return
+  end
   local crew = crew_tiles()
   if g:act_type() ~= C.ACT_RANDOM then
     if not crew_near(gx, gy, crew, WAKE_TILES) then
@@ -464,33 +494,16 @@ local function big_one_on_the_rock()
   stride(g, sx, sy)
 end
 
--- Run with the rock as the level being run: whether tile (tx, ty) of the
--- rock's level is open sky.
-local function sky_above(tx, ty)
-  return og.query_genre(tx, ty) == C.TYPE_AIR
-end
-
--- He has come down to the asteroid: by falling (sky above him) or by the
--- stairs. Either way the name changes, so this runs once.
-local function big_one_lands(g)
-  local tx, ty = tile_of(g)
-  if og.in_level(ROCK, sky_above, tx, ty) then
-    g:s_set_name("Fallen One")
-    g.hp = FALL_HP
-    g:set_damage(FALL_DAMAGE)
-    g:set_lineofsight(SIGHT_CAP)
-    og.emit_notification("The Big One falls off the rock!", 90)
-    og.emit_notification("He is hurt and slow. Get him!", 90)
-    og.emit_sound(C.SOUND_EXPLODE)
-    flash_arc(FALL_ARC)
-    return
-  end
-  g:s_set_name("Stomper")
-  g.hp = STAIR_HP
-  g:set_damage(STAIR_DAMAGE)
-  g:set_lineofsight(SIGHT_CAP)
-  og.emit_notification("The Big One stomps down!", 90)
-  og.emit_sound(C.SOUND_ROAR)
+-- The Big One has come down to the asteroid and was never named on the
+-- stair: he fell off the rock. The name changes, so this runs once.
+local function big_one_falls(g)
+  g:s_set_name("Fallen One")
+  g.hp = FALL_HP
+  g:set_damage(FALL_DAMAGE)
+  og.emit_notification("The Big One falls off the rock!", 90)
+  og.emit_notification("He is hurt and slow. Get him!", 90)
+  og.emit_sound(C.SOUND_EXPLODE)
+  flash_arc(FALL_ARC)
 end
 
 -- Down on the asteroid he stays slow: his step is held at the landing
@@ -502,24 +515,25 @@ local function hold_pace(g, step)
   g:set_speed_bonus_left(2)
 end
 
--- Wherever he is: down on the asteroid, or up on the rock.
+-- Wherever he is: down on the asteroid, or up on the rock. Down here he
+-- throws again, as far as the mist lets him see.
 local function the_big_one()
   local g = find_big_one()
   if g == nil then
     og.in_level(ROCK, big_one_on_the_rock)
     return
   end
-  local name = g:s_name()
-  if name == "Big One" then
-    big_one_lands(g)
-    name = g:s_name()
+  if g:s_name() == "Big One" then
+    big_one_falls(g)
   end
-  if name == "Fallen One" then
-    hold_pace(g, FALL_STEP)
+  if g:lineofsight() ~= SIGHT_CAP then
+    g:set_lineofsight(SIGHT_CAP)
   end
-  if name == "Stomper" then
+  if g:s_name() == "Stomper" then
     hold_pace(g, STAIR_STEP)
+    return
   end
+  hold_pace(g, FALL_STEP)
 end
 
 -- The stand-down rule (lib/dream_posts.lua) takes every hostile hunter in
