@@ -96,10 +96,11 @@ private:
     og::sim::belt::Latch belt_latch_{};
 };
 
-// The resolved belt of the walker with id `followed_id` in `world` (its guy's
-// bytes, or the class default for a walker without a guy), or nullopt when no
-// such living walker exists. The curses runtime hands it to sample().
+// The resolved belt of the walker with id `followed_id` in any level of
+// `world`'s mission (its guy's bytes, or the class default for a walker
+// without a guy), or nullopt when no such living walker exists. The curses
+// runtime hands it to sample().
 [[nodiscard]] std::optional<og::sim::belt::Layout>
-followed_belt(const GameWorld& world, std::uint32_t followed_id);
+followed_belt(GameWorld& world, std::uint32_t followed_id);
 
 } // namespace og::curses

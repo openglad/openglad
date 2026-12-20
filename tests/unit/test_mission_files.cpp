@@ -19,15 +19,18 @@
 #include <openglad/core/constants.h>
 #include <openglad/core/decordefs.h>
 #include <openglad/core/order.h>
+#include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/lobby_state.h>
 #include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mission_routes.h>
 #include <openglad/gameplay/obmap.h>
+#include <openglad/gameplay/replay.h>
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
+#include <openglad/gameplay/world_snapshot.h>
 #include <openglad/interface/game_context.h>
 #include <openglad/interface/level_runtime_data.h>
 #include <openglad/resources/campaign_metadata.h>
@@ -37,6 +40,7 @@
 #include <openglad/resources/level_data_hooks.h>
 #include <openglad/resources/level_file_io.h>
 #include <openglad/resources/level_selection.h>
+#include <openglad/resources/physfs_api.h>
 #include <openglad/resources/save_data.h>
 #include <openglad/server/match_stage.h>
 
@@ -48,6 +52,7 @@
 #include <format>
 #include <initializer_list>
 #include <iterator>
+#include <limits>
 #include <list>
 #include <memory>
 #include <set>
@@ -1301,4 +1306,119 @@ TEST_F(MissionFiles, the_exits_of_a_level_are_the_pads_of_its_mission_that_lead_
            "interior level is accessible on its own, completed or not";
     EXPECT_EQ(expected, og::data::accessible_levels(save));
     EXPECT_FALSE(og::data::level_selection_allowed(save, 9952));
+}
+
+// --- A loaded mission over the network ----------------------------------------
+
+// Two machines load the same mission files; the server's mission plays on (a
+// hero moves into an interior level and wakes it, a tile changes there) and
+// its keyframe, through the wire, makes the other machine's mission the same
+// level for level: objects, grids, clocks and the snapshot hash.
+// Break: apply_snapshot leaving the other levels' grids as they were.
+TEST_F(MissionFiles, a_keyframe_of_a_loaded_mission_makes_another_machines_loaded_copy_the_same)
+{
+    ASSERT_TRUE(write_diamond());
+    LoadedMission host(9811);
+    ASSERT_TRUE(host.loaded);
+    LoadedMission mirror(9811);
+    ASSERT_TRUE(mirror.loaded);
+    GameWorld& server = host.level.world();
+    GameWorld& client = mirror.level.world();
+    ASSERT_EQ(6, og::mission::level_count(client));
+
+    std::vector<std::uint8_t> wire;
+    {
+        ScopedGameplayContext on_host(host.level, host.save, host.events, cfg);
+        GameWorld& interior = *og::mission::level_by_id(server, 9812);
+        walker* hero = server.add_ob(Order::Living, FAMILY_SOLDIER);
+        ASSERT_NE(nullptr, hero);
+        hero->set_team_num(0);
+        hero->setxy(64, 128);
+        ASSERT_TRUE(og::mission::move_now(*hero, interior, 96, 160));
+        for (int i = 0; i < 3; ++i)
+            server.tick();
+        ASSERT_TRUE(og::mission::is_awake(interior));
+        interior.grid.data[static_cast<std::size_t>(5 + 6 * interior.grid.w)] = PIX_WALL2;
+        // A consuming capture first, as the server's broadcast does, so the
+        // keyframe names no removed ids.
+        (void)og::sim::capture_snapshot(server);
+        wire = og::sim::serialize_snapshot(og::sim::capture_keyframe_snapshot(server));
+    }
+    const og::sim::WorldSnapshot keyframe = og::sim::deserialize_snapshot(wire);
+    ASSERT_EQ(5u, keyframe.members.size());
+    ASSERT_TRUE(og::sim::apply_snapshot(client, keyframe));
+
+    for (int i = 0; i < og::mission::level_count(server); ++i)
+    {
+        const GameWorld& from = *og::mission::level_at(server, i);
+        const GameWorld& to = *og::mission::level_at(client, i);
+        SCOPED_TRACE(from.id);
+        EXPECT_EQ(from.id, to.id);
+        EXPECT_EQ(from.oblist.size(), to.oblist.size());
+        for (const auto& ob : from.oblist)
+        {
+            const std::uint32_t id = ob->entity_id();
+            const walker* copy = og::mission::find_object(
+                client, [id](const walker& w) { return w.entity_id() == id; });
+            ASSERT_NE(nullptr, copy);
+            EXPECT_EQ(&to, og::mission::level_of(*copy));
+            EXPECT_TRUE(on_map(to, copy));
+        }
+        EXPECT_TRUE(std::equal(from.grid.data.get(),
+                               from.grid.data.get() + static_cast<std::size_t>(from.grid.w) * from.grid.h,
+                               to.grid.data.get()));
+        EXPECT_EQ(og::mission::is_awake(from), og::mission::is_awake(to));
+        EXPECT_EQ(from.level_tick_count(), to.level_tick_count());
+        EXPECT_EQ(from.rng_.state_, to.rng_.state_);
+    }
+    const og::sim::WorldSnapshot again = og::sim::peek_keyframe_snapshot(client);
+    const auto difference = og::sim::find_first_snapshot_difference(3, keyframe, again);
+    EXPECT_FALSE(difference.has_value()) << difference->field;
+    EXPECT_EQ(keyframe.snapshot_hash, og::sim::compute_snapshot_hash(again));
+}
+
+// Every shipped mission's first keyframe fits one snapshot message: the
+// transport header's 16-bit length must hold its compressed payload, which
+// now carries a level byte per walker and a tail per interior level. Each
+// campaign's playable levels are loaded as play loads them, as missions, and
+// each mission's keyframe is written as a message. No campaign ships a
+// mission of several levels yet; when one does, it is measured here too.
+// Break: one loaded mission given walkers past what a message holds.
+TEST_F(MissionFiles, every_shipped_missions_first_keyframe_fits_one_snapshot_message)
+{
+    og::test::ScopedCampaignMountState mount_restore;
+    og::test::ScopedPackStoreState pack_store_restore;
+    restore_default_campaigns();
+    constexpr std::size_t kLargestMessage =
+        og::sim::kTransportHeaderSize + std::numeric_limits<std::uint16_t>::max();
+    int missions = 0;
+    std::size_t largest = 0;
+    for (const std::string& campaign : list_campaigns())
+    {
+        ASSERT_EQ(CampaignPackageIoError::None, mount_campaign_package_with_error(campaign))
+            << campaign;
+        for (const int id : list_levels_v())
+        {
+            // A shipped level comes from the campaign's package; one written
+            // to the user directory (by a player, or by the tests before this
+            // one) is not shipped.
+            const std::filesystem::path source =
+                og::io::physfs_real_dir(std::format("scen/scen{}.fss", id));
+            if (source.filename() != campaign + ".glad")
+                continue;
+            SCOPED_TRACE(std::format("{} level {}", campaign, id));
+            LoadedMission mission(id);
+            ASSERT_TRUE(mission.loaded);
+            GameWorld& root = mission.level.world();
+            const og::sim::WorldSnapshot keyframe = og::sim::capture_keyframe_snapshot(root);
+            std::vector<std::uint8_t> message;
+            ASSERT_NO_THROW(message = og::sim::serialize_snapshot(keyframe))
+                << "the first keyframe does not fit one message";
+            EXPECT_LE(message.size(), kLargestMessage);
+            largest = std::max(largest, message.size());
+            ++missions;
+        }
+    }
+    EXPECT_GT(missions, 100) << "every campaign's levels were measured";
+    RecordProperty("largest_first_keyframe_bytes", static_cast<int>(largest));
 }

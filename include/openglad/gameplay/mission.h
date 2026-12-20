@@ -108,6 +108,9 @@ public:
     // A level sleeps until someone from the players' side stands in it; the
     // root is awake from the start.
     [[nodiscard]] bool awake(int index) const noexcept;
+    // Sets level `index`'s awake flag (1..level_count()-1): a mirror writes
+    // what the server's snapshot says. The sim wakes levels itself.
+    void set_awake(int index, bool awake) noexcept;
 
     // The moves queued this tick, in queue order.
     [[nodiscard]] const std::vector<TransferRequest>& transfers() const noexcept;
@@ -138,6 +141,7 @@ private:
     friend bool request_transfer(walker& mover, GameWorld& target, std::int16_t x,
                                  std::int16_t y, TransferKind kind);
     friend bool move_now(walker& mover, GameWorld& target, std::int16_t x, std::int16_t y);
+    friend bool move_exactly(walker& w, GameWorld& target, std::int16_t x, std::int16_t y);
     friend void carry_mission(GameWorld& from, GameWorld& to);
     friend void rebind_levels(GameWorld& root);
     friend void share_settings(GameWorld& world);
@@ -154,6 +158,8 @@ private:
     void apply_transfers();
     TransferOutcome apply(const TransferRequest& request);
     static void carry(GameWorld& source, GameWorld& target, walker& w);
+    static void move_alone(GameWorld& source, GameWorld& target, walker& w, std::int16_t x,
+                           std::int16_t y);
     void move(GameWorld& source, GameWorld& target, walker& mover, std::int16_t x,
               std::int16_t y);
     void seed_streams();
@@ -317,6 +323,13 @@ bool request_transfer(walker& mover, GameWorld& target, std::int16_t x, std::int
 // caller outside every walk over a level's lists. False, and nothing moves,
 // when `mover` is not in the object list of another level of the mission.
 bool move_now(walker& mover, GameWorld& target, std::int16_t x, std::int16_t y);
+// Moves `w` itself, and nothing with it, to exactly (x, y) of `target`, at
+// once: no landing search, no hidden rider carried, no removal logged. For a
+// mirror, which puts every walker where the server's snapshot says (a rider
+// whose own record names the new level is moved by its own call). Refused,
+// as move_now is, for a walker that is not in the object list of another
+// level of the target's mission.
+bool move_exactly(walker& w, GameWorld& target, std::int16_t x, std::int16_t y);
 
 // Makes `level` "the world" for running code (design 4.4): on entry the
 // mission's state is handed from the level that holds it to `level`,

@@ -226,6 +226,8 @@ private:
     struct EntityInterpolationState {
         RenderInterpolationPosition prev = {};
         RenderInterpolationPosition curr = {};
+        // The mission level the entity was in at `curr` (snapshot v19).
+        std::uint8_t level_index = 0;
     };
 
     using InterpolationClock = std::chrono::steady_clock;

@@ -318,6 +318,16 @@ bool Mission::awake(int index) const noexcept
     return index >= 0 && index < level_count() && ((awake_ >> index) & 1u) != 0;
 }
 
+void Mission::set_awake(int index, bool awake) noexcept
+{
+    assert(index > 0 && index < level_count() && "only a level other than the root sleeps");
+    const std::uint32_t bit = 1u << static_cast<unsigned>(index);
+    // rule: A mirror's level is awake exactly when the server's snapshot says it is, asleep
+    //   included.
+    // tests: MissionNet.a_level_waking_on_the_server_wakes_in_the_mirror_by_delta
+    awake_ = awake ? (awake_ | bit) : (awake_ & ~bit);
+}
+
 const std::vector<TransferRequest>& Mission::transfers() const noexcept
 {
     return transfers_;
@@ -396,12 +406,18 @@ void Mission::carry(GameWorld& source, GameWorld& target, walker& w)
     target.adopt_into_oblist(source.release_from_oblist(w));
 }
 
+void Mission::move_alone(GameWorld& source, GameWorld& target, walker& w, std::int16_t x,
+                         std::int16_t y)
+{
+    carry(source, target, w);
+    place(target, w, x, y);
+}
+
 void Mission::move(GameWorld& source, GameWorld& target, walker& mover, std::int16_t x,
                    std::int16_t y)
 {
     walker* const rider = hidden_rider(source, mover);
-    carry(source, target, mover);
-    place(target, mover, x, y);
+    move_alone(source, target, mover, x, y);
     // rule: A possessed host that changes level carries its hidden rider with it, and the two keep
     //   their link.
     // tests: Mission.a_possessed_host_carries_its_hidden_rider
@@ -1104,17 +1120,47 @@ bool request_transfer(walker& mover, GameWorld& target, std::int16_t x, std::int
                                           mission->index_of(target), x, y});
 }
 
-bool move_now(walker& mover, GameWorld& target, std::int16_t x, std::int16_t y)
+namespace {
+
+// The level an immediate move takes `mover` from (move_now, move_exactly):
+// the level of the target's mission whose object list holds it, when that is
+// not the target; null when there is none.
+GameWorld* immediate_move_source(walker& mover, GameWorld& target)
 {
     GameWorld* source = level_of(mover);
-    Mission* mission = root_of(target).mission();
     // rule: An immediate move (no landing search) takes only a walker in the object list of
     //   another level of the target's mission; anything else moves nothing.
     // tests: Mission.move_now_moves_at_once_and_refuses_a_walker_outside_the_mission
-    if (source == nullptr || source == &target || mission == nullptr ||
+    // tests: Mission.move_exactly_moves_that_walker_alone_and_refuses_one_outside_the_mission
+    if (source == nullptr || source == &target || root_of(target).mission() == nullptr ||
         &root_of(*source) != &root_of(target) || !in_object_list(*source, mover))
+        return nullptr;
+    return source;
+}
+
+}  // namespace
+
+bool move_now(walker& mover, GameWorld& target, std::int16_t x, std::int16_t y)
+{
+    GameWorld* source = immediate_move_source(mover, target);
+    // plumbing: the guard is immediate_move_source's
+    if (source == nullptr)
         return false;
-    mission->move(*source, target, mover, x, y);
+    root_of(target).mission()->move(*source, target, mover, x, y);
+    return true;
+}
+
+bool move_exactly(walker& w, GameWorld& target, std::int16_t x, std::int16_t y)
+{
+    GameWorld* source = immediate_move_source(w, target);
+    // plumbing: the guard is immediate_move_source's
+    if (source == nullptr)
+        return false;
+    // rule: A mirror's move puts the one walker its record names exactly where the record says,
+    //   and nothing with it: a possessed host's hidden rider stays where its own record puts it.
+    // tests: Mission.move_exactly_moves_that_walker_alone_and_refuses_one_outside_the_mission
+    // tests: MissionNet.a_ride_that_ended_as_its_host_moved_leaves_the_rider_where_its_record_says
+    Mission::move_alone(*source, target, w, x, y);
     return true;
 }
 

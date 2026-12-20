@@ -30,6 +30,7 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/lobby_server.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/net_constants.h>
 #include <openglad/gameplay/net_transport.h>
@@ -4446,6 +4447,69 @@ TEST(CursesNetwork, joiners_belt_reaches_the_server_and_spec2_casts_its_entry)
     }
     EXPECT_TRUE(cast)
         << "the server must arm the joiner's slot-2 entry (WHIRLWIND, slot 3)";
+}
+
+namespace {
+
+// Gives `root` another level numbered `id`, with the grid every copy of the
+// test's mission draws alike (one seed): the server's world and each mirror
+// then hold the same mission, as when each machine loads it from files.
+GameWorld& add_test_level(GameWorld& root, int id)
+{
+    auto level = std::make_unique<GameWorld>(0x5eed1e7u);
+    level->clear();
+    level->create_new_grid();
+    level->id = id;
+    GameWorld* const added = og::mission::make_root(root).add_level(std::move(level));
+    EXPECT_NE(nullptr, added);
+    return *added;
+}
+
+} // namespace
+
+// The joiner's hero changes level on the server of a two-level mission: the
+// joiner's curses client still follows and drives it (its mirror finds it in
+// the other level), and the SPEC keys still fold against its belt there.
+// Break: resolve_followed_entity_id looking in the mirror's entry level only
+// (and, for the belt, followed_belt doing the same).
+TEST(CursesNetwork, a_joiner_follows_its_hero_into_another_level_of_the_mission)
+{
+    ScopedAbilitySelect on(true);
+    SaveData host_save;
+    SaveData join_save;
+    init_team_save(host_save, 0, FAMILY_SOLDIER, "Host");
+    init_team_save(join_save, 1, FAMILY_SOLDIER, "Joiner");
+    StartedGame game = negotiate_and_start(host_save, join_save);
+    ASSERT_NE(game.host_session, nullptr);
+    ASSERT_NE(game.join_session, nullptr);
+    advance_all(*game.host_session, *game.join_session, 10);
+    const std::uint32_t avatar = game.join_session->followed_entity_id();
+    ASSERT_NE(avatar, 0u);
+    GameWorld* const server_world =
+        curses_network_testing_server_world(*game.host_session);
+    ASSERT_NE(nullptr, server_world);
+
+    GameWorld& server_level = add_test_level(*server_world, 9871);
+    GameWorld& join_level = add_test_level(game.join_session->mirror_world(), 9871);
+    add_test_level(game.host_session->mirror_world(), 9871);
+    walker* const hero = server_world->find_by_id(avatar);
+    ASSERT_NE(nullptr, hero);
+    ASSERT_TRUE(og::mission::request_transfer(*hero, server_level, 320, 320,
+                                              og::mission::TransferKind::Script));
+    advance_all(*game.host_session, *game.join_session, 4);
+    ASSERT_EQ(&server_level, og::mission::level_of(*hero)) << "the server moved the hero";
+
+    const walker* const mirrored =
+        og::mission::find_by_id(game.join_session->mirror_world(), avatar);
+    ASSERT_NE(nullptr, mirrored);
+    EXPECT_EQ(&join_level, og::mission::level_of(*mirrored))
+        << "the joiner's mirror holds the hero in the level it went to";
+    EXPECT_EQ(avatar, game.join_session->followed_entity_id())
+        << "the joiner still follows its own hero";
+    EXPECT_EQ(avatar, game.join_session->driven_entity_id())
+        << "and drives it: the camera did not fall back to watching another walker";
+    EXPECT_TRUE(followed_belt(game.join_session->mirror_world(), avatar).has_value())
+        << "the SPEC keys fold against the hero's belt in any level";
 }
 
 // #500: a joiner's hero of a pack class from 128 up keeps its class on the

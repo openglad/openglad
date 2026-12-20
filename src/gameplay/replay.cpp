@@ -307,8 +307,105 @@ bool compare_entity_snapshot(const EntitySnapshot& expected,
     OG_REPLAY_COMPARE(possess_ticks);
     OG_REPLAY_COMPARE(special_rest_left);
     OG_REPLAY_COMPARE(special_rest_slot);
+    OG_REPLAY_COMPARE(level_index);
 
 #undef OG_REPLAY_COMPARE
+    return true;
+}
+
+// A level's grid contents, the entry level's (no prefix) and every other
+// level's in the tail ("members[i]." before each name).
+template <typename GridSnapshot>
+bool compare_grid_contents(std::string_view prefix,
+                           const GridSnapshot& expected,
+                           const GridSnapshot& actual,
+                           ReplayVerificationFailure& failure)
+{
+    if (!compare_value(std::format("{}full_grid_data.size", prefix),
+                       expected.full_grid_data.size(),
+                       actual.full_grid_data.size(),
+                       failure))
+    {
+        return false;
+    }
+    for (std::size_t i = 0; i < expected.full_grid_data.size(); ++i)
+    {
+        if (!compare_value(std::format("{}full_grid_data[{}]", prefix, i),
+                           expected.full_grid_data[i],
+                           actual.full_grid_data[i],
+                           failure))
+        {
+            return false;
+        }
+    }
+
+    if (!compare_value(std::format("{}grid_dirty_tiles.size", prefix),
+                       expected.grid_dirty_tiles.size(),
+                       actual.grid_dirty_tiles.size(),
+                       failure))
+    {
+        return false;
+    }
+    for (std::size_t i = 0; i < expected.grid_dirty_tiles.size(); ++i)
+    {
+        const std::string tile = std::format("{}grid_dirty_tiles[{}].", prefix, i);
+        if (!compare_value(tile + "x",
+                           expected.grid_dirty_tiles[i].x,
+                           actual.grid_dirty_tiles[i].x,
+                           failure) ||
+            !compare_value(tile + "y",
+                           expected.grid_dirty_tiles[i].y,
+                           actual.grid_dirty_tiles[i].y,
+                           failure) ||
+            !compare_value(tile + "value",
+                           expected.grid_dirty_tiles[i].value,
+                           actual.grid_dirty_tiles[i].value,
+                           failure))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The tail (snapshot v19): every level of the mission but the entry level.
+bool compare_members(const WorldSnapshot& expected,
+                     const WorldSnapshot& actual,
+                     ReplayVerificationFailure& failure)
+{
+    if (!compare_value("members.size",
+                       expected.members.size(),
+                       actual.members.size(),
+                       failure))
+    {
+        return false;
+    }
+    for (std::size_t i = 0; i < expected.members.size(); ++i)
+    {
+        const MemberSnapshot& expected_member = expected.members[i];
+        const MemberSnapshot& actual_member = actual.members[i];
+        const std::string prefix = std::format("members[{}].", i);
+#define OG_REPLAY_COMPARE(field) \
+    do { \
+        if (!compare_value(prefix + #field, \
+                           expected_member.field, actual_member.field, failure)) \
+            return false; \
+    } while (false)
+
+        OG_REPLAY_COMPARE(level_id);
+        OG_REPLAY_COMPARE(awake);
+        OG_REPLAY_COMPARE(rng_state);
+        OG_REPLAY_COMPARE(level_tick_count);
+        OG_REPLAY_COMPARE(living_count);
+        OG_REPLAY_COMPARE(grid_width);
+        OG_REPLAY_COMPARE(grid_height);
+        OG_REPLAY_COMPARE(grid_dirty);
+        OG_REPLAY_COMPARE(grid_full_resend);
+
+#undef OG_REPLAY_COMPARE
+        if (!compare_grid_contents(prefix, expected_member, actual_member, failure))
+            return false;
+    }
     return true;
 }
 
@@ -347,6 +444,10 @@ bool compare_mode_snapshot_state(const WorldSnapshot& expected,
                 !compare_value(std::format("respawn.anchor_y[{}][{}]", team, i),
                                expected_respawn.anchor_y[team][i],
                                actual_respawn.anchor_y[team][i],
+                               failure) ||
+                !compare_value(std::format("respawn.anchor_level[{}][{}]", team, i),
+                               expected_respawn.anchor_level[team][i],
+                               actual_respawn.anchor_level[team][i],
                                failure))
             {
                 return false;
@@ -559,50 +660,8 @@ bool compare_world_snapshot(const WorldSnapshot& expected,
     if (!compare_mode_snapshot_state(expected, actual, failure))
         return false;
 
-    if (!compare_value("full_grid_data.size",
-                       expected.full_grid_data.size(),
-                       actual.full_grid_data.size(),
-                       failure))
-    {
+    if (!compare_grid_contents("", expected, actual, failure))
         return false;
-    }
-    for (std::size_t i = 0; i < expected.full_grid_data.size(); ++i)
-    {
-        if (!compare_value(std::format("full_grid_data[{}]", i),
-                           expected.full_grid_data[i],
-                           actual.full_grid_data[i],
-                           failure))
-        {
-            return false;
-        }
-    }
-
-    if (!compare_value("grid_dirty_tiles.size",
-                       expected.grid_dirty_tiles.size(),
-                       actual.grid_dirty_tiles.size(),
-                       failure))
-    {
-        return false;
-    }
-    for (std::size_t i = 0; i < expected.grid_dirty_tiles.size(); ++i)
-    {
-        const std::string prefix = std::format("grid_dirty_tiles[{}].", i);
-        if (!compare_value(prefix + "x",
-                           expected.grid_dirty_tiles[i].x,
-                           actual.grid_dirty_tiles[i].x,
-                           failure) ||
-            !compare_value(prefix + "y",
-                           expected.grid_dirty_tiles[i].y,
-                           actual.grid_dirty_tiles[i].y,
-                           failure) ||
-            !compare_value(prefix + "value",
-                           expected.grid_dirty_tiles[i].value,
-                           actual.grid_dirty_tiles[i].value,
-                           failure))
-        {
-            return false;
-        }
-    }
 
     if (!compare_value("guy_snapshots.size",
                        expected.guy_snapshots.size(),
@@ -700,6 +759,9 @@ bool compare_world_snapshot(const WorldSnapshot& expected,
             return false;
         }
     }
+
+    if (!compare_members(expected, actual, failure))
+        return false;
 
     if (!compare_value("snapshot_hash",
                        expected.snapshot_hash,

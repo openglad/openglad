@@ -21,6 +21,7 @@
 #include <openglad/interface/session_state.h>  // current_session->player_keys_
 #include <openglad/gameplay/families/family_registry.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 
@@ -221,11 +222,13 @@ void CursesInput::reset()
 }
 
 std::optional<og::sim::belt::Layout>
-followed_belt(const GameWorld& world, std::uint32_t followed_id)
+followed_belt(GameWorld& world, std::uint32_t followed_id)
 {
     if (followed_id == 0)
         return std::nullopt;
-    const walker* const hero = world.find_by_id(followed_id);
+    // The hero may stand in any level of the mission; the session's settings
+    // are the entry level's (every level is handed them).
+    const walker* const hero = og::mission::find_by_id(world, followed_id);
     if (hero == nullptr || hero->dead() || hero->stats() == nullptr)
         return std::nullopt;
     const FamilyDescriptor* const descriptor = get_family_descriptor(

@@ -45,8 +45,8 @@ struct Event final {
     std::string text;  // Optional text payload for Notification events
     // The index of the mission level (og::mission) the event happened in, 0
     // for the entry level and for every level that is not part of a mission.
-    // Stamped from SimEventLog::current_level_ when the event is pushed. Not
-    // on the wire yet: every reader of the wire treats an event as level 0.
+    // Stamped from SimEventLog::current_level_ when the event is pushed. On
+    // the wire since protocol v24 (the last byte of an event's record).
     std::uint8_t level = 0;
 
     bool operator==(const Event& o) const = default;

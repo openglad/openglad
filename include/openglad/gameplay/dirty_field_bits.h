@@ -135,9 +135,15 @@ inline constexpr std::uint8_t BIT_POSSESS_TICKS = 95;
 inline constexpr std::uint8_t BIT_SPECIAL_REST_LEFT = 96;
 inline constexpr std::uint8_t BIT_SPECIAL_REST_SLOT = 97;
 
-inline constexpr std::uint8_t FIELD_COUNT = 98;
+// The level of a mission the walker stands in (98, snapshot v19): the
+// level's index in its mission, 0 for the entry level and for a level that
+// is no part of a mission. No setter marks it: a walker changes level only
+// by moving into another level's list, and that marks every field dirty.
+inline constexpr std::uint8_t BIT_LEVEL_INDEX = 98;
 
-static_assert(BIT_SPECIAL_REST_SLOT + 1 == FIELD_COUNT,
+inline constexpr std::uint8_t FIELD_COUNT = 99;
+
+static_assert(BIT_LEVEL_INDEX + 1 == FIELD_COUNT,
               "Dirty field bit count drift -- update dirty_field_bits.h");
 
 static_assert(FIELD_COUNT <= 128,

@@ -14,6 +14,7 @@
 
 #include <openglad/gameplay/game_client.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/walker.h>
 
@@ -39,20 +40,21 @@ inline std::uint32_t resolve_followed_entity_id(const og::sim::GameClient& clien
                                                 const GameWorld& mirror,
                                                 std::size_t local_player_index)
 {
+    // Every level of the mission: the followed walker may stand in any.
     const auto& ids = client.controlled_entity_ids();
     if (local_player_index < ids.size() && ids[local_player_index] != 0) {
-        if (const walker* w = mirror.find_by_id(ids[local_player_index]);
+        const std::uint32_t mapped = ids[local_player_index];
+        if (const walker* w = og::mission::find_object(
+                mirror, [mapped](const walker& o) { return o.entity_id() == mapped; });
             w != nullptr && !w->dead())
-            return ids[local_player_index];
+            return mapped;
     }
     // Fallback: the first living entity this player controls (user == index).
-    for (const auto& up : mirror.oblist) {
-        const walker* w = up.get();
-        if (w && !w->dead() &&
-            w->user() == static_cast<int>(local_player_index))
-            return w->entity_id();
-    }
-    return 0;
+    const walker* const claimed = og::mission::find_object(
+        mirror, [local_player_index](const walker& w) {
+            return !w.dead() && w.user() == static_cast<int>(local_player_index);
+        });
+    return claimed != nullptr ? claimed->entity_id() : 0;
 }
 
 // Pull human-readable notification text out of an event batch into `out`.

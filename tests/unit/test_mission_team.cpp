@@ -894,10 +894,13 @@ TEST_F(MissionTeam, respawn_anchors_are_the_start_markers_of_every_level)
     const og::sim::RespawnState& r = root().respawn;
     ASSERT_EQ(2, r.anchor_count[0]);
     EXPECT_EQ(64, r.anchor_x[0][0]);
+    EXPECT_EQ(0, r.anchor_level[0][0]) << "the entry level's marker";
     EXPECT_EQ(192, r.anchor_x[0][1]);
     EXPECT_EQ(160, r.anchor_y[0][1]);
+    EXPECT_EQ(1, r.anchor_level[0][1]) << "each anchor names the level of its marker";
     ASSERT_EQ(1, r.anchor_count[1]);
     EXPECT_EQ(256, r.anchor_x[1][0]);
+    EXPECT_EQ(1, r.anchor_level[1][0]);
 }
 
 // A decided scripted match revives every hero in every level: queued ones

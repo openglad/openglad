@@ -121,22 +121,72 @@ void upsert_grid_dirty_tile(std::vector<og::sim::GridTileSnapshot>& tiles,
     }
 }
 
-void accumulate_grid_for_client(og::sim::PerClientState& client_state,
-                                const og::sim::WorldSnapshot& snapshot)
+// The grid one level owes a client since its last delta: the entry level's
+// four pending fields of PerClientState, or another level's grid fields of
+// its pending_member_grids entry. One rule for both.
+struct PendingGrid
+{
+    bool& dirty;
+    bool& full_resend;
+    std::vector<std::uint8_t>& full_grid_data;
+    std::vector<og::sim::GridTileSnapshot>& dirty_tiles;
+};
+
+PendingGrid entry_level_pending_grid(og::sim::PerClientState& client_state)
+{
+    return {client_state.pending_grid_dirty, client_state.pending_grid_full_resend,
+            client_state.pending_full_grid_data, client_state.pending_grid_dirty_tiles};
+}
+
+PendingGrid member_pending_grid(og::sim::MemberSnapshot& member)
+{
+    return {member.grid_dirty, member.grid_full_resend, member.full_grid_data,
+            member.grid_dirty_tiles};
+}
+
+template <typename GridSnapshot>
+void accumulate_grid(PendingGrid pending, const GridSnapshot& snapshot)
 {
     if (snapshot.grid_full_resend)
     {
-        client_state.pending_grid_dirty = true;
-        client_state.pending_grid_full_resend = true;
-        client_state.pending_full_grid_data = snapshot.full_grid_data;
-        client_state.pending_grid_dirty_tiles.clear();
+        pending.dirty = true;
+        pending.full_resend = true;
+        pending.full_grid_data = snapshot.full_grid_data;
+        pending.dirty_tiles.clear();
     }
 
     if (snapshot.grid_dirty)
-        client_state.pending_grid_dirty = true;
+        pending.dirty = true;
 
     for (const auto& tile : snapshot.grid_dirty_tiles)
-        upsert_grid_dirty_tile(client_state.pending_grid_dirty_tiles, tile);
+        upsert_grid_dirty_tile(pending.dirty_tiles, tile);
+}
+
+// Writes what the level owes into the delta's grid fields and forgets it.
+template <typename GridSnapshot>
+void hand_out_pending_grid(PendingGrid pending, GridSnapshot& delta)
+{
+    delta.grid_dirty = pending.dirty;
+    delta.grid_full_resend = pending.full_resend;
+    delta.full_grid_data = pending.full_resend ? pending.full_grid_data
+                                               : std::vector<std::uint8_t>{};
+    delta.grid_dirty_tiles = pending.dirty_tiles;
+    pending.dirty = false;
+    pending.full_resend = false;
+    pending.full_grid_data.clear();
+    pending.dirty_tiles.clear();
+}
+
+void accumulate_grid_for_client(og::sim::PerClientState& client_state,
+                                const og::sim::WorldSnapshot& snapshot)
+{
+    accumulate_grid(entry_level_pending_grid(client_state), snapshot);
+    client_state.pending_member_grids.resize(snapshot.members.size());
+    for (std::size_t i = 0; i < snapshot.members.size(); ++i)
+    {
+        accumulate_grid(member_pending_grid(client_state.pending_member_grids[i]),
+                        snapshot.members[i]);
+    }
 }
 
 void collect_snapshot_entity_lists(
@@ -304,6 +354,28 @@ std::uint8_t palette_id_from_event_value(std::uint32_t value) noexcept
     return value == 0u ? 0u : 1u;
 }
 
+// Folds one damaged tile into the grid block of the level it is in (the
+// entry level's or a member's of the tail).
+template <typename GridSnapshot>
+void fold_damaged_tile(GridSnapshot& grid, short tx, short ty, std::uint8_t value)
+{
+    bool present = false;
+    for (auto& tile : grid.grid_dirty_tiles)
+    {
+        if (tile.x == tx && tile.y == ty)
+        {
+            tile.value = value;
+            present = true;
+            break;
+        }
+    }
+    if (!present && !grid.grid_full_resend)
+    {
+        grid.grid_dirty = true;
+        grid.grid_dirty_tiles.push_back({tx, ty, value});
+    }
+}
+
 void apply_authoritative_event_state(GameWorld& world,
                                      const og::sim::SimEventBatch& batch,
                                      og::sim::WorldSnapshot& snapshot)
@@ -329,33 +401,24 @@ void apply_authoritative_event_state(GameWorld& world,
             // for this tick has already been captured, so fold the damaged
             // tile into it directly (mirroring the SetPalette pattern) instead
             // of stranding it for the next keyframe.
+            // The tile is damaged in the level of the mission the event
+            // happened in, and folds into that level's grid block.
             const short xpix = static_cast<short>(event.a);
             const short ypix = static_cast<short>(event.b);
-            if (world.damage_tile(xpix, ypix))
+            GameWorld* const level = og::mission::level_at(world, event.level);
+            if (level != nullptr && level->damage_tile(xpix, ypix))
             {
                 const short tx = static_cast<short>(xpix / GRID_SIZE);
                 const short ty = static_cast<short>(ypix / GRID_SIZE);
                 // damage_tile is the one bounds verdict: a non-zero return
                 // already means the grid is valid and (tx, ty) lies inside it.
                 const std::size_t gi =
-                    static_cast<std::size_t>(ty) * world.grid.w + static_cast<std::size_t>(tx);
-                const std::uint8_t value = world.grid.data[gi];
-                bool present = false;
-                for (auto& tile : snapshot.grid_dirty_tiles)
-                {
-                    if (tile.x == tx && tile.y == ty)
-                    {
-                        tile.value = value;
-                        present = true;
-                        break;
-                    }
-                }
-                if (!present && !snapshot.grid_full_resend)
-                {
-                    snapshot.grid_dirty = true;
-                    snapshot.grid_dirty_tiles.push_back(
-                        {tx, ty, value});
-                }
+                    static_cast<std::size_t>(ty) * level->grid.w + static_cast<std::size_t>(tx);
+                const std::uint8_t value = level->grid.data[gi];
+                if (event.level == 0)
+                    fold_damaged_tile(snapshot, tx, ty, value);
+                else
+                    fold_damaged_tile(snapshot.members[event.level - 1u], tx, ty, value);
             }
             break;
         }
@@ -382,9 +445,14 @@ void consume_authoritative_visual_transients(GameWorld& world,
     if (mode != og::sim::SnapshotCaptureMode::Consume)
         return;
 
-    consume_hurt_flash_in_entities(world.oblist);
-    consume_hurt_flash_in_entities(world.fxlist);
-    consume_hurt_flash_in_entities(world.weaplist);
+    // Every level of the mission (the world alone when it is none).
+    for (int index = 0; index < og::mission::level_count(world); ++index)
+    {
+        GameWorld& level = *og::mission::level_at(world, index);
+        consume_hurt_flash_in_entities(level.oblist);
+        consume_hurt_flash_in_entities(level.fxlist);
+        consume_hurt_flash_in_entities(level.weaplist);
+    }
 }
 
 ServerPollResult poll_server_messages(
@@ -569,6 +637,7 @@ void reset_client_snapshot_state(PerClientState& client_state) noexcept
     client_state.pending_grid_full_resend = false;
     client_state.pending_full_grid_data.clear();
     client_state.pending_grid_dirty_tiles.clear();
+    client_state.pending_member_grids.clear();
 }
 
 void seed_client_snapshot_baseline(PerClientState& client_state,
@@ -645,12 +714,13 @@ WorldSnapshot consume_delta_snapshot_for_client(PerClientState& client_state,
                                                 const WorldSnapshot& snapshot)
 {
     WorldSnapshot delta = snapshot;
-    delta.grid_dirty = client_state.pending_grid_dirty;
-    delta.grid_full_resend = client_state.pending_grid_full_resend;
-    delta.full_grid_data = client_state.pending_grid_full_resend
-        ? client_state.pending_full_grid_data
-        : std::vector<std::uint8_t>{};
-    delta.grid_dirty_tiles = client_state.pending_grid_dirty_tiles;
+    hand_out_pending_grid(entry_level_pending_grid(client_state), delta);
+    client_state.pending_member_grids.resize(snapshot.members.size());
+    for (std::size_t i = 0; i < delta.members.size(); ++i)
+    {
+        hand_out_pending_grid(member_pending_grid(client_state.pending_member_grids[i]),
+                              delta.members[i]);
+    }
     delta.oblist = select_delta_entities(snapshot.oblist, client_state);
     delta.fxlist = select_delta_entities(snapshot.fxlist, client_state);
     delta.weaplist = select_delta_entities(snapshot.weaplist, client_state);
@@ -675,10 +745,6 @@ WorldSnapshot consume_delta_snapshot_for_client(PerClientState& client_state,
     client_state.accumulated_dirty.clear();
     client_state.new_entity_ids.clear();
     client_state.removed_entities.clear();
-    client_state.pending_grid_dirty = false;
-    client_state.pending_grid_full_resend = false;
-    client_state.pending_full_grid_data.clear();
-    client_state.pending_grid_dirty_tiles.clear();
     return delta;
 }
 

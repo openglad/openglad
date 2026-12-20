@@ -178,6 +178,15 @@ std::optional<TransportValidationFailure> find_first_event_batch_difference(
         {
             return failure;
         }
+        // Protocol v24: a dropped level byte must fail the validator, not
+        // land an interior level's event in the entry level.
+        if (!compare_transport_value(std::format("events[{}].level", index),
+                                     expected_event.level,
+                                     actual_event.level,
+                                     failure))
+        {
+            return failure;
+        }
     }
 
     return std::nullopt;
