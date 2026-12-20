@@ -805,6 +805,32 @@ TEST_F(LevelFileIoCoverage, writer_failures_report_the_exact_partial_file_set)
         EXPECT_FALSE(fs::exists(png));
     }
 
+}
+
+// A level is one floor: neither writer writes a "{grid}_f1" plane, even for
+// the entry level of an old file of two floors, whose upper floor is a level
+// of its own.
+TEST_F(LevelFileIoCoverage, writers_write_no_upper_floor_plane_for_a_level_read_from_two_floors)
+{
+    const fs::path old_fss = user_ / "scen/lfio_two_floors.fss";
+    const fs::path old_base = user_ / "pix/lftwo.png";
+    const fs::path old_upper = user_ / "pix/lftwo_f1.png";
+    ScopedFilesAbsent old_files({old_fss, old_base, old_upper});
+    ASSERT_TRUE(old_files.ready());
+    GameWorld source(42);
+    source.create_new_grid();
+    ASSERT_TRUE(write_pixie_png(old_base.string().c_str(), source.grid));
+    ASSERT_TRUE(write_pixie_png(old_upper.string().c_str(), source.grid));
+    std::vector<std::uint8_t> bytes = {'F', 'S', 'S', 10};
+    const std::vector<std::uint8_t> body = level_body(10, "lftwo", 2);
+    bytes.insert(bytes.end(), body.begin(), body.end());
+    ASSERT_TRUE(write_bytes(old_fss, bytes));
+
+    GameWorld world(43);
+    LevelFileMetadata loaded;
+    ASSERT_TRUE(og::data::load_level("lfio_two_floors.fss", world, loaded));
+    ASSERT_EQ(2, og::mission::level_count(world));
+
     {
         constexpr int id = 9402;
         const fs::path fss = user_ / "scen/scen9402.fss";
@@ -813,14 +839,10 @@ TEST_F(LevelFileIoCoverage, writer_failures_report_the_exact_partial_file_set)
         ScopedFilesAbsent files({fss, base, upper});
         ASSERT_TRUE(files.ready());
 
-        GameWorld missing_upper_grid(42);
-        missing_upper_grid.create_new_grid();
-        missing_upper_grid.set_floor_count(2);
         LevelFileMetadata metadata;
-        LevelFileIoError err = LevelFileIoError::None;
-        EXPECT_FALSE(og::data::save_level_to_user_dir(
-            missing_upper_grid, id, metadata, &err));
-        EXPECT_EQ(LevelFileIoError::OpenWriteFailed, err);
+        LevelFileIoError err = LevelFileIoError::SerializeFailed;
+        EXPECT_TRUE(og::data::save_level_to_user_dir(world, id, metadata, &err));
+        EXPECT_EQ(LevelFileIoError::None, err);
         EXPECT_TRUE(file_nonempty(fss));
         EXPECT_TRUE(file_nonempty(base));
         EXPECT_FALSE(fs::exists(upper));
@@ -833,16 +855,11 @@ TEST_F(LevelFileIoCoverage, writer_failures_report_the_exact_partial_file_set)
         ScopedFilesAbsent files({fss, base, upper});
         ASSERT_TRUE(files.ready());
 
-        GameWorld missing_upper_grid(43);
-        missing_upper_grid.create_new_grid();
-        missing_upper_grid.set_floor_count(2);
         LevelFileMetadata metadata;
         metadata.grid_file = "lfiotmp";
-        LevelFileIoError err = LevelFileIoError::None;
-        EXPECT_FALSE(og::data::save_level(missing_upper_grid,
-                                         "lfio_missing_floor.fss", metadata,
-                                         &err));
-        EXPECT_EQ(LevelFileIoError::OpenWriteFailed, err);
+        LevelFileIoError err = LevelFileIoError::SerializeFailed;
+        EXPECT_TRUE(og::data::save_level(world, "lfio_missing_floor.fss", metadata, &err));
+        EXPECT_EQ(LevelFileIoError::None, err);
         EXPECT_TRUE(file_nonempty(fss));
         EXPECT_TRUE(file_nonempty(base));
         EXPECT_FALSE(fs::exists(upper));
@@ -944,7 +961,7 @@ TEST_F(LevelFileIoCoverage,
         Plain,
         Object,
         Description,
-        Multifloor,
+        NpcExtras,
         Decor,
     };
     struct FailurePoint
@@ -968,7 +985,7 @@ TEST_F(LevelFileIoCoverage,
         {49, PayloadShape::Plain, "description count"},
         {50, PayloadShape::Description, "description width"},
         {51, PayloadShape::Description, "description bytes"},
-        {50, PayloadShape::Multifloor, "floor count"},
+        {83, PayloadShape::NpcExtras, "floor count"},
         {51, PayloadShape::Decor, "decor-present byte"},
     };
 
@@ -993,8 +1010,12 @@ TEST_F(LevelFileIoCoverage,
             case PayloadShape::Description:
                 metadata.description = {"abc"};
                 break;
-            case PayloadShape::Multifloor:
-                world.set_floor_count(2);
+            case PayloadShape::NpcExtras:
+                // A placed walker's extras make the file version 10, the
+                // first with a floor count (after one object and the
+                // description count).
+                world.oblist.push_back(std::make_unique<walker>());
+                world.oblist.back()->set_guard_hold_post(true);
                 break;
             case PayloadShape::Decor:
                 (void)allocate_decor_plane(world, 1);
