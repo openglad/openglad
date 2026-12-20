@@ -60,12 +60,11 @@ private:
     std::uint32_t answer_;
 };
 
-// The A* path state of grid cell (cx, cy) on `floor` (walker_pathing.cpp's
-// MAKE_STATE, in cells).
-PathState cell_state(int cx, int cy, int floor = 0)
+// The A* path state of grid cell (cx, cy) (walker_pathing.cpp's MAKE_STATE,
+// in cells).
+PathState cell_state(int cx, int cy)
 {
-    return reinterpret_cast<PathState>(static_cast<intptr_t>(
-        static_cast<intptr_t>(floor) * FLOOR_STRIDE + cy * MAP_WIDTH + cx));
+    return reinterpret_cast<PathState>(static_cast<intptr_t>(cy * MAP_WIDTH + cx));
 }
 
 // A sim-RNG spy for turn undead: answers `roll_bound - 1` to the roll of
@@ -142,13 +141,11 @@ protected:
     }
 
     // An open field of grass, 64x64 cells, with nobody on it.
-    void fresh_world(int floors = 1)
+    void fresh_world()
     {
         tw_.reset();
         tw_ = std::make_unique<TestGameWorld>();
         GameWorld& w = world();
-        if (floors > 1)
-            w.set_floor_count(floors);
         w.resize_grid(64, 64);
         paint_all(PIX_GRASS1);
         w.my_team = 0;
@@ -378,7 +375,7 @@ TEST_F(SameTeamDeath, a_same_team_death_is_announced_without_credit_classic)
 }
 
 // walker_combat.cpp:481. A living's death leaves a growing walk-over stain
-// of its team on its spot and floor; when the stain cannot be made, the
+// of its team on its spot; when the stain cannot be made, the
 // kill still happens with no stain.
 TEST_F(SemWalker4, a_living_death_leaves_a_blood_stain_unless_none_can_be_made)
 {
@@ -393,7 +390,6 @@ TEST_F(SemWalker4, a_living_death_leaves_a_blood_stain_unless_none_can_be_made)
     ASSERT_EQ(1u, stains.size()) << "living killed: one stain";
     EXPECT_EQ(130, stains[0]->xpos());
     EXPECT_EQ(98, stains[0]->ypos());
-    EXPECT_EQ(orc->floor(), stains[0]->floor());
     EXPECT_EQ(1, static_cast<int>(stains[0]->team_num())) << "the victim's team";
     EXPECT_EQ(1, static_cast<int>(stains[0]->ignore())) << "walked over";
     EXPECT_EQ(ANI_GROW, static_cast<int>(stains[0]->ani_type())) << "it grows";
@@ -916,52 +912,6 @@ TEST_F(CornerAssist, an_aligned_or_open_or_diagonal_hop_takes_the_normal_step)
     EXPECT_EQ(163, w->ypos()) << "diagonal hop: walkstep(-1, -1)";
 }
 
-// walker_pathing.cpp:153. On a multi-floor map a reached node on another
-// floor is the stair: the walker nudges its CENTER over the stair cell and
-// then waits with the node kept; a single-floor map consumes the node.
-TEST_F(SemWalker4, a_walker_centers_on_a_stair_node_and_waits_on_a_multifloor_map)
-{
-    fresh_world(2);
-    ASSERT_EQ(2, world().floor_count());
-    tile(10, 8, PIX_ZSTAIR_UP);
-    // A 32x32 body whose corner is on the stair cell but whose center is not.
-    walker* big = living_at(FAMILY_ORC, 1, 160, 128);
-    ASSERT_NE(nullptr, big);
-    place(big, 160, 128, 32, 32);
-    ASSERT_EQ(32, big->sizex());
-    big->set_stepsize(2.0f);
-    big->set_curdir(static_cast<signed char>(FACE_UP_LEFT));
-    big->path_to_foe = {cell_state(10, 8, 1)};
-    big->follow_path_to_foe();
-    EXPECT_EQ(158, big->xpos()) << "center off the stair cell: walkstep toward its center";
-    EXPECT_EQ(126, big->ypos()) << "center off the stair cell: walkstep(-1, -1)";
-    EXPECT_EQ(1u, big->path_to_foe.size()) << "center off the stair cell: node kept";
-    EXPECT_EQ(0, static_cast<int>(big->floor()));
-
-    fresh_world(2);
-    tile(10, 8, PIX_ZSTAIR_UP);
-    walker* orc = living_at(FAMILY_ORC, 1, 160, 128);
-    ASSERT_NE(nullptr, orc);
-    orc->set_stepsize(2.0f);
-    orc->set_curdir(static_cast<signed char>(FACE_UP_LEFT));
-    orc->path_to_foe = {cell_state(10, 8, 1)};
-    orc->follow_path_to_foe();
-    EXPECT_EQ(160, orc->xpos()) << "center on stair cell: no move";
-    EXPECT_EQ(128, orc->ypos()) << "center on stair cell: no move";
-    EXPECT_EQ(1u, orc->path_to_foe.size()) << "center on stair cell: node kept for the floor change";
-
-    fresh_world(1);
-    orc = living_at(FAMILY_ORC, 1, 160, 128);
-    ASSERT_NE(nullptr, orc);
-    orc->set_stepsize(2.0f);
-    orc->set_curdir(static_cast<signed char>(FACE_UP_LEFT));
-    orc->path_to_foe = {cell_state(10, 8, 1)};
-    orc->follow_path_to_foe();
-    EXPECT_TRUE(orc->path_to_foe.empty()) << "single-floor map: node erased";
-    EXPECT_EQ(160, orc->xpos()) << "single-floor map: no move";
-    EXPECT_EQ(128, orc->ypos());
-}
-
 // ---------------------------------------------------------------------------
 // walker_specials.cpp: the blink and its landing probe
 // ---------------------------------------------------------------------------
@@ -969,25 +919,11 @@ TEST_F(SemWalker4, a_walker_centers_on_a_stair_node_and_waits_on_a_multifloor_ma
 class Blink : public SemWalker4 {
 protected:
     // Boulders everywhere but the grass cell (20, 20) = px (320, 320).
-    void boulder_arena(int floor_count = 1)
+    void boulder_arena()
     {
-        fresh_world(floor_count);
+        fresh_world();
         paint_all(PIX_BOULDER_1);
         tile(20, 20, PIX_GRASS1);
-    }
-
-    // Floor 1's grid: all `pix`, with `hole` at cell (20, 20).
-    void floor1_grid(unsigned char pix, unsigned char hole)
-    {
-        const int gw = world().grid.w;
-        const int gh = world().grid.h;
-        const std::size_t n = static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh);
-        auto* buf = new unsigned char[n];
-        std::fill(buf, buf + n, pix);
-        buf[static_cast<std::size_t>(20 + 20 * gw)] = hole;
-        world().grid_for_floor(1) = PixieData(1, static_cast<unsigned char>(gw),
-                                              static_cast<unsigned char>(gh), buf);
-        world().smoother_for_floor(1).set_target(world().grid_for_floor(1));
     }
 
     walker* mage_at(short x, short y)
@@ -1082,7 +1018,7 @@ TEST_F(Blink, a_blink_lands_only_where_no_solid_body_stands)
         else
             body->set_dead(1);
         world().myobmap->add(body, 320, 320);
-        const std::list<walker*>* pile = world().myobmap->find_list(320, 320, 0);
+        const std::list<walker*>* pile = world().myobmap->find_list(320, 320);
         ASSERT_NE(nullptr, pile);
         ASSERT_EQ(1, std::count(pile->begin(), pile->end(), body)) << arm << ": in the pile";
         world().rng_.state_ = 42u;
@@ -1091,26 +1027,6 @@ TEST_F(Blink, a_blink_lands_only_where_no_solid_body_stands)
         EXPECT_EQ(320, mage->ypos()) << arm;
         EXPECT_EQ(4, static_cast<int>(mark->lifetime())) << arm;
     }
-}
-
-// walker_specials.cpp:74. Two height-bounded bodies whose heights overlap
-// block the landing.
-TEST_F(Blink, a_height_overlapping_body_blocks_a_blink)
-{
-    boulder_arena();
-    walker* mage = mage_at(96, 96);
-    walker* mark = marker_for(mage, 320, 320, 10);
-    walker* body = living_at(FAMILY_SOLDIER, 1, 320, 320);
-    ASSERT_TRUE(mage && mark && body);
-    body->set_sizez(8);
-    body->set_worldz(4.0f);
-    mage->set_sizez(8);
-    mage->set_worldz(0.0f);
-    world().rng_.state_ = 5u;
-    EXPECT_FALSE(mage->teleport()) << "both bounded and height-overlapping: refused";
-    EXPECT_EQ(96, mage->xpos()) << "both bounded and height-overlapping: caster stays";
-    EXPECT_EQ(96, mage->ypos());
-    EXPECT_EQ(10, static_cast<int>(mark->lifetime()));
 }
 
 // walker_specials.cpp:98. A permanent flyer may land over water; a walker
@@ -1143,51 +1059,6 @@ TEST_F(Blink, a_permanent_flyer_lands_over_water_but_transient_flight_does_not)
     EXPECT_EQ(32, mage->ypos());
     EXPECT_EQ(5, static_cast<int>(mark->lifetime()));
     EXPECT_EQ(200, static_cast<int>(mage->flight_left())) << "the probe restores flight_left";
-}
-
-// walker_specials.cpp:108. A same-floor landing is probed at the caster's
-// own height; another floor's at that floor's ground.
-TEST_F(Blink, a_landing_is_probed_at_the_casters_height_on_its_floor_and_at_ground_elsewhere)
-{
-    boulder_arena();
-    walker* mage = mage_at(96, 96);
-    walker* mark = marker_for(mage, 320, 320, 5);
-    walker* body = living_at(FAMILY_SOLDIER, 1, 320, 320);
-    ASSERT_TRUE(mage && mark && body);
-    body->set_sizez(8);
-    body->set_worldz(0.0f);
-    mage->set_sizez(8);
-    mage->set_worldz(40.0f);
-    world().rng_.state_ = 5u;
-    EXPECT_TRUE(mage->teleport()) << "same floor, caster hovering at 40: the grounded body does not block";
-    EXPECT_EQ(320, mage->xpos());
-    EXPECT_EQ(320, mage->ypos());
-    EXPECT_EQ(4, static_cast<int>(mark->lifetime()));
-
-    boulder_arena(2);
-    ASSERT_EQ(2, world().floor_count());
-    floor1_grid(PIX_BOULDER_1, PIX_GRASS1);
-    tile(20, 20, PIX_BOULDER_1);  // no clear cell on floor 0: the random fallback cannot land
-    mage = mage_at(96, 96);
-    mark = marker_for(mage, 0, 0, 5);
-    body = living_at(FAMILY_SOLDIER, 1, 0, 0);
-    ASSERT_TRUE(mage && mark && body);
-    body->change_floor(1);
-    body->setxy(320, 320);
-    mark->change_floor(1);
-    mark->setxy(320, 320);
-    body->set_sizez(8);
-    body->set_worldz(0.0f);
-    mage->set_sizez(8);
-    mage->set_worldz(40.0f);
-    ASSERT_EQ(1, static_cast<int>(body->floor()));
-    ASSERT_EQ(1, static_cast<int>(mark->floor()));
-    world().rng_.state_ = 42u;
-    EXPECT_FALSE(mage->teleport()) << "other floor: probed at z 0, the grounded body blocks";
-    EXPECT_EQ(0, static_cast<int>(mage->floor()));
-    EXPECT_EQ(96, mage->xpos());
-    EXPECT_EQ(96, mage->ypos());
-    EXPECT_EQ(5, static_cast<int>(mark->lifetime()));
 }
 
 // walker_specials.cpp:254. A self-teleport stamps the tick before probing,
@@ -1350,8 +1221,8 @@ TEST_F(Blink, a_random_blink_tests_every_draw_and_lands_on_a_cell_first_drawn_af
 }
 
 // walker_specials.cpp:490 (#471). With no clear cell the old game loops
-// forever; this game gives up after 64 draws per cell per floor (here 64 x
-// 64 x 64 pairs) and leaves the caster where it was.
+// forever; this game gives up after 64 draws per cell (here 64 x 64 x 64
+// pairs) and leaves the caster where it was.
 TEST_F(Blink, a_random_blink_with_no_clear_cell_gives_up_and_stays_put)
 {
     paint_all(PIX_BOULDER_1);
@@ -1560,55 +1431,6 @@ TEST_F(Weap, a_shot_over_trees_spends_range_but_never_below_zero)
     k->set_lineofsight(0);
     k->act();
     EXPECT_EQ(0, static_cast<int>(k->lineofsight())) << "range 0: unchanged";
-}
-
-// weap.cpp:100 (#459). The range decay over trees reads the weapon's own
-// floor, keeping the classic quirk of passing pixel coordinates as grid
-// coordinates. On a two-floor map a shot upstairs at pixel (10, 10) keeps its
-// range over floor 0's tree cell (10, 10) and spends one over floor 1's own
-// tree cell (20, 20); a shot on floor 0 over the floor-0 tree spends one.
-TEST_F(Weap, a_shot_upstairs_spends_range_only_over_its_own_floors_trees)
-{
-    auto two_floor_world = [&]() {
-        fresh_world(2);
-        tile(10, 10, PIX_TREE_M1);  // floor 0
-        GameWorld& w = world();
-        const std::size_t cells = static_cast<std::size_t>(w.grid.w) * w.grid.h;
-        auto* buf = new unsigned char[cells];
-        std::fill(buf, buf + cells, static_cast<unsigned char>(PIX_GRASS1));
-        buf[static_cast<std::size_t>(20 + w.grid.w * 20)] = PIX_TREE_M1;  // floor 1
-        w.grid_for_floor(1) = PixieData(1, w.grid.w, w.grid.h, buf);
-        w.smoother_for_floor(1).set_target(w.grid_for_floor(1));
-    };
-    auto shot = [&](short floor, short x, short y) {
-        walker* k = knife_at(x, y);
-        if (k == nullptr)
-            return k;
-        k->change_floor(floor);
-        k->set_act_type(ACT_SIT);
-        k->set_lineofsight(3);
-        return k;
-    };
-
-    two_floor_world();
-    walker* over = shot(1, 10, 10);
-    ASSERT_NE(nullptr, over);
-    ASSERT_EQ(1, static_cast<int>(over->floor()));
-    over->act();
-    EXPECT_EQ(3, static_cast<int>(over->lineofsight())) << "floor 1 over floor 0's tree: range kept";
-
-    two_floor_world();
-    walker* in = shot(1, 20, 20);
-    ASSERT_NE(nullptr, in);
-    in->act();
-    EXPECT_EQ(2, static_cast<int>(in->lineofsight())) << "floor 1 over its own tree: range left -1";
-
-    two_floor_world();
-    walker* ground = shot(0, 10, 10);
-    ASSERT_NE(nullptr, ground);
-    ASSERT_EQ(0, static_cast<int>(ground->floor()));
-    ground->act();
-    EXPECT_EQ(2, static_cast<int>(ground->lineofsight())) << "floor 0 over its own tree: range left -1";
 }
 
 // weap.cpp:90. A weapon in a living-only act mode does nothing.

@@ -691,11 +691,6 @@ TEST_F(GameWorldEntityIdsFixture, boundary_queries_fail_closed_without_side_effe
     EXPECT_EQ(0, world.damage_tile(kGridWidth * GRID_SIZE, 0));
     EXPECT_EQ(0, world.damage_tile(0, kGridHeight * GRID_SIZE));
     EXPECT_TRUE(world.grid_dirty_tiles().empty());
-
-    world.set_floor_count(2);
-    ASSERT_EQ(2, world.floor_count());
-    world.set_floor_count(0);
-    EXPECT_EQ(1, world.floor_count());
 }
 
 // Issue #296: damage_tile rejects a negative PIXEL coordinate before it

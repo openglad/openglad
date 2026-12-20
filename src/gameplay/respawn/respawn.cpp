@@ -413,7 +413,7 @@ void scrub_corpse_drops_in(const GameWorld& world,
         // tests: RespawnEngine.scheduling_scrubs_the_corpse_life_gem
         // tests: RespawnEngine.player_corpse_stain_survives_until_the_respawn_fires
         // tests: RespawnEngine.ai_corpse_stain_survives_until_the_respawn_fires
-            // tests: SemRespawn.a_respawn_fire_leaves_another_teams_drop
+        // tests: SemRespawn.a_respawn_fire_leaves_another_teams_drop
         if (fx == nullptr || fx->dead() ||
             fx->query_order() != Order::Treasure ||
             (fx->family() != FAMILY_LIFE_GEM &&

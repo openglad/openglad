@@ -5094,7 +5094,7 @@ inline constexpr FactPredicate kFacts_multiplayer_two_teams_scen99[] = {
 };
 
 inline constexpr Mutation kMut_multiplayer_two_teams_scen99 = {
-    "src/gameplay/walker.cpp", 3508,
+    "src/gameplay/walker.cpp", 3507,
     "return headus->team_num() == headtarget->team_num();",
     "return headus == headtarget || headus->team_num() != headtarget->team_num();",
     "Keeps identical owner-chain heads friendly while inverting the team-number comparison for distinct heads, continuing to consume both locals. Because the three scenario walkers have distinct teams and no owners, every relationship becomes friendly: the melee never starts, every walker keeps full HP, and play_sound collapses to one event, below the floor of four."
@@ -8237,7 +8237,7 @@ inline constexpr FactPredicate kFacts_effect_explosion_ally_tier_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_explosion_ally_tier_scen99 = {
-    "packs/core/lib/effect_bomb.lua", 142,
+    "packs/core/lib/effect_bomb.lua", 141,
     "        self.damage = og.fdiv(full_damage, 2.0)",
     "        self.damage = og.fdiv(full_damage, 8.0)",
     "Widens the ally divisor from the half tier to an eighth. The blast still fires, still emits SOUND_EXPLODE, still shoves and still lands the quarter tier on its owner (the caster stays on 5200 cents), so only the allied victim moves: the team-0 TOWER1 finishes on 12000 cents instead of 8500 and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 8500, 8500) has no walker left in its window."
@@ -8382,7 +8382,7 @@ inline constexpr FactPredicate kFacts_walk_to_foe_adopts_near_foe_scen99[] = {
 };
 
 inline constexpr Mutation kMut_walk_to_foe_adopts_near_foe_scen99 = {
-    "src/gameplay/stats.cpp", 2070,
+    "src/gameplay/stats.cpp", 2066,
     "controller_->set_foe(near_foe);",
     "(void)near_foe;",
     "Drops the adoption and keeps the this-tick re-aim (the recomputed xdelta/ydelta still steer the turn), which the recon measured byte-identical to the pre-#320 golden on every switch row: the archer keeps the soldier as its foe, its arrows never land on the thief, WalkerHpRangeAtFinalTick(FAMILY_THIEF, 5600, 5600) reads 6700 and the soldier fact reads 7200. The archer control and the tick budget hold."
@@ -11015,7 +11015,7 @@ inline constexpr FactPredicate kFacts_player_slide_potion_scen99[] = {
         "the slide's end, the same on both values: 8 px right along the tower, never up"),
 };
 inline constexpr Mutation kMut_player_slide_potion_scen99 = {
-    "src/gameplay/stats.cpp", 2512,
+    "src/gameplay/stats.cpp", 2504,
     "if (og::sim::session_gameplay_fixes() != 0",
     "if (true",
     "The slide asks each half quietly first with the setting off too, so the half up stops at the tower without eating: WalkerOfOrderFamilyCount(FAMILY_MAGIC_POTION, kOrderTreasure, 0, 0) reads 1.",
@@ -11030,7 +11030,7 @@ inline constexpr FactPredicate kFacts_player_slide_potion_fixes_scen99[] = {
         "the slide's end, the same on both values: 8 px right along the tower, never up"),
 };
 inline constexpr Mutation kMut_player_slide_potion_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 2512,
+    "src/gameplay/stats.cpp", 2504,
     "if (og::sim::session_gameplay_fixes() != 0",
     "if (false",
     "The slide's halves are loud again with the setting on, so the first round's half up eats the potion: WalkerOfOrderFamilyCount(FAMILY_MAGIC_POTION, kOrderTreasure, 1, 1) reads 0.",
@@ -12102,7 +12102,7 @@ inline constexpr FactPredicate kFacts_mage_bot_far_foe_fixes_scen99[] = {
     // negative_assertion: no fireball flies by tick 11 with the setting on; the pin makes the near branch's line check answer yes, so the mage throws one at the air on tick 10 (0 -> 1).
 };
 inline constexpr Mutation kMut_mage_bot_far_foe_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 2581,
+    "src/gameplay/stats.cpp", 2573,
     ": controller_->fire_check(xdelta, ydelta);",
     ": (static_cast<void>(xdelta), static_cast<void>(ydelta), true);",
     "The near branch's line check answers yes, so the mage facing the soldier 90 px off swings at the re-plan on tick 8 and throws a fireball at the air on tick 10, as the setting-on game did before fix BB: WeaponFamilyCount(FAMILY_FIREBALL, 0, 0) reads 1."
@@ -12478,7 +12478,7 @@ inline constexpr FactPredicate kFacts_orc_attack_order_blows_scen99[] = {
         "consequence: the classic ATTACK order only faces its foe, and it holds until tick 40 at the earliest"),
 };
 inline constexpr Mutation kMut_orc_attack_order_blows_scen99 = {
-    "src/gameplay/stats.cpp", 2680,
+    "src/gameplay/stats.cpp", 2672,
     "const bool fights = og::sim::session_gameplay_fixes() != 0 &&",
     "const bool fights = og::sim::session_gameplay_fixes() == 0 &&",
     "The classic ATTACK order fights: on tick 11 it finds the orc facing the soldier with its body on the pad and swings, one blow per weapon pause from tick 13, so WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) fails."
@@ -12493,7 +12493,7 @@ inline constexpr FactPredicate kFacts_orc_attack_order_blows_fixes_scen99[] = {
     // rng_drift: each blow is compute_base_damage's roll on the orc's 23, 20.60 + rng(4) against no armor, so the rule allows exactly 21 to 24 hp a blow and the band is four such blows; commit 618370c5d
 };
 inline constexpr Mutation kMut_orc_attack_order_blows_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 2680,
+    "src/gameplay/stats.cpp", 2672,
     "const bool fights = og::sim::session_gameplay_fixes() != 0 &&",
     "const bool fights = og::sim::session_gameplay_fixes() == 0 &&",
     "The setting-on ATTACK order only faces its foe, so only the near branch's blow of tick 11 lands: WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 2400, 3600) reads 96 to 99."
@@ -12546,7 +12546,7 @@ inline constexpr FactPredicate kFacts_orc_refused_shot_turn_scen99[] = {
         "consequence: classic, the refused shot's notch is turned back, the hunt's walk turns the orc three notches, and it takes four diagonal steps of 3 px, ticks 6 to 9"),
 };
 inline constexpr Mutation kMut_orc_refused_shot_turn_scen99 = {
-    "src/gameplay/stats.cpp", 2533,
+    "src/gameplay/stats.cpp", 2525,
     "if (og::sim::session_gameplay_fixes() != 0 && !faced)",
     "if (og::sim::session_gameplay_fixes() == 0 && !faced)",
     "The classic row keeps the refused shot's turn: the orc faces UP_RIGHT after ticks 2 and 3 and steps from tick 4, six steps to (138, 182), so WalkerPositionMoved(FAMILY_ORC, 132, 188) fails on y."
@@ -12558,7 +12558,7 @@ inline constexpr FactPredicate kFacts_orc_refused_shot_turn_fixes_scen99[] = {
         "consequence: with the setting on the refused shot's turn is kept and finished on ticks 2 and 3, and the orc takes six diagonal steps of 3 px, ticks 4 to 9"),
 };
 inline constexpr Mutation kMut_orc_refused_shot_turn_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 2533,
+    "src/gameplay/stats.cpp", 2525,
     "if (og::sim::session_gameplay_fixes() != 0 && !faced)",
     "if (og::sim::session_gameplay_fixes() == 0 && !faced)",
     "The setting-on row loses the kept turn: tick 2 turns the orc back, its walk turns it from tick 3 and it steps from tick 6, four steps to (132, 188), so WalkerPositionMoved(FAMILY_ORC, 138, 182) fails on x."
@@ -13393,7 +13393,7 @@ inline constexpr FactPredicate kFacts_orc_bot_handed_foe_let_go_fixes_scen99[] =
     // intended_diff: the rule decides that a blow lands by the budget, not how many land or what each takes, so the band runs from alive to one hit point short of full; commit f97bc3ec7
 };
 inline constexpr Mutation kMut_orc_bot_handed_foe_let_go_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 2751,
+    "src/gameplay/stats.cpp", 2743,
     "if (why == og::reach::Exit::DoorShut)",
     "if (false)",
     "The keep keeps a foe only a locked door keeps the bot from: the orc holds the soldier the knife handed it and stays at the ring, so WalkerPositionMoved(FAMILY_ORC, 300, 0) fails and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 100, 12999) reads 130 hp."
@@ -13656,7 +13656,7 @@ inline constexpr FactPredicate kFacts_orc_bot_near_ring_crowded_fixes_scen99[] =
         "consequence: with the setting on the ringed slime counts for nothing in the near branch, which ends the order at each re-plan: the straight walk refuses the fence and the right-hand walk circles it, so the soldier is not struck by tick 100"),
 };
 inline constexpr Mutation kMut_orc_bot_near_ring_crowded_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 2049,
+    "src/gameplay/stats.cpp", 2045,
     "if (foes_not_door_shut(foelist) > 0)",
     "if (howmany > 0)",
     "The near branch counts every foe it finds again, the ringed slime among them: each re-plan opens an ATTACK order at the soldier, whose steps get past the fence, and the orc strikes the soldier, so WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 78 hp."
@@ -14018,7 +14018,7 @@ inline constexpr FactPredicate kFacts_orc_bot_lets_door_go_fixes_scen99[] = {
     // intended_diff: the rule decides that a blow lands by the budget, not how many land or what each takes, so the band runs from alive to one hit point short of full; commit cfe528040
 };
 inline constexpr Mutation kMut_orc_bot_lets_door_go_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 2906,
+    "src/gameplay/stats.cpp", 2898,
     "walker* const kept = og::reach::keeps_door(bot, *door);",
     "walker* const kept = door;",
     "The keep keeps the held door whatever the bot gets at: it stays at the ring, so WalkerPositionMoved(FAMILY_ORC, 330, 0) fails and the soldier keeps its 120 hp."
@@ -14207,7 +14207,7 @@ inline constexpr FactPredicate kFacts_orc_bot_routes_to_held_door_fixes_scen99[]
         "consequence: with the setting on the melee orc holding the ring's top door plans its route round the fence and rests on the door (y 257)"),
 };
 inline constexpr Mutation kMut_orc_bot_routes_to_held_door_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 2039,
+    "src/gameplay/stats.cpp", 2035,
     "&& !og::reach::opens_way(*controller_, *foe) && !walks_into_door(*controller_, foe))",
     "&& !og::reach::opens_way(*controller_, *foe))",
     "The near test loses its door-holder term: the orc within 100 px of its door takes the near branch, which ends its order, and the right-hand walk leads it along the fence (242, 243), so WalkerPositionMoved(FAMILY_ORC, 0, 250) fails."
@@ -14272,7 +14272,7 @@ inline constexpr FactPredicate kFacts_orc_bot_handed_door_replans_fixes_scen99[]
         "consequence: with the setting on the orc handed the pen's door re-plans at once and walks its route round the fence to the pen: it stands at the pen by tick 40 (y 225)"),
 };
 inline constexpr Mutation kMut_orc_bot_handed_door_replans_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 3013,
+    "src/gameplay/stats.cpp", 3005,
     "bot.set_path_check_counter(0);",
     "(void)0;",
     "The hand-over leaves the re-plan counter as it was: the orc walks without a route until its next re-plan and stands 15 px short of the pen at tick 40 (225, 210), so WalkerPositionMoved(FAMILY_ORC, 0, 220) fails."

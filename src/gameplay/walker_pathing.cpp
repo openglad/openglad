@@ -232,7 +232,6 @@ void walker::follow_path_to_foe()
             //   of oscillating forever; if not even one pixel of slide is possible it falls back to
             //   the normal step.
             // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-            // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
             // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
             // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
             // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
@@ -241,7 +240,6 @@ void walker::follow_path_to_foe()
             {
                 // rule: Convex-corner alignment assist.
                 // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
                 // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                 // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                 // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
@@ -256,7 +254,6 @@ void walker::follow_path_to_foe()
                     int budget = static_cast<int>(stepsize());
                     // rule: Convex-corner alignment assist.
                     // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                    // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
                     // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                     // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                     // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
@@ -265,21 +262,18 @@ void walker::follow_path_to_foe()
                     bool slid = false;
                     // rule: Convex-corner alignment assist.
                     // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                    // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
                     // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                     // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                     // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
                     const float sx = (dx != 0) ? 0.0f : -1.0f;
                     // rule: Convex-corner alignment assist.
                     // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                    // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
                     // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                     // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                     // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
                     const float sy = (dx != 0) ? -1.0f : 0.0f;
                     // rule: Convex-corner alignment assist.
                     // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                    // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
                     // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                     // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                     // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
@@ -287,7 +281,6 @@ void walker::follow_path_to_foe()
                     {
                         // rule: Convex-corner alignment assist.
                         // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                        // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
                         // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                         // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                         // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
@@ -299,7 +292,6 @@ void walker::follow_path_to_foe()
                     }
                     // rule: Convex-corner alignment assist.
                     // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                    // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
                     // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                     // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                     // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
@@ -326,9 +318,8 @@ void walker::follow_path_to_foe()
         //   walker nudges until its CENTER is over the stair cell and then waits (does not consume
         //   the node) for the floor change, so sized walkers do not deadlock at the stair edge;
         //   single-floor maps never do this.
-        // tests: ZAxis.cross_floor_ai_chases_foe_through_stair
-        // tests: ZAxis.cross_floor_ai_chases_MOVING_foe_through_stair
-        // tests: SemWalker4.a_walker_centers_on_a_stair_node_and_waits_on_a_multifloor_map
+        // unreachable: a level is one floor (is_multifloor is false), so no path node lies on
+        //   another floor
         if (multifloor && GET_STATE_FLOOR(state) != floor())
         {
             const int center_cx = (xpos() + sizex() / 2) / GRID_SIZE;
@@ -336,21 +327,18 @@ void walker::follow_path_to_foe()
             int sdx = (GET_STATE_X(state) / GRID_SIZE) - center_cx;
             int sdy = (GET_STATE_Y(state) / GRID_SIZE) - center_cy;
             // rule: On a multi-floor map, a reached path node on another floor is the Z-stair.
-            // tests: ZAxis.cross_floor_ai_chases_foe_through_stair
-            // tests: ZAxis.cross_floor_ai_chases_MOVING_foe_through_stair
-            // tests: SemWalker4.a_walker_centers_on_a_stair_node_and_waits_on_a_multifloor_map
+            // unreachable: a level is one floor (is_multifloor is false), so no path node lies on
+            //   another floor
             if (sdx != 0 || sdy != 0)
             {
                 // rule: On a multi-floor map, a reached path node on another floor is the Z-stair.
-                // tests: ZAxis.cross_floor_ai_chases_foe_through_stair
-                // tests: ZAxis.cross_floor_ai_chases_MOVING_foe_through_stair
-                // tests: SemWalker4.a_walker_centers_on_a_stair_node_and_waits_on_a_multifloor_map
+                // unreachable: a level is one floor (is_multifloor is false), so no path node lies on
+                //   another floor
                 if (sdx != 0)
                     sdx /= abs(sdx);
                 // rule: On a multi-floor map, a reached path node on another floor is the Z-stair.
-                // tests: ZAxis.cross_floor_ai_chases_foe_through_stair
-                // tests: ZAxis.cross_floor_ai_chases_MOVING_foe_through_stair
-                // tests: SemWalker4.a_walker_centers_on_a_stair_node_and_waits_on_a_multifloor_map
+                // unreachable: a level is one floor (is_multifloor is false), so no path node lies on
+                //   another floor
                 if (sdy != 0)
                     sdy /= abs(sdy);
                 walkstep(sdx, sdy);

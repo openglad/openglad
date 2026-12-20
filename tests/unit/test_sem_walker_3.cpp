@@ -9,9 +9,9 @@
 // Semantic tests, batch walker-3: the rules the review found in walker.cpp, walker_combat.cpp.
 // Each test is named after the rule it asserts.
 //
-// Two halves. The vertical rules (falls, stairs, their cooldowns) exist only
-// in the current game: the old game has one floor and no z motion, so those
-// tests have no classic oracle and pin the design (docs/z-axis-design.md).
+// Two halves. The fall rules exist only in the current game: the old game has
+// no levels stacked over each other, so those tests have no classic oracle and
+// pin the design (docs/multi-level-design.md), over hand-built missions.
 // The combat rules (attack, do_combat_damage, do_hit_effects) were read
 // against the old game's walker.cpp at 7ff1654a and agree arm by arm, except
 // the kill experience (#440): the old game pays a killing blow's experience
@@ -38,6 +38,7 @@
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/kit_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
@@ -209,50 +210,61 @@ protected:
         return out;
     }
 
-    // ---- floors ----------------------------------------------------------
+    // ---- a mission of stacked levels -------------------------------------
 
-    // Replace floor f's (f >= 1) grid with a uniform fill; returns the buffer.
-    unsigned char* fill_floor(int f, unsigned char tile)
+    // A level of the mission under the entry level: a bare grass world.
+    GameWorld& add_level(int id)
     {
-        GameWorld& w = world();
-        const int gw = w.grid.w;
-        const int gh = w.grid.h;
-        auto* buf = new unsigned char[static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh)];
-        std::fill(buf, buf + static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh), tile);
-        w.grid_for_floor(f) = PixieData(1, static_cast<unsigned char>(gw),
-                                        static_cast<unsigned char>(gh), buf);
-        w.smoother_for_floor(f).set_target(w.grid_for_floor(f));
-        return w.grid_for_floor(f).data.get();
+        auto level = std::make_unique<GameWorld>(static_cast<std::uint32_t>(id) * 977u);
+        level->clear();
+        level->create_new_grid();
+        level->id = id;
+        GameWorld* added = og::mission::make_root(world()).add_level(std::move(level));
+        EXPECT_NE(nullptr, added);
+        return *added;
     }
 
-    void paint(int f, int tx, int ty, unsigned char tile)
+    static void paint(GameWorld& level, int tx, int ty, unsigned char tile)
     {
-        GameWorld& w = world();
-        w.grid_for_floor(f).data[static_cast<std::size_t>(tx + ty * w.grid.w)] = tile;
-        if (f > 0)
-            w.smoother_for_floor(f).set_target(w.grid_for_floor(f));
+        level.grid.data[static_cast<std::size_t>(tx + ty * level.grid.w)] = tile;
     }
 
-    // `floors` floors, all grass, with a stacked air column at (sx, sy) on
-    // floors lowest_air..floors-1.
-    void build_shaft(int floors, int sx, int sy, int lowest_air)
+    // `levels` levels, the entry level on top and each next one stacked under
+    // the one before, with air at (sx, sy) in every level but the bottom one;
+    // and a sleeping level joined to nothing, holding a foe, so the mission
+    // stays open. Returns the stacked levels top to bottom.
+    std::vector<GameWorld*> build_shaft(int levels, int sx, int sy)
     {
-        world().set_floor_count(floors);
-        for (int f = 1; f < floors; ++f) {
-            unsigned char* buf = fill_floor(f, static_cast<unsigned char>(PIX_GRASS1));
-            if (f >= lowest_air)
-                buf[sx + sy * world().grid.w] = static_cast<unsigned char>(PIX_AIR);
+        std::vector<GameWorld*> out{&world()};
+        for (int k = 1; k < levels; ++k) {
+            GameWorld& next = add_level(1 + k);
+            GameWorld& upper = *out.back();
+            upper.below_link = GameWorld::StackLink{static_cast<short>(next.id), 0, 0};
+            next.above_link = GameWorld::StackLink{static_cast<short>(upper.id), 0, 0};
+            out.push_back(&next);
         }
+        for (int k = 0; k + 1 < levels; ++k)
+            paint(*out[static_cast<std::size_t>(k)], sx, sy, PIX_AIR);
+        GameWorld& held = add_level(99);
+        og::mission::MissionLevelScope in_held(held);
+        walker* foe = held.add_ob(Order::Living, FAMILY_SOLDIER);
+        EXPECT_NE(nullptr, foe);
+        foe->set_team_num(1);
+        foe->setxy(20 * GRID_SIZE, 20 * GRID_SIZE);
+        return out;
     }
 
-    // A soldier with its centre on cell (sx, sy) of `floor`, 100 hp.
-    walker* soldier_on_cell(int floor, int sx, int sy)
+    // A soldier of team 0 with its centre on cell (sx, sy) of `level`, 100 hp,
+    // standing still (no seat drives it and it has no AI).
+    walker* soldier_on_cell(GameWorld& level, int sx, int sy)
     {
-        walker* a = world().add_ob(Order::Living, FAMILY_SOLDIER);
+        og::mission::MissionLevelScope in_level(level);
+        walker* a = level.add_ob(Order::Living, FAMILY_SOLDIER);
         if (a == nullptr)
             return nullptr;
         a->clear_myguy();
-        a->set_floor(static_cast<short>(floor));
+        a->set_team_num(0);
+        a->set_act_type(ACT_CONTROL);
         a->stats()->set_max_hitpoints(100.0f);
         a->stats()->set_hitpoints(100.0f);
         a->setxy(sx * GRID_SIZE + GRID_SIZE / 2 - a->sizex() / 2,
@@ -260,14 +272,13 @@ protected:
         return a;
     }
 
-    static void run_z(walker* a, int probes = 60)
+    // Ticks the mission until `a` stands in `level` (or is dead), at most 30
+    // ticks.
+    void tick_until_in(const walker* a, const GameWorld& level)
     {
-        for (int i = 0; i < probes; ++i)
-            a->apply_z_motion();
+        for (int i = 0; i < 30 && og::mission::level_of(*a) != &level && !a->dead(); ++i)
+            world().tick();
     }
-
-    static int centre_cx(const walker* w) { return (w->xpos() + w->sizex() / 2) / GRID_SIZE; }
-    static int centre_cy(const walker* w) { return (w->ypos() + w->sizey() / 2) / GRID_SIZE; }
 
     std::size_t in_obmap(walker* w) { return world().myobmap->walker_to_pos.count(w); }
 };
@@ -275,91 +286,56 @@ protected:
 }  // namespace
 
 // ---------------------------------------------------------------------------
-// walker.cpp:2215 walker::resolve_fall_landing (the damage curve, the clang)
-// ---------------------------------------------------------------------------
-
-// A fall of n stories costs min(15% x (n-1), 50%) of max hp at the settle:
-// 3 stories 30%, 4 stories 45%. Every damaging settle clangs once.
-TEST_F(SemWalker3, a_fall_costs_fifteen_percent_of_max_hp_per_story_past_the_first)
-{
-    struct Case { int stories; float hp_after; };
-    for (const Case c : {Case{3, 70.0f}, Case{4, 55.0f}}) {
-        fresh_world();
-        build_shaft(c.stories + 1, 7, 7, 1);
-        walker* a = soldier_on_cell(c.stories, 7, 7);
-        ASSERT_NE(nullptr, a);
-        events().clear();
-        run_z(a);
-        EXPECT_EQ(0, a->floor()) << c.stories << " stories: the cascade reaches floor 0";
-        EXPECT_FLOAT_EQ(c.hp_after, a->stats()->hitpoints())
-            << c.stories << " stories: " << (c.stories - 1) * 15 << "% of 100 hp";
-        ASSERT_EQ(1u, a->damage_numbers.size()) << c.stories << " stories: one settle";
-        EXPECT_FLOAT_EQ(100.0f - c.hp_after, a->damage_numbers.back().value);
-        EXPECT_EQ(1u, count_sound(SOUND_CLANG)) << c.stories << " stories: one clang at the settle";
-    }
-
-    // Two stories: the 15% settle sounds the clang exactly once too.
-    fresh_world();
-    build_shaft(3, 7, 7, 1);
-    walker* two = soldier_on_cell(2, 7, 7);
-    ASSERT_NE(nullptr, two);
-    events().clear();
-    run_z(two);
-    EXPECT_FLOAT_EQ(85.0f, two->stats()->hitpoints());
-    EXPECT_EQ(1u, count_sound(SOUND_CLANG)) << "2 stories: the clang";
-}
-
-// ---------------------------------------------------------------------------
-// walker.cpp:2223 walker::resolve_fall_landing (the character's record)
+// walker.cpp walker::resolve_fall_landing (the character's record)
 // ---------------------------------------------------------------------------
 
 // A character's fall counts in its scenario damage-taken tally and lowers its
 // lowest-hp mark; a second fall from higher hp adds to the tally but leaves
 // the lower mark. A walker with no record takes the same damage and gains
-// no record.
+// no record. Each fall is of two levels: 15 hp of 100.
 TEST_F(SemWalker3, a_characters_fall_damage_counts_in_its_scenario_record)
 {
-    build_shaft(3, 7, 7, 1);
-    walker* a = soldier_on_cell(2, 7, 7);
+    const std::vector<GameWorld*> levels = build_shaft(3, 7, 7);
+    walker* a = soldier_on_cell(world(), 7, 7);
     ASSERT_NE(nullptr, a);
     a->set_owned_myguy(std::make_unique<guy>(FAMILY_SOLDIER));
     a->myguy->scen_damage_taken = 0.0f;
     a->myguy->scen_min_hp = 100.0f;
-    run_z(a);
-    ASSERT_EQ(0, a->floor());
+    const short x = a->xpos();
+    const short y = a->ypos();
+    tick_until_in(a, *levels[2]);
+    ASSERT_EQ(levels[2], og::mission::level_of(*a));
     EXPECT_FLOAT_EQ(15.0f, a->myguy->scen_damage_taken) << "character: the 15 hp counted";
     EXPECT_FLOAT_EQ(85.0f, a->myguy->scen_min_hp) << "character: the low mark is 85";
 
-    // Back to full on the top floor: the same fall again.
+    // Back to full on the top level: the same fall again.
     a->stats()->set_hitpoints(100.0f);
-    a->set_floor(2);
-    a->setxy(static_cast<std::int32_t>(a->xpos() + 1), static_cast<std::int32_t>(a->ypos()));
-    a->setxy(static_cast<std::int32_t>(a->xpos() - 1), static_cast<std::int32_t>(a->ypos()));
-    run_z(a);
-    ASSERT_EQ(0, a->floor());
+    ASSERT_TRUE(og::mission::move_now(*a, world(), x, y));
+    tick_until_in(a, *levels[2]);
+    ASSERT_EQ(levels[2], og::mission::level_of(*a));
     EXPECT_FLOAT_EQ(30.0f, a->myguy->scen_damage_taken) << "character: the tally grows";
     EXPECT_FLOAT_EQ(85.0f, a->myguy->scen_min_hp) << "character: 85 again does not lower the mark";
 
-    walker* b = soldier_on_cell(2, 7, 7);
+    walker* b = soldier_on_cell(world(), 7, 7);
     ASSERT_NE(nullptr, b);
-    a->set_floor(0);
-    run_z(b);
-    EXPECT_EQ(0, b->floor());
+    tick_until_in(b, *levels[2]);
+    ASSERT_EQ(levels[2], og::mission::level_of(*b));
     EXPECT_FLOAT_EQ(85.0f, b->stats()->hitpoints()) << "no record: the same damage";
     EXPECT_EQ(nullptr, b->myguy) << "no record: none is made";
 }
 
 // ---------------------------------------------------------------------------
-// walker.cpp:2232 walker::resolve_fall_landing (a lethal fall)
+// walker.cpp walker::resolve_fall_landing (a lethal fall)
 // ---------------------------------------------------------------------------
 
 // A fall that kills credits nobody: no team score, no ScoreChange, no kill on
 // any record, no attacker stamp. (Its "fall lethal" TRACE is not linked in
-// unit binaries; the death itself is pinned by ZAxis.lethal_when_wounded.)
+// unit binaries; the death itself is pinned by
+// MissionExits.a_wounded_walker_dies_of_a_fall_and_nobody_is_credited.)
 TEST_F(SemWalker3, a_lethal_fall_credits_no_score_and_no_kill)
 {
-    build_shaft(3, 7, 7, 1);
-    walker* a = soldier_on_cell(2, 7, 7);
+    const std::vector<GameWorld*> levels = build_shaft(3, 7, 7);
+    walker* a = soldier_on_cell(world(), 7, 7);
     walker* bystander = hero_at(FAMILY_SOLDIER, 0, 600, 600);
     ASSERT_NE(nullptr, a);
     ASSERT_NE(nullptr, bystander);
@@ -369,11 +345,12 @@ TEST_F(SemWalker3, a_lethal_fall_credits_no_score_and_no_kill)
     bystander->myguy->kills = 0;
     bystander->myguy->scen_kills = 0;
     bystander->myguy->exp = 0;
+    bystander->set_act_type(ACT_CONTROL);
     a->stats()->set_hitpoints(10.0f);
     const auto before = scores();
     events().clear();
 
-    run_z(a);
+    tick_until_in(a, *levels[2]);
     ASSERT_EQ(1, a->dead()) << "10 hp, 15 hp fall: dead";
     EXPECT_EQ(before, scores()) << "attribution: no team score";
     EXPECT_EQ(0u, count_events(og::sim::EventKind::ScoreChange)) << "attribution: no ScoreChange";
@@ -382,228 +359,6 @@ TEST_F(SemWalker3, a_lethal_fall_credits_no_score_and_no_kill)
     EXPECT_EQ(0, bystander->myguy->scen_kills);
     EXPECT_EQ(0u, bystander->myguy->exp);
     EXPECT_EQ(0u, a->last_attacker_id()) << "attribution: no attacker stamp";
-}
-
-// ---------------------------------------------------------------------------
-// walker.cpp:2250 walker::apply_z_motion (single floor)
-// ---------------------------------------------------------------------------
-
-// On a one-floor level nothing vertical happens: a soldier standing on air or
-// on a stair keeps floor 0, its hp and its life. The same air on floor 1 of a
-// two-floor world drops it (the contrast).
-TEST_F(SemWalker3, a_single_floor_level_has_no_vertical_motion)
-{
-    ASSERT_EQ(1, world().floor_count());
-    walker* a = soldier_on_cell(0, 7, 7);
-    ASSERT_NE(nullptr, a);
-    paint(0, 7, 7, PIX_AIR);
-    run_z(a, 50);
-    EXPECT_EQ(0, a->dead()) << "one floor, air: alive (no pit death)";
-    EXPECT_EQ(0, a->floor());
-    EXPECT_FLOAT_EQ(100.0f, a->stats()->hitpoints()) << "one floor, air: no damage";
-    EXPECT_EQ(0, a->fall_stories_for_test());
-
-    paint(0, 7, 7, PIX_ZSTAIR_UP);
-    run_z(a, 50);
-    EXPECT_EQ(0, a->floor()) << "one floor, stair: no climb";
-    EXPECT_EQ(0, a->dead());
-
-    fresh_world();
-    build_shaft(2, 7, 7, 1);
-    walker* b = soldier_on_cell(1, 7, 7);
-    ASSERT_NE(nullptr, b);
-    b->apply_z_motion();
-    EXPECT_EQ(0, b->floor()) << "two floors: the air rule runs";
-}
-
-// ---------------------------------------------------------------------------
-// walker.cpp:2252 walker::apply_z_motion (dead, ignored)
-// ---------------------------------------------------------------------------
-
-// A corpse or an ignored walker over air keeps its floor.
-TEST_F(SemWalker3, a_corpse_or_an_ignored_walker_never_falls)
-{
-    build_shaft(2, 7, 7, 1);
-    walker* corpse = soldier_on_cell(1, 7, 7);
-    ASSERT_NE(nullptr, corpse);
-    corpse->set_dead(1);
-    run_z(corpse, 10);
-    EXPECT_EQ(1, corpse->floor()) << "dead over air: floor kept";
-
-    walker* ignored = soldier_on_cell(1, 7, 7);
-    ASSERT_NE(nullptr, ignored);
-    ignored->set_ignore(1);
-    run_z(ignored, 10);
-    EXPECT_EQ(1, ignored->floor()) << "ignored over air: floor kept";
-
-    ignored->set_ignore(0);
-    ignored->apply_z_motion();
-    EXPECT_EQ(0, ignored->floor()) << "alive and not ignored: it falls";
-}
-
-// ---------------------------------------------------------------------------
-// walker.cpp:2255 walker::apply_z_motion (the cooldown gate)
-// ---------------------------------------------------------------------------
-
-// After a story fallen, the next two probes change nothing even over air;
-// the third falls on.
-TEST_F(SemWalker3, a_running_z_cooldown_holds_the_walker_on_its_floor)
-{
-    build_shaft(3, 7, 7, 1);
-    walker* a = soldier_on_cell(2, 7, 7);
-    ASSERT_NE(nullptr, a);
-    a->apply_z_motion();
-    ASSERT_EQ(1, a->floor()) << "the first story";
-    a->apply_z_motion();
-    EXPECT_EQ(1, a->floor()) << "cooldown running (2 -> 1): no change over air";
-    a->apply_z_motion();
-    EXPECT_EQ(1, a->floor()) << "cooldown running (1 -> 0): no change over air";
-    a->apply_z_motion();
-    EXPECT_EQ(0, a->floor()) << "cooldown expired: the second story";
-}
-
-// ---------------------------------------------------------------------------
-// walker.cpp:2284 walker::apply_z_motion (stairs)
-// ---------------------------------------------------------------------------
-
-// An UP stair on the top floor and a DOWN stair on floor 0 do nothing and
-// start no cooldown (the very next probe elsewhere acts at once). A flyer on
-// an UP stair never climbs.
-TEST_F(SemWalker3, a_stair_with_no_floor_beyond_it_does_nothing_and_flyers_ignore_stairs)
-{
-    world().set_floor_count(2);
-    unsigned char* f1 = fill_floor(1, PIX_GRASS1);
-    f1[7 + 7 * world().grid.w] = PIX_ZSTAIR_UP;
-    f1[8 + 7 * world().grid.w] = PIX_AIR;
-    walker* top = soldier_on_cell(1, 7, 7);
-    ASSERT_NE(nullptr, top);
-    top->apply_z_motion();
-    EXPECT_EQ(1, top->floor()) << "UP on the top floor: no change";
-    top->setxy(static_cast<std::int32_t>(top->xpos() + GRID_SIZE), static_cast<std::int32_t>(top->ypos()));
-    ASSERT_EQ(8, centre_cx(top));
-    top->apply_z_motion();
-    EXPECT_EQ(0, top->floor()) << "UP on the top floor started no cooldown: the air drops it at once";
-
-    paint(0, 9, 9, PIX_ZSTAIR_DOWN);
-    paint(0, 10, 9, PIX_ZSTAIR_UP);
-    walker* bottom = soldier_on_cell(0, 9, 9);
-    ASSERT_NE(nullptr, bottom);
-    bottom->apply_z_motion();
-    EXPECT_EQ(0, bottom->floor()) << "DOWN on floor 0: no change";
-    bottom->setxy(static_cast<std::int32_t>(bottom->xpos() + GRID_SIZE), static_cast<std::int32_t>(bottom->ypos()));
-    ASSERT_EQ(10, centre_cx(bottom));
-    bottom->apply_z_motion();
-    EXPECT_EQ(1, bottom->floor()) << "DOWN on floor 0 started no cooldown: the UP takes it at once";
-
-    paint(0, 20, 20, PIX_ZSTAIR_UP);
-    walker* flyer = soldier_on_cell(0, 20, 20);
-    ASSERT_NE(nullptr, flyer);
-    flyer->stats()->set_bit_flags(BIT_FLYING, 1);
-    ASSERT_EQ(20, centre_cx(flyer));
-    ASSERT_EQ(20, centre_cy(flyer));
-    run_z(flyer, 10);
-    EXPECT_EQ(0, flyer->floor()) << "flyer on an UP stair: never climbs";
-}
-
-// ---------------------------------------------------------------------------
-// walker.cpp:2313 walker::apply_z_motion (a denied stair's cooldown)
-// ---------------------------------------------------------------------------
-
-// A climb denied for want of any clear arrival waits exactly 6 probes: with
-// the far side cleared right after the denial, probes 1..6 keep the floor and
-// the 7th climbs, aligned.
-TEST_F(SemWalker3, a_denied_stair_climb_retries_after_six_ticks)
-{
-    world().set_floor_count(2);
-    walker* a = soldier_on_cell(0, 8, 8);
-    walker* b = soldier_on_cell(1, 8, 8);
-    ASSERT_NE(nullptr, a);
-    ASSERT_NE(nullptr, b);
-    const short ax = static_cast<short>(a->xpos());
-    const short ay = static_cast<short>(a->ypos());
-    paint(0, 8, 8, PIX_ZSTAIR_UP);
-    unsigned char* f1 = fill_floor(1, PIX_GRASS1);
-    for (int dy = -2; dy <= 2; ++dy)
-        for (int dx = -2; dx <= 2; ++dx)
-            f1[(8 + dx) + (8 + dy) * world().grid.w] = PIX_H_WALL1;
-    f1[8 + 8 * world().grid.w] = PIX_ZSTAIR_DOWN;
-    world().smoother_for_floor(1).set_target(world().grid_for_floor(1));
-
-    a->apply_z_motion();
-    ASSERT_EQ(0, a->floor()) << "nothing clear: denied";
-    b->setxy(14 * GRID_SIZE, 14 * GRID_SIZE);
-    for (int t = 1; t <= 6; ++t) {
-        a->apply_z_motion();
-        ASSERT_EQ(0, a->floor()) << "denied: cooldown 6, probe " << t << " waits";
-    }
-    a->apply_z_motion();
-    EXPECT_EQ(1, a->floor()) << "the 7th probe climbs";
-    EXPECT_EQ(ax, a->xpos());
-    EXPECT_EQ(ay, a->ypos());
-}
-
-// ---------------------------------------------------------------------------
-// walker.cpp:2338 walker::apply_z_motion (the fall's landing)
-// ---------------------------------------------------------------------------
-
-// Straight down clear: the faller lands at the same x/y and waits two probes
-// before falling on. A nudged landing waits two probes too. A fall refused for
-// want of any landing waits six probes before it looks again.
-TEST_F(SemWalker3, a_fall_lands_in_place_and_paces_two_ticks_and_a_hover_six)
-{
-    // Straight down, then on (air under the landing cell too).
-    build_shaft(3, 7, 7, 1);
-    walker* a = soldier_on_cell(2, 7, 7);
-    ASSERT_NE(nullptr, a);
-    const std::int32_t x0 = a->xpos();
-    const std::int32_t y0 = a->ypos();
-    a->apply_z_motion();
-    ASSERT_EQ(1, a->floor());
-    EXPECT_EQ(x0, a->xpos()) << "straight down clear: same x";
-    EXPECT_EQ(y0, a->ypos()) << "straight down clear: same y";
-    a->apply_z_motion();
-    a->apply_z_motion();
-    EXPECT_EQ(1, a->floor()) << "after a landing: cooldown 2";
-    a->apply_z_motion();
-    EXPECT_EQ(0, a->floor()) << "after a landing: the third probe falls on";
-
-    // Nudged: floor 1 under the fall line is a wall, its first ring-1
-    // candidate (6,6) is air, so the nudged walker falls on after its pause.
-    fresh_world();
-    build_shaft(3, 7, 7, 2);
-    paint(1, 7, 7, PIX_H_WALL1);
-    paint(1, 6, 6, PIX_AIR);
-    walker* n = soldier_on_cell(2, 7, 7);
-    ASSERT_NE(nullptr, n);
-    ASSERT_EQ(16, n->sizex());
-    n->apply_z_motion();
-    ASSERT_EQ(1, n->floor()) << "nudged landing on floor 1";
-    ASSERT_EQ(6 * GRID_SIZE, n->xpos()) << "nudged to (6,6)";
-    ASSERT_EQ(6 * GRID_SIZE, n->ypos());
-    n->apply_z_motion();
-    n->apply_z_motion();
-    EXPECT_EQ(1, n->floor()) << "after a nudged landing: cooldown 2";
-    n->apply_z_motion();
-    EXPECT_EQ(0, n->floor()) << "after a nudged landing: the third probe falls on";
-
-    // Hover: floor 0 all wall, then opened right after the refusal.
-    fresh_world();
-    build_shaft(2, 7, 7, 1);
-    walker* h = soldier_on_cell(1, 7, 7);
-    ASSERT_NE(nullptr, h);
-    const int cells = world().grid.w * world().grid.h;
-    std::fill(world().grid.data.get(), world().grid.data.get() + cells,
-              static_cast<unsigned char>(PIX_H_WALL1));
-    h->apply_z_motion();
-    ASSERT_EQ(1, h->floor()) << "nothing clear: hovering";
-    std::fill(world().grid.data.get(), world().grid.data.get() + cells,
-              static_cast<unsigned char>(PIX_GRASS1));
-    for (int t = 1; t <= 6; ++t) {
-        h->apply_z_motion();
-        ASSERT_EQ(1, h->floor()) << "after a refused fall: cooldown 6, probe " << t << " waits";
-    }
-    h->apply_z_motion();
-    EXPECT_EQ(0, h->floor()) << "the 7th probe falls";
 }
 
 // ---------------------------------------------------------------------------
@@ -859,19 +614,16 @@ TEST_F(SemWalker3, a_damaging_hit_flashes_and_a_living_victim_recoils_away)
 // walker_combat.cpp:139 walker::do_hit_effects (the hit flash)
 // ---------------------------------------------------------------------------
 
-// Every hit spawns one FAMILY_HIT on the victim's floor, on the hitter's
+// Every hit spawns one FAMILY_HIT at the victim, on the hitter's
 // team, animation 1 + rng(3) from the cosmetic stream: centred on the victim
 // in melee, halfway between the projectile and the victim's centre for a
 // projectile. An effect spawns one only when its family says so (knife_back
 // yes, explosion no), as in the old game (only FAMILY_KNIFE_BACK).
 TEST_F(SemWalker3, every_hit_spawns_a_hit_flash_except_from_a_quiet_effect)
 {
-    world().set_floor_count(2);
-    fill_floor(1, PIX_GRASS1);
     walker* s = living_at(FAMILY_SOLDIER, 0, 100, 100);
     walker* o = living_at(FAMILY_ORC, 1, 120, 100);
     ASSERT_TRUE(s && o);
-    o->set_floor(1);
 
     // Melee.
     std::size_t hits = count_family(world().oblist, Order::FX, FAMILY_HIT);
@@ -883,7 +635,6 @@ TEST_F(SemWalker3, every_hit_spawns_a_hit_flash_except_from_a_quiet_effect)
     walker* f = flashes.back();
     EXPECT_EQ(o->xpos() + o->sizex() / 2, f->xpos() + f->sizex() / 2) << "melee: centred on the victim (x)";
     EXPECT_EQ(o->ypos() + o->sizey() / 2, f->ypos() + f->sizey() / 2) << "melee: centred on the victim (y)";
-    EXPECT_EQ(1, f->floor()) << "the victim's floor";
     EXPECT_EQ(0, f->team_num()) << "the hitter's team";
     EXPECT_EQ(o, f->owner());
     EXPECT_EQ(want_ani, f->ani_type()) << "ani 1 + rng(3)";

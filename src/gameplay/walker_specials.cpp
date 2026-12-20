@@ -427,7 +427,7 @@ bool walker::teleport()
 	//   until one is clear, testing every draw, and lands on the cell's pixel origin; where the old
 	//   game would loop forever (no clear cell) this game gives up after 64 draws per cell and
 	//   leaves the caster where it was.
-	// tests: WalkerSpecialsUnit.walker_specials_r11_special_and_teleport_paths, WalkerSpecialsUnit.teleport_single_floor_rng_stream_is_legacy_shaped
+	// tests: WalkerSpecialsUnit.walker_specials_r11_special_and_teleport_paths, WalkerSpecialsUnit.teleport_rng_stream_is_legacy_shaped
 	// tests: WalkerSpecialsUnit.teleport_blocked_marker_denied_without_probe_eat, Blink.a_random_blink_tests_every_draw_and_lands_on_a_cell_first_drawn_after_two_hundred_tries, Blink.a_random_blink_with_no_clear_cell_gives_up_and_stays_put
 	do
 	{
@@ -439,7 +439,7 @@ bool walker::teleport()
 
 	// rule: With no usable marker the blink draws random grid cells until one is clear, testing
 	//   every draw; with none after 64 draws per cell it fails and stays put.
-	// tests: WalkerSpecialsUnit.walker_specials_r11_special_and_teleport_paths, WalkerSpecialsUnit.teleport_single_floor_rng_stream_is_legacy_shaped
+	// tests: WalkerSpecialsUnit.walker_specials_r11_special_and_teleport_paths, WalkerSpecialsUnit.teleport_rng_stream_is_legacy_shaped
 	// tests: WalkerSpecialsUnit.teleport_blocked_marker_denied_without_probe_eat
 	// tests: Blink.a_random_blink_tests_every_draw_and_lands_on_a_cell_first_drawn_after_two_hundred_tries, Blink.a_random_blink_with_no_clear_cell_gives_up_and_stays_put
 	if (keep_going > 0)

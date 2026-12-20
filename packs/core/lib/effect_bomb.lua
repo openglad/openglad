@@ -101,7 +101,6 @@ local function explosion_on_death(self)
     --   shove, no quarter damage.
     -- tests: EffectMorePaths.effect_death_explosion_shoves_nearby_targets
     -- tests: PackLuaExplosion.a_blast_throws_even_an_invulnerable_bystander_clear
-    -- tests: ZAxisFxFloor.explosion_damage_never_crosses_floors
     -- tests: SemLibsBomb.a_blast_leaves_other_floors_treasure_effects_and_the_dead_alone
     -- tests: PackLuaExplosion.a_skip_exit_blast_leaves_its_owner_alone_entirely
     -- tests: PackLuaExplosion.a_blast_softens_but_does_not_spare_its_own_side

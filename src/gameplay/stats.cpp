@@ -1863,7 +1863,6 @@ bool statistics::path_toward_stair(int foe_floor)
 	// rule: A ground walker whose foe is on another floor and unreachable heads for the nearest
 	//   Z-stair leading toward the foe (an up-stair if the foe is above, a down-stair if below) and
 	//   climbs; with no such stair on its floor it gives up on the stair route.
-	// tests: ZAxis.path_toward_stair_answers_only_when_a_stair_leads_that_way
 	// tests: SemAi4.a_walker_heads_for_the_nearest_up_stair_when_its_foe_is_above
 	// tests: SemAi4.a_walker_heads_for_a_down_stair_when_its_foe_is_below
 	// tests: SemAi4.a_stair_with_no_route_to_it_gives_no_stair_route
@@ -1895,7 +1894,6 @@ bool statistics::path_toward_stair(int foe_floor)
 			// rule: A ground walker whose foe is on another floor and unreachable heads for the
 			//   nearest Z-stair leading toward the foe (an up-stair if the foe is above, a
 			//   down-stair if below) and climbs.
-			// tests: ZAxis.path_toward_stair_answers_only_when_a_stair_leads_that_way
 			// tests: SemAi4.a_walker_heads_for_the_nearest_up_stair_when_its_foe_is_above
 			// tests: SemAi4.a_walker_heads_for_a_down_stair_when_its_foe_is_below
 			// tests: SemAi4.a_stair_with_no_route_to_it_gives_no_stair_route
@@ -1905,7 +1903,6 @@ bool statistics::path_toward_stair(int foe_floor)
 			// rule: A ground walker whose foe is on another floor and unreachable heads for the
 			//   nearest Z-stair leading toward the foe (an up-stair if the foe is above, a
 			//   down-stair if below) and climbs.
-			// tests: ZAxis.path_toward_stair_answers_only_when_a_stair_leads_that_way
 			// tests: SemAi4.a_walker_heads_for_the_nearest_up_stair_when_its_foe_is_above
 			// tests: SemAi4.a_walker_heads_for_a_down_stair_when_its_foe_is_below
 			// tests: SemAi4.a_stair_with_no_route_to_it_gives_no_stair_route
@@ -1919,7 +1916,6 @@ bool statistics::path_toward_stair(int foe_floor)
 	// rule: A ground walker whose foe is on another floor and unreachable heads for the nearest
 	//   Z-stair leading toward the foe (an up-stair if the foe is above, a down-stair if below) and
 	//   climbs.
-	// tests: ZAxis.path_toward_stair_answers_only_when_a_stair_leads_that_way
 	// tests: SemAi4.a_walker_heads_for_the_nearest_up_stair_when_its_foe_is_above
 	// tests: SemAi4.a_walker_heads_for_a_down_stair_when_its_foe_is_below
 	// tests: SemAi4.a_stair_with_no_route_to_it_gives_no_stair_route
@@ -2095,8 +2091,6 @@ bool statistics::walk_to_foe()
 			//   bot holds (BL) are reached by A*; a ground walker that cannot path to a foe on another floor
 			//   routes to the nearest stair toward it; a flyer never paths to a foe on another floor (it
 			//   cannot change floors) and instead shadows the foe's 2D position from its own floor.
-			// tests: ZAxis.flyer_with_cross_floor_foe_shadows_it_and_never_parks_on_stair
-			// tests: ZAxis.cross_floor_ai_MOVING_foe_air_unreachable_still_climbs_toward_stair
 			// tests: StatsMorePaths.stats_walk_to_foe_short_circuit_and_path_branches, SemBotReach.a_key_holder_whose_way_runs_through_its_door_plans_its_route_instead_of_the_near_branch, SemBotBreak.a_melee_door_holder_skips_the_near_branch_and_plans_its_route_into_the_door
         {
             controller_->find_path_to_foe();
@@ -2106,8 +2100,6 @@ bool statistics::walk_to_foe()
             // Z-stair toward the foe's floor and climb. Gated on cross_floor, so
             // single-floor pathing is untouched (byte-identical for parity).
             // rule: A far (>= 100 px) foe on an uncrowded map is reached by A*.
-            // tests: ZAxis.flyer_with_cross_floor_foe_shadows_it_and_never_parks_on_stair
-            // tests: ZAxis.cross_floor_ai_MOVING_foe_air_unreachable_still_climbs_toward_stair
             // tests: StatsMorePaths.stats_walk_to_foe_short_circuit_and_path_branches
             if (cross_floor && controller_->path_to_foe.empty())
                 path_toward_stair(foe->floor());

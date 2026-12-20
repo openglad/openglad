@@ -522,17 +522,15 @@ TEST(SemWorld, a_no_collide_sleeper_wakes_in_place_on_a_held_spot)
     }
 }
 
-// Every wake spawns one FAMILY_FLASH, on the waker's own floor.
-TEST(SemWorld, a_wake_flashes_once_on_the_wakers_floor)
+// Every wake spawns one FAMILY_FLASH, centred on the waker.
+TEST(SemWorld, a_wake_flashes_once_centred_on_the_waker)
 {
     TestGameWorld tw;
     open_field(tw);
     GameWorld& world = tw.world();
-    world.set_floor_count(2);
     walker* hero = add_living(tw, FAMILY_SOLDIER, 0, 32, 32);
     walker* sleeper = make_sleeper(tw, 160, 160, 2);
     ASSERT_TRUE(hero && sleeper);
-    sleeper->set_floor(1);
     world.tick();
     world.tick();
     ASSERT_EQ(0, count_family(world.oblist, Order::FX, FAMILY_FLASH, false));
@@ -546,7 +544,10 @@ TEST(SemWorld, a_wake_flashes_once_on_the_wakers_floor)
     {
         if (uptr->query_order() == Order::FX && uptr->family() == FAMILY_FLASH)
         {
-            EXPECT_EQ(1, uptr->floor()) << "the flash is on the waker's floor";
+            EXPECT_EQ(sleeper->xpos() + sleeper->sizex() / 2, uptr->xpos() + uptr->sizex() / 2)
+                << "the flash is centred on the waker (x)";
+            EXPECT_EQ(sleeper->ypos() + sleeper->sizey() / 2, uptr->ypos() + uptr->sizey() / 2)
+                << "the flash is centred on the waker (y)";
         }
     }
 }
@@ -1066,8 +1067,8 @@ TEST(SemWorld, the_lineup_step_never_runs_where_a_mode_owns_the_level)
 
 namespace {
 
-// One world per occupant: the lander probes (96, 96) on floor 0 with the
-// occupant built by `make` standing on it.
+// One world per occupant: the lander probes (96, 96) with the occupant built
+// by `make` standing on it.
 bool landing_clear_with(const std::function<walker*(TestGameWorld&)>& make,
                         bool* occupant_in_obmap = nullptr)
 {
@@ -1335,22 +1336,18 @@ TEST(SemWorld, hero_corpses_and_corpses_awaiting_respawn_stay_in_the_world)
 // game_world.cpp:2175 dormant_overlaps_box
 // ---------------------------------------------------------------------------
 
-// Only a live, still-dormant walker on the same floor reserves a spot.
-TEST(SemWorld, only_a_live_sleeper_on_the_same_floor_reserves_a_spot)
+// Only a live, still-dormant walker reserves a spot.
+TEST(SemWorld, only_a_live_sleeper_reserves_a_spot)
 {
     TestGameWorld tw;
     open_field(tw);
     GameWorld& world = tw.world();
-    world.set_floor_count(2);
     walker* probe = add_living(tw, FAMILY_SOLDIER, 0, 96, 96);
     walker* other = add_living(tw, FAMILY_ORC, 1, 100, 100);
     ASSERT_TRUE(probe && other);
     EXPECT_FALSE(world.dormant_occupies_spot(probe)) << "awake: no reservation";
     other->set_dormant(true);
-    EXPECT_TRUE(world.dormant_occupies_spot(probe)) << "dormant, same floor, overlapping";
-    other->set_floor(1);
-    EXPECT_FALSE(world.dormant_occupies_spot(probe)) << "dormant on another floor";
-    other->set_floor(0);
+    EXPECT_TRUE(world.dormant_occupies_spot(probe)) << "dormant, overlapping";
     other->set_dead(1);
     EXPECT_FALSE(world.dormant_occupies_spot(probe)) << "dead dormant";
     other->set_dead(0);

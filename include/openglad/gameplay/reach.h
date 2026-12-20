@@ -502,7 +502,6 @@ void for_each_step(World& world, int x1, int y1, int f, bool multifloor, bool no
             //   both orthogonal neighbours open (and, for non-flyers, not air). Deliberate fix
             //   on every level, ported to the old game.
             // tests: SingleFloorPathing.astar_never_emits_diagonals_past_blocked_flanks
-            // tests: ZAxis.multifloor_astar_never_emits_diagonals_past_blocked_flanks
             // tests: GameContext.pathfinding_state_supports_move_construction_and_assignment
             // tests: WalkerPathing.direct_solver_returns_expected_route_and_cost
             // tests: SemPathing.a_non_flyer_never_plans_a_diagonal_past_an_air_flank
@@ -512,7 +511,6 @@ void for_each_step(World& world, int x1, int y1, int f, bool multifloor, bool no
                 //   needs both orthogonal neighbours open (and, for non-flyers, not air); the
                 //   flank across x is asked first, as the classic loop asked it.
                 // tests: SingleFloorPathing.astar_never_emits_diagonals_past_blocked_flanks
-                // tests: ZAxis.multifloor_astar_never_emits_diagonals_past_blocked_flanks
                 // tests: SemPathing.a_non_flyer_never_plans_a_diagonal_past_an_air_flank
                 if (!cells(adj_x, y1, f, StepTest::Flank) || !cells(x1, adj_y, f, StepTest::Flank))
                     continue;

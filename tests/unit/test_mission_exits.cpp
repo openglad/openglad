@@ -8,8 +8,8 @@
 // Exit tiles of a mission (og::mission, mission_exits.cpp; docs/multi-level-
 // design.md 6.1 and 6.2): stairs carry a walker to the level above or below,
 // air drops it onto the level below or is a pit, falls hurt as they always
-// did. The stacked-floor tests (ZAxis.*) state the same rules for floors of
-// one level; each is mirrored here over hand-built missions of stacked levels.
+// did. These are the rules stacked floors of one level used to state, over
+// hand-built missions of stacked levels.
 //
 // The heroes stand still (ACT_CONTROL with no seat), so the only thing that
 // moves them is the exit tile under them. A level holding a foe and joined to
@@ -756,6 +756,34 @@ TEST_F(MissionExits, any_footing_but_air_ends_a_fall_uncharged)
     tick_until_in(a, *levels[2], 8);
     ASSERT_EQ(levels[2], where(a));
     EXPECT_NEAR(max_hp * 0.85f, a->stats()->hitpoints(), 0.01f);
+}
+
+// A blink in the middle of a fall ends the fall at once, uncharged (walker::teleport): the next
+// fall counts only its own levels.
+TEST_F(MissionExits, a_blink_mid_fall_ends_the_fall_uncharged)
+{
+    const auto levels = shaft(3, 7, 7);
+    hold_open();
+    walker* a = hero(root(), 7, 7);
+    const float max_hp = a->stats()->max_hitpoints();
+
+    tick();
+    ASSERT_EQ(levels[1], where(a));
+    ASSERT_EQ(1, a->fall_stories_for_test()) << "mid-fall: one level so far";
+    {
+        MissionLevelScope in_level(*levels[1]);
+        ASSERT_TRUE(a->teleport()) << "the random blink finds a clear cell";
+    }
+    EXPECT_EQ(levels[1], where(a)) << "a blink stays in its level";
+    EXPECT_EQ(0, a->fall_stories_for_test()) << "the blink ends the fall";
+    EXPECT_EQ(max_hp, a->stats()->hitpoints()) << "and charges nothing";
+
+    // Back over the hole: this fall is one level, and one level is free.
+    put(a, 7, 7);
+    tick_until_in(a, *levels[2], 8);
+    ASSERT_EQ(levels[2], where(a));
+    EXPECT_EQ(max_hp, a->stats()->hitpoints())
+        << "the level fallen before the blink is not added to this fall";
 }
 
 // The two ends of a link disagree here (the loader refuses such a mission; a hand-built one can

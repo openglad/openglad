@@ -7,8 +7,8 @@
  */
 
 // Semantic tests, batch world-1: the rules the review found in game_world.h,
-// damage_number_event.cpp, fearless.cpp and game_world.cpp (the per-floor
-// lookups, the damage-number wire codec, the banner's rally aura, the owner
+// damage_number_event.cpp, fearless.cpp and game_world.cpp (decor
+// concealment, the damage-number wire codec, the banner's rally aura, the owner
 // chain guard, the entity lists, grid passability and sight, and the foe
 // finders). Each test is named after the rule it asserts, and each failure
 // message names the arm.
@@ -172,38 +172,8 @@ bool passable_over(unsigned char tile, Probe kind)
 }  // namespace
 
 // ===========================================================================
-// game_world.h: per-floor lookups and decor concealment
+// game_world.h: decor concealment
 // ===========================================================================
-
-// game_world.h:251. A floor index outside 1..extra floors (a hostile
-// snapshot's -1, a save's 99, plain 0) reads floor 0's grid, decor and
-// smoother; an index inside the stack reads that floor's own buffer.
-TEST(SemWorld, a_floor_index_outside_the_stacked_floors_reads_floor_zero)
-{
-    TestGameWorld tw;
-    GameWorld& world = tw.world();
-    world.set_floor_count(3);  // floors 1 and 2 are stacked
-    const GameWorld& cw = world;
-
-    for (int floor : {0, -1, -7, 3, 99})
-    {
-        EXPECT_EQ(&world.grid, &world.grid_for_floor(floor))
-            << "out-of-range floor " << floor << ": grid falls back to floor 0";
-        EXPECT_EQ(&world.grid, &cw.grid_for_floor(floor))
-            << "out-of-range floor " << floor << ": const grid falls back";
-        EXPECT_EQ(&world.decor, &world.decor_for_floor(floor))
-            << "out-of-range floor " << floor << ": decor falls back";
-        EXPECT_EQ(&world.decor, &cw.decor_for_floor(floor))
-            << "out-of-range floor " << floor << ": const decor falls back";
-        EXPECT_EQ(&world.mysmoother, &world.smoother_for_floor(floor))
-            << "out-of-range floor " << floor << ": smoother falls back";
-    }
-    // Control: inside the stack each floor has its own buffers.
-    EXPECT_NE(&world.grid, &world.grid_for_floor(1));
-    EXPECT_NE(&world.grid, &world.grid_for_floor(2));
-    EXPECT_NE(&world.decor, &world.decor_for_floor(2));
-    EXPECT_NE(&world.mysmoother, &world.smoother_for_floor(1));
-}
 
 // game_world.h:282. A decor byte past the registry (a hostile or
 // future-version plane) never conceals, and is never used to subscript the
@@ -611,7 +581,7 @@ TEST_F(SemAddOb, add_ob_files_weapons_apart_and_only_livings_fire_the_spawn_hook
 
 // game_world.cpp:697. With no grid loaded, an ethereal walker still passes
 // (ethereal is checked first); everyone else is stopped.
-TEST(SemWorld, an_ethereal_walker_passes_a_floor_with_no_grid)
+TEST(SemWorld, an_ethereal_walker_passes_a_level_with_no_grid)
 {
     TestGameWorld tw;
     open_field(tw);
@@ -754,15 +724,16 @@ TEST(SemWorld, low_obstacles_stop_ground_walkers_and_pass_weapons_and_flyers)
     }
 }
 
-// game_world.cpp:919. The multi-floor bytes are walkable at the grid layer.
-TEST(SemWorld, the_multi_floor_tiles_are_walkable_at_the_grid_layer)
+// game_world.cpp:919. The bytes of a stack (air, glass, drop blocks, stairs)
+// are walkable at the grid layer.
+TEST(SemWorld, the_stack_tiles_are_walkable_at_the_grid_layer)
 {
     for (unsigned char tile :
          std::initializer_list<unsigned char>{PIX_AIR, PIX_GLASS, PIX_DROPBLOCK_UP, PIX_DROPBLOCK_RIGHT,
           PIX_DROPBLOCK_DOWN, PIX_DROPBLOCK_LEFT, PIX_ZSTAIR_UP,
           PIX_ZSTAIR_DOWN})
         EXPECT_TRUE(passable_over(tile, Probe::Plain))
-            << "multi-floor byte " << int(tile) << " must be walkable";
+            << "stack byte " << int(tile) << " must be walkable";
 }
 
 // game_world.cpp:960. A decor plane whose size does not match the grid is
@@ -906,43 +877,6 @@ TEST(SemWorld, walkers_in_the_same_or_adjacent_cells_always_see_each_other)
         << "same-cell arm: no intermediate cell";
     EXPECT_FALSE(world.clear_sight_line(a, d))
         << "control: the wall at (3,5) between (2,5) and (4,5) blocks";
-}
-
-// ===========================================================================
-// game_world.cpp: floors
-// ===========================================================================
-
-// game_world.cpp:1122. Shrinking the floor count drops the upper floors (a
-// later grow brings back empty grids, not the old ones); growing adds floors
-// with empty grids.
-TEST(SemWorld, shrinking_the_floor_count_drops_the_upper_floors)
-{
-    TestGameWorld tw;
-    GameWorld& world = tw.world();
-    world.set_floor_count(3);
-    ASSERT_EQ(3, world.floor_count());
-    PixieData& top = world.grid_for_floor(2);
-    top.frames = 1;
-    top.w = 4;
-    top.h = 4;
-    top.data = std::make_unique<unsigned char[]>(16);
-    ASSERT_TRUE(world.grid_for_floor(2).valid());
-
-    world.set_floor_count(2);
-    EXPECT_EQ(2, world.floor_count()) << "shrink arm: count follows";
-    EXPECT_EQ(&world.grid, &world.grid_for_floor(2))
-        << "shrink arm: floor 2 is gone (falls back to floor 0)";
-    world.set_floor_count(3);
-    EXPECT_EQ(3, world.floor_count());
-    EXPECT_FALSE(world.grid_for_floor(2).valid())
-        << "shrink arm: the dropped floor's grid did not survive";
-
-    world.set_floor_count(1);
-    ASSERT_EQ(1, world.floor_count());
-    world.set_floor_count(3);
-    EXPECT_EQ(3, world.floor_count()) << "grow arm: count follows";
-    EXPECT_FALSE(world.grid_for_floor(1).valid()) << "grow arm: empty floor 1";
-    EXPECT_FALSE(world.grid_for_floor(2).valid()) << "grow arm: empty floor 2";
 }
 
 // ===========================================================================
@@ -1781,47 +1715,6 @@ TEST(SemWorld, the_corpse_finder_reaches_only_under_squared_distance_800)
     stain->setxy(428, 400);
     ASSERT_EQ(784, finder->distance_to_ob_center(stain));
     EXPECT_EQ(stain, world.find_nearest_blood(finder)) << "784: in reach";
-}
-
-// game_world.cpp:2104 (#456). The corpse finder answers only a stain on the
-// finder's own floor: a nearer stain on another floor is never answered and
-// never hides the one on the finder's floor; with that one dead, nothing on
-// the floor answers; on the other floor, the other stain does. Draw-free.
-TEST(SemWorld, the_corpse_finder_reaches_only_a_stain_on_the_finders_floor)
-{
-    TestGameWorld tw;
-    open_field(tw, 60, 60);
-    GameWorld& world = tw.world();
-    world.set_floor_count(2);
-    walker* finder = add_living(tw, FAMILY_SOLDIER, 0, 0, 0);
-    walker* below = world.add_fx_ob(Order::Treasure, FAMILY_STAIN);
-    walker* here = world.add_fx_ob(Order::Treasure, FAMILY_STAIN);
-    ASSERT_TRUE(finder && below && here);
-    finder->change_floor(1);
-    finder->setxy(400, 400);
-    for (walker* s : {below, here})
-    {
-        s->set_sizex(16);
-        s->set_sizey(16);
-    }
-    below->set_floor(0);
-    below->setxy(401, 400);
-    here->set_floor(1);
-    here->setxy(410, 400);
-    ASSERT_EQ(1, static_cast<int>(finder->floor()));
-    ASSERT_EQ(1, finder->distance_to_ob_center(below));
-    ASSERT_EQ(100, finder->distance_to_ob_center(here));
-    const std::uint32_t start = world.rng_.state_;
-
-    EXPECT_EQ(here, world.find_nearest_blood(finder))
-        << "floor 1: the stain below is nearer but on floor 0; the one on floor 1 answers";
-    here->set_dead(1);
-    EXPECT_EQ(nullptr, world.find_nearest_blood(finder))
-        << "floor 1, its stain dead: the stain on floor 0 never answers";
-    finder->change_floor(0);
-    ASSERT_EQ(0, static_cast<int>(finder->floor()));
-    EXPECT_EQ(below, world.find_nearest_blood(finder)) << "floor 0: its own stain answers";
-    EXPECT_EQ(start, world.rng_.state_) << "the finder draws nothing";
 }
 
 // game_world.cpp:1297. Classic quirk (kept): the leader finder has no dead

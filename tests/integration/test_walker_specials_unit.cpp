@@ -133,8 +133,7 @@ TEST(WalkerSpecialsUnit, walker_specials_r11_special_and_teleport_paths)
     EXPECT_EQ(cell_y * GRID_SIZE, static_cast<int>(w->ypos()))
         << "the markerless blink lands on the drawn grid cell's origin";
     EXPECT_EQ(expect_state, world.rng_.state_)
-        << "one draw per axis and no more: a single-floor level takes no "
-           "floor draw (the byte-identical-stream gate)";
+        << "one draw per axis and no more (the byte-identical-stream gate)";
 
     // Ranged hop: both axes are drawn in [-range, range) around the CURRENT
     // position, from the same world stream.
@@ -202,15 +201,14 @@ TEST(WalkerSpecialsUnit, walker_specials_r11_turn_undead_paths)
 }
 
 // ---------------------------------------------------------------------------
-// Teleport destination probing (bugs A6/A7).
+// Teleport destination probing (bug A6).
 //
 // A6: the destination probe must be ground-rules (the transient flight_left
 //     bypass may not bless trees/boulders/water as landing spots) and
 //     side-effect-free (a rejected probe must not eat treasures overlapping
-//     the probed spot, the legacy ob_pass_check behavior).
-// A7: on stacked-floor levels the random blink considers EVERY floor; on
-//     single-floor levels the RNG stream is byte-identical to the legacy code
-//     (exactly two draws per attempt, no floor draw).
+//     the probed spot, the legacy ob_pass_check behavior). The random blink's
+//     RNG stream is byte-identical to the legacy code (exactly two draws per
+//     attempt).
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -233,29 +231,17 @@ living* add_actor(SpecialsFixture& fx, std::uint8_t family, unsigned char team,
     return out;
 }
 
-// Fill a floor's grid with one tile. Floor 0 repaints the base grid in
-// place; upper floors get a fresh grid of the base dimensions (PixieData
-// takes ownership of the heap buffer), mirroring tests/unit/test_zaxis.cpp.
-void paint_floor(GameWorld& w, int floor, unsigned char tile)
+// Fill the level's grid with one tile, in place.
+void paint_grid(GameWorld& w, unsigned char tile)
 {
-    const int gw = w.grid.w;
-    const int gh = w.grid.h;
-    const std::size_t size = static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh);
-    if (floor == 0)
-    {
-        std::fill(w.grid.data.get(), w.grid.data.get() + size, tile);
-        return;
-    }
-    auto* buf = new unsigned char[size];
-    std::fill(buf, buf + size, tile);
-    w.grid_for_floor(floor) = PixieData(1, static_cast<unsigned char>(gw),
-                                        static_cast<unsigned char>(gh), buf);
-    w.smoother_for_floor(floor).set_target(w.grid_for_floor(floor));
+    const std::size_t size =
+        static_cast<std::size_t>(w.grid.w) * static_cast<std::size_t>(w.grid.h);
+    std::fill(w.grid.data.get(), w.grid.data.get() + size, tile);
 }
 
-void paint_cell(GameWorld& w, int floor, int cx, int cy, unsigned char tile)
+void paint_cell(GameWorld& w, int cx, int cy, unsigned char tile)
 {
-    w.grid_for_floor(floor).data[static_cast<std::size_t>(cx + cy * w.grid.w)] = tile;
+    w.grid.data[static_cast<std::size_t>(cx + cy * w.grid.w)] = tile;
 }
 
 // Ground-rules landing check used by the assertions below: grid passability
@@ -265,8 +251,7 @@ bool grounded_passable(GameWorld& w, walker* ob)
     const short saved = ob->flight_left();
     ob->set_flight_left(0);
     const bool ok = w.query_grid_passable(static_cast<float>(ob->xpos()),
-                                          static_cast<float>(ob->ypos()),
-                                          ob, ob->floor());
+                                          static_cast<float>(ob->ypos()), ob);
     ob->set_flight_left(saved);
     return ok;
 }
@@ -283,9 +268,9 @@ TEST(WalkerSpecialsUnit, teleport_never_lands_on_obstacles_despite_flight)
     living* mage = add_actor(fx, FAMILY_MAGE, 0, 96, 96);
 
     // Boulder arena with a single grass row at cell y=30.
-    paint_floor(w, 0, PIX_BOULDER_1);
+    paint_grid(w, PIX_BOULDER_1);
     for (int cx = 0; cx < w.grid.w; ++cx)
-        paint_cell(w, 0, cx, 30, PIX_GRASS1);
+        paint_cell(w, cx, 30, PIX_GRASS1);
 
     mage->set_flight_left(200); // transient flight ACTIVE during the blink
 
@@ -318,8 +303,8 @@ TEST(WalkerSpecialsUnit, teleport_blocked_marker_denied_without_probe_eat)
     GameWorld& w = fx.level.world();
 
     // Boulder arena with exactly one clear cell at (20,20) -> pixel 320,320.
-    paint_floor(w, 0, PIX_BOULDER_1);
-    paint_cell(w, 0, 20, 20, PIX_GRASS1);
+    paint_grid(w, PIX_BOULDER_1);
+    paint_cell(w, 20, 20, PIX_GRASS1);
 
     living* mage = add_actor(fx, FAMILY_MAGE, 0, 96, 96);
     walker* marker = add_marker(fx, mage, 320, 320, 5);
@@ -359,8 +344,8 @@ TEST(WalkerSpecialsUnit, teleport_marker_over_boulder_denied_despite_flight)
     SpecialsFixture fx;
     GameWorld& w = fx.level.world();
 
-    paint_floor(w, 0, PIX_GRASS1);
-    paint_cell(w, 0, 20, 20, PIX_BOULDER_1); // marker cell: solid
+    paint_grid(w, PIX_GRASS1);
+    paint_cell(w, 20, 20, PIX_BOULDER_1); // marker cell: solid
 
     living* mage = add_actor(fx, FAMILY_MAGE, 0, 96, 96);
     mage->set_flight_left(50);
@@ -375,58 +360,14 @@ TEST(WalkerSpecialsUnit, teleport_marker_over_boulder_denied_despite_flight)
     EXPECT_EQ(5, marker->lifetime()) << "denied marker must not be consumed";
 }
 
-// A7: on a stacked-floor level whose caster floor has no clear cell, the
-// random blink must reach the other floors — and across a 30-seed sweep it
-// must reach EVERY upper floor. Also pins the obmap re-bucketing order
-// (change_floor before setxy).
-TEST(WalkerSpecialsUnit, teleport_reaches_all_floors_on_multifloor_levels)
+// Parity gate: the blink must consume EXACTLY the legacy two RNG draws per
+// attempt (x then y) and land where the legacy stream lands — byte-identity
+// of every golden.
+TEST(WalkerSpecialsUnit, teleport_rng_stream_is_legacy_shaped)
 {
     SpecialsFixture fx;
     GameWorld& w = fx.level.world();
-    w.set_floor_count(3);
-    ASSERT_EQ(3, w.floor_count());
-
-    paint_floor(w, 0, PIX_BOULDER_1); // caster floor: fully blocked
-    paint_floor(w, 1, PIX_GRASS1);
-    paint_floor(w, 2, PIX_GRASS1);
-
-    living* mage = add_actor(fx, FAMILY_MAGE, 0, 96, 96);
-
-    bool saw_floor1 = false;
-    bool saw_floor2 = false;
-    for (std::uint32_t seed = 1; seed <= 30; ++seed)
-    {
-        mage->change_floor(0);
-        mage->setxy(96, 96);
-        w.rng_.state_ = seed * 2654435761u + 17u;
-        ASSERT_TRUE(mage->teleport()) << "grass upper floors exist, seed " << seed;
-        ASSERT_NE(0, mage->floor())
-            << "floor 0 has no clear cell; the blink must cross floors, seed "
-            << seed;
-        EXPECT_TRUE(grounded_passable(w, mage)) << "seed " << seed;
-        saw_floor1 |= (mage->floor() == 1);
-        saw_floor2 |= (mage->floor() == 2);
-
-        // The walker must be obmap-bucketed on its NEW floor at its NEW spot.
-        ASSERT_NE(w.myobmap, nullptr);
-        const std::list<walker*>& pile = w.myobmap->obmap_get_list(
-            mage->xpos(), mage->ypos(), mage->floor());
-        EXPECT_TRUE(std::find(pile.begin(), pile.end(), mage) != pile.end())
-            << "teleported walker not re-bucketed on its landing floor, seed "
-            << seed;
-    }
-    EXPECT_TRUE(saw_floor1) << "uniform floor draw never chose floor 1 in 30 seeds";
-    EXPECT_TRUE(saw_floor2) << "uniform floor draw never chose floor 2 in 30 seeds";
-}
-
-// A7 parity gate: on single-floor levels the blink must consume EXACTLY the
-// legacy two RNG draws per attempt (x then y, no floor draw) and land where
-// the legacy stream lands — byte-identity of every single-floor golden.
-TEST(WalkerSpecialsUnit, teleport_single_floor_rng_stream_is_legacy_shaped)
-{
-    SpecialsFixture fx;
-    GameWorld& w = fx.level.world();
-    paint_floor(w, 0, PIX_GRASS1); // uniformly clear: first attempt accepted
+    paint_grid(w, PIX_GRASS1); // uniformly clear: first attempt accepted
 
     living* mage = add_actor(fx, FAMILY_MAGE, 0, 96, 96);
 
@@ -445,28 +386,24 @@ TEST(WalkerSpecialsUnit, teleport_single_floor_rng_stream_is_legacy_shaped)
     ASSERT_TRUE(mage->teleport());
     EXPECT_EQ(expect_x, mage->xpos());
     EXPECT_EQ(expect_y, mage->ypos());
-    EXPECT_EQ(0, mage->floor());
     EXPECT_EQ(s, w.rng_.state_)
-        << "single-floor teleport consumed extra RNG draws (parity breaker)";
+        << "the teleport consumed extra RNG draws (parity breaker)";
 }
 
 // A6 for the ranged blink (skeletons): destination follows the same
-// ground-rules probe, and the hop stays on the caster's floor by design.
-TEST(WalkerSpecialsUnit, teleport_ranged_stays_on_floor_and_off_obstacles)
+// ground-rules probe.
+TEST(WalkerSpecialsUnit, teleport_ranged_stays_off_obstacles)
 {
     SpecialsFixture fx;
     GameWorld& w = fx.level.world();
-    w.set_floor_count(2);
 
-    paint_floor(w, 0, PIX_GRASS1);
-    paint_floor(w, 1, PIX_GRASS1);
+    paint_grid(w, PIX_GRASS1);
     // Sprinkle boulders around the caster so rejected draws exist.
     for (int cx = 8; cx <= 16; cx += 2)
         for (int cy = 8; cy <= 16; cy += 2)
-            paint_cell(w, 1, cx, cy, PIX_BOULDER_1);
+            paint_cell(w, cx, cy, PIX_BOULDER_1);
 
     living* skeleton = add_actor(fx, FAMILY_SKELETON, 1, 0, 0);
-    skeleton->change_floor(1);
     skeleton->setxy(12 * GRID_SIZE, 12 * GRID_SIZE);
     skeleton->set_flight_left(30); // flight must not bless boulder landings
 
@@ -476,11 +413,9 @@ TEST(WalkerSpecialsUnit, teleport_ranged_stays_on_floor_and_off_obstacles)
         skeleton->setxy(12 * GRID_SIZE, 12 * GRID_SIZE);
         w.rng_.state_ = seed * 40503u + 3u;
         ASSERT_TRUE(skeleton->teleport_ranged(90))
-            << "200 tries over a mostly-grass floor always find a spot, seed "
+            << "200 tries over a mostly-grass level always find a spot, seed "
             << seed;
         ++hops;
-        ASSERT_EQ(1, skeleton->floor())
-            << "ranged escape hop must stay on the caster's floor, seed " << seed;
         EXPECT_TRUE(grounded_passable(w, skeleton)) << "seed " << seed;
         EXPECT_LE(std::abs(skeleton->xpos() - 12 * GRID_SIZE), 90)
             << "the hop must land inside +/-range on x, seed " << seed;
@@ -495,16 +430,15 @@ TEST(WalkerSpecialsUnit, teleport_ranged_stays_on_floor_and_off_obstacles)
 }
 
 // Probe fidelity with ob_pass_check corner cases: BIT_NO_COLLIDE casters may
-// blink onto occupied ground (legacy behavior kept), and a height-disjoint
-// hoverer above the landing spot does not block a grounded arrival.
-TEST(WalkerSpecialsUnit, teleport_probe_keeps_no_collide_and_height_gate)
+// blink onto occupied ground (legacy behavior kept); anyone else is blocked.
+TEST(WalkerSpecialsUnit, teleport_probe_keeps_no_collide)
 {
     SpecialsFixture fx;
     GameWorld& w = fx.level.world();
 
     // Sole clear cell at (20,20) -> pixel 320,320, occupied by a soldier.
-    paint_floor(w, 0, PIX_BOULDER_1);
-    paint_cell(w, 0, 20, 20, PIX_GRASS1);
+    paint_grid(w, PIX_BOULDER_1);
+    paint_cell(w, 20, 20, PIX_GRASS1);
     living* occupant = add_actor(fx, FAMILY_SOLDIER, 1, 320, 320);
     ASSERT_NE(occupant, nullptr);
 
@@ -521,25 +455,11 @@ TEST(WalkerSpecialsUnit, teleport_probe_keeps_no_collide_and_height_gate)
     ghost->setxy(96, 96);
     ghost_marker->set_dead(1); // retire ghost's marker
 
-    // Height-disjoint pair: raise the occupant into a hover with a bounded
-    // cylinder; a grounded bounded caster no longer overlaps it in z.
-    occupant->set_sizez(8);
-    occupant->set_worldz(40.0f);
+    // A caster that collides: the occupant blocks the marker AND the
+    // boulder-walled random fallback: the blink fails outright.
     living* mage = add_actor(fx, FAMILY_MAGE, 0, 96, 96);
-    mage->set_sizez(8);
     walker* marker = add_marker(fx, mage, 320, 320, 10);
     ASSERT_NE(marker, nullptr);
-    EXPECT_TRUE(mage->teleport())
-        << "hoverer above the landing spot must not block a grounded blink";
-    EXPECT_EQ(320, mage->xpos());
-    EXPECT_EQ(320, mage->ypos());
-
-    // Grounded again (full-height sentinel), the occupant blocks the marker
-    // AND the boulder-walled random fallback: the blink fails outright.
-    occupant->set_sizez(0);
-    occupant->set_worldz(0.0f);
-    mage->set_sizez(0);
-    mage->setxy(96, 96);
     w.rng_.state_ = 5;
     EXPECT_FALSE(mage->teleport())
         << "grounded occupant on the sole clear cell must block the blink";
@@ -603,7 +523,7 @@ TEST(WalkerSpecialsUnit, out_of_range_special_is_cast_as_special_one)
     {
         SpecialsFixture fx;
         GameWorld& w = fx.level.world();
-        paint_floor(w, 0, PIX_GRASS1);
+        paint_grid(w, PIX_GRASS1);
         living* mage = add_actor(fx, FAMILY_MAGE, 0, 96, 96);
         ASSERT_NE(nullptr, mage);
         mage->stats()->set_magicpoints(500.0f);
@@ -634,8 +554,8 @@ TEST(WalkerSpecialsUnit, blocked_marker_notice_goes_only_to_the_casting_player)
     {
         SpecialsFixture fx;
         GameWorld& w = fx.level.world();
-        paint_floor(w, 0, PIX_BOULDER_1);
-        paint_cell(w, 0, 20, 20, PIX_GRASS1);
+        paint_grid(w, PIX_BOULDER_1);
+        paint_cell(w, 20, 20, PIX_GRASS1);
         living* mage = add_actor(fx, FAMILY_MAGE, 0, 96, 96);
         ASSERT_NE(nullptr, mage);
         mage->set_user(user);
