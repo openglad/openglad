@@ -1276,6 +1276,9 @@ TEST_F(MissionFiles, a_keyframe_of_a_loaded_mission_makes_another_machines_loade
             server.tick();
         ASSERT_TRUE(og::mission::is_awake(interior));
         interior.grid.data[static_cast<std::size_t>(5 + 6 * interior.grid.w)] = PIX_WALL2;
+        // A consuming capture first, as the server's broadcast does, so the
+        // keyframe names no removed ids.
+        (void)og::sim::capture_snapshot(server);
         wire = og::sim::serialize_snapshot(og::sim::capture_keyframe_snapshot(server));
     }
     const og::sim::WorldSnapshot keyframe = og::sim::deserialize_snapshot(wire);
