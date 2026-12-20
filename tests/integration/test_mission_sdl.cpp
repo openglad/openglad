@@ -567,16 +567,20 @@ TEST_F(SdlMission, a_tile_damaged_in_an_interior_level_is_damaged_there_on_the_d
 // The game start loads the company into the mission and runs it through the
 // local transport shadow, for two players with a pane each. The authority
 // holds every level; the first player's hero, walking onto the up stair, is
-// in the level above, latched on the paired stair, while the frames go on. The display follows it: the first pane's character is that
-// hero, with its guy, in the display's level above, and the pane draws that
-// level, gliding up the stair, while the second pane, whose hero stayed,
+// in the level above, latched on the paired stair, while the frames go on.
+// The display follows it: the first pane's character is that hero, with its
+// guy, in the display's level above, and the pane draws that level, gliding
+// up the stair (no frame showed the hero on the stair it took), while the
+// second pane, whose hero stayed,
 // draws the entry level. A wounded foe sent up the stair after the hero is
 // drawn on the pane that shows the level above and not on the other, and on
 // both once the second hero has followed it up. No guy goes missing and no
 // damage number loses its owner on the way.
 // Breaks: the root's tick running the entry level alone (the move the stair
 // asks for is never applied); a pane drawing the entry level whatever level
-// holds its character (viewscreen::shown_level).
+// holds its character (viewscreen::shown_level); the display reading a stair
+// step between levels only from the cell the walker was last seen on (the
+// pane cuts).
 TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
 {
     live_game::build_save(&scr(), "gladiator", kEntry, 2,
