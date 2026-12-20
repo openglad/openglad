@@ -10665,7 +10665,7 @@ inline constexpr FactPredicate kFacts_soldier_charge_front_foe_fixes_scen99[] = 
     // rng_drift: the bump is compute_base_damage's roll on the soldier's 20, 17.76 + rng(4) against no armour, so the rule allows exactly 18 to 21 and the band is those values; commit 2b36b5d09
 };
 inline constexpr Mutation kMut_soldier_charge_front_foe_fixes_scen99 = {
-    "src/gameplay/script/bindings_entity.cpp", 966,
+    "src/gameplay/script/bindings_entity.cpp", 965,
     "forward_blocked(!lua_isnoneornil(L, 2) && lua_toboolean(L, 2) != 0)",
     "forward_blocked(false)",
     "Makes s_forward_blocked ignore its quiet flag, so CHARGE's probe is the loud one again and swings at the tower: EventKindExactly(play_sound, 7) reads 8 and the tower ends at 90 hp, so WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 10900, 11200) fails too."
