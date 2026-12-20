@@ -254,7 +254,7 @@ TEST_F(MissionRoutes, a_lone_level_gives_no_way_and_its_pads_keep_their_prompt)
 
 TEST_F(MissionRoutes, a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_heroes)
 {
-    spawn(root(), 0, 64, 64, ACT_CONTROL);
+    walker* hero = spawn(root(), 0, 64, 64, ACT_CONTROL);
     GameWorld& below = add_level(2);
     root().below_link = GameWorld::StackLink{2, 0, 0};
     below.above_link = GameWorld::StackLink{1, 0, 0};
@@ -270,11 +270,12 @@ TEST_F(MissionRoutes, a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_h
     EXPECT_EQ(0u, way->pad_id) << "a stair";
     EXPECT_EQ(0, way->next_level) << "up, toward the heroes in the entry level";
 
-    ASSERT_TRUE(tick_until([&] { return centre(*orc) == std::make_pair(12, 8); }, 1500))
-        << "the orc walks onto the stair tile, now at " << orc->xpos() << "," << orc->ypos();
-    tick(40);
-    EXPECT_EQ(std::make_pair(12, 8), centre(*orc)) << "and stands there: the stair takes it on";
-    EXPECT_EQ(nullptr, orc->foe());
+    ASSERT_TRUE(tick_until([&] { return og::mission::level_of(*orc) == &root(); }, 1500))
+        << "the orc walks onto the stair tile and the stair carries it up; it is at "
+        << orc->xpos() << "," << orc->ypos();
+    EXPECT_EQ(nullptr, orc->way()) << "it has arrived: the way is behind it";
+    ASSERT_TRUE(tick_until([&] { return orc->foe() == hero; }, 200))
+        << "in the heroes' level the hand-out gives it the hero";
 }
 
 TEST_F(MissionRoutes, a_foe_in_line_with_its_stair_does_not_stop_short_of_the_tile)
