@@ -29,6 +29,23 @@ std::string text_protocol_testing_json_entity(const GameWorld& world,
                                               const walker& w, int index)
 {
     std::ostringstream os;
-    json_entity(os, world, &w, index);
+    json_entity(os, world,
+                og::mission::level_holding(const_cast<GameWorld&>(world), &w), &w,
+                index);
     return os.str();
+}
+
+// One query command line (state, census, path, grid, obat) run against a
+// hand-built world, as the command loop runs it: the printed line(s), or
+// "" for a command the queries do not know.
+std::string text_protocol_testing_query(GameWorld& world, std::string_view line)
+{
+    std::istringstream iss{std::string(line)};
+    std::string cmd;
+    iss >> cmd;
+    std::ostringstream captured;
+    std::streambuf* const previous = std::cout.rdbuf(captured.rdbuf());
+    run_query(world, cmd, iss);
+    std::cout.rdbuf(previous);
+    return captured.str();
 }

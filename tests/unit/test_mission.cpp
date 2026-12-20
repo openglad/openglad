@@ -18,6 +18,7 @@
 #include <openglad/core/constants.h>
 #include <openglad/core/order.h>
 #include <openglad/core/pixdefs.h>
+#include <openglad/core/tower_constants.h>
 #include <openglad/gameplay/event.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
@@ -1672,6 +1673,46 @@ TEST_F(Mission, a_stack_lists_its_levels_bottom_to_top_with_their_offsets)
     middle.below_link = GameWorld::StackLink{};
     EXPECT_FALSE(og::mission::has_stack_link(middle));
     EXPECT_EQ(1u, og::mission::stack_of(middle).size());
+}
+
+// The label by the counters: in a stack of several levels each level is a
+// story, counted from the bottom; the walker's floor byte plays no part (a
+// level has one floor). A level with no stack link is a single level.
+TEST_F(Mission, the_floor_label_counts_the_levels_of_a_stack_from_the_bottom)
+{
+    GameWorld& middle = add_level(2);
+    GameWorld& bottom = add_level(3);
+    GameWorld& apart = add_level(4);
+    root().below_link = GameWorld::StackLink{2, 1, 2};
+    middle.above_link = GameWorld::StackLink{1, -1, -2};
+    middle.below_link = GameWorld::StackLink{3, 5, 0};
+    bottom.above_link = GameWorld::StackLink{2, -5, 0};
+
+    EXPECT_EQ("FLR: 1/3", floor_hud_label(bottom, 0));
+    EXPECT_EQ("FLR: 2/3", floor_hud_label(middle, 0));
+    EXPECT_EQ("FLR: 3/3", floor_hud_label(root(), 0));
+    EXPECT_EQ("FLR: 3/3", floor_hud_label(root(), 7))
+        << "a level's place is its place in the stack, whatever the floor byte";
+    EXPECT_EQ("", floor_hud_label(apart, 0)) << "a level with no stack is one story";
+}
+
+// A tower floor with levels stacked under it keeps the floor's number (its
+// entry level's), and every level of its stack shows it with its place.
+TEST_F(Mission, a_tower_floor_s_stack_keeps_its_floor_number)
+{
+    root().type = GameWorld::TYPE_TOWER;
+    root().id = static_cast<short>(og::kTowerGateLevel + 23);
+    GameWorld& below = add_level(2);
+    GameWorld& apart = add_level(5);
+    ASSERT_NE(0, below.type & GameWorld::TYPE_TOWER) << "a member carries the tower bit";
+    root().below_link = GameWorld::StackLink{2, 0, 0};
+    below.above_link = GameWorld::StackLink{static_cast<short>(root().id), 0, 0};
+
+    EXPECT_EQ("F23: 2/2", floor_hud_label(root(), 0));
+    EXPECT_EQ("F23: 1/2", floor_hud_label(below, 0))
+        << "a level under the tower floor shows that floor's number";
+    EXPECT_EQ("FLR: 23", floor_hud_label(apart, 0))
+        << "a level of the floor outside its stack is a single story of it";
 }
 
 }  // namespace

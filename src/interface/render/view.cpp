@@ -43,6 +43,7 @@
 #include <openglad/interface/render/walker_draw.h>
 #include <openglad/interface/render/effects.h>
 #include <openglad/interface/render/depth_fx.h>
+#include <openglad/interface/render/draw_planes.h>
 #include <openglad/interface/game_context.h>
 #include <openglad/interface/session_state.h>
 #include <openglad/interface/screen.h>
@@ -146,10 +147,13 @@ inline options* active_prefs()
     return og::runtime::current_session->theprefs_;
 }
 
+// A pane's character may stand in any level of the session's mission
+// (docs/multi-level-design.md section 11): only a walker no level tracks is
+// dropped.
 walker* sanitize_control_pointer(viewscreen& view, LevelRuntimeData& level)
 {
     walker* candidate = view.control;
-    if (candidate != nullptr && !level.world().tracks(candidate))
+    if (candidate != nullptr && !og::mission::tracks(level.world(), candidate))
         view.control = nullptr;
     return view.control;
 }
@@ -159,6 +163,8 @@ struct ClassicRespawnCameraFocus
     float x = 0.0f;
     float y = 0.0f;
     Sint32 floor = 0;
+    // The level the spot lies in: the world itself on a lone world.
+    GameWorld* level = nullptr;
 };
 
 // Classic respawns carry their exact eventual destination in the pending
@@ -168,8 +174,13 @@ struct ClassicRespawnCameraFocus
 // classic in-place paths, so their entries carry honest x/y too and the
 // camera follows them (D14: mode.active || classic; a Lua on_respawn that
 // re-places the walker afterwards is an accepted post-fire correction).
+// `world` holds the respawn queue: the session's world, the root of its
+// mission. In a mission the entry's floor byte names the level the body lies
+// in, and its spot is the hero's spawn point, in its home level, when it has
+// one: the camera goes to the level of that spot (an entry naming no level of
+// the mission focuses nothing).
 std::optional<ClassicRespawnCameraFocus> classic_respawn_camera_focus(
-    const GameWorld& world, const walker* control)
+    GameWorld& world, const walker* control)
 {
     if (control == nullptr || !control->dead() ||
         !(og::sim::classic_respawn_active(world) ||
@@ -186,6 +197,21 @@ std::optional<ClassicRespawnCameraFocus> classic_respawn_camera_focus(
         {
             continue;
         }
+        if (og::mission::level_count(world) > 1)
+        {
+            const bool home = control->spawn_x() >= 0 && control->spawn_y() >= 0;
+            GameWorld* const level = og::mission::level_at(
+                world, home ? static_cast<int>(control->spawn_floor())
+                            : static_cast<int>(entry.floor));
+            if (level == nullptr)
+                return std::nullopt;
+            return ClassicRespawnCameraFocus{
+                .x = static_cast<float>(entry.x),
+                .y = static_cast<float>(entry.y),
+                .floor = 0,
+                .level = level,
+            };
+        }
         const Sint32 max_floor =
             std::max<Sint32>(0, static_cast<Sint32>(world.floor_count()) - 1);
         return ClassicRespawnCameraFocus{
@@ -193,6 +219,7 @@ std::optional<ClassicRespawnCameraFocus> classic_respawn_camera_focus(
             .y = static_cast<float>(entry.y),
             .floor = std::clamp<Sint32>(
                 static_cast<Sint32>(entry.floor), 0, max_floor),
+            .level = &world,
         };
     }
     return std::nullopt;
@@ -478,6 +505,23 @@ static float floor_glide_z_at(Sint32 i, Sint32 n, float from_eff, float to,
 	return to - (to - from_eff) * inv * inv * inv;
 }
 
+GameWorld& viewscreen::shown_level(GameWorld& world) const
+{
+	if (control != nullptr && og::mission::tracks(world, control))
+	{
+		// A dead hero about to respawn is shown the level of the spot it
+		// will stand up at; any other character, the level that holds it.
+		const std::optional<ClassicRespawnCameraFocus> respawn_focus =
+		    classic_respawn_camera_focus(og::mission::root_of(world), control);
+		return respawn_focus.has_value() ? *respawn_focus->level
+		                                 : og::mission::level_holding(world, control);
+	}
+	// A held camera keeps the level it showed: the dead character's body
+	// may already be gone from its lists.
+	GameWorld* const held = camera_hold_ ? og::mission::level_at(world, shown_level_) : nullptr;
+	return (held != nullptr) ? *held : world;
+}
+
 // The ONE floor trigger for both redraw overloads: assigns current_floor_
 // exactly as the old inline expression did, and starts / retargets /
 // advances the render-only floor-glide dolly around it. Every suppression
@@ -486,20 +530,30 @@ static float floor_glide_z_at(Sint32 i, Sint32 n, float from_eff, float to,
 void viewscreen::update_floor_glide(GameWorld& vworld, walker* controlob,
                                     Sint32 camera_floor_override)
 {
+	// The planes the pane draws: in a mission's stack the camera's plane is
+	// the drawn level's place in it, and the stack (its lowest level) is the
+	// identity a glide keeps across a move between its levels. The mission's
+	// clock is the root's: a level that is not taking its turn does not hold
+	// it.
+	const DrawPlanes planes(vworld, editor_floor_override_ < 0);
+	const GameWorld& clock = og::mission::root_of(vworld);
+	const void* const stack_key = planes.at(0).world;
 	const Sint32 prev_floor = current_floor_;
 	const Sint32 new_floor = (editor_floor_override_ >= 0)
 	    ? editor_floor_override_
 	    : (camera_floor_override >= 0
 	           ? camera_floor_override
-	           : (controlob ? static_cast<Sint32>(controlob->floor()) : 0));
+	           : (planes.is_stack()
+	                  ? static_cast<Sint32>(planes.own())
+	                  : (controlob ? static_cast<Sint32>(controlob->floor()) : 0)));
 	const std::uint32_t frame = effects_frame_tick();
 	const std::uint32_t control_id = controlob ? controlob->entity_id() : 0;
 
 	const auto rebaseline = [&]() {
 		glide_prev_control_id_ = control_id;
 		glide_last_seen_frame_ = frame;
-		glide_world_key_ = &vworld;
-		glide_world_tick_ = vworld.tick_count_;
+		glide_world_key_ = stack_key;
+		glide_world_tick_ = clock.tick_count_;
 	};
 	const auto snap = [&]() {
 		current_floor_ = new_floor;
@@ -512,7 +566,7 @@ void viewscreen::update_floor_glide(GameWorld& vworld, walker* controlob,
 	// Suppression ladder (in order): any rung = snap + re-baseline, exactly
 	// today's behavior.
 	const bool s1_cfg_off = !cfg.is_on("effects", "floor_glide");
-	const bool s2_single_floor = vworld.floor_count() <= 1;
+	const bool s2_single_floor = planes.count() <= 1;
 	const bool s3_editor_override = editor_floor_override_ >= 0;
 	const bool s4_authoring = editor_authoring_view_;
 	const bool s5_camera_override = camera_floor_override >= 0;
@@ -530,8 +584,8 @@ void viewscreen::update_floor_glide(GameWorld& vworld, walker* controlob,
 	    s5_camera_override ||                            // S5 respawn focus snaps
 	    controlob == nullptr ||                          // S6 (baseline id -> 0)
 	    control_id != glide_prev_control_id_ ||          // S7 possession/handoff
-	    &vworld != glide_world_key_ ||                   // S8 world identity...
-	    vworld.tick_count_ < glide_world_tick_ ||        //    ...or tick reset
+	    stack_key != glide_world_key_ ||                 // S8 stack identity...
+	    clock.tick_count_ < glide_world_tick_ ||         //    ...or tick reset
 	    frame - glide_last_seen_frame_ > 2;              // S9 staleness (pause/menu)
 	if (suppressed)
 	{
@@ -619,10 +673,10 @@ void viewscreen::update_floor_glide(GameWorld& vworld, walker* controlob,
 // grammar evaluated continuously at dz = f - glide_camera_z_ (§2.1) — a
 // branch, never a blend, so the two paths cannot drift apart at dz = 0.
 viewscreen::FloorPassParams viewscreen::compute_floor_pass(
-    Sint32 f, const GameWorld& vworld, bool ghosts_on) const
+    Sint32 f, Sint32 plane_count, bool ghosts_on) const
 {
 	FloorPassParams p{};
-	const bool multi = vworld.floor_count() > 1;
+	const bool multi = plane_count > 1;
 	if (glide_frames_left_ <= 0)
 	{
 		p.falpha = floor_render_alpha(static_cast<int>(f));
@@ -740,7 +794,20 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 	walker  *controlob = sanitize_control_pointer(*this, *data);
 	auto* renderer = data->level_visuals().renderer_.get();
 	if (!renderer) return false;
-	GameWorld& vworld = data->world();
+	// The mission's state (the clock, the respawn queue) is the root's while
+	// no level takes its turn.
+	GameWorld& root = og::mission::root_of(data->world());
+	const std::optional<ClassicRespawnCameraFocus> respawn_focus =
+	    classic_respawn_camera_focus(root, controlob);
+	// The level this pane draws (docs/multi-level-design.md section 11): the
+	// one that holds its character, or the level of the spot a dead hero is
+	// about to respawn at (shown_level, the one rule every reader of the
+	// pane's level asks).
+	GameWorld& vworld = shown_level(data->world());
+	shown_level_ = og::mission::index_of(vworld);
+	// The level editor edits one level at a time: it draws that level's own
+	// floors.
+	const DrawPlanes planes(vworld, editor_floor_override_ < 0);
     interpolation_alpha = query_render_interpolation_alpha();
 
 	// check if we are partially into a grid square and require
@@ -749,8 +816,6 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 	{
         const WalkerRenderPosition control_pos =
             resolve_walker_render_position(*controlob, interpolation_alpha);
-        const std::optional<ClassicRespawnCameraFocus> respawn_focus =
-            classic_respawn_camera_focus(vworld, controlob);
         control_worldx = control_pos.worldx;
         control_worldy = control_pos.worldy;
         control_render_x = control_pos.xpos;
@@ -770,7 +835,7 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 		camera_last_topx_float_ = camera_topx_float;
 		camera_last_topy_float_ = camera_topy_float;
 	}
-	else if (camera_hold_ && vworld.tick_count_ >= camera_hold_tick_)
+	else if (camera_hold_ && root.tick_count_ >= camera_hold_tick_)
 	{
 		// The seat's walker just died and no next one is chosen yet: hold
 		// the last camera rather than flash the level's free camera.
@@ -806,11 +871,14 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 	//note  >> 4 is equivalent to /16 but faster, since it doesn't divide
 	//likewise <<4 is equivalent to *16, but faster
 
-	const std::optional<ClassicRespawnCameraFocus> respawn_focus =
-	    classic_respawn_camera_focus(vworld, controlob);
+	// A respawn focus fixes the camera's plane: the spot's floor, or in a
+	// mission's stack the focused level's place in it.
 	update_floor_glide(
 	    vworld, controlob,
-	    respawn_focus.has_value() ? respawn_focus->floor : Sint32{-1});
+	    !respawn_focus.has_value()
+	        ? Sint32{-1}
+	        : (planes.is_stack() ? static_cast<Sint32>(planes.own())
+	                             : respawn_focus->floor));
 	// Multi-floor: draw stacked floors bottom-up, interleaving each floor's tiles
 	// + entities at a per-floor opacity (floors below fade with depth, the camera
 	// floor is opaque, floors above are faint ghosts). The opaque camera floor
@@ -823,8 +891,10 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 		// camera floor's air-hole cells are covered ONLY by sub-255 alpha blends,
 		// which read-modify-write and so compound against the previous frame ->
 		// flashing. Clear this view's viewport to a stable black base first.
-		// Gated floor_count>1 so single-floor stays byte-identical (opaque path).
-		if (vworld.floor_count() > 1)
+		// Gated on more than one plane so a single level stays byte-identical
+		// (opaque path).
+		const Sint32 plane_count = static_cast<Sint32>(planes.count());
+		if (plane_count > 1)
 			active_screen()->clearbuffer(xloc, yloc, xview, yview);
 		// Floors below the camera always render through the fade layer
 		// (depth fade + the depth-fx treatment — see floor_render_alpha), so
@@ -847,27 +917,35 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 		// pass mode Off, which composites bit-identically.
 		const DepthFxMode depth_mode =
 		    depth_fx_mode_from_setting(cfg.get_setting("effects", "depth_fx"));
-		const Sint32 steady_top = (vworld.floor_count() > 1 && ghosts_on)
-		    ? static_cast<Sint32>(vworld.floor_count() - 1) : current_floor_;
+		const Sint32 steady_top = (plane_count > 1 && ghosts_on)
+		    ? plane_count - 1 : current_floor_;
 		// Floor glide: keep the departing floor in the loop exactly while its
 		// dz < 1 (alpha > 0) — the falpha==0 skip rule covers the boundary;
 		// up-glides never extend (ceil(z) <= current_floor_).
 		const Sint32 floor_top = (glide_frames_left_ > 0)
 		    ? std::max(steady_top,
-		               std::min(static_cast<Sint32>(vworld.floor_count() - 1),
+		               std::min(plane_count - 1,
 		                        static_cast<Sint32>(std::ceil(glide_camera_z_))))
 		    : steady_top;
+		// The parallax scrolls in the tiles of the stack's lowest plane, so a
+		// level's offset only moves where it lies against the others (0 for
+		// a world's own floors and for a stack without offsets).
+		const Sint32 frame_x = planes.at(0).dx * GRID_SIZE;
+		const Sint32 frame_y = planes.at(0).dy * GRID_SIZE;
 		for (Sint32 f = 0; f <= floor_top; ++f)
 		{
 			// Per-floor presentation (alpha/scale/scroll + the skip and
 			// terrain-only gates) comes from compute_floor_pass: the integer
 			// parallax math verbatim while no glide is active, the continuous
 			// dz laws mid-glide.
-			const FloorPassParams fp = compute_floor_pass(f, vworld, ghosts_on);
+			const FloorPassParams fp = compute_floor_pass(f, plane_count, ghosts_on);
 			if (fp.skip)
 				continue; // alpha 0 — BEFORE any topx/topy shift
 			const unsigned char falpha = fp.falpha;
 			const bool base_floor = (f == 0);
+			// The plane's grid, decor and entity lists: floor f of a world
+			// with stacked floors, or level f of the stack.
+			const DrawPlane plane = planes.at(static_cast<int>(f));
 			// Vertical parallax: non-camera floors scroll at a slightly different
 			// rate (shift, via topx/topy) AND, when faded, composite at a per-floor
 			// scale about the viewport centre (shrink below / zoom above) through the
@@ -879,14 +957,23 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 			const Sint32 fcy = yloc + yview / 2;
 			if (fp.shift)
 			{
-				topx = par_topx + static_cast<Sint32>(static_cast<float>(par_topx) * fp.pf);
-				topy = par_topy + static_cast<Sint32>(static_cast<float>(par_topy) * fp.pf);
+				const Sint32 frame_topx = par_topx + frame_x;
+				const Sint32 frame_topy = par_topy + frame_y;
+				topx = frame_topx + static_cast<Sint32>(static_cast<float>(frame_topx) * fp.pf)
+				    - frame_x;
+				topy = frame_topy + static_cast<Sint32>(static_cast<float>(frame_topy) * fp.pf)
+				    - frame_y;
 			}
+			// A level of a stack lies at its tile offset from the pane's
+			// level: its window is the parallax-shifted camera moved by the
+			// offset (planes of a world's own floors sit at offset 0).
+			topx += plane.dx * GRID_SIZE;
+			topy += plane.dy * GRID_SIZE;
 			// A faded/ghosted non-camera floor (alpha<255) renders 1:1 onto an
 			// off-screen layer, then composites back smoothly scaled about the
 			// viewport centre + faded (seam-free). The camera floor and opaque
 			// (ghosting-off) floors draw straight to the screen, byte-identical.
-			const bool use_layer = vworld.floor_count() > 1 && falpha < 255;
+			const bool use_layer = plane_count > 1 && falpha < 255;
 			// A below-camera floor (fscale<1) shrunk about the centre from a
 			// viewport-sized layer would leave a black ring around the
 			// composite: instead draw a 1/fscale-larger world window (pad on
@@ -914,16 +1001,18 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 				xview += 2 * pad_x; yview += 2 * pad_y;
 				endx += 2 * pad_x;  endy += 2 * pad_y;
 			}
-			// The pad shift can push topx/topy newly negative mid-pass; the
-			// parallax shift alone preserves sign, so unpadded passes keep the
-			// camera's xneg/yneg (byte-identical).
+			// The pad shift (or a level's offset) can push topx/topy newly
+			// negative mid-pass, which takes the extra edge column; otherwise
+			// the pass keeps the camera's xneg/yneg (byte-identical for a
+			// world's floors; for a moved window the camera's extra column
+			// falls outside the viewport).
 			const Sint32 pass_xneg = (topx < 0) ? 1 : xneg;
 			const Sint32 pass_yneg = (topy < 0) ? 1 : yneg;
-			PixieData& gridp = vworld.grid_for_floor(static_cast<int>(f));
+			PixieData& gridp = plane.world->grid_for_floor(plane.floor);
 			// Decor plane (BASE+DECOR layering): gated on validity + matching
 			// dims, so a level without decor renders through exactly the
 			// legacy tile loop below.
-			const PixieData& decorp = vworld.decor_for_floor(static_cast<int>(f));
+			const PixieData& decorp = plane.world->decor_for_floor(plane.floor);
 			if (gridp.valid())
 			{
 				const unsigned short maxx = gridp.w;
@@ -972,7 +1061,7 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 					}
 			}
 			if (fp.entities)
-				draw_floor_entities(data, static_cast<int>(f), falpha,
+				draw_floor_entities(planes, static_cast<int>(f), falpha,
 				                    layer_active); //radar drawn after
 			if (layer_active)
 			{
@@ -1009,14 +1098,14 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 		// weather/HUD. Render-only; never in the editor's authoring draw; a
 		// single-floor world short-circuits inside (byte-identical).
 		if (!ghosts_on && !editor_authoring_view_)
-			draw_upper_floor_shadows(this, vworld);
+			draw_upper_floor_shadows(this, planes);
 	}
 	// Weather (per the world's synced WeatherKind: cloud banks + ground
 	// shadows, or full-screen rain + lightning) wherever the camera sits
 	// under open sky: a multifloor TOP floor, or a single-floor level whose
 	// terrain reads outdoor (render-only; gated inside on the kind and cfg
 	// "effects" weather — off touches zero pixels).
-	draw_cloud_overlay(this, vworld);
+	draw_cloud_overlay(this, planes);
 	topx = unshaken_topx; topy = unshaken_topy; // undo the shake
 	// Gameplay chrome is composited nearest after the zoomed/filtered scenery.
 	// On the exact classic path or an allocation fallback this aliases World.
@@ -1107,7 +1196,9 @@ bool viewscreen::refresh()
 
 walker* viewscreen::find_next_control()
 {
-    return sim_find_next_control(active_screen()->world(), my_team);
+    // The search starts in the level the pane shows (its character's, or
+    // the one it holds its camera on), then the mission's other levels.
+    return sim_find_next_control(shown_level(active_screen()->world()), my_team);
 }
 
 // native_event is non-null: screen::input returns on nullptr before fanning
@@ -1383,9 +1474,13 @@ unsigned char viewscreen::floor_render_alpha(int f) const
 	return kFloorGhostAlpha;
 }
 
-void viewscreen::draw_floor_effects(LevelRuntimeData* data, int floor)
+void viewscreen::draw_floor_effects(const DrawPlanes& planes, int floor)
 {
-	const bool multifloor = data->world().floor_count() > 1;
+	// The plane's own world and lists (a floor of a world with stacked
+	// floors, or a level of a stack); on_plane keeps a stacked world's
+	// entities to their floor.
+	const DrawPlane plane = planes.at(floor);
+	GameWorld& pworld = *plane.world;
 	const bool shadows_on = cfg.is_on("effects", "shadows");
 	// Reflections, ripples, trails, dust and the stair overlays key on
 	// floor == current_floor_. During a floor glide that pass renders
@@ -1397,10 +1492,10 @@ void viewscreen::draw_floor_effects(LevelRuntimeData* data, int floor)
 	// Stair direction affordance (B1): pulse an up/down chevron over the
 	// camera floor's PIX_ZSTAIR tiles, under the sprites. Core usability —
 	// deliberately NOT an "effects" cfg toggle — but never in the level
-	// editor (its floor-override draw keeps authoring pixels untouched).
+	// editor (its floor-override path keeps authoring pixels untouched).
 	// Levels without stair tiles render byte-identically.
 	if (camera_pass && editor_floor_override_ < 0 &&
-	    draw_stair_overlays(this, data->world().grid_for_floor(floor)))
+	    draw_stair_overlays(this, pworld.grid_for_floor(plane.floor)))
 		TRACE("render", "stair_overlay floor=%d", floor);
 	// Cheap pass tests lead: cfg.is_on walks two string maps, and a
 	// non-camera floor pass reads none of these keys.
@@ -1408,11 +1503,11 @@ void viewscreen::draw_floor_effects(LevelRuntimeData* data, int floor)
 	    cfg.is_on("effects", "reflections");
 	const bool ripples_on = camera_pass && cfg.is_on("effects", "ripples");
 	const bool trails_on = camera_pass && cfg.is_on("effects", "trails");
-	const bool dust_key_on = camera_pass && multifloor &&
+	const bool dust_key_on = camera_pass && planes.count() > 1 &&
 	    cfg.is_on("effects", "dust");
 	// Dust falls only when some floor exists above the camera.
 	const bool dust_on = dust_key_on &&
-	    current_floor_ < static_cast<Sint32>(data->world().floor_count() - 1);
+	    current_floor_ < static_cast<Sint32>(planes.count() - 1);
 	// The falling cue rides the dust key (it IS falling debris): a landing
 	// floor always has the from-floor above it, so the extra top-floor
 	// condition on dust_on would be redundant here. Spectator/capture
@@ -1421,8 +1516,8 @@ void viewscreen::draw_floor_effects(LevelRuntimeData* data, int floor)
 	const bool fall_cue_on = dust_key_on && !editor_authoring_view_;
 	if (fall_cue_on)
 	{
-		effects_track_air_falls(data->world());
-		if (draw_fall_cues(this, floor))
+		effects_track_air_falls(pworld);
+		if (draw_fall_cues(this, pworld, plane.floor))
 			TRACE("effects", "fall_cue floor=%d", floor);
 	}
 	if (!shadows_on && !reflections_on && !ripples_on && !trails_on &&
@@ -1432,12 +1527,12 @@ void viewscreen::draw_floor_effects(LevelRuntimeData* data, int floor)
 	// the entity sprites overdraw them.
 	if (ripples_on)
 	{
-		const PixieData& camera_grid = data->world().grid_for_floor(floor);
+		const PixieData& camera_grid = pworld.grid_for_floor(plane.floor);
 		int n = 0;
-		for (auto& uptr : data->world().oblist)
+		for (auto& uptr : pworld.oblist)
 		{
 			walker* w = uptr.get();
-			if (w && !w->dead() && (!multifloor || static_cast<int>(w->floor()) == floor) &&
+			if (w && !w->dead() && on_plane(*w, plane) &&
 			    draw_walker_ripples(*w, this, camera_grid))
 				++n;
 		}
@@ -1446,19 +1541,19 @@ void viewscreen::draw_floor_effects(LevelRuntimeData* data, int floor)
 	}
 	if (reflections_on)
 	{
-		const PixieData& camera_grid = data->world().grid_for_floor(floor);
+		const PixieData& camera_grid = pworld.grid_for_floor(plane.floor);
 		int n = 0;
-		for (auto& uptr : data->world().oblist)
+		for (auto& uptr : pworld.oblist)
 		{
 			walker* w = uptr.get();
-			if (w && !w->dead() && (!multifloor || static_cast<int>(w->floor()) == floor) &&
+			if (w && !w->dead() && on_plane(*w, plane) &&
 			    draw_walker_reflection(*w, this, camera_grid))
 				++n;
 		}
-		for (auto& uptr : data->world().weaplist)
+		for (auto& uptr : pworld.weaplist)
 		{
 			walker* w = uptr.get();
-			if (w && !w->dead() && (!multifloor || static_cast<int>(w->floor()) == floor) &&
+			if (w && !w->dead() && on_plane(*w, plane) &&
 			    draw_walker_reflection(*w, this, camera_grid))
 				++n;
 		}
@@ -1468,17 +1563,17 @@ void viewscreen::draw_floor_effects(LevelRuntimeData* data, int floor)
 	if (shadows_on)
 	{
 		int n = 0;
-		for (auto& uptr : data->world().oblist)
+		for (auto& uptr : pworld.oblist)
 		{
 			walker* w = uptr.get();
-			if (w && !w->dead() && (!multifloor || static_cast<int>(w->floor()) == floor) &&
+			if (w && !w->dead() && on_plane(*w, plane) &&
 			    draw_walker_shadow(*w, this))
 				++n;
 		}
-		for (auto& uptr : data->world().weaplist)
+		for (auto& uptr : pworld.weaplist)
 		{
 			walker* w = uptr.get();
-			if (w && !w->dead() && (!multifloor || static_cast<int>(w->floor()) == floor) &&
+			if (w && !w->dead() && on_plane(*w, plane) &&
 			    draw_walker_shadow(*w, this))
 				++n;
 		}
@@ -1490,10 +1585,10 @@ void viewscreen::draw_floor_effects(LevelRuntimeData* data, int floor)
 	if (trails_on)
 	{
 		int n = 0;
-		for (auto& uptr : data->world().weaplist)
+		for (auto& uptr : pworld.weaplist)
 		{
 			walker* w = uptr.get();
-			if (w && !w->dead() && (!multifloor || static_cast<int>(w->floor()) == floor) &&
+			if (w && !w->dead() && on_plane(*w, plane) &&
 			    draw_walker_trail(*w, this))
 				++n;
 		}
@@ -1501,83 +1596,94 @@ void viewscreen::draw_floor_effects(LevelRuntimeData* data, int floor)
 			TRACE("effects", "trails floor=%d n=%d", floor, n);
 	}
 	// Dust shaken loose by movers on the floor DIRECTLY ABOVE the camera
-	// falls in this floor's space, under the sprites.
+	// falls in this floor's space, under the sprites (a level above in a
+	// stack lies at its offset: its movers fall through the window moved
+	// by it).
 	if (dust_on)
 	{
+		const DrawPlane above = planes.at(floor + 1);
+		const Sint32 shift_x = (above.dx - plane.dx) * GRID_SIZE;
+		const Sint32 shift_y = (above.dy - plane.dy) * GRID_SIZE;
+		topx += shift_x;
+		topy += shift_y;
 		int n = 0;
-		for (auto& uptr : data->world().oblist)
+		for (auto& uptr : above.world->oblist)
 		{
 			walker* w = uptr.get();
-			if (w && !w->dead() && static_cast<int>(w->floor()) == floor + 1 &&
+			if (w && !w->dead() && on_plane(*w, above) &&
 			    draw_walker_dust(*w, this))
 				++n;
 		}
+		topx -= shift_x;
+		topy -= shift_y;
 		if (n > 0)
 			TRACE("effects", "dust floor=%d n=%d", floor, n);
 	}
 }
 
-void viewscreen::draw_floor_effects_post(LevelRuntimeData* data, int floor)
+void viewscreen::draw_floor_effects_post(const DrawPlanes& planes, int floor)
 {
 	// Fire glow reads as light, so it blends OVER the sprites — camera floor
 	// only (a glow composited into a faded floor layer would dim with it).
 	// The cfg gate makes "off" cost nothing.
 	if (floor != current_floor_ || !cfg.is_on("effects", "fire_glow"))
 		return;
-	const bool multifloor = data->world().floor_count() > 1;
+	const DrawPlane plane = planes.at(floor);
 	int n = 0;
 	auto glow_list = [&](auto& list)
 	{
 		for (auto& uptr : list)
 		{
 			walker* w = uptr.get();
-			if (w && !w->dead() && (!multifloor || static_cast<int>(w->floor()) == floor) &&
+			if (w && !w->dead() && on_plane(*w, plane) &&
 			    draw_walker_fire_glow(*w, this))
 				++n;
 		}
 	};
-	glow_list(data->world().fxlist);
-	glow_list(data->world().oblist);
-	glow_list(data->world().weaplist);
+	glow_list(plane.world->fxlist);
+	glow_list(plane.world->oblist);
+	glow_list(plane.world->weaplist);
 	if (n > 0)
 		TRACE("effects", "fire_glow floor=%d n=%d", floor, n);
 }
 
-void viewscreen::draw_floor_entities(LevelRuntimeData* data, int floor,
+void viewscreen::draw_floor_entities(const DrawPlanes& planes, int floor,
                                      unsigned char alpha, bool layer_active)
 {
-	const bool multifloor = data->world().floor_count() > 1;
+	// The plane's own lists: a level of a stack, asleep or awake, is drawn
+	// as it stands.
+	const DrawPlane plane = planes.at(floor);
 	// Direct fallback has no whole-floor fade/scale stage. Optional pre/post
 	// effects do not all have alpha-aware primitives, so omit them for this
 	// degraded non-camera pass instead of drawing full-brightness artifacts.
 	const bool direct_faded_fallback = alpha < 255 && !layer_active;
 	if (!direct_faded_fallback)
-		draw_floor_effects(data, floor);
+		draw_floor_effects(planes, floor);
 	// First draw the special effects
-	for (auto& uptr : data->world().fxlist)
+	for (auto& uptr : plane.world->fxlist)
 	{
 		walker* w = uptr.get();
-		if (w && !w->dead() && (!multifloor || static_cast<int>(w->floor()) == floor))
+		if (w && !w->dead() && on_plane(*w, plane))
 			draw_walker(*w, this, alpha, layer_active);
 	}
 
 	// Now do real objects
-	for (auto& uptr : data->world().oblist)
+	for (auto& uptr : plane.world->oblist)
 	{
 		walker* w = uptr.get();
-		if (w && !w->dead() && (!multifloor || static_cast<int>(w->floor()) == floor))
+		if (w && !w->dead() && on_plane(*w, plane))
 			draw_walker(*w, this, alpha, layer_active);
 	}
 
 	// Finally draw the weapons
-	for (auto& uptr : data->world().weaplist)
+	for (auto& uptr : plane.world->weaplist)
 	{
 		walker* w = uptr.get();
-		if (w && !w->dead() && (!multifloor || static_cast<int>(w->floor()) == floor))
+		if (w && !w->dead() && on_plane(*w, plane))
 			draw_walker(*w, this, alpha, layer_active);
 	}
 	if (!direct_faded_fallback)
-		draw_floor_effects_post(data, floor);
+		draw_floor_effects_post(planes, floor);
 }
 
 void viewscreen::resize(short x, short y, short length, short height)
@@ -1870,8 +1976,14 @@ void viewscreen::view_team(short left, short top, short right, short bottom,
 	text_down+=6;
     
     // Build the list of characters
+    // The level the pane shows comes first, then the mission's other levels
+    // in their order (a lone world is one level).
     std::list<walker*> ls;
-	for(auto& uptr : active_screen()->world().oblist)
+	GameWorld& world = active_screen()->world();
+	GameWorld& pane_level = shown_level(world);
+	const auto list_level = [&ls, teamnum](GameWorld& level)
+	{
+	for(auto& uptr : level.oblist)
 	{
 	    walker* w = uptr.get();
 		if (w && !w->dead()
@@ -1881,6 +1993,14 @@ void viewscreen::view_team(short left, short top, short right, short bottom,
 		{
 		    ls.push_back(w);
 		}
+	}
+	};
+	list_level(pane_level);
+	for (int index = 0; index < og::mission::level_count(world); ++index)
+	{
+		GameWorld* const level = og::mission::level_at(world, index);
+		if (level != &pane_level)
+			list_level(*level);
 	}
 	
 	// NOTE: The old code sorted the list by hitpoints.  I would do that again, but I'll probably just be removing this function anyway.
@@ -1910,6 +2030,7 @@ void viewscreen::view_team(short left, short top, short right, short bottom,
 				message = w->myguy->name;
 			else
 				message = w->stats()->name;
+			TRACE("view_team", "row %d %s", static_cast<int>(numguys) - 1, message.c_str());
 			mytext.write_xy(left+5, text_down, message.c_str(), static_cast<unsigned char>(namecolor));
 
 			message = std::format("{:4.0f}/{:.0f}", ceilf(hp), maxhp);

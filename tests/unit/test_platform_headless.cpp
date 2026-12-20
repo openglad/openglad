@@ -32,10 +32,13 @@
 #include <openglad/resources/level_file_io.h>
 #include <openglad/resources/og_file.h>
 #include <openglad/gameplay/pixie_data.h>
+#include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/obmap.h>
 
 #include <gtest/gtest.h>
 
 #include "test_settings_file.h"
+#include "test_game_world_fixture.h"
 
 #include <algorithm>
 #include <array>
@@ -248,6 +251,7 @@ std::string text_protocol_testing_format_event_text(std::string_view text);
 std::string text_protocol_testing_json_mode(const GameWorld& world);
 std::string text_protocol_testing_json_entity(const GameWorld& world,
                                               const walker& w, int index);
+std::string text_protocol_testing_query(GameWorld& world, std::string_view line);
 }
 
 TEST(PlatformHeadless, production_platform_globals_preserve_headless_contracts)
@@ -989,6 +993,160 @@ TEST(PlatformHeadless, text_state_line_carries_the_seats_countdown)
     EXPECT_NE(std::string::npos,
               potion.find("\"timer\":\"INVINCIBLE\",\"timer_ticks\":36}"))
         << "a classic timer shows with the setting off: " << potion;
+}
+
+// In a mission of several levels the text client's lines name the index of
+// the level that holds a walker ("level") where a lone world's name its floor
+// ("floor"); grid and obat take a level index, and an index the mission does
+// not hold is an error; state lists every level's walkers, the indices
+// running on across the levels; path solves in the walker's own level.
+TEST(PlatformHeadless, text_queries_name_the_level_of_a_mission)
+{
+    TestGameWorld tw;
+    GameWorld& world = tw.world();
+    walker* const top = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    ASSERT_NE(nullptr, top);
+    top->setxy(32, 32);
+
+    // A lone world: floors, as always.
+    const std::string lone = og::ui::text_protocol_testing_query(world, "state");
+    EXPECT_NE(std::string::npos, lone.find("\"x\":32,\"y\":32,\"floor\":0,\"hp\":")) << lone;
+    EXPECT_EQ(std::string::npos, lone.find("\"level\":")) << lone;
+    const std::string lone_obat = og::ui::text_protocol_testing_query(world, "obat 0 2 2");
+    EXPECT_EQ(0u, lone_obat.find("{\"cmd\":\"obat\",\"floor\":0,\"cx\":2,\"cy\":2,\"entries\":[{"))
+        << lone_obat;
+
+    world.id = 1;
+    auto made = std::make_unique<GameWorld>(5u);
+    made->clear();
+    made->create_new_grid();
+    made->id = 2;
+    GameWorld* const cellar = og::mission::make_root(world).add_level(std::move(made));
+    ASSERT_NE(nullptr, cellar);
+    cellar->grid.data[static_cast<std::size_t>(4 + cellar->grid.w * 3)] =
+        static_cast<unsigned char>(PIX_WATER1);
+    walker* deep = nullptr;
+    walker* prey = nullptr;
+    {
+        og::mission::MissionLevelScope in_cellar(*cellar);
+        deep = cellar->add_ob(Order::Living, FAMILY_SOLDIER);
+        prey = cellar->add_ob(Order::Living, FAMILY_SOLDIER);
+        ASSERT_NE(nullptr, deep);
+        ASSERT_NE(nullptr, prey);
+        deep->setxy(64, 48);
+        prey->setxy(160, 48);
+        prey->set_team_num(1);
+        deep->set_foe(prey);
+    }
+    const std::string deep_id = std::to_string(deep->entity_id());
+
+    const std::string state = og::ui::text_protocol_testing_query(world, "state");
+    EXPECT_NE(std::string::npos, state.find("\"x\":32,\"y\":32,\"level\":0,\"hp\":")) << state;
+    EXPECT_NE(std::string::npos,
+              state.find("{\"id\":1,\"eid\":" + deep_id + ","))
+        << "the cellar's walkers follow the entry level's: " << state;
+    EXPECT_NE(std::string::npos, state.find("\"x\":64,\"y\":48,\"level\":1,\"hp\":")) << state;
+    EXPECT_EQ(std::string::npos, state.find("\"floor\":")) << state;
+
+    const std::string grid = og::ui::text_protocol_testing_query(world, "grid 1 4 3 4 3");
+    EXPECT_EQ("{\"cmd\":\"grid\",\"level\":1,\"rows\":[{\"y\":3,\"cells\":[[4,2,0,1]]}]}\n", grid)
+        << "the cellar's water tile, closed, with its one walker";
+    const std::string obat = og::ui::text_protocol_testing_query(world, "obat 1 4 3");
+    EXPECT_EQ(0u, obat.find("{\"cmd\":\"obat\",\"level\":1,\"cx\":4,\"cy\":3,\"entries\":[{\"eid\":" +
+                            deep_id + ","))
+        << obat;
+    EXPECT_NE(std::string::npos, obat.find("\"x\":64,\"y\":48,\"level\":1,\"dead\":false}"))
+        << obat;
+    EXPECT_EQ("{\"cmd\":\"obat\",\"level\":5,\"error\":\"no such level\"}\n",
+              og::ui::text_protocol_testing_query(world, "obat 5 0 0"));
+    EXPECT_EQ("{\"cmd\":\"grid\",\"level\":-1,\"error\":\"no such level\"}\n",
+              og::ui::text_protocol_testing_query(world, "grid -1 0 0 1 1"));
+
+    const std::string path = og::ui::text_protocol_testing_query(world, "path " + deep_id);
+    EXPECT_EQ(0u, path.find("{\"cmd\":\"path\",\"eid\":" + deep_id +
+                            ",\"x\":64,\"y\":48,\"level\":1,\"foe\":{\"eid\":" +
+                            std::to_string(prey->entity_id()) +
+                            ",\"x\":160,\"y\":48,\"level\":1},\"path_len\":"))
+        << path;
+    const std::size_t cells = path.find("\"path\":[[");
+    ASSERT_NE(std::string::npos, cells) << path;
+    EXPECT_NE(std::string::npos, path.find(",1]", cells)) << path;
+    EXPECT_EQ(std::string::npos, path.find(",0]", cells))
+        << "every cell names the cellar: " << path;
+    EXPECT_EQ("", og::ui::text_protocol_testing_query(world, "quit"));
+}
+
+// The census counts and lists every level of a mission: the foes and the
+// hero who stand in a member level are in the team counts, the named list
+// and the crew, each record with the index of its level ("level_index": a
+// crew record's "level" is its character's experience). A lone level prints
+// exactly what it always printed, with no level field.
+TEST(PlatformHeadless, text_census_counts_and_lists_every_level_of_a_mission)
+{
+    TestGameWorld tw;
+    GameWorld& world = tw.world();
+    walker* const homer = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    ASSERT_NE(nullptr, homer);
+    homer->stats()->name = "Homer";
+    homer->set_team_num(0);
+    const auto hp_of = [](const walker* w) {
+        std::ostringstream os;
+        os << w->stats()->hitpoints();
+        return os.str();
+    };
+
+    const std::string lone = og::ui::text_protocol_testing_query(world, "census");
+    EXPECT_EQ("{\"cmd\":\"census\",\"tick\":" + std::to_string(world.tick_count_) +
+                  ",\"team_counts\":[1,0,0,0,0,0,0,0],\"dormant_counts\":[0,0,0,0,0,0,0,0],"
+                  "\"named\":[{\"name\":\"Homer\",\"team\":0,\"hp\":" + hp_of(homer) +
+                  ",\"dead\":false}],\"crew\":[]}\n",
+              lone)
+        << "a lone level's census is what it always was";
+
+    world.id = 1;
+    auto made = std::make_unique<GameWorld>(5u);
+    made->clear();
+    made->create_new_grid();
+    made->id = 2;
+    GameWorld* const cellar = og::mission::make_root(world).add_level(std::move(made));
+    ASSERT_NE(nullptr, cellar);
+    walker* wanda = nullptr;
+    {
+        og::mission::MissionLevelScope in_cellar(*cellar);
+        wanda = cellar->add_ob(Order::Living, FAMILY_SOLDIER);
+        ASSERT_NE(nullptr, wanda);
+        wanda->set_team_num(0);
+        wanda->stats()->name = "Wanda";
+        auto character = std::make_unique<guy>(FAMILY_SOLDIER);
+        character->name = "Wanda";
+        character->level = 4;
+        wanda->set_owned_myguy(std::move(character));
+        for (int i = 0; i < 3; ++i)
+        {
+            walker* const foe = cellar->add_ob(Order::Living, FAMILY_ORC);
+            ASSERT_NE(nullptr, foe);
+            foe->set_team_num(1);
+            if (i == 2)
+                foe->set_dormant(true);
+        }
+    }
+
+    const std::string census = og::ui::text_protocol_testing_query(world, "census");
+    EXPECT_NE(std::string::npos,
+              census.find("\"team_counts\":[2,2,0,0,0,0,0,0],\"dormant_counts\":[0,1,0,0,0,0,0,0]"))
+        << "the cellar's hero and foes are counted: " << census;
+    EXPECT_NE(std::string::npos,
+              census.find("\"named\":[{\"name\":\"Homer\",\"team\":0,\"hp\":" + hp_of(homer) +
+                          ",\"dead\":false,\"level_index\":0},{\"name\":\"Wanda\",\"team\":0,"
+                          "\"hp\":" + hp_of(wanda) + ",\"dead\":false,\"level_index\":1}]"))
+        << census;
+    EXPECT_NE(std::string::npos,
+              census.find("\"crew\":[{\"name\":\"Wanda\",\"family\":" +
+                          std::to_string(static_cast<int>(FAMILY_SOLDIER)) +
+                          ",\"level\":4,\"hp\":" + hp_of(wanda) + ",\"max_hp\":"))
+        << census;
+    EXPECT_NE(std::string::npos, census.find(",\"dead\":false,\"level_index\":1}]}"))
+        << "the crew record names the cellar: " << census;
 }
 
 // The scripted-mode observability block, byte-pinned (the json_ctf literal

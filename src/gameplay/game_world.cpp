@@ -3890,12 +3890,31 @@ bool GameWorld::holds_save_all_protected() const
 // pins in this file (1680/1682/1803) sit far above and must never shift.
 std::string floor_hud_label(const GameWorld& world, int walker_floor)
 {
-    const int floors = world.floor_count();
+    // A level of a mission is the place of a story: its stack's levels are
+    // the floors (stack_of only reads the links), and the mission's entry
+    // level (its root) names the tower floor.
+    // rule: A level with stacked floors counts its floors and shows the walker's (clamped); a level
+    //   of a mission's stack of several levels counts the stack's levels and shows its own place in
+    //   it (the bottom level is 1); a tower's floor number is its mission's entry level's.
+    // tests: FloorHudLabel.multifloor_is_one_indexed, FloorHudLabel.clamps_out_of_range_walker_floor
+    // tests: Mission.the_floor_label_counts_the_levels_of_a_stack_from_the_bottom
+    // tests: Mission.a_tower_floor_s_stack_keeps_its_floor_number
+    const std::vector<og::mission::StackPlane> stack =
+        og::mission::stack_of(const_cast<GameWorld&>(world));
+    const GameWorld* const root = world.mission_root();
+    const GameWorld& entry = (root != nullptr) ? *root : world;
+    const bool in_stack = world.floor_count() <= 1 && stack.size() > 1;
+    const int floors = in_stack ? static_cast<int>(stack.size()) : world.floor_count();
+    const auto here = std::find_if(stack.begin(), stack.end(),
+                                   [&world](const og::mission::StackPlane& plane) {
+                                       return plane.level == &world;
+                                   });
+    const int f = in_stack ? static_cast<int>(here - stack.begin())
+                           : std::clamp(walker_floor, 0, floors - 1);
     // The Gate (id == kTowerGateLevel) deliberately falls through to the
     // non-tower branch: it is floor 0 of the climb, not a numbered floor.
     const bool tower = (world.type & GameWorld::TYPE_TOWER) != 0
-        && world.id > og::kTowerGateLevel;
-    const int f = std::clamp(walker_floor, 0, floors - 1);
+        && entry.id > og::kTowerGateLevel;
     // rule: The HUD floor label is empty on single-floor levels and the tower Gate, 'FLR: f/n'
     //   (1-based, clamped) on multi-floor levels, 'FLR: N' on a single-story tower floor N (id -
     //   gate), and 'FN: f/n' on a multi-story tower floor.
@@ -3904,6 +3923,8 @@ std::string floor_hud_label(const GameWorld& world, int walker_floor)
     // tests: FloorHudLabel.tower_single_story_shows_absolute_floor
     // tests: FloorHudLabel.tower_multi_story_combines_floor_and_story
     // tests: FloorHudLabel.tower_gate_is_unlabeled
+    // tests: Mission.the_floor_label_counts_the_levels_of_a_stack_from_the_bottom
+    // tests: Mission.a_tower_floor_s_stack_keeps_its_floor_number
     if (!tower)
     {
         // rule: The HUD floor label is empty on single-floor levels and the tower Gate, 'FLR.
@@ -3917,8 +3938,8 @@ std::string floor_hud_label(const GameWorld& world, int walker_floor)
         return std::format("FLR: {}/{}", f + 1, floors);
     }
     if (floors <= 1)
-        return std::format("FLR: {}", world.id - og::kTowerGateLevel);
-    return std::format("F{}: {}/{}", world.id - og::kTowerGateLevel,
+        return std::format("FLR: {}", entry.id - og::kTowerGateLevel);
+    return std::format("F{}: {}/{}", entry.id - og::kTowerGateLevel,
                        f + 1, floors);
 }
 

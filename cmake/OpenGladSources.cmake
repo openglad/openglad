@@ -194,6 +194,7 @@ set(OG_INTERFACE_COMPONENT_SOURCES
     ${SRC_DIR}/server/match_stage.cpp
     ${SRC_DIR}/interface/platform_bridge.cpp
     ${SRC_DIR}/interface/render/depth_fx.cpp
+    ${SRC_DIR}/interface/render/draw_planes.cpp
     ${SRC_DIR}/interface/render/effects.cpp
     ${SRC_DIR}/interface/render/graphlib.cpp
     ${SRC_DIR}/interface/render/obmap_debug_draw.cpp

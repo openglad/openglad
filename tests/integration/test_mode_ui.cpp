@@ -16,6 +16,7 @@
 #include <openglad/gameplay/families/family_registries.h>
 #include <openglad/gameplay/families/treasure_family_descriptor.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
@@ -1190,6 +1191,76 @@ TEST(ModeUi, beacon_pulse_marker_pulses_inside_the_view)
 
     s->world().tick_count_ = 0;
     v->control = old_control;
+}
+
+// In a mission of several levels the mode's beacons are the mission's, and a
+// pane marks only the targets standing in the level it shows
+// (docs/multi-level-design.md section 11).
+TEST(ModeUi, beacons_mark_only_targets_in_the_level_the_pane_shows)
+{
+    ClassicModeHudCanvasGuard classic_canvas;
+    ModeScreenWorld mode;
+    screen* s = mode.s;
+    GameWorld& world = s->world();
+
+    auto made = std::make_unique<GameWorld>(9u);
+    made->clear();
+    made->create_new_grid();
+    made->id = 2;
+    GameWorld* const cellar = og::mission::make_root(world).add_level(std::move(made));
+    ASSERT_NE(nullptr, cellar);
+
+    // The pane's character stands in the cellar.
+    auto owned = make_control(0);
+    ASSERT_NE(nullptr, owned);
+    walker* const control = owned.get();
+    cellar->oblist.push_back(std::move(owned));
+    viewscreen* v = s->viewob[0].get();
+    walker* old_control = v->control;
+    v->control = control;
+    silence_hud_prefs(v);
+    v->topx = 0;
+    v->topy = 0;
+
+    // Two targets at the same spot: one in the level above, one in the
+    // cellar.
+    walker* const above = mode.spawn_living(160, 96, 2);
+    ASSERT_NE(nullptr, above);
+    walker* below = nullptr;
+    {
+        og::mission::MissionLevelScope in_cellar(*cellar);
+        below = cellar->add_ob(Order::Living, FAMILY_SOLDIER);
+    }
+    ASSERT_NE(nullptr, below);
+    below->setxy(160, 96);
+    below->set_team_num(2);
+    world.mode.beacons[0].entity_id = static_cast<std::int32_t>(above->entity_id());
+    world.mode.beacons[0].team = 2;
+    world.mode.beacons[1].entity_id = static_cast<std::int32_t>(below->entity_id());
+    world.mode.beacons[1].team = 2;
+
+    world.tick_count_ = 0;
+    trace_clear();
+    s->clearbuffer();
+    ASSERT_EQ(1, static_cast<int>(new_score_panel(s, 1)));
+    EXPECT_FALSE(trace_contains("mode_hud", "beacon_pulse slot=0"))
+        << "a target in the level above is not marked in the cellar's pane";
+    EXPECT_TRUE(trace_contains("mode_hud", "beacon_pulse slot=1"))
+        << "the cellar's target is marked";
+
+    // A pane on the level above marks the other one.
+    walker* const upstairs = mode.spawn_living(100, 100, 0);
+    ASSERT_NE(nullptr, upstairs);
+    v->control = upstairs;
+    trace_clear();
+    s->clearbuffer();
+    ASSERT_EQ(1, static_cast<int>(new_score_panel(s, 1)));
+    EXPECT_TRUE(trace_contains("mode_hud", "beacon_pulse slot=0"));
+    EXPECT_FALSE(trace_contains("mode_hud", "beacon_pulse slot=1"));
+
+    v->control = old_control;
+    world.tick_count_ = 0;
+    world.delete_objects();
 }
 
 TEST(ModeUi, beacon_edge_arrows_point_at_offscreen_beacons)

@@ -337,7 +337,9 @@ static void draw_seat_timer(screen* s, const walker& control, Sint32 lm,
                             Sint32 tm, Sint32 rm, Sint32 bm, Sint32 box_top,
                             bool freeze_drew)
 {
-    const og::sim::SeatTimer timer = og::sim::seat_timer(s->world_, control);
+    // The seat's own timers and kit markers are in the level that holds it.
+    const og::sim::SeatTimer timer = og::sim::seat_timer(
+        og::mission::level_holding(s->world_, &control), control);
     if (timer.label == nullptr)
         return;
 
@@ -648,7 +650,10 @@ static void draw_mode_beacons(screen* s, viewscreen* view,
                               const GameplayUiProjector& proj, Sint32 lm,
                               Sint32 tm, Sint32 rm, Sint32 bm)
 {
+    // The mode's beacons are the mission's (the root's, the session's
+    // world); a target is marked only in the level the pane shows.
     const GameWorld& world = s->world_;
+    const GameWorld& pane_level = view->shown_level(s->world_);
     const int view_floor =
         (view->control != nullptr) ? static_cast<int>(view->control->floor())
                                    : 0;
@@ -659,7 +664,7 @@ static void draw_mode_beacons(screen* s, viewscreen* view,
         if (beacon.entity_id == 0)
             continue;
         const walker* target =
-            world.find_by_id(static_cast<std::uint32_t>(beacon.entity_id));
+            pane_level.find_by_id(static_cast<std::uint32_t>(beacon.entity_id));
         if (target == nullptr || target->dead() || target->dormant())
             continue;
         // A hidden beacon target gives nothing away to other teams.
@@ -668,7 +673,7 @@ static void draw_mode_beacons(screen* s, viewscreen* view,
             continue;
         // Multi-floor: beacons on another floor would project at a
         // meaningless spot; skip them (the radar's floor rule).
-        if (world.floor_count() > 1 &&
+        if (pane_level.floor_count() > 1 &&
             static_cast<int>(target->floor()) != view_floor)
             continue;
 
@@ -1367,8 +1372,10 @@ short new_score_panel(screen* s, short /*do_it*/)
             // non-empty, so single-floor frames stay byte-identical. Call
             // sites key on non-empty, never on floor_count (game modes
             // re-label inside floor_hud_label).
+            // The label is the place of the seat's own level.
             counter_floor_label = floor_hud_label(
-                s->world_, static_cast<int>(control->floor()));
+                og::mission::level_holding(s->world_, control),
+                static_cast<int>(control->floor()));
             counter_show_floor = !counter_floor_label.empty();
 
             std::array<std::optional<og::hud_counter_box::Row>,

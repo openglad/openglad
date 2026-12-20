@@ -74,6 +74,7 @@ class screen;
 class viewscreen;
 class walker;
 class radar;
+class DrawPlanes;
 
 // Pure helper functions for HP/MP color thresholds
 unsigned char compute_hp_color(float hp, float maxhp);
@@ -132,20 +133,33 @@ class viewscreen
 		void display_text(); // put the text to the buffer, if there
 		void shift_text(Sint32 row); // cycle text upward
 		void clear_text(void); // clear all text in buffer
-		// Multi-floor rendering: draw stacked floors bottom-up with per-floor
-		// opacity (camera floor opaque, floors below fade with depth, floors
-		// above are faint ghosts), interleaving each floor's tiles + entities so
-		// the camera floor occludes lower floors except through air holes.
-		// Single-floor levels collapse to one opaque pass (byte-identical).
-		void draw_floor_entities(LevelRuntimeData* data, int floor, //moved here to fix radar
+		// Stacked rendering: draw the planes (draw_planes.h: a world's
+		// stacked floors, or the levels of a mission's stack) bottom-up with
+		// per-plane opacity (the camera plane opaque, planes below fade with
+		// depth, planes above are faint ghosts), interleaving each plane's
+		// tiles + entities so the camera plane occludes lower planes except
+		// through air holes. One plane collapses to one opaque pass
+		// (byte-identical).
+		void draw_floor_entities(const DrawPlanes& planes, int floor, //moved here to fix radar
 		                         unsigned char alpha, bool layer_active);
 		// Floor-glide trigger + suppression ladder: the ONE place (both redraw
 		// overloads call it) that assigns current_floor_ from the control
 		// walker / editor override, starting or advancing the render-only
 		// camera dolly on a classified floor change (Stairs/Fall animate,
 		// Teleport and every suppression rung snap — today's behavior).
+		// vworld is the level the pane draws; in a mission's stack the
+		// camera's plane is that level's place in its stack, and a move to
+		// a stack neighbour glides like a floor change.
 		void update_floor_glide(GameWorld& vworld, walker* controlob,
 		                       Sint32 camera_floor_override = -1);
+		// The level this pane shows (docs/multi-level-design.md section 11),
+		// out of `world`, the world it is drawn from: the level that holds
+		// its character, or for a dead hero about to respawn the level of
+		// the spot it will stand up at; with no character, while it holds
+		// its camera on a lost one, the level it drew last; else `world`
+		// itself. redraw draws this level, and the sounds, the minimap, the
+		// mode beacons and the team list follow it.
+		[[nodiscard]] GameWorld& shown_level(GameWorld& world) const;
 		// Per-floor presentation for one pass of the redraw floor loop.
 		struct FloorPassParams {
 			unsigned char falpha; float fscale; float pf;
@@ -158,7 +172,9 @@ class viewscreen
 		// idle / single-floor frames are identical arithmetic. Mid-glide it
 		// evaluates the same depth grammar continuously from
 		// dz = f - glide_camera_z_.
-		[[nodiscard]] FloorPassParams compute_floor_pass(Sint32 f, const GameWorld& vworld,
+		// plane_count is the number of planes the pane draws (one for a
+		// single level).
+		[[nodiscard]] FloorPassParams compute_floor_pass(Sint32 f, Sint32 plane_count,
 		                                                 bool ghosts_on) const;
 		// Effects pre-pass for one floor: water ripples, reflections, ground
 		// shadows, projectile trails and falling dust, drawn BEFORE the
@@ -166,11 +182,11 @@ class viewscreen
 		// cfg key ("effects" ripples/reflections/shadows/trails/dust) — all
 		// off means zero extra work, so disabled effects render
 		// byte-identically.
-		void draw_floor_effects(LevelRuntimeData* data, int floor);
+		void draw_floor_effects(const DrawPlanes& planes, int floor);
 		// Effects post-pass for one floor: the fire glow, blended AFTER the
 		// entity lists so it reads as light over the sprites. Camera floor
 		// only; gated on cfg "effects" fire_glow (off costs nothing).
-		void draw_floor_effects_post(LevelRuntimeData* data, int floor);
+		void draw_floor_effects_post(const DrawPlanes& planes, int floor);
 		[[nodiscard]] unsigned char floor_render_alpha(int f) const;
 		static constexpr unsigned char kFloorBelowAlphaStep = 70;
 		static constexpr unsigned char kFloorBelowAlphaMin = 90;
@@ -257,10 +273,15 @@ class viewscreen
 			Sint32 xview;
 			Sint32 yview;
 			float interpolation_alpha = 1.0f;
-			// Floor the camera-followed walker is on; the background draws floors
-			// 0..current_floor_ bottom-up (air reveals lower floors) and draw_floor_entities
-			// layers entities the same way. 0 for single-floor levels.
+			// Plane the camera-followed walker is on (its floor, or its level's
+			// place in a mission's stack, 0 = the bottom); the background draws
+			// planes 0..current_floor_ bottom-up (air reveals lower planes) and
+			// draw_floor_entities layers entities the same way. 0 for a single
+			// level.
 			Sint32 current_floor_ = 0;
+			// The mission index of the level this pane drew last (0 on a lone
+			// world): the level a held camera keeps showing.
+			int shown_level_ = 0;
 		// When >= 0, forces the rendered floor. Set by the level editor (which
 		// has no control walker) and by capture/spectator cameras. -1 in
 		// gameplay so the control walker's floor is used.
@@ -326,8 +347,11 @@ class viewscreen
 		// Trigger baseline (previous redraw's view of the world)
 		std::uint32_t   glide_prev_control_id_ = 0;
 		std::uint32_t   glide_last_seen_frame_ = 0;   // effects_frame_tick() at last update
-		const void*     glide_world_key_       = nullptr;  // &GameWorld identity
-		std::uint32_t   glide_world_tick_      = 0;   // world tick monotonicity check
+		// Identity of the drawn stack: its lowest plane's world (the world
+		// itself for stacked floors and for a single level), so a move
+		// between the levels of one stack keeps it.
+		const void*     glide_world_key_       = nullptr;
+		std::uint32_t   glide_world_tick_      = 0;   // mission clock monotonicity check
 
 #ifdef TESTING
 		// Test observers for the render-only floor glide.
