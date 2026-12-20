@@ -157,34 +157,30 @@ void build_under_the_mountain(const LevelDataHooks& hooks)
     static constexpr int gallery_skeletons[10][2] = {
         {9, 9},   {17, 13}, {25, 9},  {33, 13}, {41, 9},
         {49, 13}, {13, 25}, {29, 25}, {45, 25}, {29, 35}};
-    // (Eased when the descent became a mission of three levels: the gallery
-    // is a level of its own that sleeps until the company comes down the
-    // hall's stair into it, and its watch meets the company there as it
-    // arrives. The curve-4 company's forty-seed average fell from 6.45 to
-    // 3.80 survivors. The watch sheds a level, 2/3 -> 1/2, four of it at
-    // level 1 and six at 2: 6.78. Measured again once the deep den below
-    // was woken from the first tick: 3.48 with the watch at 2/3, 7.03 with
-    // it eased, so the easing stays. Woken beside the den, so that its
-    // watch climbs to the hall from the first tick, the gallery read 7.65
-    // at 2/3 and 7.92 eased, farther from 6.45 still: it wakes when the
-    // company comes down into it.)
+    // (The watch was eased, 2/3 -> 1/2, while the gallery slept until the
+    // company came down into it: the curve-4 company's forty-seed average
+    // had fallen from 6.45 to 3.80 survivors. Back at 2/3 since 2026-12-20.
+    // The gallery wakes now with the deep den below it, from the first
+    // tick, as the den's way up to the hall, and the den's roll counts the
+    // livings of every level of the descent. So measured, the descent
+    // reads 7.53 survivors and 810 damage taken with the watch at 2/3, and
+    // 7.95 and 267 eased, against 6.45 and 1,046 as one map of three
+    // floors: the authored watch is the nearer.)
     for (int i = 0; i < 10; ++i)
         place_living(w, FAMILY_SKELETON, 2, 1, gallery_skeletons[i][0],
-                     gallery_skeletons[i][1], (i % 3 == 0) ? 1 : 2);
+                     gallery_skeletons[i][1], 2 + (i % 2));
     // The deep den at lvl 3, not the shipped 5 (E6): its skeletons ROAM up
     // the stairs forever, and with the full gallery watch restored above,
     // the shipped-hot trickle grinds an entry-power lvl-4 crew to nothing
     // by tick 6000. The guards hold; the den paces the descent.
     // (The vault is a level of its own, 1061, which would sleep until the
-    // company came down into it. The campaign pack wakes it from the hall's
-    // on_load (westlands.fire, lib/sieges.lua), so the den musters from the
-    // first tick, as it did while the descent was one level of three
-    // floors (its roll now counts the livings of the vault alone, not of
-    // the whole descent). A foe goes only through awake levels, and the
-    // gallery between sleeps until the company comes down into it: until
-    // then the den's skeletons gather in the vault, and from then on they
-    // climb through the gallery. A company that holds the hall meets none
-    // of them.)
+    // company came down into it. A foe goes only through awake levels, so
+    // the campaign pack wakes the vault and the gallery between it and the
+    // hall (1062) from the hall's on_load (westlands.fire, lib/sieges.lua):
+    // the den musters from the first tick and its skeletons climb through
+    // the gallery to the company, as they did while the descent was one
+    // level of three floors. Its roll counts the livings of every level of
+    // the descent, as the one map's did.)
     place_generator(w, FAMILY_BONES, 2, 0, 27, 52, 3);
     place_living(w, FAMILY_FIREELEMENTAL, 2, 0, 29, 38, 10, true); // keeper
 
@@ -518,15 +514,18 @@ void build_bridge_of_shadow(const LevelDataHooks& hooks)
     // BONES den 6 -> 4 — the lvl-6 den held the pursuit at ~30 standing
     // forever against a curve-5 crew; the Shadow eases 10 -> 9, still a
     // head above the Grey Wizard it must fell.)
-    // (Eased when the bridge became a mission of two levels, the cavern
-    // below a level of its own that sleeps until someone comes down into
-    // it: the curve-5 company's forty-seed average fell from 2.73 to 1.43
-    // survivors. The sixteen skeletons of the files shed a level, 2 -> 1,
-    // and so do the cavern's four slimes below: 2.48.)
+    // (The sixteen skeletons of the files, and the cavern's four slimes
+    // below, were eased 2 -> 1 when the bridge became a mission of two
+    // levels and the curve-5 company's forty-seed average fell from 2.73
+    // to 1.43 survivors. Back at 2 since 2026-12-20: with a generator's
+    // roll and a slime's split counting the livings of the whole mission,
+    // the authored bridge reads 1.77 and the eased one 2.02. The authored
+    // bridge is 0.95 under the one map, a fall of two errors that the
+    // measure cannot prove, so the authored levels stand.)
     for (int i = 0; i < 8; ++i)
     {
-        place_living(w, FAMILY_SKELETON, 2, 1, 45 + i * 2, 19, 1);
-        place_living(w, FAMILY_SKELETON, 2, 1, 45 + i * 2, 21, 1);
+        place_living(w, FAMILY_SKELETON, 2, 1, 45 + i * 2, 19, 2);
+        place_living(w, FAMILY_SKELETON, 2, 1, 45 + i * 2, 21, 2);
     }
     for (int i = 0; i < 4; ++i)
         place_living(w, FAMILY_SKELETON, 2, 1, 52 + i * 2, 20, 2);
@@ -541,12 +540,11 @@ void build_bridge_of_shadow(const LevelDataHooks& hooks)
     // bridge — it does not wander off to hunt the backfield.
     place_living(w, FAMILY_FIREELEMENTAL, 2, 1, 38, 20, 8, true);
 
-    // Storey 0: slimes wandering among the fallen (level 2 -> 1 with the
-    // files above).
-    place_living(w, FAMILY_SLIME, 2, 0, 15, 10, 1);
-    place_living(w, FAMILY_SLIME, 2, 0, 40, 8, 1);
-    place_living(w, FAMILY_SLIME, 2, 0, 25, 30, 1);
-    place_living(w, FAMILY_SLIME, 2, 0, 51, 32, 1);
+    // Storey 0: slimes wandering among the fallen.
+    place_living(w, FAMILY_SLIME, 2, 0, 15, 10, 2);
+    place_living(w, FAMILY_SLIME, 2, 0, 40, 8, 2);
+    place_living(w, FAMILY_SLIME, 2, 0, 25, 30, 2);
+    place_living(w, FAMILY_SLIME, 2, 0, 51, 32, 2);
 
     // The east landing leads out of the dark, on to the Golden Wood.
     place_exit(w, 1, 66, 23, 10);

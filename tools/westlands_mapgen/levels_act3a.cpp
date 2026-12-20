@@ -458,10 +458,9 @@ void build_deeping_wall(const LevelDataHooks& hooks)
     place_living(w, FAMILY_BIG_ORC, 2, 0, 42, 28, 6);
     // (F4: siege camp 7 -> 5 — the E6 lvl-7 bump refilled the field to a
     // standing ~55 against the whole garrison; at 5 the horde still owns
-    // the night but the dawn can actually break it. 4 -> 3 with the
-    // courtyard-first muster above.)
-    place_generator(w, FAMILY_TENT, 2, 0, 30, 46, 3); // the siege camp
-    place_generator(w, FAMILY_TENT, 2, 0, 48, 46, 3);
+    // the night but the dawn can actually break it.)
+    place_generator(w, FAMILY_TENT, 2, 0, 30, 46, 4); // the siege camp
+    place_generator(w, FAMILY_TENT, 2, 0, 48, 46, 4);
 
     // The keep exit leads on to the White City; the backtrack exit at the
     // south end of the war-road withdraws through the horde to the Vale.
