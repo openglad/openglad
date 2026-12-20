@@ -197,9 +197,10 @@ public:
     
     void reset();
     
-    // Copy team from the guys of `team`, the walkers of a level or of every
-    // level of a mission (og::mission::heroes), in order (dead heroes
-    // dropped unless keep_fallen_heroes). preserve_exp_level (#213, versus
+    // Copy team from the guys in an oblist
+    // (`team`: the walkers of a level, or of every level of a mission,
+    // og::mission::heroes, in order; dead heroes dropped unless
+    // keep_fallen_heroes). preserve_exp_level (#213, versus
     // arenas): a rebuilt entry keeps the PRIOR roster entry's exp and level
     // (matched by guy::id; the re-level-from-exp step is skipped, so
     // level-up stat gains never apply either) — cash/score folding is
