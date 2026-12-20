@@ -17,6 +17,9 @@ class walker;
 
 namespace og::team_start {
 
+// The team number that takes a start marker of any team.
+inline constexpr int kAnyTeam = -1;
+
 // Which start markers a member may take.
 enum class MarkerChoice : std::uint8_t
 {
@@ -39,8 +42,10 @@ public:
     explicit TeamStart(GameWorld& world);
 
     // The next member's spot: the first live marker `choice` allows for
-    // `team` that no member made by make_in has taken.
-    [[nodiscard]] StartSpot claim(unsigned char team, MarkerChoice choice) const;
+    // `team` that no member made by make_in has taken. `team` is compared as
+    // a number: kAnyTeam takes a marker of any team, and a number no marker
+    // can wear (below 0 or above 255) takes none.
+    [[nodiscard]] StartSpot claim(int team, MarkerChoice choice) const;
 
     // Runs `make` in the spot's level (under its scope, in a mission) and
     // returns the member it made; a member made takes the spot's marker, so

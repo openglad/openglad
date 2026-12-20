@@ -19,27 +19,31 @@ namespace {
 
 TeamStart::TeamStart(GameWorld& world) : world_(world) {}
 
-StartSpot TeamStart::claim(unsigned char team, MarkerChoice choice) const
+StartSpot TeamStart::claim(int team, MarkerChoice choice) const
 {
-    // The first live marker of `want` (any team when negative) no member took.
+    // The first live marker of `want` (any team for kAnyTeam) no member took.
     const auto first_free = [this](int want) {
         return og::mission::find_object(world_, [this, want](const walker& w) {
-            return is_start_marker(w) && !w.dead() && (want < 0 || w.team_num() == want) &&
+            return is_start_marker(w) && !w.dead() &&
+                   (want == kAnyTeam || static_cast<int>(w.team_num()) == want) &&
                    !taken_.contains(&w);
         });
     };
-    // rule: A member of a save's roster takes the first live start marker of its own team; a test
-    //   crew member takes a team-0 marker first, else one of any team. Every level of a mission is
-    //   searched, in index order and list order, and a marker a member took is never handed out
-    //   again.
+    // rule: A member of a save's roster takes the first live start marker of its own team (its team
+    //   number compared as a number: -1 takes any team's, a number no marker wears takes none); a
+    //   test crew member takes a team-0 marker first, else one of any team. Every level of a
+    //   mission is searched, in index order and list order, and a marker a member took is never
+    //   handed out again.
     // tests: MissionTeam.start_markers_in_two_levels_place_the_team_in_both
     // tests: MissionTeam.a_crew_takes_team_zero_markers_of_every_level_before_any_other
     // tests: HeadlessServerRuntimeTest.exported_spawn_team_from_save_runs_standalone
+    // tests: HeadlessServerRuntimeTest.a_roster_team_is_compared_with_the_markers_as_a_number
+    // tests: HeadlessServerRuntimeTest.spawn_team_from_save_places_members_in_every_level_of_a_mission
     walker* marker = first_free((choice == MarkerChoice::OwnTeam) ? team : 0);
     // rule: (the rule above: a test crew falls back to a marker of any team)
     // tests: MissionTeam.a_crew_takes_team_zero_markers_of_every_level_before_any_other
     if (marker == nullptr && choice == MarkerChoice::TeamZeroFirst)
-        marker = first_free(-1);
+        marker = first_free(kAnyTeam);
     GameWorld* const level = (marker != nullptr) ? og::mission::level_of(*marker) : nullptr;
     // rule: A member is made and placed in the level of the marker it takes; with no marker left it
     //   is made in the entry level.
@@ -104,6 +108,7 @@ std::uint8_t spawn_floor_byte(const walker& member)
     //   stands in (every level has one floor); in a lone world, the floor it stands on.
     // tests: MissionTeam.start_markers_in_two_levels_place_the_team_in_both
     // tests: HeadlessServerRuntimeTest.exported_spawn_team_from_save_runs_standalone
+    // tests: HeadlessServerRuntimeTest.spawn_team_from_save_places_members_in_every_level_of_a_mission
     return (level != nullptr && og::mission::level_count(*level) > 1)
                ? static_cast<std::uint8_t>(og::mission::index_of(*level))
                : static_cast<std::uint8_t>(member.floor());

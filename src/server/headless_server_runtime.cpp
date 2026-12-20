@@ -223,7 +223,7 @@ void spawn_team_from_save(GameWorld& world, const SaveData& save)
             continue;
 
         const og::team_start::StartSpot spot = start.claim(
-            static_cast<unsigned char>(member->teamnum),
+            static_cast<int>(member->teamnum),
             og::team_start::MarkerChoice::OwnTeam);
         // The member is made in the level of the marker it takes.
         walker* const created = start.make_in(spot, [&member](GameWorld& level) {
@@ -287,18 +287,6 @@ void clear_completed_level_entities(EntityList& entities)
     }
 }
 
-void apply_completed_level_cleanup(GameWorld& world)
-{
-    // A completed mission is purged in every level.
-    for (int index = 0; index < og::mission::level_count(world); ++index)
-    {
-        GameWorld& level = *og::mission::level_at(world, index);
-        clear_completed_level_entities(level.oblist);
-        clear_completed_level_entities(level.weaplist);
-        clear_completed_level_entities(level.fxlist);
-    }
-}
-
 std::uint32_t calculate_headless_time_bonus(const GameWorld& world,
                                             const SaveData& save,
                                             int player_index)
@@ -322,6 +310,18 @@ void prepare_world_for_gameplay(LevelRuntimeData& level_data,
 } // namespace
 
 namespace og::server {
+
+void apply_completed_level_cleanup(GameWorld& world)
+{
+    // A completed mission is purged in every level.
+    for (int index = 0; index < og::mission::level_count(world); ++index)
+    {
+        GameWorld& level = *og::mission::level_at(world, index);
+        clear_completed_level_entities(level.oblist);
+        clear_completed_level_entities(level.weaplist);
+        clear_completed_level_entities(level.fxlist);
+    }
+}
 
 void copy_headless_server_save_data(SaveData& destination,
                                     const SaveData& source)

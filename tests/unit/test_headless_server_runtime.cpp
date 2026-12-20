@@ -5,6 +5,8 @@
 #include <openglad/gameplay/game_server.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/lobby_server.h>
+#include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/sim_control_policy.h>
 #include <openglad/gameplay/net_transport_inprocess.h>
@@ -568,6 +570,200 @@ TEST_F(HeadlessServerRuntimeTest, exported_spawn_team_from_save_runs_standalone)
             << "the benched member must never enter the level";
         EXPECT_TRUE(consumed->dead()) << "consumed marker is killed";
         EXPECT_TRUE(leftover->dead()) << "leftover markers are killed";
+    });
+}
+
+// A roster member's team is compared with a marker's as a number, as it
+// always was: team -1 takes the first live marker of any team, and a team no
+// marker can wear (256) takes none (it is scattered) and so never takes a
+// team-0 member's marker. The game writes 0 to 3; a crafted save or roster
+// may carry anything.
+TEST_F(HeadlessServerRuntimeTest, a_roster_team_is_compared_with_the_markers_as_a_number)
+{
+    og::sim::LobbySaveDataEquivalent lobby_save;
+    lobby_save.current_campaign = "gladiator";
+    lobby_save.scen_num = 1;
+    lobby_save.numplayers = 1;
+    lobby_save.allied_mode = 0;
+    lobby_save.team_list = {make_slot(0u, 100, "Front", FAMILY_SOLDIER, 0)};
+    initialize_from_lobby(lobby_save);
+
+    GameWorld& world = level_data_->world();
+    SaveData roster;
+    const auto member = [&roster](std::size_t slot, std::int32_t id, short team) {
+        auto record = std::make_unique<guy>(FAMILY_SOLDIER);
+        record->id = id;
+        record->teamnum = team;
+        record->deployed = true;
+        roster.team_list[slot] = std::move(record);
+    };
+    member(0, 910, 256);
+    member(1, 911, 0);
+    member(2, 912, -1);
+
+    with_context([&] {
+        walker* const zero = world.add_ob(Order::Special, FAMILY_RESERVED_TEAM);
+        ASSERT_NE(nullptr, zero);
+        zero->set_team_num(0);
+        zero->setxy(160, 160);
+        walker* const three = world.add_ob(Order::Special, FAMILY_RESERVED_TEAM);
+        ASSERT_NE(nullptr, three);
+        three->set_team_num(3);
+        three->setxy(200, 200);
+
+        og::server::spawn_team_from_save(world, roster);
+
+        walker* const no_marker = find_team_member(world, 910);
+        walker* const own = find_team_member(world, 911);
+        walker* const any = find_team_member(world, 912);
+        ASSERT_NE(nullptr, no_marker);
+        ASSERT_NE(nullptr, own);
+        ASSERT_NE(nullptr, any);
+        EXPECT_EQ(160, own->xpos()) << "the team-0 member keeps the team-0 marker";
+        EXPECT_EQ(160, own->ypos());
+        EXPECT_FALSE(no_marker->xpos() == 160 && no_marker->ypos() == 160)
+            << "team 256 is no team a marker wears";
+        EXPECT_EQ(200, any->xpos()) << "team -1 takes a marker of any team";
+        EXPECT_EQ(200, any->ypos());
+    });
+}
+
+// A second level for `root`, which becomes the entry level of a mission
+// (og::mission): an empty grid of its own, number `id`.
+GameWorld& add_interior_level(GameWorld& root, int id)
+{
+    auto level = std::make_unique<GameWorld>(static_cast<std::uint32_t>(id));
+    level->clear();
+    level->create_new_grid();
+    level->id = id;
+    GameWorld* const added = og::mission::make_root(root).add_level(std::move(level));
+    EXPECT_NE(nullptr, added);
+    return *added;
+}
+
+bool on_level_map(const GameWorld& level, const walker* w)
+{
+    return level.myobmap != nullptr &&
+           level.myobmap->walker_to_pos.find(const_cast<walker*>(w)) !=
+               level.myobmap->walker_to_pos.end();
+}
+
+// `order`/`family` of `team` at (x, y) in `level`, made under its scope.
+walker* place_in(GameWorld& level, Order order, int family, int team, short x, short y)
+{
+    og::mission::MissionLevelScope in_level(level);
+    walker* const w = level.add_ob(order, family);
+    EXPECT_NE(nullptr, w);
+    if (w != nullptr)
+    {
+        w->set_team_num(static_cast<unsigned char>(team));
+        w->setxy(x, y);
+    }
+    return w;
+}
+
+// The roster spawn over a mission of two levels: a member takes the marker of
+// the entry level, the next the marker of the interior level, and each is
+// made in its marker's level and stands on that level's map. A spawn point's
+// floor byte names the level (the respawn engine moves a hero home by it).
+TEST_F(HeadlessServerRuntimeTest, spawn_team_from_save_places_members_in_every_level_of_a_mission)
+{
+    og::sim::LobbySaveDataEquivalent lobby_save;
+    lobby_save.current_campaign = "gladiator";
+    lobby_save.scen_num = 1;
+    lobby_save.numplayers = 1;
+    lobby_save.allied_mode = 0;
+    lobby_save.team_list = {make_slot(0u, 100, "Front", FAMILY_SOLDIER, 0)};
+    initialize_from_lobby(lobby_save);
+
+    GameWorld& world = level_data_->world();
+    SaveData roster;
+    for (std::size_t slot = 0; slot < 2; ++slot)
+    {
+        auto record = std::make_unique<guy>(FAMILY_SOLDIER);
+        record->id = 920 + static_cast<std::int32_t>(slot);
+        record->teamnum = 2;
+        record->deployed = true;
+        roster.team_list[slot] = std::move(record);
+    }
+
+    with_context([&] {
+        GameWorld& inner = add_interior_level(world, 1001);
+        walker* const outer_marker =
+            place_in(world, Order::Special, FAMILY_RESERVED_TEAM, 2, 160, 160);
+        walker* const inner_marker =
+            place_in(inner, Order::Special, FAMILY_RESERVED_TEAM, 2, 192, 224);
+        walker* const leftover =
+            place_in(inner, Order::Special, FAMILY_RESERVED_TEAM, 3, 256, 256);
+
+        og::server::spawn_team_from_save(world, roster);
+
+        const auto member = [&world](std::int32_t id) {
+            return og::mission::find_object(world, [id](const walker& w) {
+                return w.myguy != nullptr && w.myguy->id == id;
+            });
+        };
+        walker* const first = member(920);
+        walker* const second = member(921);
+        ASSERT_NE(nullptr, first);
+        ASSERT_NE(nullptr, second);
+
+        EXPECT_EQ(&world, og::mission::level_of(*first));
+        EXPECT_EQ(160, first->xpos());
+        EXPECT_EQ(160, first->ypos());
+        EXPECT_TRUE(on_level_map(world, first));
+        EXPECT_EQ(0, first->spawn_floor()) << "a spawn point in the entry level";
+
+        EXPECT_EQ(&inner, og::mission::level_of(*second)) << "made in its marker's level";
+        EXPECT_EQ(192, second->xpos());
+        EXPECT_EQ(224, second->ypos());
+        EXPECT_TRUE(on_level_map(inner, second)) << "on the interior's map";
+        EXPECT_FALSE(on_level_map(world, second)) << "never on the entry level's";
+        EXPECT_EQ(192, second->spawn_x());
+        EXPECT_EQ(224, second->spawn_y());
+        EXPECT_EQ(1, second->spawn_floor()) << "the spawn point names the interior level";
+
+        EXPECT_TRUE(outer_marker->dead());
+        EXPECT_TRUE(inner_marker->dead());
+        EXPECT_TRUE(leftover->dead()) << "leftover markers die in every level";
+    });
+}
+
+// The completed-level purge of a load covers every level of a mission: in
+// the interior level as in the entry level, foes, loot and loose weapons die,
+// and the team's own, the exits and the teleporters stay.
+TEST_F(HeadlessServerRuntimeTest, the_completed_level_purge_covers_every_level_of_a_mission)
+{
+    og::sim::LobbySaveDataEquivalent lobby_save;
+    lobby_save.current_campaign = "gladiator";
+    lobby_save.scen_num = 1;
+    lobby_save.numplayers = 1;
+    lobby_save.allied_mode = 0;
+    lobby_save.team_list = {make_slot(0u, 100, "Front", FAMILY_SOLDIER, 0)};
+    initialize_from_lobby(lobby_save);
+
+    GameWorld& world = level_data_->world();
+    with_context([&] {
+        GameWorld& inner = add_interior_level(world, 1001);
+        walker* const outer_foe = place_in(world, Order::Living, FAMILY_ORC, 1, 96, 96);
+        walker* const foe = place_in(inner, Order::Living, FAMILY_ORC, 1, 90, 60);
+        walker* const own = place_in(inner, Order::Living, FAMILY_SOLDIER, 0, 60, 60);
+        walker* const exit_pad = place_in(inner, Order::Treasure, FAMILY_EXIT, 0, 120, 60);
+        walker* const teleporter =
+            place_in(inner, Order::Treasure, FAMILY_TELEPORTER, 0, 150, 60);
+        walker* const gold = place_in(inner, Order::Treasure, FAMILY_GOLD_BAR, 0, 180, 60);
+        walker* const knife = place_in(inner, Order::Weapon, FAMILY_KNIFE, 1, 210, 60);
+        ASSERT_TRUE(outer_foe && foe && own && exit_pad && teleporter && gold && knife);
+
+        og::server::apply_completed_level_cleanup(world);
+
+        EXPECT_TRUE(outer_foe->dead()) << "the entry level is purged";
+        EXPECT_TRUE(foe->dead()) << "and so is the interior level";
+        EXPECT_TRUE(gold->dead()) << "its loot";
+        EXPECT_TRUE(knife->dead()) << "its loose weapons";
+        EXPECT_FALSE(own->dead()) << "the team's own stays";
+        EXPECT_FALSE(exit_pad->dead()) << "the exits stay";
+        EXPECT_FALSE(teleporter->dead()) << "the teleporters stay";
     });
 }
 
