@@ -10005,6 +10005,7 @@ TEST(GameLoop, zoom_half_mini_hp_bar_height_matches_pane_ratio)
 
 #include <openglad/core/test_trace.h>
 #include <openglad/core/constants.h>
+#include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/respawn/respawn_state.h>
 #include <openglad/interface/render/view_layout.h>
 
