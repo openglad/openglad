@@ -19,6 +19,7 @@
 #include <openglad/core/constants.h>
 #include <openglad/core/decordefs.h>
 #include <openglad/core/order.h>
+#include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/lobby_state.h>
@@ -27,6 +28,7 @@
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
+#include <openglad/gameplay/world_snapshot.h>
 #include <openglad/interface/game_context.h>
 #include <openglad/interface/level_runtime_data.h>
 #include <openglad/resources/campaign_metadata.h>
@@ -1240,4 +1242,68 @@ TEST_F(MissionFiles, the_exits_of_a_level_are_the_pads_of_its_mission_that_lead_
            "interior level is accessible on its own, completed or not";
     EXPECT_EQ(expected, og::data::accessible_levels(save));
     EXPECT_FALSE(og::data::level_selection_allowed(save, 9952));
+}
+
+// --- A loaded mission over the network ----------------------------------------
+
+// Two machines load the same mission files; the server's mission plays on (a
+// hero moves into an interior level and wakes it, a tile changes there) and
+// its keyframe, through the wire, makes the other machine's mission the same
+// level for level: objects, grids, clocks and the snapshot hash.
+// Break: apply_snapshot leaving the other levels' grids as they were.
+TEST_F(MissionFiles, a_keyframe_of_a_loaded_mission_makes_another_machines_loaded_copy_the_same)
+{
+    ASSERT_TRUE(write_diamond());
+    LoadedMission host(9811);
+    ASSERT_TRUE(host.loaded);
+    LoadedMission mirror(9811);
+    ASSERT_TRUE(mirror.loaded);
+    GameWorld& server = host.level.world();
+    GameWorld& client = mirror.level.world();
+    ASSERT_EQ(6, og::mission::level_count(client));
+
+    std::vector<std::uint8_t> wire;
+    {
+        ScopedGameplayContext on_host(host.level, host.save, host.events, cfg);
+        GameWorld& interior = *og::mission::level_by_id(server, 9812);
+        walker* hero = server.add_ob(Order::Living, FAMILY_SOLDIER);
+        ASSERT_NE(nullptr, hero);
+        hero->set_team_num(0);
+        hero->setxy(64, 128);
+        ASSERT_TRUE(og::mission::move_now(*hero, interior, 96, 160));
+        for (int i = 0; i < 3; ++i)
+            server.tick();
+        ASSERT_TRUE(og::mission::is_awake(interior));
+        interior.grid.data[static_cast<std::size_t>(5 + 6 * interior.grid.w)] = PIX_WALL2;
+        wire = og::sim::serialize_snapshot(og::sim::capture_keyframe_snapshot(server));
+    }
+    const og::sim::WorldSnapshot keyframe = og::sim::deserialize_snapshot(wire);
+    ASSERT_EQ(5u, keyframe.members.size());
+    ASSERT_TRUE(og::sim::apply_snapshot(client, keyframe));
+
+    for (int i = 0; i < og::mission::level_count(server); ++i)
+    {
+        const GameWorld& from = *og::mission::level_at(server, i);
+        const GameWorld& to = *og::mission::level_at(client, i);
+        SCOPED_TRACE(from.id);
+        EXPECT_EQ(from.id, to.id);
+        EXPECT_EQ(from.oblist.size(), to.oblist.size());
+        for (const auto& ob : from.oblist)
+        {
+            const walker* copy = og::mission::find_object(client, ob->entity_id());
+            ASSERT_NE(nullptr, copy);
+            EXPECT_EQ(&to, og::mission::level_of(*copy));
+            EXPECT_TRUE(on_map(to, copy));
+        }
+        EXPECT_TRUE(std::equal(from.grid.data.get(),
+                               from.grid.data.get() + static_cast<std::size_t>(from.grid.w) * from.grid.h,
+                               to.grid.data.get()));
+        EXPECT_EQ(og::mission::is_awake(from), og::mission::is_awake(to));
+        EXPECT_EQ(from.level_tick_count(), to.level_tick_count());
+        EXPECT_EQ(from.rng_.state_, to.rng_.state_);
+    }
+    const og::sim::WorldSnapshot again = og::sim::peek_keyframe_snapshot(client);
+    const auto difference = og::sim::find_first_snapshot_difference(3, keyframe, again);
+    EXPECT_FALSE(difference.has_value()) << difference->field;
+    EXPECT_EQ(keyframe.snapshot_hash, og::sim::compute_snapshot_hash(again));
 }
