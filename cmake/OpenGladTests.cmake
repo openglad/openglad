@@ -1250,6 +1250,7 @@ og_add_unit_group(og_unit_script NO_DEFAULT_TEST FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_script_bindings_props.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_script_hooks.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_level_scripts.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_scripts.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_campaign_hooks.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_classpack_lua_bind.cpp
 )

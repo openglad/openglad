@@ -110,7 +110,7 @@ Three companions live in the same chunk:
 | `og.pack{ id, version, title, authors }` | the pack header, for the multiplayer manifest. Optional, last one wins. |
 | `og.anims(name, { rows = N, frames = { {0,1,2}, false, ... } })` | a pack-shipped frame table a family can name in `animation` (`false` is a null row) |
 | `og.NIL` | the present-null: `sprite = og.NIL` CLEARS the field, where omitting the key keeps whatever is there |
-| `og.api.version` | `5` for this pack format; use it for feature detection when a pack supports several engine releases; `ext = {}` is accepted and ignored on any declaration |
+| `og.api.version` | `6` for this pack format (6 added the levels of a mission: `og.in_level`, `og.mission_levels`, `og.level_awake`, `w:send_to_level`); use it for feature detection when a pack supports several engine releases; `ext = {}` is accepted and ignored on any declaration |
 
 None of the world API works at a chunk's top level — see R4 in the design
 doc. Declare, bind, and ask the world from inside a hook.
@@ -565,6 +565,16 @@ the raw pointer for entities already dying (so `on_death` can still read
 raises `stale or dead entity handle`. Guy handles are strictly
 dispatch-scoped.
 
+A handle belongs to the level its entity is in. In a mission of several
+levels, while another level is the level being run (inside `og.in_level`, or
+in another level's hooks) the handle reads as gone, exactly like a dead
+entity's: a call that needs it raises `stale or dead entity handle`,
+`og.is_alive` answers `false`, and this holds also for a dying entity inside
+the dispatch that produced its handle. The same handle works again once its
+own level is the level being run. An entity that changes level keeps its
+entity id, so its handle follows it. A lone level keeps every handle it
+always kept.
+
 | Function | Result |
 |---|---|
 | `og.is_alive(h)` | Handle still resolves AND `dead() == 0`. |
@@ -631,7 +641,19 @@ speed_bonus`.
 `worldz()` `floor()` / `set_floor(v)` `setxy(x,y) → bool`
 `setworldxy(x,y)` `center_on(other)` `distance_to_ob(other) → int`
 `distance_to_ob_center(other) → int` `spaces_clear() → int`
-`facing(x,y) → int`.
+`facing(x,y) → int` `send_to_level(level_id, x, y) → bool`.
+
+`send_to_level(level_id, x, y)` queues a move of the walker to pixel
+`(x, y)` of that level of the mission; the move is made at the end of the
+tick, with every other move between levels. It lands on `(x, y)` when that
+spot is clear, else on the nearest clear cell within four rings of it that is
+not open air; with nothing clear in reach the walker stays where it is. The
+level may be asleep. A call
+made outside a tick waits for the next tick's moves. It answers `true` when
+the move is queued, and `false`, queueing nothing, for a weapon, an effect or
+a treasure (they never change level), for a walker already in that level, and
+for a walker that already has a move queued this tick (the first one wins). A
+number that names no level of the mission is a script error.
 
 Positions are pixels, not tiles; `og.C.GRID_SIZE` converts. Set the floor
 *before* `setxy` when placing an entity on a non-default floor (the obmap
@@ -1039,9 +1061,12 @@ Row layout matches the built-in tables: `row = ani_type * 8 + curdir`.
 
 | Function | Result |
 |---|---|
-| `og.level_id()` | The world's level id. |
+| `og.level_id()` | The number of the level being run. |
+| `og.mission_levels()` | The level numbers of the mission, the entry level first, then the other levels in the order the mission holds them. A lone level answers `{ og.level_id() }`. |
+| `og.level_awake(level_id) → bool` | Whether that level of the mission is awake: the entry level always is, any other level from the first tick someone from the players' side stands in it. A number that names no level of the mission is a script error. |
+| `og.in_level(level_id, fn, ...)` | Calls `fn(...)` with that level of the mission as the level being run and returns what `fn` returns; see below. |
 | `og.level_tick()` | Tick counter for this level. |
-| `og.world_tick()` | The absolute world tick counter (snapshotted, so it survives a mid-level restore). |
+| `og.world_tick()` | The absolute world tick counter (snapshotted, so it survives a mid-level restore). In a mission it is the mission's clock, the same in every level. |
 | `og.match_setting(name)` | A session setting by name, read from the live world. `"new_specials"` is the New Specials setting (1 on, 0 the classic kits); `"gameplay_fixes"` is the Gameplay Fixes setting (1 on, 0 the classic specials, bugs included); the match knobs (`"team_count"`, `"respawn_mode"`, `"time_limit"`, `"difficulty"` and the rest) are read the same way. |
 | `og.level_done()` | `int`. |
 | `og.game_ended()` | `bool`. |
@@ -1052,6 +1077,19 @@ Row layout matches the built-in tables: `row = ani_type * 8 + curdir`.
 | `og.level_completed(level) → bool` | Whether that level is in the completed set. |
 | `og.world_can_exit_whenever() → bool` | The `TYPE_CAN_EXIT_WHENEVER` world flag. |
 | `og.scenario_title(name) → string` | Reads a scenario's display title through the world's provider seam; `"none"` when there is no provider or the read fails, so a caller's existing fallback still works. |
+
+`og.in_level(level_id, fn, ...)` runs `fn` as if that level were the level
+being run: `og.oblist()`, `og.add_ob`, `og.rand` and the other world calls
+reach that level (`og.rand` draws from that level's own stream, and the
+caller's level's stream is untouched), handles of that level's entities
+resolve and the caller's level's do not (see Entity handles), and the
+mission's clock, score and settings read the same as outside. It works on a
+sleeping level, without waking it. Calls nest; calling it for the level that
+is already being run just calls `fn`. The instruction budget of the hook
+that called it keeps counting. An error inside `fn` puts the caller's level
+back before it reaches the caller, so `pcall(og.in_level, id, fn)` is safe.
+A number that names no level of the mission is a script error, and so is a
+call from a chunk's top level or from a campaign hook.
 
 ### Score, exit flow, CTF
 
@@ -1232,6 +1270,15 @@ og.set_entity_hooks(ent, { on_death = function(ent) ... end })
   `on_respawn` runs after the respawn engine revives an entity in place, so
   the hook can reposition it.
 - An exact-level registration shadows a wildcard (`-1`) one **per hook kind**.
+- In a mission of several levels, `on_load`, `on_tick`, `on_entity_death`,
+  `on_entity_spawn` and `on_damage` belong to each level: they are looked up
+  by the number of the level they happen in, with that level being run, and
+  `on_load`/`on_tick` run only for an awake level (a level's `on_load` runs
+  on the tick it wakes). `on_mode_init`, `on_mode_tick`, `on_respawn` and
+  `on_lineup_stage` belong to the mission: they are looked up by the entry
+  level's number and handed it, whichever level they run in. Every level
+  shares one script VM, so an entity hook set with `og.set_entity_hooks`
+  fires when its entity dies in whatever level it is by then.
 - `og.set_entity_hooks` requires a tracked entity (`og.entity_id(h) ~= 0`).
   The registration is consumed when it fires, so a dead entity id never fires
   twice. Register them from `on_load` or `on_entity_spawn` after selecting

@@ -340,6 +340,8 @@ ARG_EXTRACTORS: List[Tuple[re.Pattern, str, bool]] = [
     (re.compile(r"luaL_optlstring\(L,\s*(\d+),"), "string?", False),
     (re.compile(r"luaL_checktype\(L,\s*(\d+),\s*LUA_TTABLE\)"), "table",
      False),
+    (re.compile(r"luaL_checktype\(L,\s*(\d+),\s*LUA_TFUNCTION\)"),
+     "function", False),
     (re.compile(r"luaL_checkudata\(L,\s*(\d+),\s*kWalkerMeta\)"), "og.Walker",
      False),
     (re.compile(r"luaL_checkudata\(L,\s*(\d+),\s*kGuyMeta\)"), "og.Guy",
@@ -476,6 +478,13 @@ def infer_signature(fn: CppFunction) -> Signature:
     # extracting fixed positions.
     if not sig.params and sig.self_type is None and "lua_gettop(L)" in body:
         sig.params.append(("...", "any"))
+    # A binding that calls a function argument with the rest of its own
+    # arguments and hands back whatever that call returns (og.in_level)
+    # takes `...` after its fixed parameters and returns `any`.
+    if "LUA_MULTRET" in body:
+        sig.params.append(("...", "any"))
+        sig.returns = ["any"]
+        return sig
 
     # Results: the C return count is the number of Lua results; the pushes
     # give the types, in source order.
@@ -1019,13 +1028,17 @@ def summarize(comment: str, lua_name: str) -> str:
 
 
 def comment_param_names(comment: str, lua_name: str) -> List[str]:
-    """Parameter names a doc comment declares: "og.clamp(v, lo, hi)"."""
+    """Parameter names a doc comment declares: "og.clamp(v, lo, hi)".
+
+    A trailing `...` is a name too ("og.in_level(level_id, fn, ...)"), so
+    the arity matches a signature that ends in varargs.
+    """
     if not comment:
         return []
     text = comment.replace("[", "").replace("]", "")
     m = re.search(
         r"(?:og\.|walker:|ob:|self:)" + re.escape(lua_name)
-        + r"\(\s*(\w+(?:\s*,\s*\w+)*)\s*\)",
+        + r"\(\s*(\w+(?:\s*,\s*\w+)*(?:\s*,\s*\.\.\.)?)\s*\)",
         text,
     )
     if m is None:

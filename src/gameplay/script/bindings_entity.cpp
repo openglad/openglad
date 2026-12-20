@@ -34,6 +34,7 @@
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/living.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/net_transport.h>
 #include <openglad/gameplay/possession.h>
 #include <openglad/gameplay/sim_emit.h>
@@ -412,6 +413,56 @@ int m_setworldxy(lua_State* L)
     w->setworldxy(static_cast<float>(luaL_checknumber(L, 2)),
                   static_cast<float>(luaL_checknumber(L, 3)));
     return 0;
+}
+
+// The level of the running mission whose number a script names; a number
+// that names no level of it is a script error that names the binding.
+GameWorld& mission_level(lua_State* L, lua_Integer level_id, const char* who)
+{
+    GameWorld* world = world_arg(L);
+    GameWorld* level = nullptr;
+    // rule: A level number a script hands og.in_level, og.level_awake or w:send_to_level must be
+    //   the number of a level of the running mission (a lone level is a mission of one); any other
+    //   number, one too large for a level number included, is a script error naming the binding
+    //   and the number.
+    // tests: MissionScripts.a_number_outside_the_mission_is_a_script_error_for_every_level_binding
+    // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
+    if (level_id >= std::numeric_limits<int>::min() && level_id <= std::numeric_limits<int>::max())
+        level = og::mission::level_by_id(*world, static_cast<int>(level_id));
+    if (level == nullptr)
+        script_raise(L, "%s: level %I is not in the mission", who, level_id);
+    return *level;
+}
+
+// walker:send_to_level(level_id, x, y) -> boolean: queues a move of the
+// walker to pixel (x, y) of that level of the mission, made at the end of the
+// tick with the other moves between levels.
+int m_send_to_level(lua_State* L)
+{
+    walker* w = self_arg(L);
+    const lua_Integer level_id = luaL_checkinteger(L, 2);
+    GameWorld& level = mission_level(L, level_id, "send_to_level");
+    const auto x = static_cast<std::int16_t>(luaL_checkinteger(L, 3));
+    const auto y = static_cast<std::int16_t>(luaL_checkinteger(L, 4));
+    const Order order = w->query_order();
+    // rule: w:send_to_level(id, x, y) queues a move of the walker to pixel (x, y) of that level of
+    //   the mission, made at the end of the tick with the other moves (the landing search of a
+    //   move made by a script), to a sleeping level as well, and answers true. It queues nothing
+    //   and answers false for a weapon, an effect or a treasure (they never change level), for a
+    //   walker already in that level, and for a walker that already has a move queued this tick.
+    // tests: MissionScripts.send_to_level_moves_the_walker_at_the_end_of_the_tick
+    // tests: MissionScripts.send_to_level_outside_a_tick_waits_for_the_next_ticks_moves
+    // tests: MissionScripts.send_to_level_refuses_weapons_effects_and_treasure
+    // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
+    if (order == Order::Weapon || order == Order::FX || order == Order::Treasure)
+    {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    const bool queued = og::mission::request_transfer(*w, level, x, y,
+                                                      og::mission::TransferKind::Script);
+    lua_pushboolean(L, queued ? 1 : 0);
+    return 1;
 }
 
 int m_center_on(lua_State* L)
@@ -1510,6 +1561,68 @@ int og_level_id(lua_State* L)
 {
     lua_pushinteger(L, static_cast<lua_Integer>(world_arg(L)->id));
     return 1;
+}
+
+// og.mission_levels() -> the level numbers of the running mission: the entry
+// level first, then every other level in the order the mission holds them.
+int og_mission_levels(lua_State* L)
+{
+    GameWorld* world = world_arg(L);
+    const int count = og::mission::level_count(*world);
+    lua_createtable(L, count, 0);
+    // plumbing: copies the mission's level numbers into a Lua array, in the mission's order
+    for (int index = 0; index < count; ++index)
+    {
+        const int id = og::mission::level_at(*world, index)->id;
+        lua_pushinteger(L, static_cast<lua_Integer>(id));
+        lua_rawseti(L, -2, static_cast<lua_Integer>(index) + 1);
+    }
+    return 1;
+}
+
+// og.level_awake(level_id) -> boolean: whether that level of the mission is
+// awake. The entry level is awake from the start; any other level wakes when
+// someone from the players' side first stands in it.
+int og_level_awake(lua_State* L)
+{
+    const lua_Integer level_id = luaL_checkinteger(L, 1);
+    GameWorld& level = mission_level(L, level_id, "og.level_awake");
+    // plumbing: a C++ bool handed to Lua as a boolean.
+    lua_pushboolean(L, og::mission::is_awake(level) ? 1 : 0);
+    return 1;
+}
+
+// og.in_level(level_id, fn, ...) -> what fn returns: calls fn(...) with that
+// level of the mission as the level being run, then puts back the level that
+// was being run.
+int og_in_level(lua_State* L)
+{
+    const lua_Integer level_id = luaL_checkinteger(L, 1);
+    GameWorld& level = mission_level(L, level_id, "og.in_level");
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    const int nargs = lua_gettop(L) - 2;
+    int status = LUA_OK;
+    {
+        // The scope hands the mission's state (its clock and settings
+        // included) to the level and makes it current; for the level that is
+        // already being run it does nothing, so fn is simply called.
+        og::mission::MissionLevelScope in_level(level);
+        status = lua_pcall(L, nargs, LUA_MULTRET, 0);
+    }
+    // rule: og.in_level(id, fn, ...) runs fn(...) as if that level of the mission were the level
+    //   being run (its handles resolve and other levels' do not, og.oblist, og.rand and og.add_ob
+    //   reach it, the mission's clock and settings read the same, a sleeping level included) and
+    //   returns what fn returns; calls nest, the instruction budget of the entry that called it
+    //   keeps counting, and an error inside fn reaches the caller only after the level that was
+    //   being run is back.
+    // tests: MissionScripts.in_level_runs_fn_in_that_level_and_returns_what_it_returns
+    // tests: MissionScripts.in_level_on_a_sleeping_level_reads_the_missions_clock_and_settings
+    // tests: MissionScripts.an_error_inside_in_level_restores_the_level_being_run_and_reaches_the_caller
+    // tests: MissionScripts.in_level_shares_the_instruction_budget_of_the_entry_that_called_it
+    // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
+    if (status != LUA_OK)
+        return lua_error(L);
+    return lua_gettop(L) - 1;
 }
 
 int og_level_tick(lua_State* L)
@@ -4063,6 +4176,7 @@ const luaL_Reg kWalkerMethods[] = {
     {"xpos", m_xpos}, {"ypos", m_ypos},
     {"sizex", m_sizex}, {"sizey", m_sizey}, {"sizez", m_sizez},
     {"floor", m_floor}, {"set_floor", m_set_floor},
+    {"send_to_level", m_send_to_level},
     {"worldx", m_worldx}, {"worldy", m_worldy}, {"worldz", m_worldz},
     {"team_num", m_team_num}, {"set_team_num", m_set_team_num},
     {"real_team_num", m_real_team_num},
@@ -4272,6 +4386,9 @@ const luaL_Reg kOgWorldFuncs[] = {
     {"query_genre", og_query_genre},
     {"cosmetic_rand", og_cosmetic_rand},
     {"level_id", og_level_id},
+    {"mission_levels", og_mission_levels},
+    {"level_awake", og_level_awake},
+    {"in_level", og_in_level},
     {"level_tick", og_level_tick},
     {"world_tick", og_world_tick},
     {"level_done", og_level_done},
