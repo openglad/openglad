@@ -450,9 +450,11 @@ TEST(MissionNet, a_snapshot_of_more_levels_than_a_mission_holds_is_refused)
 }
 
 // The comparison behind replay checks and the transport's serialization check
-// names a difference in the tail, in an entity's level or in a respawn
-// anchor's level, field by field.
+// names a difference in the tail, in an entity's level or home level, or in a
+// respawn anchor's or a respawn entry's level, field by field.
 // Break: compare_world_snapshot without compare_members.
+// Break: compare_entity_snapshot without its spawn_level row.
+// Break: the respawn entry comparison without its level_index row.
 TEST(MissionNet, the_first_difference_names_a_differing_tail_field)
 {
     WorldSnapshot expected;
@@ -493,6 +495,25 @@ TEST(MissionNet, the_first_difference_names_a_differing_tail_field)
     failure = og::sim::find_first_snapshot_difference(4, expected, actual);
     ASSERT_TRUE(failure.has_value());
     EXPECT_EQ("respawn.anchor_level[1][0]", failure->field);
+
+    actual = expected;
+    actual.oblist[0].spawn_level = 1;
+    failure = og::sim::find_first_snapshot_difference(4, expected, actual);
+    ASSERT_TRUE(failure.has_value());
+    EXPECT_EQ("oblist[0].spawn_level", failure->field) << "the home level";
+    EXPECT_EQ("0", failure->expected_value);
+    EXPECT_EQ("1", failure->actual_value);
+
+    WorldSnapshot queued = expected;
+    queued.respawn.respawn_queue.resize(1);
+    actual = queued;
+    actual.respawn.respawn_queue[0].level_index = 2;
+    failure = og::sim::find_first_snapshot_difference(4, queued, actual);
+    ASSERT_TRUE(failure.has_value());
+    EXPECT_EQ("respawn.respawn_queue[0].level_index", failure->field)
+        << "the level the body lies in";
+    EXPECT_EQ("0", failure->expected_value);
+    EXPECT_EQ("2", failure->actual_value);
 }
 
 // An event's level rides the wire in both event batches.
