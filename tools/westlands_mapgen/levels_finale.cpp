@@ -1,6 +1,6 @@
 /* War of the Westlands — CONVERGENCE & EPILOGUE (levels 24-26).
  *
- * Holds 24 The Mountain of Fire, the campaign finale: a three-floor volcano
+ * Holds 24 The Mountain of Fire, the campaign finale: a three-storey volcano
  * cone rising out of an ash plain, the war host clashing with the dark host
  * below while the Bearer climbs to the summit crack. The epilogue levels
  * (25 The Scouring, 26 The Grey Ships) live in levels_act1.cpp alongside
@@ -78,11 +78,11 @@ void ring_lava(PixieData& g, double cx, double cy, double r0, double r1)
     ring_variants(g, cx, cy, r0, r1, kLavaTiles);
 }
 
-// 24 THE MOUNTAIN OF FIRE (THE FINALE): all roads end here. Floor 0 is the
+// 24 THE MOUNTAIN OF FIRE (THE FINALE): all roads end here. Storey 0 is the
 // ash plain — lava rivers cut it into three bands and funnel the dark host
 // into a center-band line-brawl — with the cone's only way in, the
-// Undergate, carved into its west face. Floor 1 is the terrace ring around
-// the mountain's shoulder, its circuit pinched by two lava falls. Floor 2
+// Undergate, carved into its west face. Storey 1 is the terrace ring around
+// the mountain's shoulder, its circuit pinched by two lava falls. Storey 2
 // is the summit rim over a caldera of fire, where the two exits — the vale
 // or the sea — crack open on the west rim. CAN_EXIT + SAVE_ALL: the point
 // is the climb, not extermination, and the Bearer must live. The
@@ -94,31 +94,31 @@ void ring_lava(PixieData& g, double cx, double cy, double r0, double r1)
 void build_mountain_of_fire(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(24, true, &hooks);
-    init_world(level, 3, 90, 50);
-    GameWorld& w = level.world();
+    Stack w(level.world());
+    init_world(w, 3, 90, 50);
     constexpr double cx = 66.5, cy = 24.5; // the cone's axis
 
-    // Floor 0 before smoothing: the cone is a solid rock disc; the Undergate
+    // Storey 0 before smoothing: the cone is a solid rock disc; the Undergate
     // cleft and chamber are carved as grass placeholders so the rock face
     // smooths against them (both are re-ashed below).
-    paint_ring(w.grid, cx, cy, 0.0, 17.5, PIX_WALL2);
-    paint_rect(w.grid, 49, 22, 53, 27, PIX_GRASS1); // the cleft
-    paint_rect(w.grid, 53, 20, 60, 29, PIX_GRASS1); // the Undergate chamber
-    // Floor 1: open sky around the cone at shoulder height (the sky beyond
+    paint_ring(w.grid(0), cx, cy, 0.0, 17.5, PIX_WALL2);
+    paint_rect(w.grid(0), 49, 22, 53, 27, PIX_GRASS1); // the cleft
+    paint_rect(w.grid(0), 53, 20, 60, 29, PIX_GRASS1); // the Undergate chamber
+    // Storey 1: open sky around the cone at shoulder height (the sky beyond
     // the slopes; the ledge rim itself is sealed by the E5 lava sheet
-    // below, so no fall from this floor ever lands on cone rock). Floor 2:
+    // below, so no fall from this storey ever lands on cone rock). Storey 2:
     // the summit cap — its rim DOES drop onto the terrace.
-    paint_rect(w.grid_for_floor(1), 0, 0, 89, 49, PIX_AIR);
-    paint_ring(w.grid_for_floor(1), cx, cy, 0.0, 12.5, PIX_WALL2);
-    paint_rect(w.grid_for_floor(2), 0, 0, 89, 49, PIX_AIR);
-    paint_ring(w.grid_for_floor(2), cx, cy, 0.0, 8.5, PIX_WALL2);
+    paint_rect(w.grid(1), 0, 0, 89, 49, PIX_AIR);
+    paint_ring(w.grid(1), cx, cy, 0.0, 12.5, PIX_WALL2);
+    paint_rect(w.grid(2), 0, 0, 89, 49, PIX_AIR);
+    paint_ring(w.grid(2), cx, cy, 0.0, 8.5, PIX_WALL2);
     smooth_world(w);
 
-    // Floor 0 after smoothing: ash everywhere the plain shows, and through
+    // Storey 0 after smoothing: ash everywhere the plain shows, and through
     // the carved Undergate.
-    paint_ash(w.grid, 0, 0, 48, 49);
-    paint_ash(w.grid, 49, 22, 53, 27);
-    paint_ash(w.grid, 53, 20, 60, 29);
+    paint_ash(w.grid(0), 0, 0, 48, 49);
+    paint_ash(w.grid(0), 49, 22, 53, 27);
+    paint_ash(w.grid(0), 53, 20, 60, 29);
     // The Bearer's cleft: a dogleg burrow in the west rim, painted AFTER the
     // smoothing pass on purpose — the autotiler shapes free-standing walls
     // into wallside faces, and wallside tiles are flyer-passable (the ghost
@@ -128,48 +128,48 @@ void build_mountain_of_fire(const LevelDataHooks& hooks)
     // (0, 24): the lane cap at (3, 24) means nothing outside ever has line
     // of sight on the cargo, and the only melee cell against him is
     // (1, 24), at the end of the warded corridor.
-    paint_rect(w.grid, 0, 22, 2, 22, PIX_WALL2); // north wall
-    paint_rect(w.grid, 0, 23, 1, 23, PIX_WALL2); // the dogleg's inner corner
-    paint(w.grid, 3, 24, PIX_WALL2);             // the row-24 lane cap
-    paint_rect(w.grid, 0, 25, 3, 25, PIX_WALL2); // south wall
+    paint_rect(w.grid(0), 0, 22, 2, 22, PIX_WALL2); // north wall
+    paint_rect(w.grid(0), 0, 23, 1, 23, PIX_WALL2); // the dogleg's inner corner
+    paint(w.grid(0), 3, 24, PIX_WALL2);             // the row-24 lane cap
+    paint_rect(w.grid(0), 0, 25, 3, 25, PIX_WALL2); // south wall
     // The lava rivers cut the plain into three bands; four three-wide
     // causeways are the only ground crossings.
-    paint_lava(w.grid, 0, 10, 54, 12);  // north river
-    paint_lava(w.grid, 0, 37, 54, 39);  // south river
-    paint_ash(w.grid, 14, 10, 16, 12);  // its causeways
-    paint_ash(w.grid, 38, 10, 40, 12);
-    paint_ash(w.grid, 20, 37, 22, 39);  // south causeways
-    paint_ash(w.grid, 44, 37, 46, 39);
+    paint_lava(w.grid(0), 0, 10, 54, 12);  // north river
+    paint_lava(w.grid(0), 0, 37, 54, 39);  // south river
+    paint_ash(w.grid(0), 14, 10, 16, 12);  // its causeways
+    paint_ash(w.grid(0), 38, 10, 40, 12);
+    paint_ash(w.grid(0), 20, 37, 22, 39);  // south causeways
+    paint_ash(w.grid(0), 44, 37, 46, 39);
     // The pinch spurs squeeze the Undergate approach into a six-wide throat.
-    paint_lava(w.grid, 43, 19, 48, 21);
-    paint_lava(w.grid, 43, 28, 48, 30);
+    paint_lava(w.grid(0), 43, 19, 48, 21);
+    paint_lava(w.grid(0), 43, 28, 48, 30);
     paint_decor(w, 0, 53, 20, DECOR_BRAZIER); // braziers at the chamber corners
     paint_decor(w, 0, 60, 20, DECOR_BRAZIER); // (the walk to the stair, y 22..27,
     paint_decor(w, 0, 53, 29, DECOR_BRAZIER); // stays clear)
     paint_decor(w, 0, 60, 29, DECOR_BRAZIER);
 
-    // Floor 1 after smoothing: carve the terrace — a four-wide walkable
+    // Storey 1 after smoothing: carve the terrace — a four-wide walkable
     // ledge around a solid rock core — and the summit-stair landing notch
     // into the core (it meets the terrace at x 76). The lava falls cover the
     // outer rows of the ring, leaving the two- to three-wide inner lips that
     // pinch the circuit.
-    ring_ash(w.grid_for_floor(1), cx, cy, 8.5, 12.5);
+    ring_ash(w.grid(1), cx, cy, 8.5, 12.5);
     // Fall-line fix (Wave E5): the terrace's outer edge used to border open
-    // sky whose one-floor drop landed on the CONE ROCK of floor 0 (the
+    // sky whose one-storey drop landed on the CONE ROCK of storey 0 (the
     // r 12.5..17.5 annulus is solid WALL2 down there) — a wedged landing
     // only the engine's A5 nudge could rescue. The upper slopes now run
     // with fire instead: a lava sheet seals the ledge rim out to the foot
     // of the cone (nothing steps off it, flyers still cross), and the only
     // surviving fall line is the summit rim dropping onto the terrace ash.
-    ring_lava(w.grid_for_floor(1), cx, cy, 12.5, 17.5);
+    ring_lava(w.grid(1), cx, cy, 12.5, 17.5);
     // The mage tower's shelf: its 4x4 footprint at (75, 18) reaches r ~13.2,
     // so the lava sheet would lap two of its cells (they were open sky
     // before E5 and passed the footing audit only because air is walkable
     // at the grid layer). A small ash apron juts from the terrace instead —
     // a battlement shelf over the fire; the lava around it still seals the
     // edge, so it opens no fall line.
-    paint_ash(w.grid_for_floor(1), 75, 18, 78, 21);
-    paint_ash(w.grid_for_floor(1), 72, 23, 76, 26);
+    paint_ash(w.grid(1), 75, 18, 78, 21);
+    paint_ash(w.grid(1), 72, 23, 76, 26);
     // The tower-pocket carve (pathing handoff): the smoothed core's east
     // face is jagged, so a wedge of walk cells dead-ends between the core
     // and the tower's west face — a cul-de-sac narrowing to the one-wide
@@ -181,16 +181,16 @@ void build_mountain_of_fire(const LevelDataHooks& hooks)
     // way: carve the core's jags into a two-wide lane past the tower's
     // west face, joining the pocket to the south shelf at y 22. Spawns
     // and fallers both walk out.
-    paint_ash(w.grid_for_floor(1), 73, 20, 74, 22);
-    paint_lava(w.grid_for_floor(1), 65, 12, 68, 13); // north fall (lip y 14..16)
-    paint_lava(w.grid_for_floor(1), 65, 36, 68, 37); // south fall (lip y 33..35)
+    paint_ash(w.grid(1), 73, 20, 74, 22);
+    paint_lava(w.grid(1), 65, 12, 68, 13); // north fall (lip y 14..16)
+    paint_lava(w.grid(1), 65, 36, 68, 37); // south fall (lip y 33..35)
     paint_decor(w, 1, 58, 17, DECOR_BRAZIER); // watch fires
     paint_decor(w, 1, 58, 31, DECOR_BRAZIER);
 
-    // Floor 2 after smoothing: the three-wide rim walk around a lake of
+    // Storey 2 after smoothing: the three-wide rim walk around a lake of
     // fire. No decor here — the rim stays clean for the final fight.
-    ring_ash(w.grid_for_floor(2), cx, cy, 5.5, 8.5);
-    ring_lava(w.grid_for_floor(2), cx, cy, 0.0, 5.5);
+    ring_ash(w.grid(2), cx, cy, 5.5, 8.5);
+    ring_lava(w.grid(2), cx, cy, 0.0, 5.5);
 
     // Stairs last, so no carve or decor overwrites them: the Undergate
     // stair inside the chamber, the summit stair inside the notch.
@@ -360,8 +360,8 @@ void build_mountain_of_fire(const LevelDataHooks& hooks)
     // cell (8-neighborhood) of it: the circuit keeps a continuous clear
     // walk where it meets the fire.
     {
-        PixieData& g1 = w.grid_for_floor(1);
-        PixieData& d1 = w.decor_for_floor(1);
+        PixieData& g1 = w.grid(1);
+        PixieData& d1 = w.draft.storey(1).decor;
         const auto is_lava = [](unsigned char t) {
             return t == PIX_LAVA1 || t == PIX_LAVA2;
         };
@@ -414,10 +414,11 @@ void build_finale(const LevelDataHooks& hooks)
 
 std::vector<ExpectedLevel> finale_expectations()
 {
-    // {id, floors, title, starts, t0 liv/gen, t1 liv/gen, t2 liv/gen,
+    // {id, levels, title, starts, t0 liv/gen, t1 liv/gen, t2 liv/gen,
     //  delayed spawns, specials-disabled, stairs-every-boundary, exit dests}
     return {
-        {24, 3, "The Mountain of Fire", 14, 24, 0, 0, 0, 74, 3, 13, 0, true,
+        {24, {24, 1241, 1242}, "The Mountain of Fire",
+         14, 24, 0, 0, 0, 74, 3, 13, 0, true,
          {25, 26}},
     };
 }

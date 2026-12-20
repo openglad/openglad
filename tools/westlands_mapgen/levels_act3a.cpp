@@ -4,7 +4,7 @@
  * 14 The Wizard's Vale, 15 The Deeping Wall, 17 The Black Gate (the three
  * war stories moved from the Concept Playground — concept 606/605/609,
  * renumbered and adapted per the campaign design), and 16 The White City
- * (the act's set piece: a three-floor walled-city siege).
+ * (the act's set piece: a three-storey walled-city siege).
  *
  * Copyright (C) 1995-2002  FSGames. Ported by Sean Ford and Yan Shosh
  *
@@ -48,29 +48,29 @@ void paint_fire(PixieData& g, int tx0, int ty0, int tx1, int ty1)
 void build_plains_of_horse_lords(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(13, true, &hooks);
-    init_world(level, 1, 90, 50);
-    GameWorld& w = level.world();
+    Stack w(level.world());
+    init_world(w, 1, 90, 50);
 
     // The dry upland fringe, three copses (corners + north-center), meadow
     // sheen, trampled swathes flanking the road, the dew-pond, and the
     // sacked homestead's walls.
-    paint_rect(w.grid, 0, 0, 89, 5, PIX_GRASS_DARK_1);
-    paint_rect(w.grid, 2, 2, 8, 6, PIX_TREE_M1);    // NW wood
-    paint_rect(w.grid, 46, 2, 52, 6, PIX_TREE_M1);  // north-center wood
-    paint_rect(w.grid, 84, 44, 88, 48, PIX_TREE_M1); // SE wood
-    paint_rect(w.grid, 12, 12, 26, 18, PIX_GRASS_LIGHT_1); // cavalry meadows
-    paint_rect(w.grid, 60, 32, 74, 40, PIX_GRASS_LIGHT_1);
-    paint_rect(w.grid, 64, 8, 76, 14, PIX_GRASS_LIGHT_1);
-    paint_rect(w.grid, 28, 20, 56, 22, PIX_GRASS_DARK_1); // trampled swathes
-    paint_rect(w.grid, 28, 27, 56, 29, PIX_GRASS_DARK_1);
-    paint_rect(w.grid, 10, 42, 16, 46, PIX_WATER1); // the dew-pond
-    paint_rect(w.grid, 58, 32, 63, 36, PIX_WALL2);  // the homestead ruin
+    paint_rect(w.grid(0), 0, 0, 89, 5, PIX_GRASS_DARK_1);
+    paint_rect(w.grid(0), 2, 2, 8, 6, PIX_TREE_M1);    // NW wood
+    paint_rect(w.grid(0), 46, 2, 52, 6, PIX_TREE_M1);  // north-center wood
+    paint_rect(w.grid(0), 84, 44, 88, 48, PIX_TREE_M1); // SE wood
+    paint_rect(w.grid(0), 12, 12, 26, 18, PIX_GRASS_LIGHT_1); // cavalry meadows
+    paint_rect(w.grid(0), 60, 32, 74, 40, PIX_GRASS_LIGHT_1);
+    paint_rect(w.grid(0), 64, 8, 76, 14, PIX_GRASS_LIGHT_1);
+    paint_rect(w.grid(0), 28, 20, 56, 22, PIX_GRASS_DARK_1); // trampled swathes
+    paint_rect(w.grid(0), 28, 27, 56, 29, PIX_GRASS_DARK_1);
+    paint_rect(w.grid(0), 10, 42, 16, 46, PIX_WATER1); // the dew-pond
+    paint_rect(w.grid(0), 58, 32, 63, 36, PIX_WALL2);  // the homestead ruin
     smooth_world(w);
     // The war-road, edge to edge; the ruin's interior, door and hearth; and
     // the torch standards the column planted along the road.
-    paint_path(w.grid, 2, 24, 87, 25);
-    paint_pavement(w.grid, 59, 33, 62, 35); // ruin interior
-    paint_pavement(w.grid, 60, 36, 61, 36); // its door gap
+    paint_path(w.grid(0), 2, 24, 87, 25);
+    paint_pavement(w.grid(0), 59, 33, 62, 35); // ruin interior
+    paint_pavement(w.grid(0), 60, 36, 61, 36); // its door gap
     paint_decor(w, 0, 59, 33, DECOR_BRAZIER);    // the hearth
     for (int x : {30, 38, 46, 54})
     {
@@ -189,74 +189,74 @@ void build_plains_of_horse_lords(const LevelDataHooks& hooks)
 }
 
 // 14 THE WIZARD'S VALE: a ringed vale — forest, garden ring, moat, cobble
-// ring — around a four-story tower. Floors 1-2 are stone (floor 2 carpeted:
-// the library), floor 3 is the glass observatory where the Traitor Wizard
+// ring — around a four-story tower. Storeys 1-2 are stone (storey 2 carpeted:
+// the library), storey 3 is the glass observatory where the Traitor Wizard
 // watches the war. The player's crew deploys in a besieging ring at the
 // forest's edge; the tower (team 2) holds.
 void build_wizards_vale(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(14, true, &hooks);
-    init_world(level, 4, 60, 60);
-    GameWorld& w = level.world();
+    Stack w(level.world());
+    init_world(w, 4, 60, 60);
     constexpr double cx = 29.5, cy = 29.5;
 
-    // Floor 0 rings: forest, garden ring, moat, cobble ring, tower footprint.
+    // Storey 0 rings: forest, garden ring, moat, cobble ring, tower footprint.
     // (The garden ring is 4 tiles wide so the 2x2 crew markers on the 20.5
     // ring never clip the moat or the tree line.)
-    paint_ring(w.grid, cx, cy, 22.5, 100.0, PIX_TREE_M1);
-    paint_ring(w.grid, cx, cy, 18.5, 22.5, PIX_GRASS_LIGHT_1); // ring gardens
-    paint_ring(w.grid, cx, cy, 15.5, 18.5, PIX_WATER1);
-    paint_ring(w.grid, cx, cy, 0.0, 15.5, PIX_COBBLE_1);
+    paint_ring(w.grid(0), cx, cy, 22.5, 100.0, PIX_TREE_M1);
+    paint_ring(w.grid(0), cx, cy, 18.5, 22.5, PIX_GRASS_LIGHT_1); // ring gardens
+    paint_ring(w.grid(0), cx, cy, 15.5, 18.5, PIX_WATER1);
+    paint_ring(w.grid(0), cx, cy, 0.0, 15.5, PIX_COBBLE_1);
     // Waystone glades among the trees (each gets a standing stone below).
     static constexpr int glades[3][2] = {{51, 42}, {8, 42}, {29, 4}};
     for (const auto& c : glades)
-        paint_rect(w.grid, c[0] - 1, c[1] - 1, c[0] + 2, c[1] + 2, PIX_GRASS1);
-    // The tower ground floor: walls with north and south doors.
-    paint_rect(w.grid, 23, 23, 36, 36, PIX_WALL2);
-    // Upper floors: air everywhere except the tower.
+        paint_rect(w.grid(0), c[0] - 1, c[1] - 1, c[0] + 2, c[1] + 2, PIX_GRASS1);
+    // The tower's ground storey: walls with north and south doors.
+    paint_rect(w.grid(0), 23, 23, 36, 36, PIX_WALL2);
+    // Upper storeys: air everywhere except the tower.
     for (int f = 1; f <= 3; ++f)
     {
-        paint_rect(w.grid_for_floor(f), 0, 0, 59, 59, PIX_AIR);
-        paint_rect(w.grid_for_floor(f), 23, 23, 36, 36, PIX_WALL2);
+        paint_rect(w.grid(f), 0, 0, 59, 59, PIX_AIR);
+        paint_rect(w.grid(f), 23, 23, 36, 36, PIX_WALL2);
     }
-    paint_rect(w.grid_for_floor(2), 26, 26, 33, 33, PIX_CARPET_M); // library
+    paint_rect(w.grid(2), 26, 26, 33, 33, PIX_CARPET_M); // library
     smooth_world(w);
     // Post-smoothing decor: interiors, doors, causeways, glass observatory.
-    paint_pavement(w.grid, 24, 24, 35, 35);
-    paint_pavement(w.grid, 29, 23, 30, 23); // north door
-    paint_pavement(w.grid, 29, 36, 30, 36); // south door
-    paint_pavement(w.grid, 29, 9, 30, 15);  // causeways across the moat
-    paint_pavement(w.grid, 29, 44, 30, 50);
-    paint_pavement(w.grid, 9, 29, 15, 30);
-    paint_pavement(w.grid, 44, 29, 50, 30);
+    paint_pavement(w.grid(0), 24, 24, 35, 35);
+    paint_pavement(w.grid(0), 29, 23, 30, 23); // north door
+    paint_pavement(w.grid(0), 29, 36, 30, 36); // south door
+    paint_pavement(w.grid(0), 29, 9, 30, 15);  // causeways across the moat
+    paint_pavement(w.grid(0), 29, 44, 30, 50);
+    paint_pavement(w.grid(0), 9, 29, 15, 30);
+    paint_pavement(w.grid(0), 44, 29, 50, 30);
     // The fountain court on the south approach: a paved court around a
     // water basin, cornered by columns (clear of the door wards' footprints).
-    paint_pavement(w.grid, 27, 41, 32, 44);
-    paint_rect(w.grid, 29, 42, 30, 43, PIX_WATER1);
-    paint(w.grid, 26, 41, PIX_COLUMN1);
-    paint(w.grid, 33, 41, PIX_COLUMN2);
-    paint(w.grid, 26, 44, PIX_COLUMN2);
-    paint(w.grid, 33, 44, PIX_COLUMN1);
+    paint_pavement(w.grid(0), 27, 41, 32, 44);
+    paint_rect(w.grid(0), 29, 42, 30, 43, PIX_WATER1);
+    paint(w.grid(0), 26, 41, PIX_COLUMN1);
+    paint(w.grid(0), 33, 41, PIX_COLUMN2);
+    paint(w.grid(0), 26, 44, PIX_COLUMN2);
+    paint(w.grid(0), 33, 44, PIX_COLUMN1);
     for (const auto& c : glades) // the standing stones
         paint_decor(w, 0, c[0], c[1], DECOR_BOULDER_1);
-    // Tower interiors: pavement on floor 1, a pavement gallery around the
-    // library carpet on floor 2, glass under the sky on floor 3.
-    paint_pavement(w.grid_for_floor(1), 24, 24, 35, 35);
+    // Tower interiors: pavement on storey 1, a pavement gallery around the
+    // library carpet on storey 2, glass under the sky on storey 3.
+    paint_pavement(w.grid(1), 24, 24, 35, 35);
     paint_decor(w, 1, 27, 27, DECOR_BRAZIER);
     paint_decor(w, 1, 32, 32, DECOR_BRAZIER);
-    paint_pavement(w.grid_for_floor(2), 24, 24, 35, 25);
-    paint_pavement(w.grid_for_floor(2), 24, 34, 35, 35);
-    paint_pavement(w.grid_for_floor(2), 24, 26, 25, 33);
-    paint_pavement(w.grid_for_floor(2), 34, 26, 35, 33);
-    paint_rect(w.grid_for_floor(3), 24, 24, 35, 35, PIX_GLASS);
-    paint(w.grid_for_floor(3), 24, 24, PIX_COLUMN1); // observatory corners
-    paint(w.grid_for_floor(3), 35, 24, PIX_COLUMN2);
-    paint(w.grid_for_floor(3), 24, 35, PIX_COLUMN2);
+    paint_pavement(w.grid(2), 24, 24, 35, 25);
+    paint_pavement(w.grid(2), 24, 34, 35, 35);
+    paint_pavement(w.grid(2), 24, 26, 25, 33);
+    paint_pavement(w.grid(2), 34, 26, 35, 33);
+    paint_rect(w.grid(3), 24, 24, 35, 35, PIX_GLASS);
+    paint(w.grid(3), 24, 24, PIX_COLUMN1); // observatory corners
+    paint(w.grid(3), 35, 24, PIX_COLUMN2);
+    paint(w.grid(3), 24, 35, PIX_COLUMN2);
     stair_pair(w, 0, 24, 24); // the interior stair chain spirals corner
     stair_pair(w, 1, 35, 24); // to corner: NW, then NE, then SE
     stair_pair(w, 2, 35, 35);
 
-    // The tower (team 2): mages on every floor, golems at the doors, the
+    // The tower (team 2): mages on every storey, golems at the doors, the
     // Traitor Wizard alone on the glass top — an archmage, ACT_GUARD, his
     // specials disabled so he cannot teleport off his tower (the same
     // rationale as the Grey Wizard's stand on the bridge).
@@ -266,7 +266,7 @@ void build_wizards_vale(const LevelDataHooks& hooks)
                                           {34, 34}, {25, 30}, {34, 30}};
     static constexpr int mage_f2[6][2] = {{25, 25}, {34, 25}, {25, 34},
                                           {34, 34}, {25, 29}, {34, 29}};
-    // (F4 batch 2: floor mages 3-5/4-6 -> 3-4/4-5 and door golems 5 -> 4
+    // (F4 batch 2: storey mages 3-5/4-6 -> 3-4/4-5 and door golems 5 -> 4
     // — the ring must be breakable by a curve-7 crew fighting door by
     // door; the traitor on the glass keeps his lvl 10.)
     for (int i = 0; i < 6; ++i)
@@ -337,44 +337,44 @@ void build_wizards_vale(const LevelDataHooks& hooks)
                      6, 8000);
 }
 
-// 15 THE DEEPING WALL: a fortress wall crosses the map east-west. Floor 0 is
-// the wall itself with a gate gap; floor 1 is the walkable rampart parapet
+// 15 THE DEEPING WALL: a fortress wall crosses the map east-west. Storey 0 is
+// the wall itself with a gate gap; storey 1 is the walkable rampart parapet
 // bounded by air. The player's crew deploys along the wall under a stone
 // keep; the horde (team 2) masses in the southern field — and at first light
 // the White Rider arrives behind its eastern flank.
 void build_deeping_wall(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(15, true, &hooks);
-    init_world(level, 2, 80, 50);
-    GameWorld& w = level.world();
+    Stack w(level.world());
+    init_world(w, 2, 80, 50);
 
-    // Floor 0: keep courtyard (cobble) north, the wall, the field south.
-    paint_rect(w.grid, 0, 0, 79, 17, PIX_COBBLE_1);
-    paint_rect(w.grid, 0, 18, 79, 21, PIX_WALL2);
-    paint_rect(w.grid, 30, 0, 49, 6, PIX_WALL2);        // the keep
-    paint_rect(w.grid, 34, 2, 45, 4, PIX_CARPET_M);     // its long hall
+    // Storey 0: keep courtyard (cobble) north, the wall, the field south.
+    paint_rect(w.grid(0), 0, 0, 79, 17, PIX_COBBLE_1);
+    paint_rect(w.grid(0), 0, 18, 79, 21, PIX_WALL2);
+    paint_rect(w.grid(0), 30, 0, 49, 6, PIX_WALL2);        // the keep
+    paint_rect(w.grid(0), 34, 2, 45, 4, PIX_CARPET_M);     // its long hall
     // Field texture: flanking woods, a pond, ground trampled by the horde.
-    paint_rect(w.grid, 2, 25, 10, 33, PIX_TREE_M1);
-    paint_rect(w.grid, 68, 43, 77, 48, PIX_TREE_M1);
-    paint_rect(w.grid, 4, 42, 14, 48, PIX_WATER1);
-    paint_rect(w.grid, 16, 24, 24, 28, PIX_GRASS_DARK_1);
-    paint_rect(w.grid, 56, 30, 66, 36, PIX_GRASS_DARK_1);
-    paint_rect(w.grid, 24, 45, 33, 48, PIX_GRASS_DARK_1);
-    // Floor 1: a rampart strip directly over the wall, parapet edged by air.
-    paint_rect(w.grid_for_floor(1), 0, 0, 79, 49, PIX_AIR);
+    paint_rect(w.grid(0), 2, 25, 10, 33, PIX_TREE_M1);
+    paint_rect(w.grid(0), 68, 43, 77, 48, PIX_TREE_M1);
+    paint_rect(w.grid(0), 4, 42, 14, 48, PIX_WATER1);
+    paint_rect(w.grid(0), 16, 24, 24, 28, PIX_GRASS_DARK_1);
+    paint_rect(w.grid(0), 56, 30, 66, 36, PIX_GRASS_DARK_1);
+    paint_rect(w.grid(0), 24, 45, 33, 48, PIX_GRASS_DARK_1);
+    // Storey 1: a rampart strip directly over the wall, parapet edged by air.
+    paint_rect(w.grid(1), 0, 0, 79, 49, PIX_AIR);
     smooth_world(w);
-    paint_pavement(w.grid, 31, 1, 48, 1);                // keep interior ring
-    paint_pavement(w.grid, 31, 5, 48, 5);                // around the hall
-    paint_pavement(w.grid, 31, 2, 33, 4);
-    paint_pavement(w.grid, 46, 2, 48, 4);
-    paint_pavement(w.grid, 38, 6, 41, 6);                // keep door
-    paint_pavement(w.grid, 39, 7, 40, 17);               // processional way
+    paint_pavement(w.grid(0), 31, 1, 48, 1);                // keep interior ring
+    paint_pavement(w.grid(0), 31, 5, 48, 5);                // around the hall
+    paint_pavement(w.grid(0), 31, 2, 33, 4);
+    paint_pavement(w.grid(0), 46, 2, 48, 4);
+    paint_pavement(w.grid(0), 38, 6, 41, 6);                // keep door
+    paint_pavement(w.grid(0), 39, 7, 40, 17);               // processional way
     paint_decor(w, 0, 37, 7, DECOR_BRAZIER);                  // keep-door braziers
     paint_decor(w, 0, 42, 7, DECOR_BRAZIER);
-    paint_pavement(w.grid, 38, 18, 41, 21);              // the gate gap
-    paint_path(w.grid, 38, 22, 41, 25);                  // the war-road, worn
-    paint_path(w.grid, 39, 26, 40, 49);                  // to the gate
-    paint_pavement(w.grid_for_floor(1), 0, 18, 79, 21);  // the rampart
+    paint_pavement(w.grid(0), 38, 18, 41, 21);              // the gate gap
+    paint_path(w.grid(0), 38, 22, 41, 25);                  // the war-road, worn
+    paint_path(w.grid(0), 39, 26, 40, 49);                  // to the gate
+    paint_pavement(w.grid(1), 0, 18, 79, 21);  // the rampart
     paint_decor(w, 1, 10, 18, DECOR_BRAZIER);    // rampart fire posts
     paint_decor(w, 1, 30, 18, DECOR_BRAZIER);
     paint_decor(w, 1, 50, 18, DECOR_BRAZIER);
@@ -468,77 +468,77 @@ void build_deeping_wall(const LevelDataHooks& hooks)
                      7, 9000);
 }
 
-// 16 THE WHITE CITY (the act's set piece): a three-floor walled-city siege.
+// 16 THE WHITE CITY (the act's set piece): a three-storey walled-city siege.
 // West to east: siege plain | outer wall (gate already BREACHED) | burning
 // lower town | inner wall | citadel, with the White Tower rising through
-// floors 1 and 2. The crew deploys in the torn gate with the Ranger-King as
+// storeys 1 and 2. The crew deploys in the torn gate with the Ranger-King as
 // the anvil; the siege host funnels into the breach while ghosts flow over
 // the walls; at tick 700 the Horse-lord's riders hit the camp from the NW.
 // Then the climb: tower stairs, the beacon, and the ride to the Black Gate.
 void build_white_city(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(16, true, &hooks);
-    init_world(level, 3, 90, 50);
-    GameWorld& w = level.world();
-    PixieData& f1 = w.grid_for_floor(1);
-    PixieData& f2 = w.grid_for_floor(2);
+    Stack w(level.world());
+    init_world(w, 3, 90, 50);
+    PixieData& f1 = w.grid(1);
+    PixieData& f2 = w.grid(2);
 
-    // Floor 0, west to east: the trampled siege camp and plain, the outer
+    // Storey 0, west to east: the trampled siege camp and plain, the outer
     // wall, the lower town, the inner wall, the citadel, and the White
     // Tower's ground storey.
-    paint_rect(w.grid, 2, 12, 14, 36, PIX_DIRT_1); // trampled camp ground
-    paint_rect(w.grid, 16, 16, 38, 18, PIX_GRASS_DARK_1); // trampled bands
-    paint_rect(w.grid, 16, 31, 38, 33, PIX_GRASS_DARK_1);
-    paint_rect(w.grid, 40, 0, 44, 49, PIX_WALL2);  // the outer wall
-    paint_rect(w.grid, 45, 0, 69, 49, PIX_COBBLE_1); // the lower town
-    paint_rect(w.grid, 48, 4, 54, 9, PIX_WALL2);   // town buildings
-    paint_rect(w.grid, 58, 3, 64, 8, PIX_WALL2);
-    paint_rect(w.grid, 48, 14, 53, 18, PIX_WALL2);
-    paint_rect(w.grid, 57, 12, 63, 17, PIX_WALL2);
-    paint_rect(w.grid, 48, 32, 54, 37, PIX_WALL2);
-    paint_rect(w.grid, 58, 33, 64, 38, PIX_WALL2);
-    paint_rect(w.grid, 48, 42, 54, 47, PIX_WALL2);
-    paint_rect(w.grid, 57, 41, 63, 46, PIX_WALL2);
-    paint_rect(w.grid, 70, 0, 73, 49, PIX_WALL2);  // the inner wall
-    paint_rect(w.grid, 74, 0, 89, 49, PIX_COBBLE_1); // the citadel
-    paint_rect(w.grid, 78, 18, 87, 32, PIX_WALL2); // the White Tower, ground
-    // Floors 1-2: open sky except the tower's second-storey shell.
+    paint_rect(w.grid(0), 2, 12, 14, 36, PIX_DIRT_1); // trampled camp ground
+    paint_rect(w.grid(0), 16, 16, 38, 18, PIX_GRASS_DARK_1); // trampled bands
+    paint_rect(w.grid(0), 16, 31, 38, 33, PIX_GRASS_DARK_1);
+    paint_rect(w.grid(0), 40, 0, 44, 49, PIX_WALL2);  // the outer wall
+    paint_rect(w.grid(0), 45, 0, 69, 49, PIX_COBBLE_1); // the lower town
+    paint_rect(w.grid(0), 48, 4, 54, 9, PIX_WALL2);   // town buildings
+    paint_rect(w.grid(0), 58, 3, 64, 8, PIX_WALL2);
+    paint_rect(w.grid(0), 48, 14, 53, 18, PIX_WALL2);
+    paint_rect(w.grid(0), 57, 12, 63, 17, PIX_WALL2);
+    paint_rect(w.grid(0), 48, 32, 54, 37, PIX_WALL2);
+    paint_rect(w.grid(0), 58, 33, 64, 38, PIX_WALL2);
+    paint_rect(w.grid(0), 48, 42, 54, 47, PIX_WALL2);
+    paint_rect(w.grid(0), 57, 41, 63, 46, PIX_WALL2);
+    paint_rect(w.grid(0), 70, 0, 73, 49, PIX_WALL2);  // the inner wall
+    paint_rect(w.grid(0), 74, 0, 89, 49, PIX_COBBLE_1); // the citadel
+    paint_rect(w.grid(0), 78, 18, 87, 32, PIX_WALL2); // the White Tower, ground
+    // Storeys 1-2: open sky except the tower's second-storey shell.
     paint_rect(f1, 0, 0, 89, 49, PIX_AIR);
     paint_rect(f2, 0, 0, 89, 49, PIX_AIR);
     paint_rect(f1, 78, 18, 87, 32, PIX_WALL2);
     smooth_world(w);
 
-    // Floor 0 carving and decor. THE BREACH: the outer gate, already torn
+    // Storey 0 carving and decor. THE BREACH: the outer gate, already torn
     // open; the narrower inner gate; the torch-lined approach road; the
     // main street and cross street; the burning wreckage (lava fire
     // patches, all off the streets); the tower door, interior, hall carpet
     // and door braziers; and the citadel court between gate and door.
-    paint_pavement(w.grid, 40, 22, 44, 27); // the breach
-    paint_pavement(w.grid, 70, 23, 73, 26); // the inner gate
-    paint_path(w.grid, 2, 24, 39, 25);      // the approach road
+    paint_pavement(w.grid(0), 40, 22, 44, 27); // the breach
+    paint_pavement(w.grid(0), 70, 23, 73, 26); // the inner gate
+    paint_path(w.grid(0), 2, 24, 39, 25);      // the approach road
     for (int x : {8, 15, 22, 29, 36})
     {
         paint_decor(w, 0, x, 21, DECOR_TORCH1);
         paint_decor(w, 0, x, 28, DECOR_TORCH1);
     }
-    paint_pavement(w.grid, 45, 22, 69, 27); // the main street
-    paint_pavement(w.grid, 55, 2, 56, 47);  // the cross street
-    paint_fire(w.grid, 50, 10, 51, 11);     // fires in the lower town
-    paint_fire(w.grid, 60, 19, 61, 20);
-    paint_fire(w.grid, 50, 30, 51, 31);
-    paint_fire(w.grid, 60, 39, 61, 40);
-    paint_fire(w.grid, 46, 44, 47, 45);
-    paint_fire(w.grid, 66, 6, 67, 7);
-    paint_pavement(w.grid, 78, 24, 78, 25); // tower door, west face
-    paint_pavement(w.grid, 79, 19, 86, 31); // tower interior
-    paint_rect(w.grid, 81, 21, 84, 29, PIX_CARPET_M); // the hall carpet
+    paint_pavement(w.grid(0), 45, 22, 69, 27); // the main street
+    paint_pavement(w.grid(0), 55, 2, 56, 47);  // the cross street
+    paint_fire(w.grid(0), 50, 10, 51, 11);     // fires in the lower town
+    paint_fire(w.grid(0), 60, 19, 61, 20);
+    paint_fire(w.grid(0), 50, 30, 51, 31);
+    paint_fire(w.grid(0), 60, 39, 61, 40);
+    paint_fire(w.grid(0), 46, 44, 47, 45);
+    paint_fire(w.grid(0), 66, 6, 67, 7);
+    paint_pavement(w.grid(0), 78, 24, 78, 25); // tower door, west face
+    paint_pavement(w.grid(0), 79, 19, 86, 31); // tower interior
+    paint_rect(w.grid(0), 81, 21, 84, 29, PIX_CARPET_M); // the hall carpet
     // (Historical note: "door braziers" at (77, 23)/(77, 26) were authored
     // here as combined tiles, but the citadel-court pavement on the next
     // line always painted straight over them — the shipped level never had
     // them. Decor would resurrect two blocking cells by the courtyard
     // door, so they stay dropped to preserve the balanced shipped layout.)
-    paint_pavement(w.grid, 74, 20, 77, 30); // the citadel court
-    // Floor 1: the two wall ramparts (the outer one arches over the gate),
+    paint_pavement(w.grid(0), 74, 20, 77, 30); // the citadel court
+    // Storey 1: the two wall ramparts (the outer one arches over the gate),
     // fire posts, and the tower's first-storey interior.
     paint_pavement(f1, 40, 0, 44, 49); // outer rampart
     for (int y : {2, 8, 20, 29, 41, 47})
@@ -549,7 +549,7 @@ void build_white_city(const LevelDataHooks& hooks)
     paint_pavement(f1, 79, 19, 86, 31); // tower first storey
     paint_decor(w, 1, 80, 20, DECOR_BRAZIER);
     paint_decor(w, 1, 85, 30, DECOR_BRAZIER);
-    // Floor 2: the tower-top platform, its glass crown, the four corner
+    // Storey 2: the tower-top platform, its glass crown, the four corner
     // columns, and THE BEACON.
     paint_pavement(f2, 78, 18, 87, 32);
     paint_rect(f2, 81, 21, 84, 29, PIX_GLASS);
@@ -558,8 +558,8 @@ void build_white_city(const LevelDataHooks& hooks)
     paint(f2, 78, 32, PIX_COLUMN2);
     paint(f2, 87, 32, PIX_COLUMN1);
     paint_decor(w, 2, 82, 25, DECOR_BRAZIER); // the beacon
-    // Stairs (after decor; the cells above are kept clear). The floor-0
-    // wall stairs sit on the cobble beside the wall faces; their floor-1
+    // Stairs (after decor; the cells above are kept clear). The storey-0
+    // wall stairs sit on the cobble beside the wall faces; their storey-1
     // twins are DOWN cells adjoining the rampart pavement (the same
     // adjacency trick as the Deeping Wall's courtyard stairs).
     stair_pair(w, 0, 45, 12); // town side up to the outer rampart (north)
@@ -708,32 +708,32 @@ void build_white_city(const LevelDataHooks& hooks)
 }
 
 // 17 THE BLACK GATE: a north-south wall with a six-tile gate splits the map;
-// gatehouse ramparts flank the gap on floor 1. The player's host deploys on
+// gatehouse ramparts flank the gap on storey 1. The player's host deploys on
 // the western meadows behind the Ranger-King; the legion (team 2) pours
 // through the gate from the torch-lined, bone-littered eastern waste.
 // THE FEINT: the battle is fought to turn every eye from the Bearer.
 void build_black_gate(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(17, true, &hooks);
-    init_world(level, 2, 90, 50);
-    GameWorld& w = level.world();
+    Stack w(level.world());
+    init_world(w, 2, 90, 50);
 
-    // Floor 0: grass west (woods at the corners, soft meadow bands), the
+    // Storey 0: grass west (woods at the corners, soft meadow bands), the
     // wall, blasted dirt waste east with one foul pool.
-    paint_rect(w.grid, 50, 0, 89, 49, PIX_DIRT_1);
-    paint_rect(w.grid, 2, 2, 10, 8, PIX_TREE_M1);
-    paint_rect(w.grid, 2, 42, 12, 48, PIX_TREE_M1);
-    paint_rect(w.grid, 2, 12, 9, 20, PIX_GRASS_LIGHT_1);
-    paint_rect(w.grid, 3, 28, 10, 36, PIX_GRASS_LIGHT_1);
-    paint_rect(w.grid, 74, 38, 84, 46, PIX_GRASS1); // fringe of the pool
-    paint_rect(w.grid, 76, 40, 82, 44, PIX_WATER1);
-    paint_rect(w.grid, 44, 0, 49, 49, PIX_WALL2);
-    // Floor 1: the two gatehouse ramparts flanking the gate, edged by air.
-    paint_rect(w.grid_for_floor(1), 0, 0, 89, 49, PIX_AIR);
+    paint_rect(w.grid(0), 50, 0, 89, 49, PIX_DIRT_1);
+    paint_rect(w.grid(0), 2, 2, 10, 8, PIX_TREE_M1);
+    paint_rect(w.grid(0), 2, 42, 12, 48, PIX_TREE_M1);
+    paint_rect(w.grid(0), 2, 12, 9, 20, PIX_GRASS_LIGHT_1);
+    paint_rect(w.grid(0), 3, 28, 10, 36, PIX_GRASS_LIGHT_1);
+    paint_rect(w.grid(0), 74, 38, 84, 46, PIX_GRASS1); // fringe of the pool
+    paint_rect(w.grid(0), 76, 40, 82, 44, PIX_WATER1);
+    paint_rect(w.grid(0), 44, 0, 49, 49, PIX_WALL2);
+    // Storey 1: the two gatehouse ramparts flanking the gate, edged by air.
+    paint_rect(w.grid(1), 0, 0, 89, 49, PIX_AIR);
     smooth_world(w);
-    paint_pavement(w.grid, 44, 22, 49, 27);              // the gate gap
-    paint_path(w.grid, 2, 24, 43, 25);                   // the war-road west
-    paint_path(w.grid, 50, 24, 86, 25);                  // and into the waste
+    paint_pavement(w.grid(0), 44, 22, 49, 27);              // the gate gap
+    paint_path(w.grid(0), 2, 24, 43, 25);                   // the war-road west
+    paint_path(w.grid(0), 50, 24, 86, 25);                  // and into the waste
     // Torch standards line the legion's approach like banners.
     for (int px = 54; px <= 75; px += 7)
     {
@@ -745,17 +745,17 @@ void build_black_gate(const LevelDataHooks& hooks)
     // wedged landing for anyone stepping off a gatehouse corner.
     paint_decor(w, 0, 52, 21, DECOR_TORCH1); // flanking the gate mouth
     paint_decor(w, 0, 52, 28, DECOR_TORCH1);
-    paint_pavement(w.grid_for_floor(1), 43, 15, 50, 20); // north gatehouse
-    paint_pavement(w.grid_for_floor(1), 43, 29, 50, 34); // south gatehouse
-    // End parapets (Wave E5): where a gatehouse floor ends over the WALL
+    paint_pavement(w.grid(1), 43, 15, 50, 20); // north gatehouse
+    paint_pavement(w.grid(1), 43, 29, 50, 34); // south gatehouse
+    // End parapets (Wave E5): where a gatehouse storey ends over the WALL
     // (x 44..49), stepping off would drop the faller onto the wall top —
     // an unstandable landing. A battlement wall closes those two ends of
     // each rampart; the meadow (west, x 43) and waste (east, x 50) edges
     // stay open sky, so wall-jumping off the gatehouse flanks still works.
-    paint_rect(w.grid_for_floor(1), 44, 14, 49, 14, PIX_WALL2);
-    paint_rect(w.grid_for_floor(1), 44, 21, 49, 21, PIX_WALL2);
-    paint_rect(w.grid_for_floor(1), 44, 28, 49, 28, PIX_WALL2);
-    paint_rect(w.grid_for_floor(1), 44, 35, 49, 35, PIX_WALL2);
+    paint_rect(w.grid(1), 44, 14, 49, 14, PIX_WALL2);
+    paint_rect(w.grid(1), 44, 21, 49, 21, PIX_WALL2);
+    paint_rect(w.grid(1), 44, 28, 49, 28, PIX_WALL2);
+    paint_rect(w.grid(1), 44, 35, 49, 35, PIX_WALL2);
     paint_decor(w, 1, 44, 15, DECOR_BRAZIER);    // watch fires
     paint_decor(w, 1, 49, 15, DECOR_BRAZIER);
     paint_decor(w, 1, 44, 34, DECOR_BRAZIER);
@@ -884,15 +884,20 @@ void build_act3a(const LevelDataHooks& hooks)
 
 std::vector<ExpectedLevel> act3a_expectations()
 {
-    // {id, floors, title, starts, t0 liv/gen, t1 liv/gen, t2 liv/gen,
+    // {id, levels, title, starts, t0 liv/gen, t1 liv/gen, t2 liv/gen,
     //  delayed spawns, specials-disabled, stairs-every-boundary, exit dests}
     return {
-        {13, 1, "The Plains of the Horse-lords", 15, 14, 0, 0, 0, 54, 3, 9, 0,
+        {13, {13}, "The Plains of the Horse-lords",
+         15, 14, 0, 0, 0, 54, 3, 9, 0,
          true, {14, 12}},
-        {14, 4, "The Wizard's Vale", 23, 0, 0, 0, 0, 23, 2, 0, 1, true, {15, 13}},
-        {15, 2, "The Deeping Wall", 26, 1, 1, 0, 0, 47, 2, 1, 0, true, {16, 14}},
-        {16, 3, "The White City", 17, 18, 1, 0, 0, 80, 5, 7, 0, true, {17, 15}},
-        {17, 2, "The Black Gate", 30, 7, 0, 0, 0, 58, 3, 0, 0, true, {24, 16}},
+        {14, {14, 1141, 1142, 1143}, "The Wizard's Vale",
+         23, 0, 0, 0, 0, 23, 2, 0, 1, true, {15, 13}},
+        {15, {15, 1151}, "The Deeping Wall",
+         26, 1, 1, 0, 0, 47, 2, 1, 0, true, {16, 14}},
+        {16, {16, 1161, 1162}, "The White City",
+         17, 18, 1, 0, 0, 80, 5, 7, 0, true, {17, 15}},
+        {17, {17, 1171}, "The Black Gate",
+         30, 7, 0, 0, 0, 58, 3, 0, 0, true, {24, 16}},
     };
 }
 
