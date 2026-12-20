@@ -75,10 +75,12 @@ protected:
     og::test::ScopedCampaignMountState mount_restore_;
     std::unique_ptr<ScopedPlayMount> files_;
     int saved_difficulty_ = 0;
+    short saved_respawn_mode_ = 0;  // a session setting that SaveData::reset keeps
 
     void SetUp() override
     {
         saved_difficulty_ = og::runtime::current_session->current_difficulty_;
+        saved_respawn_mode_ = scr().save_data.respawn_mode;
         restore_default_campaigns();
         restore_default_settings();
 #ifdef TESTING
@@ -95,6 +97,7 @@ protected:
         screen& s = scr();
         s.world().delete_objects();
         og::runtime::current_session->current_difficulty_ = saved_difficulty_;
+        s.save_data.respawn_mode = saved_respawn_mode_;
         files_.reset();
     }
 
@@ -146,6 +149,7 @@ TEST_F(SdlMission, the_saved_games_load_scales_the_foes_of_every_level_once)
 TEST_F(SdlMission, the_sync_from_the_save_hands_the_settings_to_every_level)
 {
     write_company(scr());
+    scr().save_data.respawn_mode = 0;
     ASSERT_EQ(LoadSavedGameError::None, load_saved_game_with_error(nullptr, &scr()));
     GameWorld& root = scr().world();
     ASSERT_EQ(4, og::mission::level_count(root));
