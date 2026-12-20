@@ -1223,14 +1223,22 @@ TEST_F(WestlandsCampaignTest, authored_guards_load_as_guards_and_hold_post)
             << " woke with no foe on the level — no wake without a genuine "
                "sighting";
     }
-    // The ten guards of the entry level took their turns above. Nobody from
-    // the players' side climbed, so the tower's levels slept through: a
-    // level's garrison wakes when the crew arrives in it, not before.
+    // The ten guards of the entry level took their turns above, and so did
+    // the guards of the tower's first and second storeys (1141 and 1142):
+    // their generators muster against the company from the first tick, so
+    // the campaign pack wakes those two levels from the ring's on_load
+    // (westlands.fire, lib/sieges.lua), and they run from the second tick.
+    // Nobody from the players' side climbed, so the observatory on top
+    // slept through: a level's garrison wakes when the crew arrives in it,
+    // or when its mission's script wakes it, not before.
     for (GameWorld* level : mission_levels(world))
     {
         if (level == &world)
             continue;
-        EXPECT_FALSE(og::mission::is_awake(*level)) << "level " << level->id;
+        const bool mustering = level->id == 1141 || level->id == 1142;
+        EXPECT_EQ(mustering, og::mission::is_awake(*level)) << "level " << level->id;
+        EXPECT_EQ(mustering ? 59u : 0u, level->level_tick_count())
+            << "level " << level->id;
     }
 
     // Cross-check a second level's authored count: scen2 "The Forest Road"
