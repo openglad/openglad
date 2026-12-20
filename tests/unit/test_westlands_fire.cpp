@@ -23,7 +23,9 @@
  *     lvl-8-at-var0 / lvl-5-at-half-hp-at-var1 soften, provision drops
  *     per hard-road level, and spawn-tile footing on the shipped grids;
  *   - the sieges: The Frozen Wall wakes the levels the Wild stands in on
- *     its first tick, and they sleep without the pack.
+ *     its first tick, and Under the Mountain, The Wizard's Vale and The
+ *     Tower of the Moon the levels whose generators press the company;
+ *     those levels sleep without the pack.
  *
  * Copyright (C) 1995-2002  FSGames. Ported by Sean Ford and Yan Shosh
  *
@@ -2469,66 +2471,182 @@ TEST_F(WestlandsFireSim, deeping_wall_merges_wages_and_provisions)
 }
 
 // ---------------------------------------------------------------------------
-// Sieges (scripts/sieges.lua): a mission whose foes come to the company
-// wakes the levels they stand in from its entry level's on_load.
+// Sieges (lib/sieges.lua): a mission whose foes come to the company, by a
+// siege or from generators that press it, wakes the levels they stand in
+// from its entry level's on_load (scripts/sieges.lua; consequences.lua for
+// 14 and 22, whose on_load drops provisions too).
 // ---------------------------------------------------------------------------
 
-// What the first two ticks of The Frozen Wall did to the wall's foot (level
-// 1071, where the Wild masses) and the galleries (level 1072).
-struct FrozenWallStart
+// What the first two ticks of a mission did to one of its levels.
+struct LevelStart
 {
-    bool foot_awake_at_load = true;
-    bool foot_awake = false;       // after the first tick
-    bool galleries_awake = false;  // after the first tick
-    std::uint32_t foot_turns = 0;  // turns the foot took in the two ticks
+    bool found = false;           // the level is a level of the mission
+    bool awake_at_load = true;
+    bool awake = false;           // after the first tick
+    std::uint32_t turns = 0;      // turns it took in the two ticks
 };
 
-FrozenWallStart start_the_frozen_wall()
+// Loads `mission` on seed 42, as the game does (every campaign var unset),
+// ticks it twice and reports on each of `level_ids`, by number.
+std::map<int, LevelStart> start_the_mission(int mission,
+                                            std::initializer_list<int> level_ids)
 {
-    FrozenWallStart start;
-    LoadedWestlandsLevel lv(7, 42);
-    EXPECT_TRUE(lv.loaded);
-    GameWorld* foot = og::mission::level_by_id(lv.world(), 1071);
-    GameWorld* galleries = og::mission::level_by_id(lv.world(), 1072);
-    EXPECT_NE(nullptr, foot) << "the wall's foot is level 1071 of the mission";
-    EXPECT_NE(nullptr, galleries) << "the galleries are level 1072 of the mission";
-    if (foot == nullptr || galleries == nullptr)
-        return start;
-    start.foot_awake_at_load = og::mission::is_awake(*foot);
+    std::map<int, LevelStart> start;
+    LoadedWestlandsLevel lv(mission, 42);
+    EXPECT_TRUE(lv.loaded) << "scen" << mission;
+    std::map<int, GameWorld*> levels;
+    for (const int id : level_ids)
+    {
+        GameWorld* level = og::mission::level_by_id(lv.world(), id);
+        EXPECT_NE(nullptr, level)
+            << "level " << id << " is no level of mission " << mission;
+        if (level == nullptr)
+            continue;
+        levels[id] = level;
+        start[id].found = true;
+        start[id].awake_at_load = og::mission::is_awake(*level);
+    }
     lv.world().tick();
-    start.foot_awake = og::mission::is_awake(*foot);
-    start.galleries_awake = og::mission::is_awake(*galleries);
+    for (const auto& [id, level] : levels)
+        start[id].awake = og::mission::is_awake(*level);
     lv.world().tick();
-    start.foot_turns = foot->level_tick_count();
+    for (const auto& [id, level] : levels)
+        start[id].turns = level->level_tick_count();
     expect_no_script_errors(lv);
     return start;
 }
 
-// The Frozen Wall (7): "Hold the Wall through the night." The company stands
-// on the wall top, the entry level; the Wild masses at the wall's foot and
-// climbs through the galleries to it. The top's on_load wakes the foot and
-// the galleries, so they wake at the end of the first tick and the Wild takes
-// its first turn on the second. Without the pack the foot sleeps until one
-// of the company goes down to it, and no foe there moves (the galleries wake
-// on the first tick either way: two archers of the Watch stand in them).
-// Break: deleting sieges.lua, or a level number in it that is no level of the
-// mission (a script error, which is only logged).
-TEST_F(WestlandsFireSim, the_frozen_wall_wakes_the_wild_at_the_walls_foot)
+// The same, with the fire pack taken out first: the mission as the game
+// loads it with no campaign pack at all.
+std::map<int, LevelStart> start_the_mission_without_the_pack(
+    int mission, std::initializer_list<int> level_ids)
 {
-    const FrozenWallStart with_pack = start_the_frozen_wall();
-    EXPECT_FALSE(with_pack.foot_awake_at_load)
-        << "the foot is an interior level, asleep until something wakes it";
-    EXPECT_TRUE(with_pack.foot_awake) << "the top's on_load wakes the foot";
-    EXPECT_TRUE(with_pack.galleries_awake) << "and the galleries";
-    EXPECT_EQ(1u, with_pack.foot_turns)
-        << "the foot takes its first turn on the tick after its wake";
-
     og::script::unregister_pack_scripts(kFirePackId);
     og::script::unregister_pack_lib_modules(kFirePackId);
-    const FrozenWallStart bare = start_the_frozen_wall();
-    EXPECT_FALSE(bare.foot_awake) << "nobody of the company stands at the foot";
-    EXPECT_TRUE(bare.galleries_awake) << "the Watch's archers wake the galleries";
-    EXPECT_EQ(0u, bare.foot_turns) << "the Wild sleeps without the pack";
+    return start_the_mission(mission, level_ids);
+}
+
+// The Frozen Wall (7): "Hold the Wall through the night." The company stands
+// on the wall top, the entry level; the Wild masses at the wall's foot (level
+// 1071) and climbs through the galleries (1072) to it. The top's on_load
+// wakes the foot and the galleries, so they wake at the end of the first tick
+// and the Wild takes its first turn on the second. Without the pack the foot
+// sleeps until one of the company goes down to it, and no foe there moves
+// (the galleries wake on the first tick either way: two archers of the Watch
+// stand in them).
+// Break: deleting sieges.lua's registration for 7, or a level number in the
+// table that is no level of the mission (a script error, which is only
+// logged).
+TEST_F(WestlandsFireSim, the_frozen_wall_wakes_the_wild_at_the_walls_foot)
+{
+    auto with_pack = start_the_mission(7, {1071, 1072});
+    ASSERT_TRUE(with_pack[1071].found && with_pack[1072].found);
+    EXPECT_FALSE(with_pack[1071].awake_at_load)
+        << "the foot is an interior level, asleep until something wakes it";
+    EXPECT_TRUE(with_pack[1071].awake) << "the top's on_load wakes the foot";
+    EXPECT_TRUE(with_pack[1072].awake) << "and the galleries";
+    EXPECT_EQ(1u, with_pack[1071].turns)
+        << "the foot takes its first turn on the tick after its wake";
+
+    auto bare = start_the_mission_without_the_pack(7, {1071, 1072});
+    ASSERT_TRUE(bare[1071].found && bare[1072].found);
+    EXPECT_FALSE(bare[1071].awake) << "nobody of the company stands at the foot";
+    EXPECT_TRUE(bare[1072].awake) << "the Watch's archers wake the galleries";
+    EXPECT_EQ(0u, bare[1071].turns) << "the Wild sleeps without the pack";
+}
+
+// Under the Mountain (6): the company enters the hall at the top of the
+// descent; the deep den in the vault at the bottom (level 1061) sends its
+// skeletons up the stairs for as long as it stands, and paces the descent.
+// The hall's on_load wakes the vault alone: it wakes at the end of the first
+// tick and the den takes its first turn on the second. The gallery between
+// (1062) is no pacing level; it sleeps until the company comes down into it.
+// Without the pack the vault sleeps until the company reaches it.
+// Break: deleting sieges.lua's registration for 6 (the vault stays asleep),
+// or listing the gallery beside the vault in the table (the gallery wakes).
+TEST_F(WestlandsFireSim, under_the_mountain_wakes_the_deep_den)
+{
+    auto with_pack = start_the_mission(6, {1061, 1062});
+    ASSERT_TRUE(with_pack[1061].found && with_pack[1062].found);
+    EXPECT_FALSE(with_pack[1061].awake_at_load)
+        << "the vault is an interior level, asleep until something wakes it";
+    EXPECT_TRUE(with_pack[1061].awake) << "the hall's on_load wakes the vault";
+    EXPECT_EQ(1u, with_pack[1061].turns)
+        << "the den takes its first turn on the tick after its wake";
+    EXPECT_FALSE(with_pack[1062].awake)
+        << "the gallery waits for the company: only the den's level wakes";
+    EXPECT_EQ(0u, with_pack[1062].turns);
+
+    auto bare = start_the_mission_without_the_pack(6, {1061, 1062});
+    ASSERT_TRUE(bare[1061].found && bare[1062].found);
+    EXPECT_FALSE(bare[1061].awake) << "nobody of the company stands in the vault";
+    EXPECT_EQ(0u, bare[1061].turns) << "the den sleeps without the pack";
+    EXPECT_FALSE(bare[1062].awake);
+}
+
+// The Wizard's Vale (14): the company besieges the tower from the ring
+// around it, the entry level; the tower musters mages on its first and
+// second storeys (levels 1141 and 1142), and the answer thickens while the
+// ring is broken. The ring's on_load wakes both storeys; the observatory on
+// top (1143), where the traitor waits, sleeps until the company climbs to
+// it. Without the pack both storeys sleep until the company climbs in.
+// Break: registering provisions_drop alone for 14 in consequences.lua (the
+// storeys stay asleep), or listing the observatory in the table.
+TEST_F(WestlandsFireSim, the_wizards_vale_wakes_the_towers_mustering_storeys)
+{
+    auto with_pack = start_the_mission(14, {1141, 1142, 1143});
+    ASSERT_TRUE(with_pack[1141].found && with_pack[1142].found &&
+                with_pack[1143].found);
+    for (const int storey : {1141, 1142})
+    {
+        EXPECT_FALSE(with_pack[storey].awake_at_load) << "level " << storey;
+        EXPECT_TRUE(with_pack[storey].awake)
+            << "the ring's on_load wakes level " << storey;
+        EXPECT_EQ(1u, with_pack[storey].turns) << "level " << storey;
+    }
+    EXPECT_FALSE(with_pack[1143].awake)
+        << "the observatory waits for the climb: it musters nothing";
+
+    auto bare = start_the_mission_without_the_pack(14, {1141, 1142});
+    ASSERT_TRUE(bare[1141].found && bare[1142].found);
+    for (const int storey : {1141, 1142})
+    {
+        EXPECT_FALSE(bare[storey].awake) << "level " << storey;
+        EXPECT_EQ(0u, bare[storey].turns) << "level " << storey;
+    }
+}
+
+// The Tower of the Moon (22): "The pale tower never sleeps." The squad stands
+// on the road outside the court, the entry level; the tower's two alarms, on
+// its first and second storeys (levels 1221 and 1222), muster mages while
+// they stand and thicken the answer behind a slow squad. The court's on_load
+// wakes both storeys; the moon-court on top (1223), where the Warden waits,
+// sleeps until the squad climbs to it. Without the pack both alarms sleep
+// until the squad climbs in.
+// Break: registering provisions_drop alone for 22 in consequences.lua (the
+// storeys stay asleep), or listing the moon-court in the table.
+TEST_F(WestlandsFireSim, the_tower_of_the_moon_wakes_its_two_alarms)
+{
+    auto with_pack = start_the_mission(22, {1221, 1222, 1223});
+    ASSERT_TRUE(with_pack[1221].found && with_pack[1222].found &&
+                with_pack[1223].found);
+    for (const int storey : {1221, 1222})
+    {
+        EXPECT_FALSE(with_pack[storey].awake_at_load) << "level " << storey;
+        EXPECT_TRUE(with_pack[storey].awake)
+            << "the court's on_load wakes level " << storey;
+        EXPECT_EQ(1u, with_pack[storey].turns) << "level " << storey;
+    }
+    EXPECT_FALSE(with_pack[1223].awake)
+        << "the moon-court waits for the climb: it holds no alarm";
+
+    auto bare = start_the_mission_without_the_pack(22, {1221, 1222});
+    ASSERT_TRUE(bare[1221].found && bare[1222].found);
+    for (const int storey : {1221, 1222})
+    {
+        EXPECT_FALSE(bare[storey].awake) << "level " << storey;
+        EXPECT_EQ(0u, bare[storey].turns) << "level " << storey;
+    }
 }
 
 }  // namespace

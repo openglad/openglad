@@ -4,25 +4,22 @@
 -- A level of a mission sleeps until someone of the company stands in it,
 -- and its foes do nothing until then. That is right for a level the company
 -- goes down or up into; it is wrong for a siege, where the foes come to the
--- company. Such a mission's entry level wakes the levels the attackers stand
--- in, on its own on_load, so they act from the first tick and climb to the
--- company. These hooks read no campaign var and draw no randomness: they run
--- on every save, decisions or none.
+-- company, and for a level whose generators press the company from the
+-- start. Such a mission's entry level wakes those levels on its own
+-- on_load, so they act from the first tick and come to the company. The
+-- missions and their levels are lib/sieges.lua's table. These hooks read no
+-- campaign var and draw no randomness: they run on every save, decisions or
+-- none.
 --
--- The Frozen Wall (7): "Hold the Wall through the night." The company stands
--- on the wall top (the entry level, 7) at the Watch posts; the Wild masses at
--- the wall's foot (level 1071) and climbs the end stairs through the
--- galleries (level 1072) to the top. A foe goes only through awake levels,
--- so the galleries wake with the foot (the Watch's archers there wake them
--- on the first tick in any case).
+-- Under the Mountain (6) and The Frozen Wall (7) register here. The
+-- Wizard's Vale (14) and The Tower of the Moon (22) are provision levels
+-- too, and a level holds one on_load, so scripts/consequences.lua
+-- registers theirs: it wakes the same levels, then drops the provisions.
 
+local sieges = og.use("sieges")
+
+local UNDER_THE_MOUNTAIN = 6
 local FROZEN_WALL = 7
-local WALL_FOOT = 1071
-local GALLERIES = 1072
 
-local function the_wild_climbs()
-  og.wake_level(WALL_FOOT)
-  og.wake_level(GALLERIES)
-end
-
-og.register_level_hooks(FROZEN_WALL, { on_load = the_wild_climbs })
+og.register_level_hooks(UNDER_THE_MOUNTAIN, { on_load = sieges.wake })
+og.register_level_hooks(FROZEN_WALL, { on_load = sieges.wake })
