@@ -923,10 +923,11 @@ TEST_F(Mission, a_carried_mission_is_the_same_object_with_every_field_it_held)
     walker* first_marker = spawn(marked, 0, 200, 100, Order::Special, FAMILY_RESERVED_TEAM);
     og::mission::note_arrival_spots(root());
     walker* mover = spawn(root(), 0, 64, 64);
-    walker* waiting = spawn(root(), 0, 128, 64);
+    walker* waiting = spawn(root(), 1, 128, 64);  // a foe: level 2 stays asleep
     ASSERT_TRUE(og::mission::move_now(*mover, marked, 400, 400));
     ASSERT_TRUE(og::mission::request_transfer(*waiting, held, 64, 64, TransferKind::Script));
     tick();  // level 3 wakes; the move of `waiting` is applied
+    ASSERT_FALSE(mission().awake(1));
     ASSERT_TRUE(mission().awake(2));
     ASSERT_EQ(TransferOutcome::Moved, mission().last_outcome(waiting->entity_id()));
     ASSERT_TRUE(og::mission::request_transfer(*mover, root(), 96, 96, TransferKind::Script));
