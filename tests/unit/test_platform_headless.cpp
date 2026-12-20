@@ -1049,8 +1049,8 @@ TEST(PlatformHeadless, text_queries_name_the_level_of_a_mission)
     EXPECT_EQ(std::string::npos, state.find("\"floor\":")) << state;
 
     const std::string grid = og::ui::text_protocol_testing_query(world, "grid 1 4 3 4 3");
-    EXPECT_EQ(0u, grid.find("{\"cmd\":\"grid\",\"level\":1,\"rows\":[{\"y\":3,\"cells\":[[2,"))
-        << "the cellar's water tile: " << grid;
+    EXPECT_EQ("{\"cmd\":\"grid\",\"level\":1,\"rows\":[{\"y\":3,\"cells\":[[4,2,0,1]]}]}\n", grid)
+        << "the cellar's water tile, closed, with its one walker";
     const std::string obat = og::ui::text_protocol_testing_query(world, "obat 1 4 3");
     EXPECT_EQ(0u, obat.find("{\"cmd\":\"obat\",\"level\":1,\"cx\":4,\"cy\":3,\"entries\":[{\"eid\":" +
                             deep_id + ","))
