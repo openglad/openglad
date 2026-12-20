@@ -401,9 +401,43 @@ One level was retuned:
   pinned). Taking the two fire elementals of the 700 wake out instead
   cleared 8 of 20, lowering the 700 pair alone 6 of 20.
 
-Saltmere Bell clears more often than before; its gate lets the crew at
-curve fail the full clear and does not forbid the clear. The Warm Mint's
-crew falls in the gatehall before tick 600, as before.
+With the crew of eight Saltmere Bell clears more often than before; its
+gate lets the crew at curve fail the full clear and does not forbid the
+clear. The Warm Mint's crew falls in the gatehall before tick 600, as
+before.
+
+The four soldiers (roster A, the pessimistic floor), the same 6,000 ticks
+at curve, over twenty seeds (1 to 17, 42, 1337, 2025), before and now:
+the soldiers standing on average at ticks 300 / 600 / 900 / 1,800 (the
+error of the mean, at most 0.37, is left out), the runs that clear the
+mission, and the runs whose crew still stands at tick 6,000.
+
+| level | standing at 300 / 600 / 900 / 1,800, before | now | clears, before | now | crew standing at 6,000, before | now |
+|---|---|---|---|---|---|---|
+| 3 | 3.85 / 3.00 / 2.35 / 0.65 | 3.55 / 2.85 / 2.20 / 1.60 | 5 of 20 | 2 of 20 | 5 | 9 |
+| 10 | 3.85 / 2.75 / 0.45 / 0.00 | 3.95 / 3.85 / 3.85 / 3.25 | 3 of 20 | 1 of 20 | 0 | 8 |
+| 11 | 1.80 / 0.00 / 0.00 / 0.00 | 3.85 / 3.85 / 3.60 / 1.10 | 0 of 20 | 0 of 20 | 0 | 0 |
+| 18 | 0.05 / 0.00 / 0.00 / 0.00 | 0.10 / 0.00 / 0.00 / 0.00 | 0 of 20 | 0 of 20 | 0 | 0 |
+
+On the three pinned seeds alone Saltmere Bell's four soldiers looked
+worse: before, one crew cleared and the other two fell at tick 1,500;
+now none clears, the crews fall at ticks 600, 900 and 1,200, and on seeds
+42 and 2025 two soldiers are down at tick 300. Three seeds cannot tell
+that from chance, and twenty do not bear it out: up to tick 900 the
+soldiers standing differ from before by less than two errors of the mean
+(3.85 and 3.55 at tick 300, errors 0.08 and 0.15), and from tick 1,200 on
+more of them stand than before.
+
+What falls is the clear (Saltmere Bell 5 to 2 of 20, The Ledger Debt 3
+to 1). Seven runs of each end with the crew still standing in the entry
+level and one to six foes left, in thirteen of those fourteen runs all of
+them in the level above. The playtest script gives the first four
+members of a crew the four seats, and a seat's character takes no stair
+on its own: the player walks it there. The four soldiers reach an upper
+level only by stepping onto a stair by chance, so on these missions
+their figures mostly measure the entry level. In the crew of eight the
+elf, archer, cleric and barbarian have no seat, take the stairs, and
+wake the levels above; that crew stays the gate.
 
 ### F4 CALIBRATION TABLE (measured 2026-07-09 — the contract as shipped)
 
