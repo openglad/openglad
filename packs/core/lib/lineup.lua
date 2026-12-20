@@ -309,17 +309,11 @@ local function predicted_power(family, base, level)
   return stat_power(hp, mp, armor, dmg, base.sp, base.ff, level)
 end
 
--- The human census (amendment B3 — D11's mean is retired): per-team
--- f-sums over the live has_guy Livings (the plan's roster predicate —
--- every g_/stat read stays behind the has_guy guard), and the REFERENCE:
--- the weakest human team's f-sum, over every team fielding at least one
--- has_guy Living. Returns (reference, per-team sums); reference = 0 means
--- no human power anywhere (the legacy-formula arm). The headcount half of
--- the census (the D34 min-roster rule) lives in the DECISION alone
--- (the modes' activation fold) — no residual twin survives here.
-local function census_power(obs)
+-- One level's per-team f-sums over the live has_guy Livings of obs
+-- (census_power's walk).
+local function power_sums(obs)
   local sums = { 0, 0, 0, 0 }
-  -- plumbing: census_power oblist scan; rule below
+  -- plumbing: power_sums oblist scan; rule below
   for k = 1, #obs do
     local w = obs[k]
     -- rule: Human power is the per-team sum of f over live roster characters (has_guy livings) on
@@ -353,6 +347,48 @@ local function census_power(obs)
             sums[team + 1] = sums[team + 1] + walker_power(w)
           end
         end
+      end
+    end
+  end
+  return sums
+end
+
+-- power_sums over the level being run (og.in_level's callback).
+local function power_sums_here()
+  return power_sums(og.oblist())
+end
+
+-- The human census (amendment B3 — D11's mean is retired): per-team
+-- f-sums over the live has_guy Livings (the plan's roster predicate —
+-- every g_/stat read stays behind the has_guy guard), and the REFERENCE:
+-- the weakest human team's f-sum, over every team fielding at least one
+-- has_guy Living. Returns (reference, per-team sums); reference = 0 means
+-- no human power anywhere (the legacy-formula arm). The headcount half of
+-- the census (the D34 min-roster rule) lives in the DECISION alone
+-- (the modes' activation fold) — no residual twin survives here.
+-- obs is the list of the level being run, and a lone level reads only it.
+-- A mission of several levels is counted whole: every level's own list,
+-- the entry level first, so a company spread over the levels is measured
+-- at its full strength wherever the squad fields.
+local function census_power(obs)
+  local levels = og.mission_levels()
+  local sums = nil
+  -- rule: The human power census of a mission of several levels adds up every level of it, asleep
+  --   or awake, the entry level first, each level's heroes read in that level; a lone level counts
+  --   the list it is handed.
+  -- tests: MissionScripts.the_fills_power_census_adds_up_every_level
+  -- tests: MissionLineupStage.a_squad_is_solved_against_the_heroes_of_every_level
+  -- tests: SemLineup.the_power_census_counts_only_live_heroes_on_score_teams
+  if #levels == 1 then
+    sums = power_sums(obs)
+  else
+    sums = { 0, 0, 0, 0 }
+    -- plumbing: every level of the mission, in the mission's order
+    for i = 1, #levels do
+      local add = og.in_level(levels[i], power_sums_here)
+      -- plumbing: the four score teams' sums, added up
+      for t = 1, C.SCORE_TEAM_COUNT do
+        sums[t] = sums[t] + add[t]
       end
     end
   end

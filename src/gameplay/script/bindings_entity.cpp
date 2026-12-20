@@ -3002,8 +3002,16 @@ int m_send_to_level(lua_State* L)
     walker* w = self_arg(L);
     const lua_Integer level_id = luaL_checkinteger(L, 2);
     GameWorld& level = mission_level(L, level_id, "send_to_level");
-    const auto x = static_cast<std::int16_t>(luaL_checkinteger(L, 3));
-    const auto y = static_cast<std::int16_t>(luaL_checkinteger(L, 4));
+    const lua_Integer x = luaL_checkinteger(L, 3);
+    const lua_Integer y = luaL_checkinteger(L, 4);
+    constexpr lua_Integer kLowest = std::numeric_limits<std::int16_t>::min();
+    constexpr lua_Integer kHighest = std::numeric_limits<std::int16_t>::max();
+    // rule: The position w:send_to_level is handed must be one a walker can hold: an x or a y
+    //   outside -32768..32767 is a script error naming the binding and the position, and never
+    //   wraps onto another spot of the level.
+    // tests: MissionScripts.a_number_outside_the_mission_is_a_script_error_for_every_level_binding
+    if (x < kLowest || x > kHighest || y < kLowest || y > kHighest)
+        script_raise(L, "send_to_level: position (%I, %I) is out of range", x, y);
     const Order order = w->query_order();
     // rule: w:send_to_level(id, x, y) queues a move of the walker to pixel (x, y) of that level of
     //   the mission, made at the end of the tick with the other moves (the landing search of a
@@ -3019,9 +3027,27 @@ int m_send_to_level(lua_State* L)
         lua_pushboolean(L, 0);
         return 1;
     }
-    const bool queued = og::mission::request_transfer(*w, level, x, y,
-                                                      og::mission::TransferKind::Script);
+    const bool queued = og::mission::request_transfer(
+        *w, level, static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+        og::mission::TransferKind::Script);
     lua_pushboolean(L, queued ? 1 : 0);
+    return 1;
+}
+
+// walker:level_id() -> integer: the number of the level of the mission that
+// holds the walker.
+int m_level_id(lua_State* L)
+{
+    walker* w = self_arg(L);
+    const GameWorld* level = og::mission::level_of(*w);
+    // rule: w:level_id() is the number of the level whose lists hold the walker; a walker whose
+    //   handle resolves but whom no level's lists hold answers the number of the level being run.
+    // tests: MissionScripts.level_id_of_a_walker_is_the_level_that_holds_it
+    // tests: MissionScripts.level_id_of_a_walker_no_level_holds_is_the_level_being_run
+    // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
+    if (level == nullptr)
+        level = world_arg(L);
+    lua_pushinteger(L, static_cast<lua_Integer>(level->id));
     return 1;
 }
 
@@ -4179,7 +4205,7 @@ const luaL_Reg kWalkerMethods[] = {
     {"xpos", m_xpos}, {"ypos", m_ypos},
     {"sizex", m_sizex}, {"sizey", m_sizey}, {"sizez", m_sizez},
     {"floor", m_floor}, {"set_floor", m_set_floor},
-    {"send_to_level", m_send_to_level},
+    {"send_to_level", m_send_to_level}, {"level_id", m_level_id},
     {"worldx", m_worldx}, {"worldy", m_worldy}, {"worldz", m_worldz},
     {"team_num", m_team_num}, {"set_team_num", m_set_team_num},
     {"real_team_num", m_real_team_num},

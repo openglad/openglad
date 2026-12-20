@@ -11,6 +11,7 @@
 // level hooks belong to each level and the mode hooks to the mission; and
 // the classic lineup stage counts and strips every level of a mission.
 
+#include "../test_family_hook_dispatch.h"
 #include "../test_game_world_fixture.h"
 #include "../test_save_state_guard.h"
 #include "unit_pack_store_guard.h"
@@ -37,6 +38,7 @@
 #include <cstdint>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -545,11 +547,150 @@ TEST_F(MissionScripts, send_to_level_refuses_weapons_effects_and_treasure)
     EXPECT_NE(nullptr, stain);
 }
 
+// --- walker:level_id ------------------------------------------------------------
+
+// A walker's level number is the level that holds it. Its handle resolves
+// only while that level is being run, so the entry level's hero reads 1, the
+// walkers of levels 2 and 3 read 2 and 3 inside og.in_level, and a handle of
+// level 2 is stale in the entry level. A walker moved to level 2 reads 2
+// through its old handle, inside og.in_level(2). `self.level` stays the
+// walker's experience level.
+TEST_F(MissionScripts, level_id_of_a_walker_is_the_level_that_holds_it)
+{
+    walker* hero = spawn(root(), 0, 64, 64);
+    hero->stats()->set_level(4);
+    GameWorld& second = add_level(2);
+    GameWorld& third = add_level(3);
+    spawn(second, 1, 160, 176);
+    spawn(third, 2, 200, 200);
+    lua("local kept = nil\n"
+        "local function first_level_id()\n"
+        "  return og.oblist()[1]:level_id()\n"
+        "end\n"
+        "local function first()\n"
+        "  return og.oblist()[1]\n"
+        "end\n"
+        "og.register_level_hooks(1, {\n"
+        "  on_tick = function(level, tick)\n"
+        "    if kept == nil then\n"
+        "      kept = og.oblist()[1]\n"
+        "      og.log('entry', kept:level_id(), type(kept.level), kept.level)\n"
+        "      og.log('interior', og.in_level(2, first_level_id), og.in_level(3, first_level_id))\n"
+        "      local red = og.in_level(2, first)\n"
+        "      local ok, err = pcall(red.level_id, red)\n"
+        "      og.log('red in 1', ok, stale(err))\n"
+        "      og.log('red in 2', og.in_level(2, red.level_id, red))\n"
+        "    else\n"
+        "      local ok, err = pcall(kept.level_id, kept)\n"
+        "      og.log('moved in 1', ok, stale(err))\n"
+        "      og.log('moved in 2', og.in_level(2, kept.level_id, kept))\n"
+        "    end\n"
+        "  end,\n"
+        "})\n");
+
+    dispatch_entry_tick();
+    ASSERT_TRUE(og::mission::move_now(*hero, second, 96, 96));
+    dispatch_entry_tick();
+    EXPECT_TRUE(contains(vm_log(), "entry\t1\tnumber\t4"))
+        << "the level number is level_id(); self.level is still the experience level\n"
+        << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "interior\t2\t3")) << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "red in 1\tfalse\ttrue")) << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "red in 2\t2")) << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "moved in 1\tfalse\ttrue")) << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "moved in 2\t2")) << join(vm_log());
+    EXPECT_TRUE(root().scripts().host().errors().empty()) << vm_errors();
+}
+
+// A walker whose handle resolves but whom no level's lists hold (here one
+// the entity factory made and nothing placed, met in a death dispatch of
+// level 2) reads the number of the level being run, not the entry level's.
+TEST_F(MissionScripts, level_id_of_a_walker_no_level_holds_is_the_level_being_run)
+{
+    spawn(root(), 0, 64, 64);
+    GameWorld& second = add_level(2);
+    spawn(second, 1, 160, 176);
+    lua("og.register_level_hooks(2, {\n"
+        "  on_entity_death = function(ent)\n"
+        "    og.log('unheld', ent:level_id(), og.level_id(), og.entity_id(ent))\n"
+        "  end,\n"
+        "})\n");
+    std::unique_ptr<walker> unheld = root().entity_factory(Order::Living, FAMILY_SOLDIER);
+    ASSERT_NE(nullptr, unheld);
+    ASSERT_EQ(nullptr, og::mission::level_of(*unheld));
+    {
+        MissionLevelScope in_second(second);
+        unheld->set_dead(1);
+        hooks::level_entity_death(unheld.get());
+    }
+    EXPECT_TRUE(contains(vm_log(), "unheld\t2\t2\t0")) << join(vm_log()) << vm_errors();
+}
+
+// --- The fill's strength census ---------------------------------------------------
+
+// lineup.census_power adds up the heroes of every level of a mission, the
+// same from whichever level it is asked: team 0 has a hero in the entry level
+// and one in level 2, team 1 a far stronger one in level 2, and team 2's
+// soldier, who carries no guy, adds nothing. The reference is the weaker
+// team's sum, team 0's two heroes together.
+TEST_F(MissionScripts, the_fills_power_census_adds_up_every_level)
+{
+    og::test::mount_core_pack();
+    walker* first = spawn(root(), 0, 64, 64);
+    GameWorld& second = add_level(2);
+    walker* other = spawn(second, 0, 160, 160);
+    walker* strong = spawn(second, 1, 200, 160);
+    spawn(second, 2, 240, 160);
+    for (walker* w : {first, other, strong})
+        w->set_owned_myguy(std::make_unique<guy>(FAMILY_SOLDIER));
+    strong->stats()->set_level(9);
+    strong->stats()->set_max_hitpoints(2000.0f);
+    strong->stats()->set_hitpoints(2000.0f);
+    lua("local lineup = og.use('core:lineup')\n"
+        "local function census_here()\n"
+        "  return lineup.census_power(og.oblist())\n"
+        "end\n"
+        "local function powers_here()\n"
+        "  local obs = og.oblist()\n"
+        "  return lineup.walker_power(obs[1]), lineup.walker_power(obs[2])\n"
+        "end\n"
+        "og.register_level_hooks(1, {\n"
+        "  on_tick = function(level, tick)\n"
+        "    og.log('powers', lineup.walker_power(og.oblist()[1]), og.in_level(2, powers_here))\n"
+        "    local ref, sums = census_here()\n"
+        "    og.log('from 1', ref, sums[1], sums[2], sums[3], sums[4])\n"
+        "    ref, sums = og.in_level(2, census_here)\n"
+        "    og.log('from 2', ref, sums[1], sums[2], sums[3], sums[4])\n"
+        "  end,\n"
+        "})\n");
+
+    dispatch_entry_tick();
+    long long p_first = 0;
+    long long p_other = 0;
+    long long p_strong = 0;
+    for (const std::string& line : vm_log()) {
+        if (line.rfind("powers\t", 0) == 0) {
+            std::istringstream in(line.substr(std::string("powers\t").size()));
+            in >> p_first >> p_other >> p_strong;
+        }
+    }
+    ASSERT_GT(p_first, 0) << join(vm_log()) << vm_errors();
+    ASSERT_GT(p_other, 0);
+    ASSERT_GT(p_strong, p_first + p_other) << "team 1 is the stronger side";
+    const std::string team_0 = std::to_string(p_first + p_other);
+    const std::string sums = team_0 + "\t" + team_0 + "\t" + std::to_string(p_strong) + "\t0\t0";
+    EXPECT_TRUE(contains(vm_log(), "from 1\t" + sums))
+        << "both of team 0's heroes and team 1's, whichever level they are in\n" << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "from 2\t" + sums)) << join(vm_log());
+    EXPECT_TRUE(root().scripts().host().errors().empty()) << vm_errors();
+}
+
 // --- Level numbers outside the mission, and the lone level ------------------------
 
 TEST_F(MissionScripts, a_number_outside_the_mission_is_a_script_error_for_every_level_binding)
 {
     spawn(root(), 0, 64, 64);
+    walker* edge = spawn(root(), 0, 96, 64);
     GameWorld& second = add_level(2);
     spawn(second, 1, 400, 400);
     lua("local function try(label, f, ...)\n"
@@ -559,11 +700,15 @@ TEST_F(MissionScripts, a_number_outside_the_mission_is_a_script_error_for_every_
         "og.register_level_hooks(1, {\n"
         "  on_tick = function(level, tick)\n"
         "    local hero = og.oblist()[1]\n"
+        "    local edge = og.oblist()[2]\n"
         "    try('in_level', og.in_level, 9, og.level_id)\n"
         "    try('awake', og.level_awake, 9)\n"
         "    try('send', hero.send_to_level, hero, 9, 96, 96)\n"
         "    try('wide', og.in_level, 4294967297, og.level_id)\n"
         "    try('negative', og.level_awake, -1)\n"
+        "    try('far x', hero.send_to_level, hero, 2, 65632, 112)\n"
+        "    try('far y', hero.send_to_level, hero, 2, 96, -32769)\n"
+        "    try('edge', edge.send_to_level, edge, 2, 32767, -32768)\n"
         "    local ok, err = pcall(og.in_level, 2, 5)\n"
         "    og.log('not a function', ok, string.find(err, 'function expected', 1, true) ~= nil)\n"
         "  end,\n"
@@ -581,9 +726,19 @@ TEST_F(MissionScripts, a_number_outside_the_mission_is_a_script_error_for_every_
         << "a number too large for a level number never wraps onto a level\n" << join(vm_log());
     EXPECT_TRUE(contains(vm_log(), "negative\tfalse\tog.level_awake: level -1 is not in the mission"))
         << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "far x\tfalse\tsend_to_level: position (65632, 112) is out of range"))
+        << "a position too large for a walker never wraps onto another spot\n" << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "far y\tfalse\tsend_to_level: position (96, -32769) is out of range"))
+        << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "edge\ttrue\ttrue")) << "the extreme positions a walker can hold\n"
+                                                       << join(vm_log());
     EXPECT_TRUE(contains(vm_log(), "not a function\tfalse\ttrue")) << join(vm_log());
     EXPECT_TRUE(vm_error_contains("og.in_level: the world API is dispatch-time only")) << vm_errors();
-    EXPECT_TRUE(mission().transfers().empty());
+    ASSERT_EQ(1u, mission().transfers().size()) << "only the move to a position a walker can hold";
+    const og::mission::TransferRequest& queued = mission().transfers().front();
+    EXPECT_EQ(edge->entity_id(), queued.entity_id);
+    EXPECT_EQ(32767, queued.x);
+    EXPECT_EQ(-32768, queued.y);
 }
 
 TEST_F(MissionScripts, a_lone_world_is_a_mission_of_one_level)
@@ -602,6 +757,7 @@ TEST_F(MissionScripts, a_lone_world_is_a_mission_of_one_level)
         "    end, 2, 3))\n"
         "    og.log('elsewhere', pcall(og.in_level, 2, og.level_id))\n"
         "    og.log('home', og.oblist()[1]:send_to_level(1, 96, 96))\n"
+        "    og.log('level_id', og.oblist()[1]:level_id())\n"
         "  end,\n"
         "})\n");
 
@@ -630,6 +786,7 @@ TEST_F(MissionScripts, a_lone_world_is_a_mission_of_one_level)
     EXPECT_TRUE(contains(vm_log(), "elsewhere\tfalse\tog.in_level: level 2 is not in the mission"))
         << join(vm_log());
     EXPECT_TRUE(contains(vm_log(), "home\tfalse")) << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "level_id\t1")) << join(vm_log());
 }
 
 // --- Hooks -------------------------------------------------------------------------
@@ -781,10 +938,11 @@ loader& lineup_loader()
 }
 
 // A mode-less entry level wired to the real loader, so its tick runs the
-// shipped lineup stage at tick 1 (test_sem_libs_5.cpp's LineupWorld).
+// shipped lineup stage at tick 1 (test_sem_libs_5.cpp's LineupWorld), with
+// a second level (9801) unless `lone`.
 struct LineupMission : TestGameWorld
 {
-    LineupMission() : TestGameWorld(9800)
+    explicit LineupMission(bool lone = false) : TestGameWorld(9800)
     {
         loader* gl = &lineup_loader();
         world().entity_factory = [gl](Order order, std::int32_t family) {
@@ -799,6 +957,8 @@ struct LineupMission : TestGameWorld
             if (entity != nullptr)
                 gl->set_derived_stats(entity, order, family);
         };
+        if (lone)
+            return;
         auto made = std::make_unique<GameWorld>(4242u);
         made->clear();
         made->create_new_grid();
@@ -833,7 +993,24 @@ struct LineupMission : TestGameWorld
         return thing(into, Order::Special, FAMILY_RESERVED_TEAM, team, x, y);
     }
 
+    // A deployed roster fighter (carries a guy) of `level` and `hp`.
+    walker* hero(GameWorld& into, int team, int x, int y, int level = 1, float hp = 0.0f)
+    {
+        walker* w = npc(into, team, x, y);
+        if (w == nullptr)
+            return nullptr;
+        w->set_owned_myguy(std::make_unique<guy>(FAMILY_SOLDIER));
+        w->myguy->id = next_guy_id++;
+        w->stats()->set_level(level);
+        if (hp > 0.0f) {
+            w->stats()->set_max_hitpoints(hp);
+            w->stats()->set_hitpoints(hp);
+        }
+        return w;
+    }
+
     GameWorld* second = nullptr;
+    int next_guy_id = 100;
 };
 
 // The FILL squad on `team` (bot-marked, guy-less live livings), in spawn order.
@@ -937,4 +1114,118 @@ TEST_F(MissionLineupStage, a_teams_start_marker_is_its_first_in_level_order)
         EXPECT_EQ((std::pair<int, int>{320, 480}), first_member(fx.world(), 1));
         EXPECT_TRUE(fx.world().scripts().host().errors().empty());
     }
+}
+
+// A team with a deployed fighter fields no squad, wherever in the mission the
+// fighter stands: team 1's only fighter is in level 2, and team 1's turned
+// wheel fields nothing in either level. Without the fighter the same wheel
+// fields five at team 1's start marker.
+TEST_F(MissionLineupStage, a_deployed_fighter_in_any_level_keeps_its_team_from_fielding)
+{
+    for (const bool fighter : {true, false}) {
+        SCOPED_TRACE(fighter ? "a team-1 fighter in level 2" : "control: no fighter");
+        LineupMission fx;
+        ASSERT_NE(nullptr, fx.marker(fx.world(), 1, 320, 480));
+        if (fighter) {
+            ASSERT_NE(nullptr, fx.hero(*fx.second, 1, 160, 160));
+        }
+        fx.world().ctf_requested_fill[1] = og::sim::kFillStrong;
+        fx.world().tick();
+        EXPECT_EQ(fighter ? 0u : 5u, squad_on(fx.world(), 1).size());
+        EXPECT_TRUE(squad_on(*fx.second, 1).empty());
+        EXPECT_TRUE(fx.world().scripts().host().errors().empty());
+    }
+}
+
+// A site-less squad (team 1: no units, no marker) flees every team of the
+// mission but looks for its spot in the entry level, where it fields. Team
+// 0's one fighter stands at (96,96) of level 2, so the spot farthest from it
+// in the entry level's scan, (0,0)..(96,96), is (0,0). Two wildlife soldiers
+// in level 2, one beside (0,0) and one far off at (480,480), neither refuse
+// (0,0) nor widen the scan. Moved to the entry level, the one beside (0,0)
+// refuses it (the next best spot is (64,0)), and the far one widens the scan
+// to (576,576), which is then the farthest spot.
+TEST_F(MissionLineupStage, a_siteless_squad_measures_every_level_but_looks_for_its_spot_in_the_entry_level)
+{
+    struct Case {
+        const char* arm;
+        bool near_in_entry;
+        bool far_in_entry;
+        std::pair<int, int> want;
+    };
+    for (const Case& c : {Case{"both wildlife in level 2", false, false, {0, 0}},
+                          Case{"control: the near one in the entry level", true, false, {64, 0}},
+                          Case{"control: the far one in the entry level", false, true, {576, 576}}}) {
+        SCOPED_TRACE(c.arm);
+        LineupMission fx;
+        ASSERT_NE(nullptr, fx.hero(*fx.second, 0, 96, 96));
+        ASSERT_NE(nullptr, fx.npc(c.near_in_entry ? fx.world() : *fx.second, 4, 16, 16));
+        ASSERT_NE(nullptr, fx.npc(c.far_in_entry ? fx.world() : *fx.second, 4, 480, 480));
+        fx.world().ctf_requested_fill[1] = og::sim::kFillStrong;
+        fx.world().tick();
+        EXPECT_EQ(c.want, first_member(fx.world(), 1));
+        EXPECT_EQ(5u, squad_on(fx.world(), 1).size());
+        EXPECT_TRUE(squad_on(*fx.second, 1).empty());
+        EXPECT_TRUE(fx.world().scripts().host().errors().empty());
+    }
+}
+
+namespace {
+
+// The squad's members' levels, in spawn order.
+std::vector<int> levels_of(const std::vector<walker*>& squad)
+{
+    std::vector<int> out;
+    for (const walker* w : squad)
+        out.push_back(static_cast<int>(w->stats()->level()));
+    return out;
+}
+
+// The FILL squad team 1 fields at FAIR against team 0's fighters, given as
+// (level, x, y): the stored plan (lineup.lua MATCHED.PLAN, mode var 3) and
+// the members' levels. The fighters stand in the entry level, except those
+// marked for level 2 in a mission.
+struct Solved {
+    std::int32_t plan = 0;
+    std::vector<int> levels;
+};
+
+Solved solve_against(bool mission, const std::vector<std::pair<bool, std::pair<int, int>>>& fighters)
+{
+    LineupMission fx(!mission);
+    for (const auto& [in_second, at] : fighters) {
+        GameWorld& into = in_second ? *fx.second : fx.world();
+        EXPECT_NE(nullptr, fx.hero(into, 0, at.first, at.second, 5, 600.0f));
+    }
+    EXPECT_NE(nullptr, fx.marker(fx.world(), 1, 320, 480));
+    fx.world().ctf_requested_fill[1] = og::sim::kFillFair;
+    fx.world().tick();
+    EXPECT_TRUE(fx.world().scripts().host().errors().empty());
+    return {fx.world().mode.vars[3], levels_of(squad_on(fx.world(), 1))};
+}
+
+}  // namespace
+
+// The fill measures a company spread over the levels at its full strength:
+// one of team 0's four fighters in the entry level and three in level 2 make
+// the same squad as all four in one level, and a stronger one than the entry
+// level's fighter alone.
+TEST_F(MissionLineupStage, a_squad_is_solved_against_the_heroes_of_every_level)
+{
+    const Solved split = solve_against(true, {{false, {96, 96}},
+                                              {true, {96, 96}},
+                                              {true, {128, 96}},
+                                              {true, {160, 96}}});
+    const Solved together = solve_against(false, {{false, {96, 96}},
+                                                  {false, {128, 96}},
+                                                  {false, {160, 96}},
+                                                  {false, {192, 96}}});
+    const Solved alone = solve_against(false, {{false, {96, 96}}});
+    ASSERT_EQ(5u, split.levels.size());
+    EXPECT_EQ(together.plan, split.plan);
+    EXPECT_EQ(together.levels, split.levels);
+    EXPECT_NE(alone.plan, together.plan)
+        << "control: three more fighters make a stronger squad (plans " << alone.plan << " and "
+        << together.plan << ")";
+    EXPECT_LT(alone.levels.front(), together.levels.front());
 }

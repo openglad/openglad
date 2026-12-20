@@ -3989,8 +3989,9 @@ bool level_mode_init(GameWorld* world)
     lua_State* L = impl.L;
     const GameWorld* entry = &og::mission::root_of(*world);
     // rule: The mode hooks (on_mode_init, on_mode_tick, on_respawn) and on_lineup_stage belong to
-    //   the mission: in whichever level they are dispatched they are looked up by, and handed, the
-    //   entry level's number (and on_mode_tick the entry level's tick count, the mission timer).
+    //   the mission: in whichever level they are dispatched they are looked up by the entry level's
+    //   number; on_mode_init, on_mode_tick and on_lineup_stage are handed it (on_mode_tick also the
+    //   entry level's tick count, the mission timer), on_respawn the revived entity.
     // tests: MissionScripts.the_missions_own_hooks_are_the_entry_levels_in_every_level
     if (!push_level_hook_fn(L, st, LevelHook::ModeInit, entry->id))
         return false;

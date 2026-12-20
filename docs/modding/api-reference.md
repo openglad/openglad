@@ -110,7 +110,7 @@ Three companions live in the same chunk:
 | `og.pack{ id, version, title, authors }` | the pack header, for the multiplayer manifest. Optional, last one wins. |
 | `og.anims(name, { rows = N, frames = { {0,1,2}, false, ... } })` | a pack-shipped frame table a family can name in `animation` (`false` is a null row) |
 | `og.NIL` | the present-null: `sprite = og.NIL` CLEARS the field, where omitting the key keeps whatever is there |
-| `og.api.version` | `6` for this pack format (6 added the levels of a mission: `og.in_level`, `og.mission_levels`, `og.level_awake`, `w:send_to_level`); use it for feature detection when a pack supports several engine releases; `ext = {}` is accepted and ignored on any declaration |
+| `og.api.version` | `6` for this pack format (6 added the levels of a mission: `og.in_level`, `og.mission_levels`, `og.level_awake`, `w:level_id`, `w:send_to_level`); use it for feature detection when a pack supports several engine releases; `ext = {}` is accepted and ignored on any declaration |
 
 None of the world API works at a chunk's top level — see R4 in the design
 doc. Declare, bind, and ask the world from inside a hook.
@@ -641,7 +641,15 @@ speed_bonus`.
 `worldz()` `floor()` / `set_floor(v)` `setxy(x,y) → bool`
 `setworldxy(x,y)` `center_on(other)` `distance_to_ob(other) → int`
 `distance_to_ob_center(other) → int` `spaces_clear() → int`
-`facing(x,y) → int` `send_to_level(level_id, x, y) → bool`.
+`facing(x,y) → int` `level_id() → int`
+`send_to_level(level_id, x, y) → bool`.
+
+`level_id()` is the number of the level the walker is in. A handle only
+resolves while its walker's level is the level being run (see Entity
+handles), so for a live walker this is `og.level_id()`; inside
+`og.in_level` it is the number of that level. A walker no level holds
+answers the number of the level being run. (It is not `level`: `self.level`
+is the walker's experience level.)
 
 `send_to_level(level_id, x, y)` queues a move of the walker to pixel
 `(x, y)` of that level of the mission; the move is made at the end of the
@@ -653,7 +661,8 @@ made outside a tick waits for the next tick's moves. It answers `true` when
 the move is queued, and `false`, queueing nothing, for a weapon, an effect or
 a treasure (they never change level), for a walker already in that level, and
 for a walker that already has a move queued this tick (the first one wins). A
-number that names no level of the mission is a script error.
+number that names no level of the mission is a script error, and so is an
+`x` or a `y` outside -32768..32767.
 
 Positions are pixels, not tiles; `og.C.GRID_SIZE` converts. Set the floor
 *before* `setxy` when placing an entity on a non-default floor (the obmap
@@ -1275,8 +1284,11 @@ og.set_entity_hooks(ent, { on_death = function(ent) ... end })
   by the number of the level they happen in, with that level being run, and
   `on_load`/`on_tick` run only for an awake level (a level's `on_load` runs
   on the tick it wakes). `on_mode_init`, `on_mode_tick`, `on_respawn` and
-  `on_lineup_stage` belong to the mission: they are looked up by the entry
-  level's number and handed it, whichever level they run in. Every level
+  `on_lineup_stage` belong to the mission: whichever level they run in, they
+  are looked up by the entry level's number. `on_mode_init` and
+  `on_lineup_stage` are handed that number, `on_mode_tick` that number and
+  the entry level's tick count (the mission timer), and `on_respawn`, as
+  everywhere, the revived entity. Every level
   shares one script VM, so an entity hook set with `og.set_entity_hooks`
   fires when its entity dies in whatever level it is by then.
 - `og.set_entity_hooks` requires a tracked entity (`og.entity_id(h) ~= 0`).
