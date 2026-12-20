@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 
+class DrawPlanes;
 class GameWorld;
 class PixieData;
 class viewscreen;
@@ -82,8 +83,10 @@ bool draw_walker_ripples(walker& w, viewscreen* vs,
 bool draw_stair_overlays(viewscreen* vs, const PixieData& camera_grid);
 
 // Upper-floor shadow pass (the DEFAULT multifloor look): unless the player
-// holds the look-up key, floors above the camera are not rendered — their
-// presence reads through shadows cast down onto the camera floor instead.
+// holds the look-up key, planes (draw_planes.h: stacked floors, or the levels
+// of a mission's stack) above the camera are not rendered — their presence
+// reads through shadows cast down onto the camera plane instead. A level of
+// a stack lies at its tile offset, and casts from there.
 // For each floor above the camera, every solid (non-PIX_AIR) tile darkens
 // its footprint displaced SE by +2px per story of height (the same NW sun
 // as the cloud/unit shadows) in ONE flat black blend per floor (overlapping
@@ -92,10 +95,10 @@ bool draw_stair_overlays(viewscreen* vs, const PixieData& camera_grid);
 // skip) for a soft edge. Entities on those floors cast blob shadows
 // (draw_walker_blob_shadow). Called by viewscreen::redraw after the camera
 // floor's entities, before weather/HUD/radar; the caller gates it to the
-// ghosts-off path outside the editor's floor-override draw, and a
-// floor_count<=1 world short-circuits here (single-floor byte-identity).
+// ghosts-off path outside the editor's floor-override draw, and a single
+// plane short-circuits here (single-floor byte-identity).
 // Returns true when any shadow pixel was blended.
-bool draw_upper_floor_shadows(viewscreen* vs, GameWorld& world);
+bool draw_upper_floor_shadows(viewscreen* vs, const DrawPlanes& planes);
 
 // Weather overlay over vs's viewport, keyed on the WORLD's per-level
 // WeatherKind (rolled once per level by the authoritative side and synced
@@ -104,13 +107,14 @@ bool draw_upper_floor_shadows(viewscreen* vs, GameWorld& world);
 // FULL-SCREEN sparse streak downpour + the scheduled full-viewport
 // lightning flash. cfg "effects" weather is the client-side display
 // opt-out on top of the kind. Also gated on the camera being under OPEN
-// SKY: the top floor of a multifloor level, or a single-floor level whose
-// terrain reads as outdoor (at least half its tiles are
-// grass/water/trees/dirt genres — a dungeon of walls, cobble and carpet
-// stays dry). Any gate failing touches zero pixels (byte-identical
-// render). The world comes from the caller (the two redraw variants
-// render different LevelRuntimeData worlds).
-void draw_cloud_overlay(viewscreen* vs, GameWorld& world);
+// SKY: the top plane of several (the top floor of a multifloor level, the
+// top level of a stack), or a single level whose terrain reads as outdoor
+// (at least half its tiles are grass/water/trees/dirt genres — a dungeon of
+// walls, cobble and carpet stays dry). Any gate failing touches zero pixels
+// (byte-identical render). The planes come from the caller (the two redraw
+// variants render different LevelRuntimeData worlds); the kind is the
+// mission's, which its root holds.
+void draw_cloud_overlay(viewscreen* vs, const DrawPlanes& planes);
 
 // Fading dot trail behind an alive, visible Order::Weapon walker: pushes the
 // weapon's visual position into the per-entity store (once per frame tick,
@@ -127,8 +131,10 @@ bool draw_walker_trail(walker& w, viewscreen* vs);
 // true when at least one speck pixel was blended.
 bool draw_walker_dust(walker& w, viewscreen* vs);
 
-// Falling-cue tracker: once per frame tick (idempotent across viewports),
-// compare every alive Living entity's floor against the previous frame's and
+// Falling-cue tracker: once per frame tick and mission (idempotent across
+// viewports; every level of `world`'s mission), compare every alive Living
+// entity's floor, and the level that holds it, against the previous
+// frame's and
 // start a falling cue where it DROPPED via an air fall — i.e. not a Z-stair
 // descent (previous cell smooths to TYPE_ZSTAIRS) and not a cross-floor
 // teleport (landed beyond the sim's 4-cell landing nudge). RENDER-ONLY state
@@ -143,6 +149,9 @@ void effects_track_air_falls(GameWorld& world);
 // effects_track_air_falls: a deliberate Z-stair step (departure cell smooths
 // to TYPE_ZSTAIRS, |delta| == 1), an air fall (drop, no stair, landed within
 // the sim's landing nudge — any magnitude), or a teleport (everything else).
+// A move between two levels of one stack is classified the same way, its
+// floors being the levels' places in the stack (from and to below); a move
+// to any other level is a teleport.
 // Render-only, like the fall cues; drives the floor-glide camera's
 // per-cause easing (Teleport ⇒ snap).
 enum class FloorChangeKind : std::int8_t { Stairs, Fall, Teleport };
@@ -158,14 +167,15 @@ struct FloorChange
 // Returns false if none recorded. Records are pruned after a few frames.
 bool effects_last_floor_change(std::uint32_t entity_id, FloorChange* out);
 
-// Draw the active falling cues that landed on `floor` (the camera floor):
+// Draw the active falling cues that landed on `floor` of `level` (the camera
+// plane):
 // for ~8 frames after the fall, a grey 2px motion smear slides down-screen
 // from above the hole to the landing feet, and the last three frames add an
 // expanding landing dust puff (the ripple ellipse tables in the dust grey).
 // A pure function of (cue, effects frame tick): deterministic and replayable
 // after effects_reset_for_testing(). Returns true when at least one pixel
 // was blended.
-bool draw_fall_cues(viewscreen* vs, int floor);
+bool draw_fall_cues(viewscreen* vs, const GameWorld& level, int floor);
 
 // Radial fire glow blended OVER the sprite of an alive fire-family entity
 // (Living fire elemental, Weapon fireball/meteor/fire arrow, FX explosion):

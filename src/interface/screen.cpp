@@ -268,13 +268,20 @@ void dispatch_cosmetic_screen_events(screen& self,
                     // machine shows its source: the old game's on-screen
                     // test, asked per machine (#468). Seat views only; the
                     // camera pane is not one. An unplaced cue (c == 0)
-                    // plays everywhere.
+                    // plays everywhere. In a mission of several levels a
+                    // view shows one level (docs/multi-level-design.md
+                    // section 11): it shows the sounds placed in that one.
                     if (const auto source = og::sim::unpack_sound_source(ev.c))
                     {
+                        const bool mission = og::mission::level_count(self.world()) > 1;
                         bool shown = false;
                         for (short vi = 0; vi < self.numviews && !shown; vi++)
                         {
                             const viewscreen& v = *self.viewob[vi];
+                            if (mission &&
+                                og::mission::index_of(v.shown_level(self.world())) !=
+                                    static_cast<int>(ev.level))
+                                continue;
                             shown = og::core::box_on_view(
                                 source->x, source->y, source->span,
                                 source->span, v.topx, v.topy, v.xview,
@@ -1411,9 +1418,13 @@ CameraPaneRect screen::camera_minimap_block_for_seat(int seat, int ui_w,
 	const og::view_layout::ViewLayout pane =
 	    og::view_layout::compute_view_layout(
 	        layout_pane_count(), seat, mode, ui_w, ui_h);
+	// The seat's radar shows the level its character stands in (a level of
+	// the session's mission, read only here); the camera sits on that block.
+	GameWorld& world = const_cast<GameWorld&>(level_runtime_data_.world());
+	const GameWorld& seat_level =
+	    (seat_view != nullptr) ? seat_view->shown_level(world) : world;
 	const auto [radar_w, radar_h] = radar_block_extents(
-	    level_runtime_data_.world().grid.w,
-	    level_runtime_data_.world().grid.h);
+	    seat_level.grid.w, seat_level.grid.h);
 	const RadarBlock block = radar_block_for_pane(
 	    pane.x + pane.w, pane.y + pane.h, radar_w, radar_h);
 	return CameraPaneRect{block.x, block.y - block.margin - block.h,
@@ -1511,8 +1522,10 @@ void screen::sync_camera_views()
 	// live target, the camera adopts its floor through the normal control->
 	// floor() path in update_floor_glide (the bare set-floor snap is the
 	// accepted multi-floor behavior for a camera pane).
-	walker* target =
-	    world_.find_by_id(static_cast<std::uint32_t>(camera_entity_id_));
+	// The target may stand in any level of the mission: the pane then shows
+	// that level.
+	walker* target = og::mission::find_by_id(
+	    world_, static_cast<std::uint32_t>(camera_entity_id_));
 	if (target != nullptr &&
 	    (target->dead() || target->dormant() || target->hidden()))
 		target = nullptr;

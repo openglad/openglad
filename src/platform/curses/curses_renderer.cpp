@@ -19,6 +19,7 @@
 #include <openglad/gameplay/families/specials_view.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/timed_effects.h>
 #include <openglad/gameplay/walker.h>
@@ -58,6 +59,30 @@ std::string followed_name(const walker* w)
 // True when this entity id sits in an active scripted-mode beacon slot
 // (og.set_beacon): its glyph renders bold so the beacon target (the Mutant,
 // the ball carrier) stands out in the terminal.
+// The followed walker, found in any level of the session's mission (its
+// object lists), and the level that holds it: the level the terminal draws
+// (docs/multi-level-design.md section 11). With no followed walker, the
+// session's world itself.
+struct FollowedLevel
+{
+    const walker* followed = nullptr;
+    const GameWorld* level = nullptr;
+};
+
+FollowedLevel find_followed(const GameWorld& world, std::uint32_t followed_id)
+{
+    const walker* const followed =
+        (followed_id == 0)
+            ? nullptr
+            : og::mission::find_object(world, [followed_id](const walker& w) {
+                  return w.entity_id() == followed_id;
+              });
+    // level_holding only reads: the level of a walker of the mission, else
+    // the world itself.
+    return {followed,
+            &og::mission::level_holding(const_cast<GameWorld&>(world), followed)};
+}
+
 bool is_mode_beacon_entity(const GameWorld& world, std::uint32_t id)
 {
     if (id == 0 || !(world.type & GameWorld::TYPE_SCRIPTED) ||
@@ -203,16 +228,10 @@ void CursesRenderer::draw_viewport(ITerminal& term, const GameWorld& world,
     // --- Camera: center the viewport on the followed walker's tile ------
     int center_tx = 0;
     int center_ty = 0;
-    const walker* followed = nullptr;
-    if (followed_id != 0) {
-        for (const auto& up : world.oblist) {
-            const walker* w = up.get();
-            if (w && w->entity_id() == followed_id) {
-                followed = w;
-                break;
-            }
-        }
-    }
+    // The level drawn: the followed walker's (any level of the mission).
+    const FollowedLevel found = find_followed(world, followed_id);
+    const walker* const followed = found.followed;
+    const GameWorld& level = *found.level;
     if (followed) {
         world_to_tile(followed->xpos(), followed->ypos(), center_tx, center_ty);
     } else {
@@ -231,15 +250,15 @@ void CursesRenderer::draw_viewport(ITerminal& term, const GameWorld& world,
     // query_genre_x_y() is total: out-of-range tiles report grass, which would
     // hide the arena edge. So when the grid size is known, tiles outside
     // [0,grid.w) x [0,grid.h) are drawn as a distinct border instead.
-    smoother& sm = const_cast<GameWorld&>(world).smoother_for_floor(cam_floor);
-    const PixieData& cam_grid = world.grid_for_floor(cam_floor);
+    smoother& sm = const_cast<GameWorld&>(level).smoother_for_floor(cam_floor);
+    const PixieData& cam_grid = level.grid_for_floor(cam_floor);
     const int grid_w = cam_grid.w;
     const int grid_h = cam_grid.h;
     const bool have_bounds = grid_w > 0 && grid_h > 0;
     // Decor plane (tile layering): decor wins over the base tile when it
     // defines a glyph. Gated on validity + matching dims, so no-decor levels
     // render exactly as before.
-    const PixieData& cam_decor = world.decor_for_floor(cam_floor);
+    const PixieData& cam_decor = level.decor_for_floor(cam_floor);
     const bool have_decor = cam_decor.valid() && cam_decor.w == grid_w &&
                             cam_decor.h == grid_h;
     for (int row = 0; row < height; ++row) {
@@ -318,7 +337,7 @@ void CursesRenderer::draw_viewport(ITerminal& term, const GameWorld& world,
                 continue;
 
             // Multi-floor: only entities on the followed walker's floor show.
-            if (world.floor_count() > 1 && !is_followed &&
+            if (level.floor_count() > 1 && !is_followed &&
                 static_cast<int>(w->floor()) != cam_floor)
                 continue;
 
@@ -342,7 +361,7 @@ void CursesRenderer::draw_viewport(ITerminal& term, const GameWorld& world,
             if (w->possess_link() != 0 && !w->hidden() &&
                 w->query_order() == Order::Living &&
                 world.tick_count_ % 6 >= 3) {
-                const walker* rider = world.find_by_id(w->possess_link());
+                const walker* rider = level.find_by_id(w->possess_link());
                 if (rider != nullptr) {
                     const Glyph rg = entity_glyph(
                         rider->query_order(), rider->family(), w->team_num(),
@@ -362,9 +381,10 @@ void CursesRenderer::draw_viewport(ITerminal& term, const GameWorld& world,
                      g.bold || beacon_bold);
         }
     };
-    draw_entities(world.fxlist);
-    draw_entities(world.oblist);
-    draw_entities(world.weaplist);
+    // Only the drawn level's entities.
+    draw_entities(level.fxlist);
+    draw_entities(level.oblist);
+    draw_entities(level.weaplist);
 }
 
 void CursesRenderer::draw_hud(ITerminal& term, const GameWorld& world,
@@ -373,16 +393,11 @@ void CursesRenderer::draw_hud(ITerminal& term, const GameWorld& world,
 {
     const bool allow_color = opt_.allow_color && term.supports_color();
 
-    const walker* followed = nullptr;
-    if (followed_id != 0) {
-        for (const auto& up : world.oblist) {
-            const walker* w = up.get();
-            if (w && w->entity_id() == followed_id) {
-                followed = w;
-                break;
-            }
-        }
-    }
+    // The followed walker in any level of the mission; its own level gives
+    // the floor label and its timers.
+    const FollowedLevel found = find_followed(world, followed_id);
+    const walker* const followed = found.followed;
+    const GameWorld& level = *found.level;
 
     // Truncate a string to the HUD width so put_str never spills past the edge.
     const auto clip = [&](std::string s) {
@@ -433,7 +448,7 @@ void CursesRenderer::draw_hud(ITerminal& term, const GameWorld& world,
             // 80-column clip() eats Score/Sp first: floor is
             // navigation-critical.
             const std::string flr = floor_hud_label(
-                world, static_cast<int>(followed->floor()));
+                level, static_cast<int>(followed->floor()));
             if (!flr.empty())
                 line1 += "  " + flr;
         }
@@ -449,7 +464,7 @@ void CursesRenderer::draw_hud(ITerminal& term, const GameWorld& world,
         // shared model, in seconds. The followed walker is the host while
         // a ghost possesses it.
         if (followed != nullptr) {
-            const og::sim::SeatTimer timer = og::sim::seat_timer(world, *followed);
+            const og::sim::SeatTimer timer = og::sim::seat_timer(level, *followed);
             if (timer.label != nullptr)
                 line1 += std::string("  ") + timer.label + " " +
                          std::to_string(og::sim::timer_seconds(timer.ticks)) + "s";

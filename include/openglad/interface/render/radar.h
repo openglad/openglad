@@ -87,6 +87,11 @@ class radar
 		// override) changes; single-floor levels never leave floor 0, so
 		// their radar stays pixel-identical to the pre-Z renderer.
 		short bmp_floor_ = 0;
+		// Which level of the session's mission is baked into bmp (identity
+		// only): the level of the pane's character. draw() re-bakes, and
+		// re-sizes, when the character moves to another level; a lone world
+		// never re-bakes for it.
+		const GameWorld* bmp_level_ = nullptr;
 		short xview = 0;
 		short yview = 0;
 	protected:

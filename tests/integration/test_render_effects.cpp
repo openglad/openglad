@@ -5,6 +5,7 @@
 // compares an off-run against an on-run of the same scene.
 #include <openglad/interface/render/walker_draw.h>
 #include <openglad/platform/sai2x.h>
+#include <openglad/interface/render/draw_planes.h>
 #include <openglad/interface/render/effects.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/game_world.h>
@@ -3850,7 +3851,7 @@ TEST_F(RenderEffects, fall_cue_smear_never_paints_past_the_viewport_edge)
     vs->topy = 0;
     scr()->clearbuffer();
     clip.paint_band();
-    EXPECT_TRUE(draw_fall_cues(vs, 0)) << "the inside smear column paints";
+    EXPECT_TRUE(draw_fall_cues(vs, world, 0)) << "the inside smear column paints";
     EXPECT_EQ(0, clip.band_changed())
         << "no smear pixel may land past the viewport edge";
     effects_reset_for_testing();
@@ -4079,7 +4080,7 @@ TEST_F(RenderEffects, overhang_coverage_mask_is_pixel_identical_to_legacy_querie
         vs->topy = topy;
 
         seed_canvas();
-        EXPECT_TRUE(draw_upper_floor_shadows(vs, world));
+        EXPECT_TRUE(draw_upper_floor_shadows(vs, DrawPlanes(world)));
         const std::vector<RGB> masked = grab_viewport(vs);
         const UpperFloorShadowMaskStats stats =
             upper_floor_shadow_mask_stats_for_testing();
@@ -5871,7 +5872,7 @@ TEST_F(RenderEffects, floor_glide_ghost_hold_keeps_above_floor_alpha)
     while (vs->floor_glide_frames_left() > 0)
     {
         const viewscreen::FloorPassParams fp =
-            vs->compute_floor_pass(1, world, true);
+            vs->compute_floor_pass(1, world.floor_count(), true);
         if (!fp.skip)
         {
             EXPECT_GE(static_cast<int>(fp.falpha),
@@ -5914,11 +5915,11 @@ TEST_F(RenderEffects, deep_floors_stop_shrinking_at_half_scale_when_steady)
     ASSERT_EQ(0, vs->floor_glide_frames_left());
 
     // Camera on floor 6: floor 0 is 6 below (0.4 unclamped).
-    const viewscreen::FloorPassParams deep = vs->compute_floor_pass(0, world, false);
+    const viewscreen::FloorPassParams deep = vs->compute_floor_pass(0, world.floor_count(), false);
     EXPECT_FLOAT_EQ(0.4f, 1.0f + 2.0f * deep.pf) << "setup: 6 floors below";
     EXPECT_FLOAT_EQ(0.5f, deep.fscale)
         << "a floor 6 below the camera clamps to half scale";
-    const viewscreen::FloorPassParams shallow = vs->compute_floor_pass(2, world, false);
+    const viewscreen::FloorPassParams shallow = vs->compute_floor_pass(2, world.floor_count(), false);
     EXPECT_FLOAT_EQ(0.6f, shallow.fscale)
         << "a floor 4 below keeps its linear scale";
 
@@ -5949,13 +5950,13 @@ TEST_F(RenderEffects, deep_floors_stop_shrinking_at_half_scale_mid_glide)
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_GT(vs->floor_glide_frames_left(), 0) << "setup: the glide runs";
     const viewscreen::FloorPassParams glide_deep =
-        vs->compute_floor_pass(0, world, false);
+        vs->compute_floor_pass(0, world.floor_count(), false);
     EXPECT_LT(1.0f + 2.0f * glide_deep.pf, 0.5f)
         << "setup: floor 0 sits more than 5 floors below the moving camera";
     EXPECT_FLOAT_EQ(0.5f, glide_deep.fscale)
         << "mid-glide, a floor far below still clamps to half scale";
     const viewscreen::FloorPassParams glide_near =
-        vs->compute_floor_pass(3, world, false);
+        vs->compute_floor_pass(3, world.floor_count(), false);
     EXPECT_NEAR(1.0f + 2.0f * glide_near.pf, glide_near.fscale, 1e-5f)
         << "mid-glide, a nearer floor keeps its continuous scale";
     EXPECT_LT(0.5f, glide_near.fscale);

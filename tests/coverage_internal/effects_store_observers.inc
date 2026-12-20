@@ -12,11 +12,12 @@ void effects_reset_for_testing()
 	depth_noise_ready = false;
 	glow_kernel_ready = false;
 	outdoor_memo_valid = false;
+	outdoor_memo_level = nullptr;
 	render_store.clear();
 	floor_track_store.clear();
 	fall_cues.clear();
 	floor_change_store.clear();
-	fall_track_ran = false;
+	fall_tracked_roots.clear();
 	fall_track_tick = 0;
 }
 
