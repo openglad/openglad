@@ -1363,9 +1363,11 @@ og_add_unit_group(og_unit_respawn FILES
 )
 
 # A mission of several levels (og::mission): the mission's tick, the
-# hand-over of its state between levels, moves between levels and waking.
+# hand-over of its state between levels, moves between levels and waking;
+# the team across the levels (seats, the team start, respawns, the roster).
 og_add_unit_group(og_unit_mission FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mission.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_team.cpp
 )
 
 og_add_unit_group(og_unit_mode FILES
