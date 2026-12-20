@@ -349,65 +349,119 @@ TEST_F(ImaginationsCampaignTest, asteroid_big_one_holds_fire_until_the_crew_come
     expect_no_script_errors(world);
 }
 
+// Walking at the crew takes him off the deck onto the sky, and he lands on
+// the asteroid as the Fallen One: from a sleeping rock (all of the crew is
+// below, so the script walks him and sends him down) and from an awake one
+// (one of ours is up on the deck, so the engine walks him on the script's
+// one-step orders and carries his fall).
 TEST_F(ImaginationsCampaignTest, asteroid_big_one_walks_off_the_rock_and_falls)
 {
-    LoadedImaginationsLevel fx(kAsteroidLevel);
-    ASSERT_TRUE(fx.loaded);
-    GameWorld& world = fx.world();
-    world.tick();
-    GameWorld* rock = rock_of(world);
-    ASSERT_NE(nullptr, rock);
-    walker* golem = find_big_one(world);
-    ASSERT_NE(nullptr, golem);
-    const float max_hp = golem->stats()->max_hitpoints();
-    // A crew member at the pit's west edge, three tiles from the deck: on
-    // the asteroid, so the rock sleeps and the script walks him.
-    ASSERT_NE(nullptr, park_living(world, 0, 44, 12, 30000.0f));
-    (void)fx.events.drain();
-    int ticks = 0;
-    int strides = 0;
-    int last_x = golem->xpos();
-    int last_y = golem->ypos();
-    while (golem->stats()->name == "Big One" && ticks < 60)
+    for (const bool awake : {false, true})
     {
+        SCOPED_TRACE(awake ? "an awake rock" : "a sleeping rock");
+        LoadedImaginationsLevel fx(kAsteroidLevel);
+        ASSERT_TRUE(fx.loaded);
+        GameWorld& world = fx.world();
         world.tick();
-        ++ticks;
-        EXPECT_FALSE(og::mission::is_awake(*rock)) << "tick " << ticks;
-        if (og::mission::level_of(*golem) != rock)
-            continue;
-        EXPECT_FALSE(golem->stats()->has_commands() &&
-                     golem->stats()->commands.front().commandtype !=
-                         COMMAND_WALK)
-            << "on the rock he only walks straight";
-        // A step of his own pace a tick, toward the crew (west, and south
-        // until he is level with them), never a jump.
-        const int dx = golem->xpos() - last_x;
-        const int dy = golem->ypos() - last_y;
-        EXPECT_EQ(-8, dx) << "a step west at tick " << ticks;
-        EXPECT_TRUE(dy == 0 || dy == 8) << "tick " << ticks << " dy " << dy;
-        last_x = golem->xpos();
-        last_y = golem->ypos();
-        ++strides;
+        GameWorld* rock = rock_of(world);
+        ASSERT_NE(nullptr, rock);
+        walker* golem = find_big_one(world);
+        ASSERT_NE(nullptr, golem);
+        const float max_hp = golem->stats()->max_hitpoints();
+        // A crew member on the asteroid at the pit's west edge, three tiles
+        // from the deck: the nearest of the crew, whom he walks at.
+        ASSERT_NE(nullptr, park_living(world, 0, 44, 12, 30000.0f));
+        if (awake)
+        {
+            // One of ours on the deck's south-east corner, farther from him
+            // than the one below: it wakes the rock, and he still walks west.
+            walker* climber = park_living(world, 0, 52, 13, 30000.0f);
+            ASSERT_NE(nullptr, climber);
+            ASSERT_TRUE(og::mission::move_now(
+                *climber, *rock, static_cast<std::int16_t>(52 * GRID_SIZE),
+                static_cast<std::int16_t>(13 * GRID_SIZE)));
+        }
+        (void)fx.events.drain();
+        int ticks = 0;
+        int strides = 0;
+        bool walked = false;
+        int last_x = golem->xpos();
+        int last_y = golem->ypos();
+        while (golem->stats()->name == "Big One" && ticks < 60)
+        {
+            world.tick();
+            ++ticks;
+            EXPECT_EQ(awake, og::mission::is_awake(*rock)) << "tick " << ticks;
+            if (og::mission::level_of(*golem) != rock)
+                continue;
+            const int dx = golem->xpos() - last_x;
+            const int dy = golem->ypos() - last_y;
+            last_x = golem->xpos();
+            last_y = golem->ypos();
+            if (awake)
+            {
+                // The script replaces his orders every tick by one step at
+                // the crew; the hunt AI's own orders would lead him round to
+                // the stair, east of him.
+                EXPECT_FALSE(golem->stats()->has_commands() &&
+                             golem->stats()->commands.front().commandtype !=
+                                 COMMAND_WALK)
+                    << "on the rock he only walks straight, tick " << ticks;
+                if (golem->stats()->has_commands())
+                    walked = true;
+                // A facing turn may hold him a tick or two; he never steps
+                // away from the crew below.
+                EXPECT_LE(dx, 0) << "tick " << ticks;
+                EXPECT_GE(dy, 0) << "tick " << ticks;
+                if (dx < 0)
+                    ++strides;
+                continue;
+            }
+            EXPECT_FALSE(golem->stats()->has_commands())
+                << "on a sleeping rock the script takes the step itself";
+            // A step of his own pace a tick, toward the crew (west, and south
+            // until he is level with them), never a jump.
+            EXPECT_EQ(-8, dx) << "a step west at tick " << ticks;
+            EXPECT_TRUE(dy == 0 || dy == 8) << "tick " << ticks << " dy " << dy;
+            ++strides;
+        }
+        EXPECT_EQ(awake, walked) << "on an awake rock the engine walks him";
+        ASSERT_EQ("Fallen One", golem->stats()->name)
+            << "he walks off the deck and falls within " << ticks << " ticks";
+        EXPECT_GE(strides, 3) << "he walks across the deck before he drops";
+        EXPECT_EQ(&world, og::mission::level_of(*golem))
+            << "down on the asteroid";
+        EXPECT_LE(golem->xpos(), 46 * GRID_SIZE) << "west of the pit";
+        EXPECT_GE(golem->stats()->hitpoints(), 89.0f);
+        EXPECT_LE(golem->stats()->hitpoints(), 92.0f)
+            << "hurt: 90 of " << max_hp;
+        EXPECT_FLOAT_EQ(24.0f, golem->damage());
+        EXPECT_EQ(7, golem->lineofsight()) << "down here he throws again";
+        // The lines of the fall, and never the stair's.
+        bool fell_line = false;
+        bool stomp_line = false;
+        for (const og::sim::Event& ev : fx.events.drain())
+        {
+            if (ev.kind != og::sim::EventKind::Notification)
+                continue;
+            fell_line = fell_line ||
+                ev.text.find("The Big One falls off the rock!") !=
+                    std::string::npos;
+            stomp_line = stomp_line ||
+                ev.text.find("The Big One stomps down!") != std::string::npos;
+        }
+        EXPECT_TRUE(fell_line);
+        EXPECT_FALSE(stomp_line);
+        // He stays slow on the asteroid.
+        for (int t = 0; t < 120; ++t)
+        {
+            world.tick();
+            if (golem->dead())
+                break;
+            EXPECT_FLOAT_EQ(4.0f, golem->stepsize()) << "slow at tick " << t;
+        }
+        expect_no_script_errors(world);
     }
-    ASSERT_EQ("Fallen One", golem->stats()->name)
-        << "he walks off the deck and falls within " << ticks << " ticks";
-    EXPECT_GE(strides, 3) << "he walks across the deck before he drops";
-    EXPECT_EQ(&world, og::mission::level_of(*golem)) << "down on the asteroid";
-    EXPECT_LE(golem->xpos(), 46 * GRID_SIZE) << "west of the pit";
-    EXPECT_GE(golem->stats()->hitpoints(), 89.0f);
-    EXPECT_LE(golem->stats()->hitpoints(), 92.0f) << "hurt: 90 of " << max_hp;
-    EXPECT_FLOAT_EQ(24.0f, golem->damage());
-    EXPECT_EQ(7, golem->lineofsight()) << "down here he throws again";
-    EXPECT_TRUE(saw_notification(fx.events, "The Big One falls off the rock!"));
-    // He stays slow on the asteroid.
-    for (int t = 0; t < 120; ++t)
-    {
-        world.tick();
-        if (golem->dead())
-            break;
-        EXPECT_FLOAT_EQ(4.0f, golem->stepsize()) << "slow at tick " << t;
-    }
-    expect_no_script_errors(world);
 }
 
 // Coming down the stair down makes him the Stomper, on an awake rock
