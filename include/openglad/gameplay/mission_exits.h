@@ -53,9 +53,9 @@ inline constexpr std::array<ExitTile, 3> kExitTiles{{
 // The row of kExitTiles for a terrain tile, or null when the tile is no exit.
 [[nodiscard]] const ExitTile* exit_tile(int tile) noexcept;
 
-// The row for the tile at grid cell (cx, cy) of `level`, or null (off the map
-// the terrain reads as grass). It does not ask whether the level has a stack
-// link: walker::take_exit_tile asks that first.
+// The row for the tile at grid cell (cx, cy) of `level`, or null: in a level
+// with no stack link no tile is an exit, and off the map the terrain reads as
+// grass.
 [[nodiscard]] const ExitTile* exit_at(GameWorld& level, std::int32_t cx, std::int32_t cy);
 
 // True for an exit that drops whoever stands on it (air): a fall goes on while

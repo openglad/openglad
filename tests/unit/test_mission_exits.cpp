@@ -686,6 +686,42 @@ TEST_F(MissionExits, air_with_no_level_below_is_a_pit_even_for_the_invulnerable)
     EXPECT_TRUE(b->dead());
 }
 
+// living::act_round asks dead() again after the exit tile: a walker that dies in a pit does
+// nothing more in that turn. The control stands on ground beside it with the same orders.
+TEST_F(MissionExits, a_walker_that_dies_in_a_pit_stops_acting_that_same_turn)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    paint(root(), 7, 7, PIX_AIR);
+    const auto fighter = [this](int cx, int cy) {
+        walker* w = spawn(root(), 0, cx, cy);
+        w->set_act_type(ACT_RANDOM);
+        w->set_invulnerable_left(5);
+        walker* foe = stander(root(), 1, cx + 1, cy);
+        w->set_foe(foe);
+        return std::make_pair(w, foe);
+    };
+    const auto [a, a_foe] = fighter(7, 7);
+    const auto [b, b_foe] = fighter(7, 12);
+    const float a_foe_hp = a_foe->stats()->hitpoints();
+
+    EXPECT_FALSE(a->act()) << "a pit death ends the act: it answers 0";
+    EXPECT_TRUE(a->dead());
+    EXPECT_EQ(5, a->invulnerable_left()) << "no timer runs after the pit";
+    EXPECT_FALSE(a->stats()->has_commands()) << "no order is queued after the pit";
+    EXPECT_TRUE(on_cell(a, 7, 7)) << "it takes no step";
+    EXPECT_EQ(a_foe, a->foe());
+    EXPECT_EQ(a_foe_hp, a_foe->stats()->hitpoints()) << "it strikes nobody";
+
+    b->act();
+    ASSERT_FALSE(b->dead()) << "the control stands on ground";
+    EXPECT_EQ(4, b->invulnerable_left()) << "the control's turn runs its timers";
+    EXPECT_TRUE(b->stats()->has_commands() || !on_cell(b, 7, 12) ||
+                b_foe->stats()->hitpoints() < b_foe->stats()->max_hitpoints())
+        << "the control does something about the foe beside it";
+}
+
 TEST_F(MissionExits, a_flyer_hovers_over_air)
 {
     shaft(2, 7, 7);
@@ -726,6 +762,28 @@ TEST_F(MissionExits, any_footing_but_air_ends_a_fall_uncharged)
     tick_until_in(a, *levels[2], 8);
     ASSERT_EQ(levels[2], where(a));
     EXPECT_NEAR(max_hp * 0.85f, a->stats()->hitpoints(), 0.01f);
+}
+
+// The two ends of a link disagree here (the loader refuses such a mission; a hand-built one can
+// hold it): level 2 names level 3 below it, and level 3 names nothing above it. Level 3 has no
+// stack link, so its air is plain ground, and a fall that lands on it has landed.
+TEST_F(MissionExits, a_fall_onto_the_air_of_a_level_with_no_stack_link_lands_there)
+{
+    const auto levels = shaft(3, 7, 7);
+    levels[2]->above_link = GameWorld::StackLink{};
+    paint(*levels[2], 7, 7, PIX_AIR);
+    ASSERT_FALSE(og::mission::has_stack_link(*levels[2]));
+    hold_open();
+    walker* a = hero(root(), 7, 7);
+    const float max_hp = a->stats()->max_hitpoints();
+
+    tick_until_in(a, *levels[2], 6);
+    ASSERT_EQ(levels[2], where(a));
+    ASSERT_TRUE(on_cell(a, 7, 7)) << "it lands on the air";
+    EXPECT_NEAR(max_hp * 0.85f, a->stats()->hitpoints(), 0.01f)
+        << "the fall of two levels settles there: 15% of full health";
+    ASSERT_EQ(1u, a->damage_numbers.size());
+    EXPECT_EQ(0, a->fall_stories_for_test()) << "the fall is over";
 }
 
 // --- Links and offsets -------------------------------------------------------------------

@@ -33,6 +33,11 @@ const ExitTile* exit_tile(int tile) noexcept
 
 const ExitTile* exit_at(GameWorld& level, std::int32_t cx, std::int32_t cy)
 {
+    // rule: The exit table is read only in a level that has a stack link: in a level with none,
+    //   air and stairs are plain ground, so a fall that lands on such a level's air has landed.
+    // tests: MissionExits.a_fall_onto_the_air_of_a_level_with_no_stack_link_lands_there
+    if (!has_stack_link(level))
+        return nullptr;
     // Off the map the terrain reads as grass, which is no exit.
     return exit_tile(level.mysmoother.query_x_y(cx, cy));
 }
@@ -142,6 +147,7 @@ void walker::take_exit_tile()
         // rule: Air in a level that has a stack link but no level below it is a pit: the walker
         //   dies (no damage, no credit), and invulnerability does not save it.
         // tests: MissionExits.air_with_no_level_below_is_a_pit_even_for_the_invulnerable
+        // tests: MissionExits.a_walker_that_dies_in_a_pit_stops_acting_that_same_turn
         if (exit->kind == og::mission::TransferKind::Fall)
         {
             set_dead(1);
@@ -200,10 +206,12 @@ void walker::finish_exit_move(og::mission::TransferKind kind, bool moved)
     const std::int32_t cy = (ypos() + sizey() / 2) / GRID_SIZE;
     // rule: Each level fallen adds one to the fall; the fall settles (resolve_fall_landing: the first
     //   level free, 15% of full health per further level, capped at 50%, at least 1 hp) when the
-    //   walker lands on anything but air; on air it goes on, with no damage yet.
+    //   walker lands on anything but air; on air it goes on, with no damage yet. Air of a level
+    //   with no stack link is plain ground (exit_at), and the fall settles on it.
     // tests: MissionExits.a_fall_of_one_level_is_free
     // tests: MissionExits.a_fall_of_two_levels_costs_fifteen_percent_in_the_level_it_lands_in
     // tests: MissionExits.a_fall_of_five_levels_is_capped_at_half
+    // tests: MissionExits.a_fall_onto_the_air_of_a_level_with_no_stack_link_lands_there
     if (!og::mission::falls(og::mission::exit_at(*current_game->world, cx, cy)))
         resolve_fall_landing();
 }

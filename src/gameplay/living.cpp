@@ -102,11 +102,11 @@ bool living::act_round()
 	// death.
 	take_exit_tile();
 	// rule: A dead walker does nothing in its act; a walker that dies falling down a pit
-	//   (apply_z_motion) stops acting that same tick.
+	//   (apply_z_motion, or take_exit_tile in a level of a mission) stops acting that same tick.
 	// tests: LivingCombat.living_act_bonus_rounds_and_dead_gate
 	// tests: LivingCombat.living_round8_dead_outline_forestwalk_and_offmap_walk_paths
 	// tests: LivingUnit.living_r11_act_owner_dead_and_action_follow
-	// tests: SemLiving.a_dead_walker_does_nothing_and_a_pit_death_ends_the_act_at_once
+	// tests: SemLiving.a_dead_walker_does_nothing_and_a_pit_death_ends_the_act_at_once, MissionExits.a_walker_that_dies_in_a_pit_stops_acting_that_same_turn
 	if (dead())
 		return 0;
 
