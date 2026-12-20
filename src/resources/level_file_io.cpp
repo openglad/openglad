@@ -406,30 +406,6 @@ bool read_level_planes(GameWorld& level, short version, const std::string& grid_
     return true;
 }
 
-// `world` takes the place of `entry`, the entry level an old file's floors
-// were assembled into: its level fields, planes and objects (with the
-// collision map they stand in), then the mission it is the root of. `entry`
-// is left an empty lone world.
-void take_entry_level(GameWorld& entry, GameWorld& world)
-{
-    world.id = entry.id;
-    world.title = std::move(entry.title);
-    world.type = entry.type;
-    world.par_value = entry.par_value;
-    world.time_bonus_limit = entry.time_bonus_limit;
-    world.below_link = entry.below_link;
-    world.above_link = entry.above_link;
-    world.grid = std::move(entry.grid);
-    world.decor = std::move(entry.decor);
-    world.pixmaxx = entry.pixmaxx;
-    world.pixmaxy = entry.pixmaxy;
-    world.myobmap = std::move(entry.myobmap);
-    world.move_entities_from(entry);
-    world.living_count = entry.living_count;
-    world.rebind_smoothers();
-    og::mission::carry_mission(entry, world);
-}
-
 // An old file of several floors (version 10 or 11) loads as a mission built in
 // `world` (docs/multi-level-design.md 3.4). Each floor is read into a level of
 // its own, its objects are made in it (an object goes to the floor its floor
@@ -438,7 +414,7 @@ void take_entry_level(GameWorld& entry, GameWorld& world)
 // with the most team-0 start markers (the lowest on a tie, floor 0 with none)
 // is the entry level and keeps `world`'s number; the k-th other floor, bottom
 // to top, is interior level 32000 + k - 1; neighbours are linked with offset 0.
-// `world` then takes the entry level's place.
+// `world` then takes the entry level's place (GameWorld::take_level_content_from).
 bool import_floors(GameWorld& world, short version, const std::vector<ObjectRecord>& objects,
                    int floor_count, const std::vector<unsigned char>& decor_present,
                    const std::string& grid_name, LevelFileIoError& err,
@@ -486,10 +462,12 @@ bool import_floors(GameWorld& world, short version, const std::vector<ObjectReco
             return false;
     }
 
+    // `world` takes the entry level's place: its level content, then the
+    // mission it is the root of.
     std::unique_ptr<GameWorld> entry = og::mission::assemble_stack(
         std::move(storeys), world.id,
         [](int k) { return kImportedInteriorLevelFirst + k - 1; });
-    take_entry_level(*entry, world);
+    world.take_level_content_from(*entry);
     return true;
 }
 
@@ -718,12 +696,20 @@ bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
         loaded_floor_count = (fc < 1) ? 1 : static_cast<short>(fc);
         // An old file of several floors becomes a mission of one level per
         // floor, numbered from the reserved band: one with more floors than
-        // the band has numbers does not load, nor does one read as a level of
-        // another world's mission.
+        // the band has numbers does not load, nor does one whose own number is
+        // of the band (its entry level would share a number with an interior
+        // level), nor one read as a level of another world's mission.
         if (loaded_floor_count > kMaxImportedFloors)
         {
             Log("A level file of {} floors cannot be read: at most {}\n",
                 static_cast<int>(loaded_floor_count), kMaxImportedFloors);
+            err = LevelFileIoError::ParseFailed;
+            return false;
+        }
+        if (loaded_floor_count > 1 && in_import_band(world.id))
+        {
+            Log("A level file of {} floors cannot be level {}, a number kept for its floors\n",
+                static_cast<int>(loaded_floor_count), world.id);
             err = LevelFileIoError::ParseFailed;
             return false;
         }

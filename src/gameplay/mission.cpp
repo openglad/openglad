@@ -241,6 +241,10 @@ void Mission::bind_member(GameWorld& member)
     member.gameplay_sim_events_ = root_->gameplay_sim_events_;
     member.gameplay_config_ = root_->gameplay_config_;
     hand_settings(*root_, member);
+    // A level of a mission runs its scripts in the root's VM (GameWorld::scripts). A VM of its
+    // own, built before it joined (a floor of an old file whose objects were made alone), would
+    // never be reached again: it is dropped.
+    member.scripts_.reset();
 }
 
 void Mission::adopt_level(std::unique_ptr<GameWorld> level)

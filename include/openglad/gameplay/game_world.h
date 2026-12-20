@@ -387,6 +387,18 @@ public:
     std::vector<std::pair<short, short>> take_grid_dirty_tiles();
     void clear_grid_dirty_tiles() noexcept;
     void move_entities_from(GameWorld& source);
+    // Carries a level loaded into `source` into this world, which holds no
+    // entity and no grid of its own: the level's title, type, par and time
+    // limit, stack links, grid and decor planes, pixel size, its entities
+    // with the collision map they stand in and its living count, and last
+    // the mission it is the root of (og::mission::carry_mission, once this
+    // world holds its services, bindings and settings). The one list of a
+    // level's own content for every step that carries a loaded level into
+    // the world that keeps it (the level runtime's load, the import of an
+    // old file of several floors); the mission's state and the session's
+    // settings each such step carries on its own, before this. `source` is
+    // left a lone world with no entities.
+    void take_level_content_from(GameWorld& source);
     const PixieData* configure_existing_entity(walker& entity, Order order, std::int32_t family);
     void set_entity_derived_stats(walker* entity, Order order, std::int32_t family);
     void set_detach_callback(std::function<void()> callback);

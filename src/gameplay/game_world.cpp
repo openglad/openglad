@@ -4143,3 +4143,33 @@ void GameWorld::renumber_entities()
     rebuild_id_index();
     clear_removed_entity_ids();
 }
+
+// The one list of a level's own content that a carry of a loaded level takes
+// (game_world.h). Appended at EOF so the parity canary pins above never shift.
+void GameWorld::take_level_content_from(GameWorld& source)
+{
+    title = std::move(source.title);
+    type = source.type;
+    par_value = source.par_value;
+    time_bonus_limit = source.time_bonus_limit;
+    below_link = source.below_link;
+    above_link = source.above_link;
+    move_entities_from(source);
+    living_count = source.living_count;
+    grid = std::move(source.grid);
+    // The decor plane rides along with its grid (this world's was released
+    // with its grid).
+    decor = std::move(source.decor);
+    pixmaxx = source.pixmaxx;
+    pixmaxy = source.pixmaxy;
+    myobmap = std::move(source.myobmap);
+    // Re-bind BOTH borrowed pointers of the smoother to this world. The span
+    // must follow the moved buffer, and the RNG must follow the OWNER: the
+    // source is a scratch world of the load that dies the moment its caller
+    // returns. Same borrowed-pointer bug as the stale grid target in issue
+    // #12, one member over.
+    rebind_smoothers();
+    // The other levels of the source's mission come along last, once this
+    // world holds its services, bindings and settings: each is handed them.
+    og::mission::carry_mission(source, *this);
+}

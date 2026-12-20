@@ -22,6 +22,7 @@
 //     (8,8).
 
 #include "../test_game_world_fixture.h"
+#include "unit_pack_store_guard.h"
 
 #include <gtest/gtest.h>
 
@@ -33,6 +34,9 @@
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/obmap.h>
+#include <openglad/gameplay/script/family_hooks.h>
+#include <openglad/gameplay/script/pack_scripts.h>
+#include <openglad/gameplay/script/script_host.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/interface/level_runtime_data.h>
@@ -51,6 +55,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -263,6 +268,8 @@ TEST_F(MissionImport, a_file_of_two_floors_loads_as_a_mission_of_one_level_per_f
     // Each floor's grid, "{grid}.png" and "{grid}_f1.png", is its level's.
     EXPECT_EQ(PIX_ZSTAIR_UP, cell(root.grid, 4, 4));
     EXPECT_EQ(PIX_ZSTAIR_DOWN, cell(upper.grid, 4, 4));
+    EXPECT_EQ(12 * GRID_SIZE, root.pixmaxx);
+    EXPECT_EQ(12 * GRID_SIZE, root.pixmaxy);
     EXPECT_EQ(12 * GRID_SIZE, upper.pixmaxx);
     EXPECT_EQ(12 * GRID_SIZE, upper.pixmaxy);
     EXPECT_TRUE(root.smoothers_in_sync());
@@ -272,6 +279,10 @@ TEST_F(MissionImport, a_file_of_two_floors_loads_as_a_mission_of_one_level_per_f
     // level's map; a floor byte the file has no floor for is floor 0.
     EXPECT_EQ((std::vector<std::string>{"", "Stray", "Downstairs"}), names(root.oblist));
     EXPECT_EQ((std::vector<std::string>{"Upstairs"}), names(upper.oblist));
+    // Each level counts its own Livings ("Stray" and "Downstairs"; the start
+    // marker is none): a tent of the entry level spawns by that count.
+    EXPECT_EQ(2, root.living_count);
+    EXPECT_EQ(1, upper.living_count);
     for (const auto& ob : root.oblist)
         EXPECT_TRUE(on_map(root, ob.get())) << ob->stats()->name;
     EXPECT_TRUE(on_map(upper, upper.oblist.front().get()));
@@ -426,6 +437,73 @@ TEST_F(MissionImport, a_file_of_seventeen_floors_loads_and_one_of_eighteen_does_
     LevelFileIoError err = LevelFileIoError::None;
     EXPECT_FALSE(og::data::load_level("scen9664.fss", eighteen.world(), metadata, &err));
     EXPECT_EQ(LevelFileIoError::ParseFailed, err);
+}
+
+TEST_F(MissionImport, a_file_of_several_floors_numbered_from_the_import_band_does_not_load)
+{
+    // Its entry level would keep the number its first interior level takes:
+    // the mission would hold one floor fewer and a link to itself.
+    ASSERT_TRUE(stage_two_floors());
+    ASSERT_TRUE(put("scen32000.fss", fixture("scen9661.fss")));
+
+    for (const MissionLoadMode mode : {MissionLoadMode::Strict, MissionLoadMode::Lenient})
+    {
+        TestGameWorld tw(kImportedInteriorLevelFirst);
+        LevelFileMetadata metadata;
+        MissionLoadReport report;
+        EXPECT_FALSE(og::data::load_mission(kImportedInteriorLevelFirst, tw.world(), metadata,
+                                            &report, mode));
+        EXPECT_EQ(MissionLoadError::LevelFile, report.error);
+        EXPECT_EQ(kImportedInteriorLevelFirst, report.level_id);
+        EXPECT_EQ(LevelFileIoError::ParseFailed, report.file_error);
+        EXPECT_EQ(nullptr, tw.world().mission()) << "no mission is left";
+        EXPECT_TRUE(tw.world().oblist.empty());
+    }
+
+    // The same bytes under a number of their own load as a mission.
+    TestGameWorld control(9661);
+    LevelFileMetadata metadata;
+    ASSERT_TRUE(og::data::load_mission(9661, control.world(), metadata));
+    EXPECT_EQ(2, og::mission::level_count(control.world()));
+}
+
+TEST_F(MissionImport, an_interior_level_drops_the_script_vm_its_floor_was_made_in)
+{
+    // A floor's objects are made in a level of their own, numbered as the
+    // file, before the levels make a mission, and a Living made there runs
+    // the level's spawn hook in that level's own script VM. A level of a
+    // mission runs its scripts in the root's VM, so the one of its own is
+    // dropped when it joins rather than kept, unreachable, for as long as the
+    // mission lasts.
+    og::test::ScopedPackStoreState pack_store_restore;
+    og::script::register_pack_script(
+        {"test.import", "import.lua",
+         "local function spawned(ent) og.log('spawn', og.entity_id(ent)) end\n"
+         "og.register_level_hooks(9662, { on_entity_spawn = spawned })\n"
+         "og.register_level_hooks(32001, { on_entity_spawn = spawned })\n"});
+    ASSERT_TRUE(stage_three_floor_planes());
+    ASSERT_TRUE(stage("scen9662.fss"));
+    TestGameWorld tw(9662);
+    GameWorld& root = tw.world();
+    LevelFileMetadata metadata;
+    ASSERT_TRUE(og::data::load_level("scen9662.fss", root, metadata));
+    ASSERT_EQ(3, og::mission::level_count(root));
+
+    // Floor 2, where "High" was made, taken out of the mission: a lone level
+    // again, with a VM of its own once more.
+    GameWorld& high = level(root, kImportedInteriorLevelFirst + 1);
+    ASSERT_EQ((std::vector<std::string>{"High", ""}), names(high.oblist));
+    std::unique_ptr<GameWorld> taken = root.mission()->remove_level(high);
+    ASSERT_NE(nullptr, taken);
+    GameWorld* const was = current_game->world;
+    current_game->world = taken.get();
+    walker* spawned = taken->add_ob(Order::Living, FAMILY_SOLDIER);
+    current_game->world = was;
+    ASSERT_NE(nullptr, spawned);
+
+    // Its VM is a new one: it heard the one spawn made now, not "High"'s.
+    EXPECT_EQ((std::vector<std::string>{std::format("spawn\t{}", spawned->entity_id())}),
+              taken->scripts().host().log());
 }
 
 TEST_F(MissionImport, an_old_file_of_several_floors_reached_as_a_level_of_another_mission_fails_the_mission)
