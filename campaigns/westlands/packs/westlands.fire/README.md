@@ -102,7 +102,9 @@ honored debt stay legible, quote no price, and refuse a second click.
 
 Every consequence hook's first statement is its `var == 0` early return, so
 with no decisions recorded the shipped levels run byte-identical (all
-calibration floors, battle smokes, and parity goldens hold). All spawn
+calibration floors, battle smokes, and parity goldens hold). The wakes of
+the Sieges below are no decision's consequence: they run on every save,
+the on_load of 14 and 22 included, ahead of those two's provisions drop. All spawn
 tiles are fixed data in `lib/spawns.lua`; the pack draws no randomness
 anywhere. Spawned allies keep the default ACT_RANDOM (they are relief that
 marches, not posts that hold — the mapgen allied hold-post rule binds only
@@ -115,26 +117,81 @@ backtrack exits can re-farm score, but never re-open a source or a sink.
 ## Sieges
 
 A level of a mission sleeps until someone of the company stands in it
-(docs/multi-level-design.md). `scripts/sieges.lua` wakes the levels of a
-mission whose foes come to the company, from the entry level's `on_load`
-(`og.wake_level`), so they climb from the first tick. It reads no var and
-draws no randomness, and it runs on every save, so on these missions a run
-with the pack is not a run without it.
+(docs/multi-level-design.md). A mission whose foes come to the company, or
+whose generators pace it, wakes the levels that hold them from the entry
+level's `on_load` (`og.wake_level`), so they act and muster from the first
+tick, as they did while each mission was one map of several floors. Their
+foes reach the company only through awake levels, and the generators count
+the livings of their own level (both below, mission by mission).
+`lib/sieges.lua` holds the table of those levels and the wake;
+`scripts/sieges.lua` registers it for 6 and 7, and `scripts/consequences.lua`
+for 14 and 22, whose `on_load` already carries the provisions drop (a level
+holds one `on_load`). The wake reads no var and draws no randomness, and it
+runs on every save, so on these missions a run with the pack is not a run
+without it.
 
 | Mission | Levels woken | Why |
 |---|---|---|
+| 6 Under the Mountain | 1061 (the vault and its deep den) | The den's generator paces the descent. A foe goes only through awake levels, and the gallery (1062) between the hall and the vault wakes when the company comes down into it: until then the den's skeletons gather in the vault, and a company that holds the hall meets none of them; from then on they climb through the gallery. The gallery is not woken with the vault (measured below). |
 | 7 The Frozen Wall | 1071 (the wall's foot), 1072 (the galleries) | "Hold the Wall through the night": the Wild climbs from the foot to the Watch on the top, where the company enters. A foe goes only through awake levels, so the galleries wake with the foot. |
+| 14 The Wizard's Vale | 1141, 1142 (the two storeys of the tower that hold its generators) | The tower sends its mages down to the ring while the company breaks it. The observatory (1143) waits for the company. |
+| 22 The Tower of the Moon | 1221, 1222 (the two storeys that hold the alarms) | The alarms thicken the answer behind the slow squad from the first tick. The moon-court (1223) waits for the company. |
 
-Every other mission of stacked levels is one the company walks into (a
-descent, a delve, a tower or a climb), or one whose attackers stand in the
-entry level already: their levels wake when the company arrives. Their
-generators wait with them. The deep den under the vault of Under the
-Mountain (6) and the generators on the storeys of the towers of The Wizard's
-Vale (14) and The Tower of the Moon (22) muster from the company's arrival
-in their level; while each was one map of several floors they mustered from
-the first tick and sent their foes to the company. Those three stay asleep:
-the company goes to them, and the alarms of the Tower of the Moon answer a
-squad that lingers inside it.
+Only the levels that hold the attackers or the pacing generators wake, and
+the galleries of The Frozen Wall, which its attackers climb through. Every
+other mission of stacked levels is one the company walks into, or one whose
+attackers stand in the entry level already. The generators of 4, 8, 15, 16
+and 17 stand in the entry level; 9 has none, and 10's stand in the entry
+level while its canopy holds elves of the company's side. The basin of The Falls
+(12) holds both of its generators and wakes on the first tick without the
+pack, as the Ranger-King and his men stand in it. The tower on the terrace
+of The Mountain of Fire (24) serves the host's camps, not the company's
+pace, and waits for the company.
+
+Measured on the stand-in crew of eight (crew levels 4, 7 and 8 for 6, 14 and
+22), Gameplay Fixes and New Specials on, forty seeds, survivors at tick 600
+and the crew's damage taken by then, as one map / asleep / woken:
+
+| Mission | Survivors | Damage taken |
+|---|---|---|
+| 6 Under the Mountain | 6.45 (0.23) / 6.78 (0.19) / 7.03 (0.14) | 1,046 / 563 / 569 |
+| 14 The Wizard's Vale | 0.12 (0.12) / 0.00 / 0.10 (0.10) | 2,826 / 2,925 / 2,889 |
+| 22 The Tower of the Moon | 0.15 (0.08) / 0.07 (0.06) / 0.10 (0.05) | 3,028 / 2,868 / 2,929 |
+
+The gallery watch of Under the Mountain was eased (2/3 -> 1/2) while its den
+slept; woken without that easing the mission reads 3.48 (0.33) survivors,
+damage taken 1,456, so the easing stays. With the den woken its skeletons
+reach the company only through the gallery, and by tick 600 they change
+little: the woken mission takes about half the damage the one map did, as
+it did asleep. Waking the gallery with the vault does not bring it back:
+the gallery's watch then climbs to the hall from the first tick, and the
+mission reads 7.65 (0.08) survivors, damage taken 812, with the watch at
+2/3, and 7.92 (0.04), 299, eased. Both are farther from the one map's 6.45
+than the den alone, so only the vault wakes, and the easing stays.
+
+The Wizard's Vale and The Tower of the Moon sit on the floor of the
+survivors, so they are played on to tick 6,000 (`scripts/westlands_playtest.sh`,
+the same crew, ten seeds). The crew is gone by tick 600 on most runs of
+every measure (as one map 10 and 8 of 10, asleep 10 and 9, woken 9 and 7, the
+rest by tick 900). Asleep, the generators never start, and the towers' foes
+stay at 23.0 and about 20. Woken, the towers muster faster than the one map from
+the first tick, and the gap grows with time:
+
+| Foes at tick | 600 | 1,200 | 3,000 | 6,000 |
+|---|---|---|---|---|
+| 14 as one map | 29.8 | 35.4 | 44.2 | 50.7 |
+| 14 woken | 32.7 | 41.8 | 74.0 | 127.5 |
+| 22 as one map | 26.3 | 31.3 | 41.6 | 51.8 |
+| 22 woken | 30.9 | 36.5 | 62.9 | 113.2 |
+
+A generator's roll, and its stop once its level holds 150 livings, count
+the livings of its own level. A tower's storey holds few once its mages
+have gone down, so its generator neither slows nor stops, where the one
+map's head-count slowed both towers' muster to a trickle. On seed 42 The
+Tower of the Moon holds 165 foes at tick 6,000, past the one map's stop. A
+company that fights for long meets a thicker tide than the one map sent.
+This rule is being corrected: the head-count that throttles a generator is
+being made the mission's.
 
 Measured on The Frozen Wall with the stand-in crew of eight at crew level 4,
 Gameplay Fixes and New Specials on, forty seeds: survivors at tick 600 read

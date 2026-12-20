@@ -500,10 +500,9 @@ void build_pass_of_the_spider(const LevelDataHooks& hooks)
 
 // 22 THE TOWER OF THE MOON: a pale 4-storey tower in a walled court — the
 // small-squad infiltration (eight markers only). Each storey is a small
-// elite room fight; two TOWER alarm generators, one on each of the two
-// storeys above the ground hall, thicken the answer to a squad that lingers
-// in the tower; the Moon Warden (archmage, specials ENABLED — his teleport
-// IS the fight) waits on the glass moon-disc. CAN_EXIT + SAVE_ALL: climb
+// elite room fight; two TOWER alarm generators thicken the answer behind a
+// slow squad; the Moon Warden (archmage, specials ENABLED — his teleport IS
+// the fight) waits on the glass moon-disc. CAN_EXIT + SAVE_ALL: climb
 // quiet, take the high door, and leave him raging.
 void build_tower_of_the_moon(const LevelDataHooks& hooks)
 {
@@ -621,17 +620,18 @@ void build_tower_of_the_moon(const LevelDataHooks& hooks)
     place_living(w, FAMILY_GHOST, 2, 3, 25, 25, 8);
     place_living(w, FAMILY_GHOST, 2, 3, 34, 21, 8);
     // The TOWER alarms: each musters mages while it stands — the longer the
-    // squad lingers in the tower, the thicker its answer. (F4: 5/6 -> 3/4 —
-    // the old alarms QUADRUPLED the garrison over a run, 31 foes to 110+,
-    // and the spillover hunted the road-side Bearer; the alarm should punish
+    // squad lingers, the thicker the tower's answer. (F4: 5/6 -> 3/4 — the
+    // old alarms QUADRUPLED the garrison over a run, 31 foes to 110+, and
+    // the spillover hunted the road-side Bearer; the alarm should punish
     // lingering, not make the tower stronger than the act's field armies.)
-    // (The storeys are levels of their own now, 1221 and 1222, asleep until
-    // the squad climbs into them, so each alarm musters from the squad's
-    // arrival on its storey and not from the first tick: it answers a squad
-    // that lingers in the tower. A squad that lingers in the court meets
-    // the court's own alarm, the two echo-ghosts that rise at tick 300.
-    // While the tower was one level of four floors both alarms mustered
-    // from the first tick and sent their mages down to the court.)
+    // (The alarms stand on the first and second storeys, levels of their
+    // own, 1221 and 1222, which would sleep until the squad climbed into
+    // them. The campaign pack wakes both from the court's on_load
+    // (westlands.fire, lib/sieges.lua), so they muster from the first tick
+    // and send their mages down to the court. Each alarm's roll and its
+    // stop at MAXOBS count the livings of its own storey, not of the whole
+    // tower, so the woken alarms muster faster than they did in the tower
+    // of four floors: the fire pack's README, Sieges, has the counts.)
     place_generator(w, FAMILY_TOWER, 2, 1, 29, 23, 3);
     place_generator(w, FAMILY_TOWER, 2, 2, 29, 23, 4);
 

@@ -4,16 +4,19 @@
 -- Every consequence helper's FIRST statement is its var == 0 early return,
 -- before any world read, spawn, or notification — with the campaign vars
 -- unset (every fresh save, every calibration floor, every battle smoke,
--- every parity golden, every dedicated server) each hook returns having
+-- every parity golden, every dedicated server) each helper returns having
 -- made zero world calls and drawn zero randomness, so the shipped levels
 -- stay byte-identical. This pack draws no randomness on ANY path: every
--- spawn tile is fixed data in lib/spawns.lua.
+-- spawn tile is fixed data in lib/spawns.lua. (The on_load of 14 and 22
+-- also wakes the levels of their sieges, lib/sieges.lua, on every save:
+-- that is no decision's consequence, see the registration below.)
 --
 -- Spawned allies keep the walker default ACT_RANDOM (the allowed choice:
 -- the map's allied hold-post rule binds ACT_GUARD posts; these three are
 -- relief that marches, not a post that holds).
 
 local C = og.C
+local sieges = og.use("sieges")
 local spawns = og.use("spawns")
 
 local FAM_SOLDIER = og.family_id("living", "core:soldier")
@@ -159,7 +162,8 @@ end
 -- ---------------------------------------------------------------------------
 -- Registration: explicit per-id hooks, never id -1. Level-hook slots are
 -- last-wins per (level, hook), so 15 and 21 merge their two consequences
--- into one on_load each; every helper re-guards its own var. Each id is a
+-- into one on_load each, and 14 and 22 their siege's wake and the drop;
+-- every helper re-guards its own var. Each id is a
 -- mission's own number, so its hook runs for the mission's entry level, on
 -- the mission's first tick; every consequence lands in the level its row
 -- names (lib/spawns.lua), through og.in_level, today always the entry level.
@@ -175,12 +179,23 @@ local function on_load_21(level)
   provisions_drop(level)
 end
 
+-- The Wizard's Vale (14) and The Tower of the Moon (22) are sieges too
+-- (lib/sieges.lua): their towers' generators press the company from the
+-- first tick. Their one on_load wakes those levels, on every save, and then
+-- drops the provisions.
+local function siege_and_provisions(level)
+  sieges.wake(level)
+  provisions_drop(level)
+end
+
 og.register_level_hooks(11, { on_load = wraith_pursuit })
+og.register_level_hooks(14, { on_load = siege_and_provisions })
 og.register_level_hooks(15, { on_load = on_load_15 })
 og.register_level_hooks(21, { on_load = on_load_21 })
+og.register_level_hooks(22, { on_load = siege_and_provisions })
 og.register_level_hooks(26, { on_load = pilgrim_on_quay })
 
-local PROVISION_LEVELS = { 13, 14, 16, 17, 19, 20, 22, 23 }
+local PROVISION_LEVELS = { 13, 16, 17, 19, 20, 23 }
 for i = 1, #PROVISION_LEVELS do
   og.register_level_hooks(PROVISION_LEVELS[i],
                           { on_load = provisions_drop })
