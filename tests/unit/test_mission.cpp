@@ -78,6 +78,146 @@ bool on_map(const GameWorld& level, const walker* w)
                level.myobmap->walker_to_pos.end();
 }
 
+bool holds_id(const GameWorld::EntityList& list, std::uint32_t id)
+{
+    return std::any_of(list.begin(), list.end(),
+                       [id](const auto& uptr) { return uptr->entity_id() == id; });
+}
+
+bool logged(const std::vector<std::uint32_t>& removed, std::uint32_t id)
+{
+    return std::find(removed.begin(), removed.end(), id) != removed.end();
+}
+
+// A Living that only counts the turns the tick gives it.
+struct CountingWalker : walker
+{
+    int acts = 0;
+    bool act() override
+    {
+        ++acts;
+        return true;
+    }
+};
+
+// Every setting of a mission (design 4.2) set from one number n: each value
+// differs from the field's default and from the value any other n gives.
+void set_settings(GameWorld& w, int n)
+{
+    const auto s = [n](int base) { return static_cast<short>(base + n); };
+    w.difficulty = s(100);
+    w.timer_wait = static_cast<signed char>(6 + n);
+    w.my_team = s(0);
+    w.allied_mode = s(0);
+    w.ctf_requested_team_count = s(10);
+    w.ctf_requested_capture_limit = s(20);
+    w.ctf_requested_respawn_ticks = s(30);
+    w.ctf_requested_strip_scenario_troops = s(0);
+    w.ctf_requested_time_limit = s(40);
+    w.ctf_requested_fill = {s(0), s(1), s(2), s(3)};
+    w.ctf_requested_map_units = {s(50), 0, s(0), 0};
+    w.respawn_mode = s(0);
+    w.generator_rate = static_cast<short>(50 * n);
+    w.keep_fallen_heroes = s(0);
+    w.new_specials = s(0);
+    w.gameplay_fixes = s(0);
+    w.control_policy = static_cast<std::uint8_t>(n);
+    w.player_machine.fill(static_cast<std::uint8_t>(n));
+    w.current_scenario = s(60);
+    w.completed_levels = {n, 70 + n};
+}
+
+void expect_settings(const GameWorld& w, int n, const std::string& where)
+{
+    const auto s = [n](int base) { return static_cast<short>(base + n); };
+    EXPECT_EQ(s(100), w.difficulty) << where;
+    EXPECT_EQ(6 + n, w.timer_wait) << where;
+    EXPECT_EQ(s(0), w.my_team) << where;
+    EXPECT_EQ(s(0), w.allied_mode) << where;
+    EXPECT_EQ(s(10), w.ctf_requested_team_count) << where;
+    EXPECT_EQ(s(20), w.ctf_requested_capture_limit) << where;
+    EXPECT_EQ(s(30), w.ctf_requested_respawn_ticks) << where;
+    EXPECT_EQ(s(0), w.ctf_requested_strip_scenario_troops) << where;
+    EXPECT_EQ(s(40), w.ctf_requested_time_limit) << where;
+    EXPECT_EQ((std::array<short, 4>{s(0), s(1), s(2), s(3)}), w.ctf_requested_fill) << where;
+    EXPECT_EQ((std::array<short, 4>{s(50), 0, s(0), 0}), w.ctf_requested_map_units) << where;
+    EXPECT_EQ(s(0), w.respawn_mode) << where;
+    EXPECT_EQ(50 * n, w.generator_rate) << where;
+    EXPECT_EQ(s(0), w.keep_fallen_heroes) << where;
+    EXPECT_EQ(s(0), w.new_specials) << where;
+    EXPECT_EQ(s(0), w.gameplay_fixes) << where;
+    EXPECT_EQ(n, w.control_policy) << where;
+    EXPECT_TRUE(std::all_of(w.player_machine.begin(), w.player_machine.end(),
+                            [n](std::uint8_t m) { return m == n; }))
+        << where;
+    EXPECT_EQ(s(60), w.current_scenario) << where;
+    EXPECT_EQ((std::set<int>{n, 70 + n}), w.completed_levels) << where;
+}
+
+// Every field of the state a mission's sim writes (design 4.2), set from one
+// number n (1 or 2): each value differs from the field's default and from the
+// value the other n gives.
+void set_state(GameWorld& w, int n)
+{
+    const bool odd = (n % 2) == 1;
+    w.tick_count_ = 100u + static_cast<std::uint32_t>(n);
+    w.level_done = static_cast<short>(n);
+    w.game_ended = odd;
+    w.completion_events_emitted = odd;
+    w.next_level = static_cast<short>(10 + n);
+    w.ending = static_cast<short>(n);
+    w.enemy_freeze = 20 + n;
+    w.end = static_cast<char>(n);
+    w.retry = odd;
+    w.control_hp = 0.5f * static_cast<float>(n);
+    w.withdraw_requested = odd;
+    w.withdraw_level = static_cast<short>(30 + n);
+    w.level_unattended = odd;
+    for (int i = 0; i < 4; ++i)
+        w.m_score[i] = static_cast<std::uint32_t>(10 * n + i);
+    w.respawn.respawn_ticks = static_cast<std::uint16_t>(40 + n);
+    w.respawn.respawn_queue.resize(static_cast<std::size_t>(n + 1));
+    w.mode.vars[3] = 50 + n;
+    w.guy_id_counter = 60 + n;
+    w.current_palette_id = static_cast<std::uint8_t>(n);
+    w.pending_exit_prompt = odd;
+    w.paused = odd;
+    w.pause_player_index = static_cast<std::uint8_t>(n);
+    w.campaign_vars = {{"v", n}};
+    w.set_weather(odd ? WeatherKind::Rain : WeatherKind::Snow);
+}
+
+void expect_state(const GameWorld& w, int n, const std::string& where)
+{
+    const bool odd = (n % 2) == 1;
+    EXPECT_EQ(100u + static_cast<std::uint32_t>(n), w.tick_count_) << where;
+    EXPECT_EQ(n, w.level_done) << where;
+    EXPECT_EQ(odd, w.game_ended) << where;
+    EXPECT_EQ(odd, w.completion_events_emitted) << where;
+    EXPECT_EQ(10 + n, w.next_level) << where;
+    EXPECT_EQ(n, w.ending) << where;
+    EXPECT_EQ(20 + n, w.enemy_freeze) << where;
+    EXPECT_EQ(n, w.end) << where;
+    EXPECT_EQ(odd, w.retry) << where;
+    EXPECT_FLOAT_EQ(0.5f * static_cast<float>(n), w.control_hp) << where;
+    EXPECT_EQ(odd, w.withdraw_requested) << where;
+    EXPECT_EQ(30 + n, w.withdraw_level) << where;
+    EXPECT_EQ(odd, w.level_unattended) << where;
+    for (int i = 0; i < 4; ++i)
+        EXPECT_EQ(static_cast<std::uint32_t>(10 * n + i), w.m_score[i]) << where << " score " << i;
+    EXPECT_EQ(40 + n, w.respawn.respawn_ticks) << where;
+    EXPECT_EQ(static_cast<std::size_t>(n + 1), w.respawn.respawn_queue.size()) << where;
+    EXPECT_EQ(50 + n, w.mode.vars[3]) << where;
+    EXPECT_EQ(60 + n, w.guy_id_counter) << where;
+    EXPECT_EQ(n, w.current_palette_id) << where;
+    EXPECT_EQ(odd, w.pending_exit_prompt) << where;
+    EXPECT_EQ(odd, w.paused) << where;
+    EXPECT_EQ(n, w.pause_player_index) << where;
+    ASSERT_EQ(1u, w.campaign_vars.size()) << where;
+    EXPECT_EQ(n, w.campaign_vars.front().second) << where;
+    EXPECT_EQ(odd ? WeatherKind::Rain : WeatherKind::Snow, w.weather()) << where;
+}
+
 // The entry level is the fixture's TestGameWorld (level 1, a 40x60 grass
 // grid, the real entity services); every other level is a bare GameWorld
 // with its own grass grid.
@@ -124,6 +264,22 @@ protected:
         GameWorld& level = add_level(id);
         spawn(level, 1, 320, 320);
         return level;
+    }
+
+    // A team-`team` CountingWalker at (x, y) in `level`.
+    CountingWalker* counter(GameWorld& level, int team, short x, short y)
+    {
+        MissionLevelScope in_level(level);
+        auto w = std::make_unique<CountingWalker>();
+        w->set_order_family(Order::Living, FAMILY_ORC);
+        w->set_sizex(16);
+        w->set_sizey(16);
+        w->set_team_num(static_cast<unsigned char>(team));
+        w->set_real_team_num(255);
+        CountingWalker* out = w.get();
+        level.oblist.push_back(std::move(w));
+        out->setxy(x, y);
+        return out;
     }
 
     void wall(GameWorld& level, int cx, int cy, unsigned char tile = PIX_WALL2)
@@ -296,7 +452,7 @@ TEST_F(Mission, a_sleeping_level_takes_no_turn_until_a_hero_arrives)
     EXPECT_EQ(root().tick_count_, member.tick_count_) << "one clock for every level";
 }
 
-TEST_F(Mission, a_dormant_or_hidden_friend_does_not_wake_a_level)
+TEST_F(Mission, a_dormant_or_hidden_friend_or_a_friendly_tent_does_not_wake_a_level)
 {
     spawn(root(), 0, 64, 64);
     GameWorld& dormant_level = add_level(2);
@@ -304,6 +460,7 @@ TEST_F(Mission, a_dormant_or_hidden_friend_does_not_wake_a_level)
     walker* sleeper = spawn(dormant_level, 0, 64, 64);
     walker* burrowed = spawn(hidden_level, 0, 64, 64);
     spawn(dormant_level, 1, 320, 320);
+    spawn(dormant_level, 0, 128, 128, Order::Generator, FAMILY_TENT);
     {
         MissionLevelScope in_level(dormant_level);
         sleeper->set_spawn_delay(5000);
@@ -445,7 +602,7 @@ TEST_F(Mission, a_withdraw_in_one_level_stops_the_whole_tick)
     GameWorld& third = add_level(3);
     spawn(second, 0, 64, 64);
     spawn(third, 0, 64, 64);
-    spawn(third, 1, 400, 400);
+    walker* last_foe = spawn(third, 1, 400, 400);
     tick();  // both wake
     ASSERT_TRUE(og::mission::is_awake(second));
     ASSERT_TRUE(og::mission::is_awake(third));
@@ -455,6 +612,8 @@ TEST_F(Mission, a_withdraw_in_one_level_stops_the_whole_tick)
     corpse->set_dead(1);
     walker* traveller = spawn(root(), 0, 64, 128);
     ASSERT_TRUE(og::mission::request_transfer(*traveller, third, 64, 300, TransferKind::Script));
+    // With the last foe dead a census would find none, and the classic win would end the mission.
+    last_foe->set_dead(1);
     tick();
     EXPECT_TRUE(root().withdraw_requested);
     EXPECT_EQ(5, root().withdraw_level);
@@ -462,7 +621,8 @@ TEST_F(Mission, a_withdraw_in_one_level_stops_the_whole_tick)
     EXPECT_TRUE(mission().transfers().empty());
     EXPECT_TRUE(in_list(root().oblist, traveller));
     EXPECT_TRUE(in_list(root().oblist, corpse)) << "no sweep";
-    EXPECT_EQ(0, root().level_done) << "no census";
+    EXPECT_EQ(0, root().level_done) << "no census: the last tick's count stands";
+    EXPECT_FALSE(root().game_ended) << "no completion decision";
 }
 
 TEST_F(Mission, an_unattended_mission_times_out_on_its_entry_levels_clock)
@@ -527,6 +687,106 @@ TEST_F(Mission, troops_own_strips_every_level_on_the_missions_first_tick)
     EXPECT_EQ(0, livings(member)) << "the sleeping level is stripped too";
 }
 
+TEST_F(Mission, every_awake_level_is_swept_at_the_end_of_the_tick_and_a_sleeping_one_is_not)
+{
+    spawn(root(), 0, 64, 64);
+    GameWorld& awake_level = add_level(2);
+    GameWorld& sleeping = add_level(3);
+    spawn(awake_level, 0, 64, 64);
+    tick();  // level 2 wakes
+    ASSERT_TRUE(og::mission::is_awake(awake_level));
+    ASSERT_FALSE(og::mission::is_awake(sleeping));
+
+    // In each level: a dead Living with no hero record, a spent effect, and a
+    // hidden foe (it holds the mission open and takes no turn) whose foe is
+    // the corpse.
+    struct Leftovers
+    {
+        GameWorld* level;
+        walker* corpse;
+        std::uint32_t spent_id;
+        walker* watcher;
+        int living;
+    };
+    std::vector<Leftovers> left;
+    for (GameWorld* level : {&root(), &awake_level, &sleeping})
+    {
+        walker* corpse = spawn(*level, 1, 200, 64);
+        walker* watcher = spawn(*level, 1, 300, 300);
+        MissionLevelScope in_level(*level);
+        watcher->set_hidden(true);
+        watcher->set_foe(corpse);
+        walker* spent = level->add_fx_ob(Order::FX, FAMILY_FLASH);
+        ASSERT_NE(nullptr, spent);
+        corpse->set_dead(1);
+        spent->set_dead(1);
+        level->clear_removed_entity_ids();
+        left.push_back({level, corpse, spent->entity_id(), watcher, level->living_count});
+    }
+
+    tick();
+    ASSERT_FALSE(root().game_ended) << "the hidden foes hold the mission open";
+    for (const Leftovers& l : left)
+    {
+        const bool swept = l.level != &sleeping;
+        const std::string where = "level " + std::to_string(l.level->id);
+        const std::vector<std::uint32_t> removed = l.level->take_removed_entity_ids();
+        EXPECT_EQ(!swept, in_list(l.level->oblist, l.corpse)) << where;
+        EXPECT_EQ(swept, in_list(l.level->dead_list, l.corpse)) << where;
+        EXPECT_EQ(l.living - (swept ? 1 : 0), l.level->living_count) << where;
+        EXPECT_EQ(!swept, holds_id(l.level->fxlist, l.spent_id)) << where;
+        EXPECT_EQ(swept ? nullptr : l.corpse, l.watcher->foe()) << where;
+        EXPECT_EQ(swept, logged(removed, l.corpse->entity_id())) << where;
+        EXPECT_EQ(swept, logged(removed, l.spent_id)) << where;
+    }
+}
+
+TEST_F(Mission, a_freeze_counts_down_once_a_tick_and_stops_foes_in_every_level)
+{
+    spawn(root(), 0, 64, 64);
+    GameWorld& second = add_level(2);
+    GameWorld& third = add_level(3);
+    spawn(second, 0, 64, 64);
+    spawn(third, 0, 64, 64);
+    CountingWalker* foe = counter(third, 1, 500, 500);
+    tick();  // both wake
+    ASSERT_TRUE(og::mission::is_awake(second));
+    ASSERT_TRUE(og::mission::is_awake(third));
+    ASSERT_EQ(0, foe->acts) << "level 3 took no turn while it slept";
+
+    const auto palettes = [this] {
+        std::vector<og::sim::Event> out;
+        for (const og::sim::Event& e : tw.events.events())
+            if (e.kind == og::sim::EventKind::SetPalette)
+                out.push_back(e);
+        return out;
+    };
+    root().enemy_freeze = 5;
+    root().current_palette_id = 7;
+    tw.events.clear();
+    for (int left = 4; left >= 2; --left)
+    {
+        tick();
+        EXPECT_EQ(left, root().enemy_freeze) << "one a tick, however many levels";
+        EXPECT_EQ(7, root().current_palette_id);
+        EXPECT_TRUE(palettes().empty());
+        EXPECT_EQ(0, foe->acts) << "a foe in another level is frozen too";
+    }
+    tick();
+    EXPECT_EQ(1, root().enemy_freeze);
+    EXPECT_EQ(0, root().current_palette_id) << "the freeze's last tick restores the palette";
+    ASSERT_EQ(1u, palettes().size());
+    EXPECT_EQ(0u, palettes().front().a);
+    EXPECT_EQ(root().tick_count_, palettes().front().tick);
+    EXPECT_EQ(0, palettes().front().level) << "pushed by the entry level";
+    EXPECT_EQ(0, foe->acts);
+
+    tick();
+    EXPECT_EQ(0, root().enemy_freeze);
+    EXPECT_EQ(1, foe->acts) << "and it acts again once the freeze is over";
+    EXPECT_EQ(1u, palettes().size());
+}
+
 // --- The levels ----------------------------------------------------------------
 
 TEST_F(Mission, a_mission_refuses_a_level_past_its_limit_and_a_level_of_another_mission)
@@ -558,6 +818,83 @@ TEST_F(Mission, a_mission_refuses_a_level_past_its_limit_and_a_level_of_another_
     EXPECT_EQ(og::mission::kMaxLevels, mission().level_count());
 }
 
+TEST_F(Mission, a_level_added_to_a_mission_takes_the_roots_services_bindings_and_settings)
+{
+    // The root's entity services, made so that a level using them can be told.
+    PixieData root_graphics;
+    root().entity_configurator = [&root_graphics](walker&, Order, std::int32_t) {
+        return static_cast<const PixieData*>(&root_graphics);
+    };
+    root().entity_derived_stats = [](walker* w, Order, std::int32_t) { w->set_team_num(7); };
+    root().scenario_title_provider = [](const char*) { return std::string("the root's titles"); };
+    root().type = static_cast<char>(GameWorld::TYPE_TOWER | GameWorld::TYPE_SCRIPTED);
+    root().rng_.state_ = 22u;
+    set_settings(root(), 3);
+    set_state(root(), 1);
+
+    auto level = std::make_unique<GameWorld>(5u);
+    level->clear();
+    level->id = 2;
+    level->title = "Inner";
+    level->type = static_cast<char>(GameWorld::TYPE_INTERIOR | GameWorld::TYPE_CAN_EXIT_WHENEVER);
+    level->par_value = 9;
+    level->rng_.state_ = 11u;
+    GameWorld* member = mission().add_level(std::move(level));
+    ASSERT_NE(nullptr, member);
+
+    walker probe;
+    EXPECT_EQ(&root_graphics, member->configure_existing_entity(probe, Order::Living, FAMILY_SOLDIER));
+    member->set_entity_derived_stats(&probe, Order::Living, FAMILY_SOLDIER);
+    EXPECT_EQ(7, probe.team_num());
+    EXPECT_EQ("the root's titles", member->scenario_title_provider("scen0002.fss"));
+
+    GameplayContext context;
+    ASSERT_NE(member, current_game->world);
+    EXPECT_TRUE(member->populate_gameplay_context(context));
+    EXPECT_EQ(&tw.save, context.save) << "the root's save, event log and config";
+    EXPECT_EQ(&tw.events, context.sim_events);
+    EXPECT_EQ(&cfg, context.config);
+
+    expect_settings(*member, 3, "the level added");
+    EXPECT_EQ(static_cast<char>(GameWorld::TYPE_INTERIOR | GameWorld::TYPE_TOWER |
+                                GameWorld::TYPE_SCRIPTED),
+              member->type)
+        << "the root's rule bits, the level's own INTERIOR bit";
+
+    // What is the level's own stays its own, and the mission's state stays the root's.
+    EXPECT_EQ(2, member->id);
+    EXPECT_EQ("Inner", member->title);
+    EXPECT_EQ(9, member->par_value);
+    EXPECT_EQ(11u, member->rng_.state_);
+    EXPECT_EQ(0u, member->tick_count_);
+    EXPECT_EQ(0u, member->m_score[0]);
+    EXPECT_EQ(0, member->enemy_freeze);
+    EXPECT_TRUE(member->respawn.respawn_queue.empty());
+    EXPECT_TRUE(member->campaign_vars.empty());
+    expect_settings(root(), 3, "the root, after the settings were copied");
+    expect_state(root(), 1, "the root");
+    EXPECT_EQ(22u, root().rng_.state_);
+}
+
+TEST_F(Mission, handing_the_settings_again_after_a_load_restores_the_missions_rules)
+{
+    root().type = static_cast<char>(GameWorld::TYPE_TOWER | GameWorld::TYPE_CAN_EXIT_WHENEVER);
+    set_settings(root(), 2);
+    GameWorld& member = add_level(2);
+
+    // What loading the level's file does: the world is cleared, then its own type is read.
+    member.clear();
+    member.type = static_cast<char>(GameWorld::TYPE_INTERIOR | GameWorld::TYPE_SCRIPTED);
+    ASSERT_EQ(&root(), member.mission_root()) << "a cleared level stays in its mission";
+    ASSERT_EQ(0, member.my_team) << "the clear dropped the settings";
+
+    og::mission::hand_settings(root(), member);
+    EXPECT_EQ(static_cast<char>(GameWorld::TYPE_INTERIOR | GameWorld::TYPE_TOWER |
+                                GameWorld::TYPE_CAN_EXIT_WHENEVER),
+              member.type);
+    expect_settings(member, 2, "handed again");
+}
+
 TEST_F(Mission, clearing_the_entry_level_drops_its_mission)
 {
     add_level(2);
@@ -584,16 +921,27 @@ TEST_F(Mission, ids_are_unique_across_the_levels_of_a_mission)
         ids.insert(w->entity_id());
     EXPECT_EQ(walkers.size(), ids.size());
 
-    // A level that already holds walkers moves the counter past its ids.
-    auto loaded = std::make_unique<GameWorld>(5u);
-    loaded->clear();
-    loaded->entity_factory = root().entity_factory;
-    for (int i = 0; i < 40; ++i)
-        loaded->add_ob(Order::Living, FAMILY_SOLDIER);
-    GameWorld* fourth = mission().add_level(std::move(loaded));
-    ASSERT_NE(nullptr, fourth);
-    walker* fresh = spawn(root(), 0, 128, 64);
-    EXPECT_GT(fresh->entity_id(), 40u);
+    // A level that already holds an entity, in any of its lists, numbered it
+    // from its own counter: its ids could be the root's, so it is refused.
+    const auto holding = [this](const std::function<void(GameWorld&)>& fill) {
+        auto level = std::make_unique<GameWorld>(5u);
+        level->clear();
+        level->entity_factory = root().entity_factory;
+        fill(*level);
+        return level;
+    };
+    auto with_walker = holding([](GameWorld& w) { w.add_ob(Order::Living, FAMILY_SOLDIER); });
+    ASSERT_EQ(1u, with_walker->oblist.begin()->get()->entity_id())
+        << "the id of the root's first walker";
+    EXPECT_EQ(nullptr, mission().add_level(std::move(with_walker)));
+    EXPECT_EQ(nullptr, mission().add_level(holding(
+                           [](GameWorld& w) { w.add_fx_ob(Order::FX, FAMILY_FLASH); })));
+    EXPECT_EQ(nullptr, mission().add_level(holding(
+                           [](GameWorld& w) { w.add_weap_ob(Order::Weapon, FAMILY_KNIFE); })));
+    EXPECT_EQ(nullptr, mission().add_level(holding([](GameWorld& w) {
+                  w.dead_list.push_back(w.entity_factory(Order::Living, FAMILY_SOLDIER));
+              })));
+    EXPECT_EQ(3, mission().level_count());
 }
 
 TEST_F(Mission, a_level_of_a_mission_runs_its_hooks_in_the_roots_script_vm)
@@ -752,6 +1100,118 @@ TEST_F(Mission, a_scope_hands_the_missions_state_to_the_level_and_back)
     EXPECT_EQ(0, tw.events.current_level_);
 }
 
+TEST_F(Mission, every_field_of_the_missions_state_goes_to_the_level_being_run_and_back)
+{
+    root().type = static_cast<char>(GameWorld::TYPE_TOWER);
+    GameWorld& member = add_level(2);
+    spawn(member, 1, 64, 64);
+    spawn(root(), 0, 64, 64);
+    spawn(root(), 0, 96, 64);
+    // What is each level's own.
+    root().title = "Entry";
+    root().par_value = 3;
+    root().time_bonus_limit = 300;
+    root().rng_.state_ = 22u;
+    root().set_level_tick_count(5);
+    root().above_link = GameWorld::StackLink{2, 0, 0};
+    member.title = "Inner";
+    member.type = static_cast<char>(GameWorld::TYPE_INTERIOR | GameWorld::TYPE_TOWER);
+    member.par_value = 9;
+    member.time_bonus_limit = 900;
+    member.rng_.state_ = 11u;
+    member.set_level_tick_count(7);
+    member.below_link = GameWorld::StackLink{1, 0, 0};
+    const int root_living = root().living_count;
+    const int member_living = member.living_count;
+    ASSERT_NE(root_living, member_living);
+    const auto expect_own = [](const GameWorld& w, int id, const char* title, char type, short par,
+                               short limit, std::uint32_t rng, std::uint32_t turns, int below,
+                               int above, int living) {
+        const std::string where = std::string("the own fields of ") + title;
+        EXPECT_EQ(id, w.id) << where;
+        EXPECT_EQ(title, w.title) << where;
+        EXPECT_EQ(type, w.type) << where;
+        EXPECT_EQ(par, w.par_value) << where;
+        EXPECT_EQ(limit, w.time_bonus_limit) << where;
+        EXPECT_EQ(rng, w.rng_.state_) << where;
+        EXPECT_EQ(turns, w.level_tick_count()) << where;
+        EXPECT_EQ(below, w.below_link.level_id) << where;
+        EXPECT_EQ(above, w.above_link.level_id) << where;
+        EXPECT_EQ(living, w.living_count) << where;
+    };
+    const auto expect_root_own = [&] {
+        expect_own(root(), 1, "Entry", GameWorld::TYPE_TOWER, 3, 300, 22u, 5u, -1, 2, root_living);
+    };
+    const auto expect_member_own = [&] {
+        expect_own(member, 2, "Inner",
+                   static_cast<char>(GameWorld::TYPE_INTERIOR | GameWorld::TYPE_TOWER), 9, 900,
+                   11u, 7u, 1, -1, member_living);
+    };
+
+    set_settings(root(), 1);
+    set_state(root(), 1);
+    {
+        MissionLevelScope in_member(member);
+        expect_settings(member, 1, "handed to the level");
+        expect_state(member, 1, "handed to the level");
+        expect_member_own();
+        expect_root_own();
+        set_settings(member, 2);
+        set_state(member, 2);
+    }
+    expect_settings(root(), 2, "handed back to the root");
+    expect_state(root(), 2, "handed back to the root");
+    expect_root_own();
+    expect_member_own();
+}
+
+TEST_F(Mission, only_the_level_that_holds_the_missions_state_may_be_current)
+{
+    GameWorld& second = add_level(2);
+    GameWorld& third = add_level(3);
+    root().respawn.respawn_queue.resize(2);
+    const std::uint32_t clock = root().tick_count_;
+
+    // A level made "the world" without a scope does not hold the mission's
+    // state; a scope opened then takes it from the level that does.
+    EXPECT_DEBUG_DEATH(
+        {
+            current_game->world = &second;
+            {
+                MissionLevelScope in_third(third);
+            }
+            current_game->world = &root();
+        },
+        "only while it holds");
+    EXPECT_EQ(&root(), current_game->world);
+    EXPECT_EQ(2u, root().respawn.respawn_queue.size()) << "the root keeps its respawn queue";
+
+    // The mission ticks only while its root holds the state.
+    EXPECT_DEBUG_DEATH(
+        {
+            MissionLevelScope in_second(second);
+            root().tick();
+        },
+        "while its root holds");
+    EXPECT_EQ(clock, root().tick_count_);
+    EXPECT_EQ(&root(), current_game->world);
+    EXPECT_EQ(2u, root().respawn.respawn_queue.size());
+
+    // Scopes nest: each hands the state on and back, and the root holds it at rest.
+    {
+        MissionLevelScope in_second(second);
+        {
+            MissionLevelScope in_third(third);
+            EXPECT_EQ(2u, third.respawn.respawn_queue.size());
+            third.respawn.respawn_queue.resize(4);
+        }
+        EXPECT_EQ(4u, second.respawn.respawn_queue.size());
+    }
+    EXPECT_EQ(4u, root().respawn.respawn_queue.size());
+    root().tick();
+    EXPECT_EQ(clock + 1, root().tick_count_) << "at rest the root holds the state and ticks";
+}
+
 // --- Moving between levels ---------------------------------------------------------
 
 TEST_F(Mission, a_move_carries_the_walker_with_its_id_census_and_collision_entries)
@@ -795,14 +1255,26 @@ TEST_F(Mission, a_move_carries_the_walker_with_its_id_census_and_collision_entri
     EXPECT_EQ(root_living, root().living_count);
 }
 
-TEST_F(Mission, a_hidden_walker_arrives_outside_the_collision_map)
+TEST_F(Mission, an_ignored_dormant_or_hidden_walker_arrives_outside_the_collision_map)
 {
     walker* ghost = spawn(root(), 0, 64, 64);
     ghost->set_hidden(true);
+    walker* sleeper = spawn(root(), 0, 96, 64);
+    sleeper->set_spawn_delay(5000);
+    sleeper->set_dormant(true);
+    walker* stain = spawn(root(), 0, 128, 64);
+    stain->set_ignore(1);
     GameWorld& member = add_level(2);
     ASSERT_TRUE(og::mission::move_now(*ghost, member, 96, 96));
-    EXPECT_FALSE(on_map(member, ghost));
-    EXPECT_TRUE(in_list(member.oblist, ghost));
+    // Each of the other two to the spot it already has.
+    ASSERT_TRUE(og::mission::move_now(*sleeper, member, 96, 64));
+    ASSERT_TRUE(og::mission::move_now(*stain, member, 128, 64));
+    for (walker* w : {ghost, sleeper, stain})
+    {
+        EXPECT_FALSE(on_map(member, w)) << "family " << static_cast<int>(w->family()) << " at "
+                                        << w->xpos();
+        EXPECT_TRUE(in_list(member.oblist, w));
+    }
 }
 
 TEST_F(Mission, a_move_drops_every_link_between_the_two_levels_and_remembers_leaders)

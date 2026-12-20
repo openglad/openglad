@@ -136,20 +136,9 @@ void place(GameWorld& level, walker& w, std::int16_t x, std::int16_t y)
     // rule: A walker that arrives in a level enters its collision map at the arrival spot, unless it
     //   is ignored, dormant or hidden (those stay out of every collision map).
     // tests: Mission.a_move_carries_the_walker_with_its_id_census_and_collision_entries
-    // tests: Mission.a_hidden_walker_arrives_outside_the_collision_map
+    // tests: Mission.an_ignored_dormant_or_hidden_walker_arrives_outside_the_collision_map
     if (level.myobmap != nullptr && !w.ignore() && !w.dormant() && !w.hidden())
         level.myobmap->add(&w, w.xpos(), w.ypos());
-}
-
-// True when the grid cell under the walker's centre at (x, y) is air.
-bool air_under(const GameWorld& level, const walker& w, int floor, std::int32_t x,
-               std::int32_t y)
-{
-    const PixieData& g = level.grid_for_floor(floor);
-    const std::int32_t cx = (x + w.sizex() / 2) / GRID_SIZE;
-    const std::int32_t cy = (y + w.sizey() / 2) / GRID_SIZE;
-    return g.valid() && cx >= 0 && cy >= 0 && cx < g.w && cy < g.h &&
-           g.data[static_cast<std::size_t>(cx + cy * g.w)] == PIX_AIR;
 }
 
 // The spot a move lands on in `target` (design 6.2): the arrival spot when it
@@ -170,12 +159,13 @@ landing_spot(GameWorld& target, walker& mover, std::int16_t x, std::int16_t y,
     // tests: Mission.only_a_fall_lands_on_air
     // tests: Mission.an_arrival_with_nothing_clear_in_reach_is_refused
     const bool avoid_air = kind != TransferKind::Fall;
-    const std::int32_t rings = (kind == TransferKind::Stair) ? 2 : 4;
-    if (!(avoid_air && air_under(target, mover, floor, x, y)) &&
-        target.floor_landing_clear(&mover, x, y, floor))
-        return std::make_pair(std::int32_t{x}, std::int32_t{y});
+    const std::int32_t rings = (kind == TransferKind::Stair) ? GameWorld::kStairLandingRings
+                                                              : GameWorld::kFallLandingRings;
     const std::int32_t cx = (x + mover.sizex() / 2) / GRID_SIZE;
     const std::int32_t cy = (y + mover.sizey() / 2) / GRID_SIZE;
+    if (!(avoid_air && target.air_cell(floor, cx, cy)) &&
+        target.floor_landing_clear(&mover, x, y, floor))
+        return std::make_pair(std::int32_t{x}, std::int32_t{y});
     return target.nearest_landing_cell(mover, floor, cx, cy, rings, avoid_air);
 }
 
@@ -183,7 +173,7 @@ landing_spot(GameWorld& target, walker& mover, std::int16_t x, std::int16_t y,
 
 // --- Mission ----------------------------------------------------------------
 
-Mission::Mission(GameWorld& root) noexcept : root_(root)
+Mission::Mission(GameWorld& root) noexcept : root_(root), holder_(&root)
 {
 }
 
@@ -198,6 +188,13 @@ GameWorld* Mission::add_level(std::unique_ptr<GameWorld> level)
     if (level == nullptr || level->mission_ != nullptr || level->mission_root_ != nullptr ||
         level_count() >= kMaxLevels)
         return nullptr;
+    // rule: A level joins a mission empty and its content is loaded after, so that every entity in
+    //   it draws its id from the root's counter: a level that already holds an entity, alive or
+    //   dead, in any list, is refused (its ids could be the root's).
+    // tests: Mission.ids_are_unique_across_the_levels_of_a_mission
+    if (!level->oblist.empty() || !level->fxlist.empty() || !level->weaplist.empty() ||
+        !level->dead_list.empty())
+        return nullptr;
     GameWorld& member = *level;
     member.mission_root_ = &root_;
     member.entity_factory = root_.entity_factory;
@@ -207,11 +204,7 @@ GameWorld* Mission::add_level(std::unique_ptr<GameWorld> level)
     member.gameplay_save_ = root_.gameplay_save_;
     member.gameplay_sim_events_ = root_.gameplay_sim_events_;
     member.gameplay_config_ = root_.gameplay_config_;
-    // The mission's rule bits are the entry level's; INTERIOR is the level's own.
-    member.type = static_cast<char>((member.type & GameWorld::TYPE_INTERIOR) |
-                                    (root_.type & GameWorld::TYPE_MISSION_RULES));
     hand_settings(root_, member);
-    root_.next_entity_id_ = std::max(root_.next_entity_id_, member.next_entity_id_);
     members_.push_back(std::move(level));
     return &member;
 }
@@ -362,7 +355,7 @@ void Mission::wake_levels()
         //   the player's team stands in it, neither dormant nor hidden; it takes its first turn on
         //   the next tick. A foe never wakes a level.
         // tests: Mission.a_sleeping_level_takes_no_turn_until_a_hero_arrives
-        // tests: Mission.a_dormant_or_hidden_friend_does_not_wake_a_level
+        // tests: Mission.a_dormant_or_hidden_friend_or_a_friendly_tent_does_not_wake_a_level
         // tests: Mission.a_foe_moved_into_a_sleeping_level_sleeps_with_it
         if (wakes)
             awake_ |= (1u << static_cast<unsigned>(index));
@@ -403,6 +396,16 @@ short Mission::census() const
 
 void Mission::tick(og::sim::SimEventLog& events)
 {
+    // rule: The mission ticks only while its root holds the mission's state, outside every level's
+    //   scope: a tick from inside one is a programming error (asserted in a debug build) and does
+    //   nothing.
+    // tests: Mission.only_the_level_that_holds_the_missions_state_may_be_current
+    if (holder_ != &root_)
+    {
+        assert(holder_ == &root_ && "the mission ticks while its root holds the mission's state");
+        return;
+    }
+
     // Step 1, the mission's head, on the root.
     root_.clear_end_flags();
     // rule: A mission nobody plays is lost past 36000 ticks of its entry level (tick_head): nothing
@@ -414,6 +417,9 @@ void Mission::tick(og::sim::SimEventLog& events)
     // tests: Mission.each_level_is_seeded_from_the_entry_levels_stream_on_the_first_tick
     if (root_.level_tick_count() == 1)
         seed_streams();
+    // rule: FREEZE TIME counts down once per mission tick, on the entry level, before any level's
+    //   turn; every level's turn reads the one count (hand_over).
+    // tests: Mission.a_freeze_counts_down_once_a_tick_and_stops_foes_in_every_level
     root_.run_freeze_countdown(events);
 
     // Step 2: every awake level's turn, in index order, under its scope.
@@ -460,11 +466,13 @@ void Mission::tick(og::sim::SimEventLog& events)
         return;
 
     // Step 6: the stale-link sweep and the dead sweep of every awake level.
-    // plumbing: every awake level in index order, under its scope
+    // rule: At the end of a tick that did not end the mission every awake level, in index order and
+    //   under its scope, drops its links to dead walkers and sweeps its dead (sweep_level).
+    // tests: Mission.every_awake_level_is_swept_at_the_end_of_the_tick_and_a_sleeping_one_is_not
     for (int index = 0; index < level_count(); ++index)
     {
         // rule: Only an awake level is swept (a sleeping one has had no turn to leave anything).
-        // tests: Mission.a_sleeping_level_takes_no_turn_until_a_hero_arrives
+        // tests: Mission.every_awake_level_is_swept_at_the_end_of_the_tick_and_a_sleeping_one_is_not
         if (!awake(index))
             continue;
         GameWorld& level = *level_at(index);
@@ -690,6 +698,13 @@ void hand_over(GameWorld& from, GameWorld& to)
 void hand_settings(const GameWorld& root, GameWorld& member)
 {
     each_setting(root, member, [](auto& into, const auto& out) { into = out; });
+    // rule: The mission's rule bits of type (free exit, generators, protected characters, tower,
+    //   scripted) are the entry level's, stamped on every other level with the settings; INTERIOR
+    //   is the level's own and is kept. The stamp is made again after a load clears the level.
+    // tests: Mission.a_level_added_to_a_mission_takes_the_roots_services_bindings_and_settings
+    // tests: Mission.handing_the_settings_again_after_a_load_restores_the_missions_rules
+    member.type = static_cast<char>((member.type & GameWorld::TYPE_INTERIOR) |
+                                    (root.type & GameWorld::TYPE_MISSION_RULES));
 }
 
 void for_each_level(GameWorld& world, const std::function<void(GameWorld&)>& fn)
@@ -744,21 +759,32 @@ MissionLevelScope::MissionLevelScope(GameWorld& level)
 {
     assert(current_game != nullptr && "a level scope needs the installed gameplay context");
     GameWorld* current = current_game->world;
+    GameWorld& root = root_of(level);
+    Mission* mission = root.mission();
+    // rule: The mission records which level holds its state: the root outside every scope, the
+    //   level a scope entered inside one; a lone world holds its own.
+    // tests: Mission.a_scope_hands_the_missions_state_to_the_level_and_back
+    // tests: Mission.only_the_level_that_holds_the_missions_state_may_be_current
+    GameWorld* const holder = (mission != nullptr) ? mission->holder_ : &level;
+    assert((current == nullptr || &root_of(*current) != &root || current == holder) &&
+           "a level of the mission is current only while it holds the mission's state");
     // rule: Entering the level that is already "the world" does nothing.
     // tests: Mission.a_scope_hands_the_missions_state_to_the_level_and_back
     if (current == &level)
         return;
-    GameWorld& root = root_of(level);
-    // rule: The mission's state is held by the level being run, else by the root: a scope takes it
-    //   from the current world when that is a level of the same mission, else from the root.
-    // tests: Mission.a_scope_hands_the_missions_state_to_the_level_and_back
-    holder_ = (current != nullptr && &root_of(*current) == &root) ? current : &root;
+    mission_ = mission;
+    holder_ = holder;
     entered_ = &level;
     previous_ = current;
-    // rule: (the same rule: the root entered from outside its mission already holds the state)
+    // rule: (the same rule: the state goes from the level that holds it to the level entered; the
+    //   root entered from outside its mission already holds it)
     // tests: Mission.a_scope_hands_the_missions_state_to_the_level_and_back
     if (holder_ != entered_)
         hand_over(*holder_, level);
+    // rule: (the same rule: the level entered holds the state until the scope ends)
+    // tests: Mission.only_the_level_that_holds_the_missions_state_may_be_current
+    if (mission_ != nullptr)
+        mission_->holder_ = &level;
     current_game->world = &level;
     log_ = current_game->sim_events;
     // plumbing: a context with no event log has nothing to stamp
@@ -778,6 +804,10 @@ MissionLevelScope::~MissionLevelScope()
     // tests: Mission.a_scope_hands_the_missions_state_to_the_level_and_back
     if (holder_ != entered_)
         hand_over(*entered_, *holder_);
+    // rule: (the same rule: the level that held the state holds it again)
+    // tests: Mission.only_the_level_that_holds_the_missions_state_may_be_current
+    if (mission_ != nullptr)
+        mission_->holder_ = holder_;
     current_game->world = previous_;
     // plumbing: a context with no event log has nothing to stamp
     if (log_ != nullptr)

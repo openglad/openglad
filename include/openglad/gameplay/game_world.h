@@ -544,6 +544,13 @@ public:
     [[nodiscard]] std::optional<std::pair<std::int32_t, std::int32_t>>
     nearest_landing_cell(walker& ob, int target_floor, std::int32_t cx, std::int32_t cy,
                          std::int32_t rings, bool avoid_air);
+    // How many rings the landing search looks out: a stair arrival 2, a fall 4 (and so does any
+    // other move to another level of a mission).
+    static constexpr std::int32_t kStairLandingRings = 2;
+    static constexpr std::int32_t kFallLandingRings = 4;
+    // True when grid cell (cx, cy) of `target_floor` is air; false off the grid. The landing
+    // search's "never onto air" asks this. Defined in walker.cpp.
+    [[nodiscard]] bool air_cell(int target_floor, std::int32_t cx, std::int32_t cy) const;
     // Delayed spawns are intangible (out of the obmap), so entity probes
     // cannot see them. True when any live dormant walker's footprint overlaps
     // probe's bbox on probe's floor — the check spawn placements use so a new

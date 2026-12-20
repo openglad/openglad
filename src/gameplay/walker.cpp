@@ -3219,8 +3219,8 @@ void walker::change_floor(short new_floor)
 // candidates (cascading further down is their normal behavior). Performs the
 // floor change + nudge (set_floor before setxy: the obmap is floor-keyed)
 // and returns true when a cell is found.
-inline constexpr std::int32_t kFallNudgeRadius = 4;
-inline constexpr std::int32_t kStairNudgeRadius = 2;
+inline constexpr std::int32_t kFallNudgeRadius = GameWorld::kFallLandingRings;
+inline constexpr std::int32_t kStairNudgeRadius = GameWorld::kStairLandingRings;
 std::optional<std::pair<std::int32_t, std::int32_t>>
 GameWorld::nearest_landing_cell(walker& ob, int target_floor, std::int32_t cx, std::int32_t cy,
                                 std::int32_t rings, bool avoid_air)
@@ -3267,7 +3267,7 @@ GameWorld::nearest_landing_cell(walker& ob, int target_floor, std::int32_t cx, s
 				// tests: ZAxis.stair_nudge_never_lands_on_air
 				// tests: ZAxis.stair_up_into_occupied_cell_lands_beside_the_blocker
 				// tests: ZAxis.air_fall_over_wall_lands_on_nearest_passable_cell
-				if (avoid_air && g.data[static_cast<std::size_t>(nx + ny * g.w)] == PIX_AIR)
+				if (avoid_air && air_cell(target_floor, nx, ny))
 					continue;
 				const std::int32_t px = nx * GRID_SIZE;
 				const std::int32_t py = ny * GRID_SIZE;
@@ -3287,6 +3287,13 @@ GameWorld::nearest_landing_cell(walker& ob, int target_floor, std::int32_t cx, s
 		}
 	}
 	return std::nullopt;
+}
+
+bool GameWorld::air_cell(int target_floor, std::int32_t cx, std::int32_t cy) const
+{
+	const PixieData& g = grid_for_floor(target_floor);
+	return g.valid() && cx >= 0 && cy >= 0 && cx < g.w && cy < g.h &&
+	       g.data[static_cast<std::size_t>(cx + cy * g.w)] == PIX_AIR;
 }
 
 static bool land_on_nearest_clear_cell(GameWorld& w, walker& faller,

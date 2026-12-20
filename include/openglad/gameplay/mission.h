@@ -83,12 +83,19 @@ public:
     Mission& operator=(Mission&&) = delete;
 
     // Adds `level` as the next level (index = the count so far). It is told
-    // its root, given the root's entity services, the mission rule bits of
-    // the root's type (keeping its own INTERIOR bit) and the session's
-    // settings (hand_settings); the root's entity-id counter moves past every
-    // id the level already uses. Refused (null, the level is destroyed) when
-    // the mission already holds kMaxLevels levels, or when `level` is null,
-    // the root of a mission or a level of one.
+    // its root and given the root's entity services, context bindings and
+    // settings (hand_settings, which also stamps the mission rule bits of
+    // the root's type and keeps the level's own INTERIOR bit).
+    //
+    // A level joins a mission empty, and its content is loaded after: from
+    // then on every entity made in it draws its id from the root's counter,
+    // so ids stay unique across the mission. A load clears the world it loads
+    // into (type and settings included), so call hand_settings again once
+    // the level's file is in.
+    //
+    // Refused (null, the level is destroyed) when the mission already holds
+    // kMaxLevels levels, or when `level` is null, the root of a mission, a
+    // level of one, or already holds an entity (in any of its lists).
     GameWorld* add_level(std::unique_ptr<GameWorld> level);
 
     [[nodiscard]] int level_count() const noexcept;
@@ -106,10 +113,13 @@ public:
     [[nodiscard]] TransferOutcome last_outcome(std::uint32_t entity_id) const noexcept;
 
     // The mission's tick (docs/multi-level-design.md section 5), run by the
-    // root's GameWorld::tick() while the root holds the mission's state.
+    // root's GameWorld::tick() while the root holds the mission's state, that
+    // is outside every MissionLevelScope of its levels. A tick from inside one
+    // is a programming error (asserted; a release build does nothing).
     void tick(og::sim::SimEventLog& events);
 
 private:
+    friend class MissionLevelScope;
     friend bool request_transfer(walker& mover, GameWorld& target, std::int16_t x,
                                  std::int16_t y, TransferKind kind);
     friend bool move_now(walker& mover, GameWorld& target, std::int16_t x, std::int16_t y);
@@ -125,6 +135,9 @@ private:
     [[nodiscard]] short census() const;
 
     GameWorld& root_;
+    // The level that holds the mission's state (design 4.2): the root outside
+    // every MissionLevelScope, the level a scope entered inside one.
+    GameWorld* holder_;
     std::vector<std::unique_ptr<GameWorld>> members_;
     std::uint32_t awake_ = 1;  // bit i: level i is awake
     std::vector<TransferRequest> transfers_;
@@ -162,7 +175,10 @@ Mission& make_root(GameWorld& world);
 // rest copied. `from` and `to` are two different levels of one mission.
 void hand_over(GameWorld& from, GameWorld& to);
 // Copies the settings the sim only reads from the root to a member, so a
-// member that is not being run (drawing reads it) shows the session's values.
+// member that is not being run (drawing reads it) shows the session's values,
+// and stamps the mission rule bits of the root's type on it (the member keeps
+// its own INTERIOR bit). add_level calls it; call it again after loading a
+// level's file into a member and after a snapshot is applied.
 void hand_settings(const GameWorld& root, GameWorld& member);
 
 // Runs fn on every level of `world`'s mission, in index order, each under its
@@ -183,10 +199,12 @@ bool move_now(walker& mover, GameWorld& target, std::int16_t x, std::int16_t y);
 // Makes `level` "the world" for running code (design 4.4): on entry the
 // mission's state is handed from the level that holds it to `level`,
 // current_game->world points at `level` and the event log is stamped with
-// its index; on exit all three go back. The holder is current_game->world
-// when that is a level of the same mission, else the mission's root (which
-// holds the state outside a level's turn). Entering the level that is
-// already current does nothing. Never installs a second GameplayContext.
+// its index; on exit all three go back. The mission records which level
+// holds its state (the root outside every scope); a world that is current
+// when a scope opens and belongs to the same mission must be that level
+// (asserted: a level made current without a scope does not hold the state).
+// Entering the level that is already current does nothing. Never installs a
+// second GameplayContext.
 class MissionLevelScope
 {
 public:
@@ -198,6 +216,7 @@ public:
     MissionLevelScope& operator=(MissionLevelScope&&) = delete;
 
 private:
+    Mission* mission_ = nullptr;     // null for a lone world
     GameWorld* entered_ = nullptr;   // null: the scope does nothing
     GameWorld* holder_ = nullptr;    // the level that held the state
     GameWorld* previous_ = nullptr;  // current_game->world before
