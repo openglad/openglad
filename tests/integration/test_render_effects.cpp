@@ -22,6 +22,7 @@
 #include <openglad/interface/render/view.h>
 #include <openglad/interface/screen.h>
 #include <openglad/resources/gparser.h>
+#include <openglad/core/colors.h>
 #include <openglad/core/pixdefs.h>
 #include <openglad/core/terrain_types.h>
 #include <openglad/core/runtime_trace.h>
@@ -8209,7 +8210,7 @@ private:
     }
 
     StoryBuild build_;
-    short saved_id_;
+    int saved_id_;
     std::vector<GameWorld*> levels_;
 };
 
@@ -8908,8 +8909,8 @@ TEST_F(RenderEffects, a_stair_step_in_the_stack_glides_and_a_pad_to_another_stac
             GameWorld* const high = add_member_level(kStoryLevelId + 11, tile(PIX_COBBLE_1));
             ASSERT_NE(nullptr, low);
             ASSERT_NE(nullptr, high);
-            low->above_link = GameWorld::StackLink{high->id, 0, 0};
-            high->below_link = GameWorld::StackLink{low->id, 0, 0};
+            low->above_link = GameWorld::StackLink{static_cast<short>(high->id), 0, 0};
+            high->below_link = GameWorld::StackLink{static_cast<short>(low->id), 0, 0};
             other_top = og::mission::index_of(*high);
             walker* const w = s.add(0, Order::Living, FAMILY_SOLDIER, 160, 120);
             ASSERT_NE(nullptr, w);
@@ -9210,7 +9211,7 @@ TEST_F(RenderEffects, draw_planes_are_the_floors_of_a_world_or_the_levels_of_a_s
         EXPECT_EQ(0, top.dy);
     }
     world.set_floor_count(1);
-    const short saved_id = world.id;
+    const int saved_id = world.id;
     world.id = kStoryLevelId;
     GameWorld* const middle = add_member_level(kStoryLevelId + 1, tile(PIX_GRASS1));
     GameWorld* const top = add_member_level(kStoryLevelId + 2, tile(PIX_GRASS1));
@@ -9218,10 +9219,10 @@ TEST_F(RenderEffects, draw_planes_are_the_floors_of_a_world_or_the_levels_of_a_s
     ASSERT_NE(nullptr, middle);
     ASSERT_NE(nullptr, top);
     ASSERT_NE(nullptr, apart);
-    world.above_link = GameWorld::StackLink{middle->id, -1, 0};
-    middle->below_link = GameWorld::StackLink{world.id, 1, 0};
-    middle->above_link = GameWorld::StackLink{top->id, 0, -2};
-    top->below_link = GameWorld::StackLink{middle->id, 0, 2};
+    world.above_link = GameWorld::StackLink{static_cast<short>(middle->id), -1, 0};
+    middle->below_link = GameWorld::StackLink{static_cast<short>(world.id), 1, 0};
+    middle->above_link = GameWorld::StackLink{static_cast<short>(top->id), 0, -2};
+    top->below_link = GameWorld::StackLink{static_cast<short>(middle->id), 0, 2};
     {
         const DrawPlanes stack(*middle);
         EXPECT_EQ(3, stack.count());
