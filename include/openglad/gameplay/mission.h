@@ -123,7 +123,12 @@ private:
     friend bool request_transfer(walker& mover, GameWorld& target, std::int16_t x,
                                  std::int16_t y, TransferKind kind);
     friend bool move_now(walker& mover, GameWorld& target, std::int16_t x, std::int16_t y);
+    friend void carry_mission(GameWorld& from, GameWorld& to);
 
+    // Makes `member` a level of this mission: its root, the root's entity
+    // services, context bindings and settings.
+    void bind_member(GameWorld& member);
+    static void rehome(GameWorld& from, GameWorld& to);
     bool queue(const TransferRequest& request);
     void apply_transfers();
     TransferOutcome apply(const TransferRequest& request);
@@ -180,6 +185,18 @@ void hand_over(GameWorld& from, GameWorld& to);
 // its own INTERIOR bit). add_level calls it; call it again after loading a
 // level's file into a member and after a snapshot is applied.
 void hand_settings(const GameWorld& root, GameWorld& member);
+
+// Carries the mission `from` owns to `to` (design 4.1), for the steps that
+// carry a loaded world's content into another world (the level load's commit,
+// LevelRuntimeData::attach_world, the staged-lobby adoption): `to`'s old
+// mission is dropped, every other level of `from`'s mission becomes a level
+// of `to`'s, with its awake flag and the queued moves, told its new root and
+// given `to`'s entity services, context bindings and settings; `from` is left
+// a lone world. Call it after `to` has its services, bindings and settings.
+// `from` with no mission leaves `to` with none. Neither world may be a level
+// of another world's mission, and the mission is carried outside every
+// level's scope (asserted).
+void carry_mission(GameWorld& from, GameWorld& to);
 
 // Runs fn on every level of `world`'s mission, in index order, each under its
 // MissionLevelScope; on a world with no mission, on the world itself.

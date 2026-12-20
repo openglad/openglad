@@ -8,9 +8,11 @@
 
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <list>
 #include <string>
+#include <vector>
 
 class GameWorld;
 class PixieData;
@@ -42,10 +44,80 @@ enum class LevelFileIoError {
     SerializeFailed
 };
 
+// Reads one level file into `world` (cleared first) and never opens another
+// level's file. A version-12 file carries the level's two stack links
+// (docs/multi-level-design.md 3.1).
 bool load_level(const std::string& path,
                 GameWorld& world,
                 LevelFileMetadata& metadata,
                 LevelFileIoError* out_error = nullptr);
+
+// --- A mission of several levels (docs/multi-level-design.md 3.3) ------------
+
+// Why a mission did not load, or why a link of it was dropped.
+enum class MissionLoadError : std::uint8_t {
+    None = 0,
+    LevelFile,         // a level's file did not load (file_error says why)
+    MissingLevel,      // a stack link names a level whose file cannot be read
+    NotInterior,       // a stack link names a level that is not interior
+    LinkEndsDisagree,  // the two ends of a stack link do not name each other
+    TooManyLevels,     // the mission would hold more than 32 levels
+};
+
+// Strict: any of the errors above fails the whole load (play). Lenient: a
+// stack link with a broken target or a disagreeing end is dropped, and a
+// level past the 32nd is left out, each reported (the level editor).
+enum class MissionLoadMode : std::uint8_t { Strict, Lenient };
+
+// Which way a level of the mission named the level it could not have.
+enum class MissionLinkKind : std::uint8_t { Below, Above, Pad };
+
+// One link or pad the lenient load dropped. A dropped stack link is set to no
+// link in the loaded level; a dropped pad stays, and names a level that is
+// not in the mission.
+struct DroppedMissionLink {
+    int level_id = 0;   // the level that holds the link or the pad
+    MissionLinkKind kind = MissionLinkKind::Below;
+    int target_id = 0;  // the level it names
+    MissionLoadError why = MissionLoadError::None;
+};
+
+struct MissionLoadReport {
+    MissionLoadError error = MissionLoadError::None;
+    LevelFileIoError file_error = LevelFileIoError::None;
+    // The level whose file did not load, or that holds the failing link or
+    // pad; for a link or a pad, target_id is the level it names (else 0).
+    int level_id = 0;
+    int target_id = 0;
+    // The file metadata of every level but the entry, in mission index order:
+    // level i's is at [i - 1].
+    std::vector<LevelFileMetadata> member_metadata;
+    std::vector<DroppedMissionLink> dropped;
+};
+
+// Loads level `entry_id` (scen<entry_id>.fss) into `root` with load_level,
+// then its mission: breadth first, every interior level named by a stack link
+// or an exit pad of a level already in it, each into a new world added to
+// root's mission before its file is read (so its entities take their ids
+// from the root's counter). Order: the entry level is index 0, then the
+// levels in the order they are found: a level's below link, its above link,
+// then its exit pads in object order. A pad naming a level that is not
+// interior, or has no file, pulls nothing in (it leads out of the mission).
+// Then every stack link must agree with its other end. A level with no link
+// and no pad into a mission stays a lone world (no mission object).
+// While a level's file is read, the installed gameplay context (if any)
+// points at that level; it is restored on return. On failure `root` is
+// cleared (no mission, no content) and `report` says why.
+bool load_mission(int entry_id,
+                  GameWorld& root,
+                  LevelFileMetadata& metadata,
+                  MissionLoadReport* report = nullptr,
+                  MissionLoadMode mode = MissionLoadMode::Strict);
+
+// The grid name of level `level_id`, which also names the planes derived from
+// it: "scen%04d" up to 9999, "lv%05d" above (both fit the file's 8-byte grid
+// field).
+std::string level_grid_name(int level_id);
 
 bool load_level(const std::string& path,
                 GameWorld& world,
@@ -85,7 +157,7 @@ bool save_grid_file(const char* gridname, const PixieData& grid);
 // to the appended user-path mount. Same payload/PNG writers as save_level,
 // so the v9/v10/v11 version cascade is preserved (multifloor floors emit
 // v10/v11 automatically). metadata.grid_file may be left empty: it defaults
-// to the 8-char grid-field convention "scen{:04d}" (id <= 9999).
+// to level_grid_name(id).
 bool save_level_to_user_dir(GameWorld& world,
                             int id,
                             const LevelFileMetadata& metadata,
@@ -100,8 +172,8 @@ bool save_level_to_user_dir(GameWorld& world,
 // is ambiguous and the loader treats decor loss as cosmetic.
 bool tower_floor_files_exist(int id);
 
-// Remove scen{id}.fss plus every derived grid/decor PNG ("scen{:04d}*.png")
-// for the id from user_path. Returns true when anything was removed — the
+// Remove scen{id}.fss plus every derived grid/decor PNG (level_grid_name(id)
+// and its "_f"/"_d" planes) for the id from user_path. Returns true when anything was removed — the
 // run-start prune loop `for (id = 701; delete_tower_floor_files(id); ++id)`
 // relies on the first missing floor returning false (floors are contiguous).
 bool delete_tower_floor_files(int id);
@@ -112,5 +184,14 @@ LevelFileIoError load_scenario_title_with_error(const char* filename,
 
 // Read a scenario title from a .fss file. Returns "none" on failure.
 std::string load_scenario_title(const char* filename);
+
+// Read the type byte of scen/<filename>.fss from its header alone (the raw
+// byte, SCEN_TYPE_GENERATED included). A version-2 to 4 file has none and
+// reads as 0; a version this build cannot read is UnsupportedVersion.
+LevelFileIoError load_scenario_type_with_error(const char* filename,
+                                               unsigned char& out_type);
+
+// True when scen<level_id>.fss reads and is marked SCEN_TYPE_INTERIOR.
+bool level_is_interior(int level_id);
 
 } // namespace og::data

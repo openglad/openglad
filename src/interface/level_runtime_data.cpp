@@ -29,6 +29,7 @@
 #include <openglad/gameplay/smooth.h>
 #include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/gameplay_context.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/core/constants.h>
 #include <openglad/core/util.h>
 
@@ -246,6 +247,8 @@ void replace_loaded_world_state(LevelRuntimeData* level, GameWorld& loaded_world
     dst.par_value = loaded_world.par_value;
     dst.time_bonus_limit = loaded_world.time_bonus_limit;
     dst.difficulty = loaded_world.difficulty;
+    dst.below_link = loaded_world.below_link;
+    dst.above_link = loaded_world.above_link;
     dst.level_done = loaded_world.level_done;
     dst.game_ended = loaded_world.game_ended;
     dst.completion_events_emitted = loaded_world.completion_events_emitted;
@@ -309,6 +312,9 @@ void replace_loaded_world_state(LevelRuntimeData* level, GameWorld& loaded_world
     // through a dangling pointer. Same borrowed-pointer bug as the stale grid
     // target in issue #12, one member over.
     dst.rebind_smoothers();
+    // The other levels of the loaded world's mission come along last, once
+    // dst holds its services, bindings and settings: each is handed them.
+    og::mission::carry_mission(loaded_world, dst);
 }
 
 
@@ -580,6 +586,8 @@ void LevelRuntimeData::attach_world(GameWorld* world)
         next_world->par_value = old_world->par_value;
         next_world->time_bonus_limit = old_world->time_bonus_limit;
         next_world->difficulty = old_world->difficulty;
+        next_world->below_link = old_world->below_link;
+        next_world->above_link = old_world->above_link;
         next_world->level_done = old_world->level_done;
         next_world->game_ended = old_world->game_ended;
         next_world->completion_events_emitted = old_world->completion_events_emitted;
@@ -648,6 +656,10 @@ void LevelRuntimeData::attach_world(GameWorld* world)
         install_world_detach_callback(world_, this);
     else
         world_->set_detach_callback({});
+    // The old world's mission comes along with its content, once the new
+    // world holds its services, bindings and settings.
+    if (old_world != nullptr)
+        og::mission::carry_mission(*old_world, *world_);
 }
 
 walker* LevelRuntimeData::add_ob(Order order, std::int32_t family, bool atstart)
@@ -800,9 +812,6 @@ bool LevelRuntimeData::load()
 
     wire_world_entity_services(world_, this, hooks_);
 
-    // Build up the file name (scen#.fss)
-    std::string thefile = std::format("scen{}.fss", world().id);
-
     og::data::LevelFileMetadata loaded_metadata;
     loaded_metadata.grid_file = grid_file;
     loaded_metadata.description = description;
@@ -820,10 +829,25 @@ bool LevelRuntimeData::load()
     wire_world_entity_services(&loaded_world, this, hooks_);
     world_binding.bind(&loaded_world);
 
-    og::data::LevelFileIoError io_error = og::data::LevelFileIoError::None;
-    if (!og::data::load_level(thefile, loaded_world, loaded_metadata, &io_error))
+    // The level (scen#.fss) and every other level of its mission; a level
+    // with none loads alone, as before.
+    og::data::MissionLoadReport mission_report;
+    if (!og::data::load_mission(world().id, loaded_world, loaded_metadata, &mission_report))
     {
-        last_io_error_ = map_level_file_error(io_error);
+        // A broken mission (a stack link to a missing or non-interior level,
+        // two ends that disagree, too many levels) is a level that will not
+        // parse. (A file that did not load has said why already.)
+        if (mission_report.error == og::data::MissionLoadError::LevelFile)
+        {
+            last_io_error_ = map_level_file_error(mission_report.file_error);
+        }
+        else
+        {
+            LogError("Mission of level {} did not load: error {} at level {}, link to {}\n",
+                     world().id, static_cast<int>(mission_report.error),
+                     mission_report.level_id, mission_report.target_id);
+            last_io_error_ = IoError::ParseFailed;
+        }
         return false;
     }
 

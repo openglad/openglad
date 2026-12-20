@@ -16,11 +16,13 @@
 #include <openglad/resources/packs.h>
 #include <openglad/resources/io_common.h>
 #include <openglad/core/campaign_ids.h>
+#include <openglad/core/constants.h>
 #include <openglad/core/util.h>
 #include <openglad/resources/campaign_metadata.h>
 #include <openglad/resources/filesystem.h>
 #include <openglad/resources/gloader.h>
 #include <openglad/resources/gparser.h>
+#include <openglad/resources/level_file_io.h>
 #include <openglad/resources/zip_api.h>
 
 #include <algorithm>
@@ -392,69 +394,56 @@ std::list<std::string> list_campaigns()
     return ls;
 }
 
-std::list<int> list_levels()
-{
-    std::list<std::string> ls = list_files("scen/");
-    std::list<int> result;
-    for(auto e = ls.begin(); e != ls.end(); )
-    {
-        size_t pos = e->rfind(".fss");
-        if(pos == std::string::npos)
-        {
-            // Not a scen file
-            e = ls.erase(e);
-            continue;
-        }
-        else
-        {
-            *e = e->substr(0, pos);
-            if(e->substr(0, 4) != "scen")
-            {
-                e = ls.erase(e);
-                continue;
-            }
-            *e = e->substr(4, std::string::npos);
-            const auto id = parse_int_strict(*e);
-            if (id && *id > 0)
-                result.push_back(*id);
-        }
-        e++;
-    }
+namespace {
 
-    result.sort();
-    return result;
-}
-
-std::vector<int> list_levels_v()
+// The numbers of the scen<N>.fss files in scen/ (N > 0), ascending. With
+// `playable_only`, a level whose header marks it interior is left out: it
+// belongs to whichever mission reaches it and is never listed on its own. A
+// file whose header does not read stays listed, as before.
+std::vector<int> scan_level_numbers(bool playable_only)
 {
-    std::list<std::string> ls = list_files("scen/");
     std::vector<int> result;
-    for(auto e = ls.begin(); e != ls.end(); )
+    for (const std::string& name : list_files("scen/"))
     {
-        size_t pos = e->rfind(".fss");
-        if(pos == std::string::npos)
-        {
-            e = ls.erase(e);
+        const size_t pos = name.rfind(".fss");
+        // Not a scen file
+        if (pos == std::string::npos)
             continue;
-        }
-        else
-        {
-            *e = e->substr(0, pos);
-            if(e->substr(0, 4) != "scen")
-            {
-                e = ls.erase(e);
-                continue;
-            }
-            *e = e->substr(4, std::string::npos);
-            const auto id = parse_int_strict(*e);
-            if (id && *id > 0)
-                result.push_back(*id);
-        }
-        e++;
+        const std::string stem = name.substr(0, pos);
+        if (stem.substr(0, 4) != "scen")
+            continue;
+        const auto id = parse_int_strict(stem.substr(4, std::string::npos));
+        if (!id || *id <= 0)
+            continue;
+        unsigned char type = 0;
+        if (playable_only &&
+            og::data::load_scenario_type_with_error(stem.c_str(), type) ==
+                og::data::LevelFileIoError::None &&
+            (type & static_cast<unsigned char>(SCEN_TYPE_INTERIOR)) != 0)
+            continue;
+        result.push_back(*id);
     }
 
     std::sort(result.begin(), result.end());
     return result;
+}
+
+} // namespace
+
+std::list<int> list_levels()
+{
+    const std::vector<int> levels = scan_level_numbers(true);
+    return std::list<int>(levels.begin(), levels.end());
+}
+
+std::vector<int> list_levels_v()
+{
+    return scan_level_numbers(true);
+}
+
+std::vector<int> list_all_level_numbers()
+{
+    return scan_level_numbers(false);
 }
 
 // ---------------------------------------------------------------------------
@@ -574,7 +563,8 @@ void delete_level(int id)
         std::error_code ec;
         std::filesystem::remove(path, ec);
         // Delete terrain file
-        path = std::format("{}temp/pix/scen{:04d}.png", get_user_path(), id);
+        path = std::format("{}temp/pix/{}.png", get_user_path(),
+                           og::data::level_grid_name(id));
         std::filesystem::remove(path, ec);
         return true;
     });

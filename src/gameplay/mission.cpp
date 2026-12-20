@@ -196,6 +196,13 @@ GameWorld* Mission::add_level(std::unique_ptr<GameWorld> level)
         !level->dead_list.empty())
         return nullptr;
     GameWorld& member = *level;
+    bind_member(member);
+    members_.push_back(std::move(level));
+    return &member;
+}
+
+void Mission::bind_member(GameWorld& member)
+{
     member.mission_root_ = &root_;
     member.entity_factory = root_.entity_factory;
     member.entity_configurator = root_.entity_configurator;
@@ -205,8 +212,40 @@ GameWorld* Mission::add_level(std::unique_ptr<GameWorld> level)
     member.gameplay_sim_events_ = root_.gameplay_sim_events_;
     member.gameplay_config_ = root_.gameplay_config_;
     hand_settings(root_, member);
-    members_.push_back(std::move(level));
-    return &member;
+}
+
+void Mission::rehome(GameWorld& from, GameWorld& to)
+{
+    // plumbing: a world carried into itself keeps its mission
+    if (&from == &to)
+        return;
+    assert(from.mission_root_ == nullptr && to.mission_root_ == nullptr &&
+           "a mission is carried between two worlds that are no level of another's");
+    // rule: Carrying a loaded world's content into another world carries its mission too: the
+    //   destination's old mission is dropped, and a source with no mission leaves the destination
+    //   a lone world.
+    // tests: MissionFiles.loading_a_mission_through_the_level_runtime_carries_it_into_its_world
+    // tests: MissionFiles.attaching_another_world_carries_the_mission_and_leaves_the_old_world_lone
+    to.mission_.reset();
+    if (from.mission_ == nullptr)
+        return;
+    Mission& old = *from.mission_;
+    assert(old.holder_ == &from && "a mission is carried outside every level's scope");
+    Mission& carried = make_root(to);
+    carried.members_ = std::move(old.members_);
+    carried.awake_ = old.awake_;
+    carried.transfers_ = std::move(old.transfers_);
+    carried.outcomes_ = std::move(old.outcomes_);
+    // The levels drew their entity ids from the old root's counter.
+    to.next_entity_id_ = std::max(to.next_entity_id_, from.next_entity_id_);
+    // rule: Every level a carried mission holds is told its new root and given the new root's
+    //   entity services, context bindings and settings; the source is left a lone world.
+    // tests: MissionFiles.loading_a_mission_through_the_level_runtime_carries_it_into_its_world
+    // tests: MissionFiles.attaching_another_world_carries_the_mission_and_leaves_the_old_world_lone
+    // tests: MissionFiles.adopting_a_staged_mission_carries_it_with_the_staged_settings
+    for (auto& member : carried.members_)
+        carried.bind_member(*member);
+    from.mission_.reset();
 }
 
 int Mission::level_count() const noexcept
@@ -705,6 +744,11 @@ void hand_settings(const GameWorld& root, GameWorld& member)
     // tests: Mission.handing_the_settings_again_after_a_load_restores_the_missions_rules
     member.type = static_cast<char>((member.type & GameWorld::TYPE_INTERIOR) |
                                     (root.type & GameWorld::TYPE_MISSION_RULES));
+}
+
+void carry_mission(GameWorld& from, GameWorld& to)
+{
+    Mission::rehome(from, to);
 }
 
 void for_each_level(GameWorld& world, const std::function<void(GameWorld&)>& fn)

@@ -10,8 +10,8 @@
  *   - v<=10 files load with invalid (absent) decor planes;
  *   - hostile-file hardening: dim-mismatched planes are dropped, bytes
  *     >= DECOR_MAX clamp to DECOR_NONE;
- *   - the version gate: v12 refuses cleanly (the same refusal an OLD engine
- *     gives a v11 file — the whole point of the version tick).
+ *   - the version gate: v13 refuses cleanly (the same refusal an OLD engine
+ *     gives a v12 file — the whole point of the version tick).
  */
 #include "../test_game_world_fixture.h"
 
@@ -314,22 +314,22 @@ TEST_F(DecorFormatTest, decor_bytes_beyond_registry_clamp_to_none)
            "would be OOB)";
 }
 
-// The version gate. kScenarioVersion is now 11: a v11 header passes the gate
-// (round-trip test above proves it), and a v12 file refuses cleanly with
-// UnsupportedVersion — the exact refusal a v10-era engine gives our v11
-// files, which is why decor levels tick the version instead of silently
-// losing their blocking decor on old engines.
-TEST_F(DecorFormatTest, version_12_refused_cleanly_version_11_is_current)
+// The version gate. kScenarioVersion is now 12 (the stack links of a level
+// of a mission; test_mission_files.cpp round-trips it): a v13 file refuses
+// cleanly with UnsupportedVersion — the exact refusal a v10-era engine gives
+// our v11 files, which is why decor levels tick the version instead of
+// silently losing their blocking decor on old engines.
+TEST_F(DecorFormatTest, version_13_refused_cleanly_version_12_is_current)
 {
     create_dir(get_user_path() + "scen");
-    const unsigned char v12[] = {'F', 'S', 'S', 12};
-    ASSERT_TRUE(og::resources::write_file("scen/dfmt_v12.fss", v12,
-                                          sizeof(v12)));
+    const unsigned char v13[] = {'F', 'S', 'S', 13};
+    ASSERT_TRUE(og::resources::write_file("scen/dfmt_v13.fss", v13,
+                                          sizeof(v13)));
 
     GameWorld loaded(0);
     LevelFileMetadata metadata;
     LevelFileIoError err = LevelFileIoError::None;
-    EXPECT_FALSE(og::data::load_level("dfmt_v12.fss", loaded, metadata, &err));
+    EXPECT_FALSE(og::data::load_level("dfmt_v13.fss", loaded, metadata, &err));
     EXPECT_EQ(LevelFileIoError::UnsupportedVersion, err)
         << "one version past current must refuse with the clean log path";
 }

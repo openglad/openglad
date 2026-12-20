@@ -102,8 +102,14 @@ enum class ArchiveIoError {
 [[nodiscard]] CampaignPackageIoError unmount_campaign_package_with_error(const std::string& id);
 [[nodiscard]] CampaignPackageIoError remount_campaign_package_with_error();
 std::list<std::string> list_campaigns();
+// The playable levels of the mounted package, ascending: every scen<N>.fss
+// with N > 0 except interior levels, which belong to whichever mission
+// reaches them and are never listed on their own.
 std::list<int> list_levels();
 std::vector<int> list_levels_v();
+// Every level number in the mounted package, interior levels included,
+// ascending: a number in this list is taken.
+std::vector<int> list_all_level_numbers();
 
 void restore_default_campaigns();
 void restore_default_settings();

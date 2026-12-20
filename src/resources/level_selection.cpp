@@ -25,6 +25,7 @@
 #include <openglad/core/order.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/resources/campaign_metadata.h>
@@ -77,15 +78,35 @@ std::map<std::pair<std::string, int>, std::vector<int>>& exit_cache()
     return cache;
 }
 
-// Destinations of every FAMILY_EXIT treasure in one level of the mounted
-// campaign, sorted and deduplicated — the getLevelStats exit scan, lifted
-// here so the SDL-free clients reach it. A scan is a full .fss parse
-// (walkers included), so results are memoized per (mounted campaign, level)
-// until clear_level_exit_cache(); a level that will not load answers no
-// exits. The load rides the same two scoped bindings LevelRuntimeData::load
-// installs: current_game->world points at the world being built (the level
-// scripts' spawn hooks resolve it) and load-time rolls come from the
-// throwaway world's own rng, never the session's.
+std::map<std::pair<std::string, int>, bool>& interior_cache()
+{
+    static std::map<std::pair<std::string, int>, bool> cache;
+    return cache;
+}
+
+// Whether a level of the mounted campaign is interior (a header read,
+// memoized beside the exit scans and cleared with them).
+bool interior_level(int level_id)
+{
+    auto& cache = interior_cache();
+    const auto key = std::make_pair(get_mounted_campaign(), level_id);
+    const auto found = cache.find(key);
+    if (found != cache.end())
+        return found->second;
+    return cache.emplace(key, level_is_interior(level_id)).first->second;
+}
+
+// The exits of the mission a level of the mounted campaign starts: the
+// destinations of every FAMILY_EXIT treasure, in any level of the mission,
+// that leads out of it (a pad to a level of the mission is a door inside
+// it), sorted and deduplicated — the getLevelStats exit scan, lifted here so
+// the SDL-free clients reach it. A scan is a full .fss parse of every level
+// of the mission (walkers included), so results are memoized per (mounted
+// campaign, level) until clear_level_exit_cache(); a mission that will not
+// load answers no exits. The load rides the same two scoped bindings
+// LevelRuntimeData::load installs: current_game->world points at the world
+// being built (the level scripts' spawn hooks resolve it) and load-time rolls
+// come from the throwaway world's own rng, never the session's.
 const std::vector<int>& level_exits(int level_id)
 {
     auto& cache = exit_cache();
@@ -110,15 +131,19 @@ const std::vector<int>& level_exits(int level_id)
         set_gameplay_rng_override(&scan_rng);
 
     LevelFileMetadata metadata;
-    if (load_level(std::format("scen{}.fss", level_id), world, metadata))
+    if (load_mission(level_id, world, metadata))
     {
-        for (auto& uptr : world.fxlist)
+        for (int index = 0; index < og::mission::level_count(world); ++index)
         {
-            walker* ob = uptr.get();
-            if (ob->query_order() == Order::Treasure &&
-                ob->family() == FAMILY_EXIT)
+            for (auto& uptr : og::mission::level_at(world, index)->fxlist)
             {
-                exits.push_back(ob->stats()->level());
+                walker* ob = uptr.get();
+                if (ob->query_order() == Order::Treasure &&
+                    ob->family() == FAMILY_EXIT &&
+                    og::mission::level_by_id(world, ob->stats()->level()) == nullptr)
+                {
+                    exits.push_back(ob->stats()->level());
+                }
             }
         }
         std::sort(exits.begin(), exits.end());
@@ -175,8 +200,10 @@ std::vector<int> accessible_levels(const SaveData& save)
         }
     }
 
-    // Convert to sorted vector
+    // Convert to sorted vector. An interior level is never accessible on its
+    // own: it is played as part of the mission that reaches it.
     std::vector<int> result(accessible.begin(), accessible.end());
+    std::erase_if(result, interior_level);
     std::sort(result.begin(), result.end());
     return result;
 }
@@ -201,6 +228,7 @@ bool level_selection_allowed(const SaveData& save, int level)
 void clear_level_exit_cache()
 {
     exit_cache().clear();
+    interior_cache().clear();
 }
 
 } // namespace og::data

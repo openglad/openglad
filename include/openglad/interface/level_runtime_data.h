@@ -302,7 +302,9 @@ std::string get_scenario_title(const char* filename);
 
 // Move a fully-loaded world's content into `level`'s attached world: entity
 // lists (with their owned guys), grid + decor + obmap + stacked floors, mode/
-// respawn state and the level scalars. This is LevelRuntimeData::load()'s own
+// respawn state, the level scalars and stack links, and last its mission (the
+// other levels, each handed the attached world's services, bindings and
+// settings; og::mission::carry_mission). This is LevelRuntimeData::load()'s own
 // commit step, exported for the staged-lobby adoption (og::server::
 // adopt_staged_world): screen::world_ is a reference, so a launch can only
 // adopt a staged world by CONTENT transfer through this same primitive.

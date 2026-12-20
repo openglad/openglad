@@ -21,8 +21,10 @@ namespace og::data {
 
 // The ACCESSIBLE set for the mounted campaign, sorted ascending:
 // {campaign.yaml first_level} ∪ {save.scen_num} ∪
-// completed_levels[campaign] ∪ exits(completed). Exemptions do not apply
-// here — this is the raw frontier (the PROGRESS report shows it verbatim).
+// completed_levels[campaign] ∪ exits(completed), less every interior level.
+// The exits of a level are the pads, in any level of the mission it starts,
+// that lead out of that mission. Exemptions do not apply here — this is the
+// raw frontier (the PROGRESS report shows it verbatim).
 std::vector<int> accessible_levels(const SaveData& save);
 
 // False when the save's campaign is exempt from progression gating:
@@ -36,7 +38,8 @@ bool level_selection_gating_active(const SaveData& save);
 // before any autosave tail.
 bool level_selection_allowed(const SaveData& save, int level);
 
-// Drop the memoized per-level exit scans (keyed on the mounted campaign).
+// Drop the memoized per-level exit scans and interior marks (keyed on the
+// mounted campaign).
 // clear_campaign_metadata_cache() calls this so an editor save or package
 // rewrite re-derives the road graph.
 void clear_level_exit_cache();
