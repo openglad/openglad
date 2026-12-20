@@ -510,7 +510,7 @@ public:
         }
     }
     
-    walker* get_object(GameWorld* level)
+    walker* get_object(GameWorld* edited)
     {
         if(!valid || target == nullptr)
             return nullptr;
@@ -520,9 +520,9 @@ public:
         // the level's lists; otherwise invalidate the selection instead of
         // returning a dangling walker (ASan: heap-use-after-free in
         // display_panel via the AI/Delay info lines).
-        if(level != nullptr)
+        if(edited != nullptr)
         {
-            auto& lvl_world = *level;
+            auto& lvl_world = *edited;
             auto alive = [&](const auto& list)
             {
                 for(const auto& up : list)
