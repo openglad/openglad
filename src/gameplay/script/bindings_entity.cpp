@@ -4062,9 +4062,9 @@ int m_set_owner(lua_State* L)
 
 // --- Exit pads into another level of the mission (og::mission, mission_routes.h) -------------
 
-// walker:mission_door() -> bool: is this walker a live exit pad that leads to a level of the
-// mission it stands in, a mission of several levels? A pad out of the mission, and every pad of a
-// level that is a mission of its own, answers false.
+// walker:mission_door() -> bool: true for a live exit pad that leads to a level of its own
+// mission. A pad out of the mission, and every pad of a level that is a mission of its own,
+// answers false.
 int m_mission_door(lua_State* L)
 {
     const bool door = og::mission::door_leads_in(*world_arg(L), *self_arg(L));
@@ -4086,7 +4086,7 @@ int m_way_leads_through(lua_State* L)
 }
 
 // walker:pass_door(mover) -> bool: queues the mover's move through this exit pad into the level of
-// the mission it leads to, landing on that level's pad back, else its arrival spot, else its
+// the mission it leads to. It lands on that level's pad back, else its arrival spot, else its
 // centre. False, and nothing is queued, for a pad that leads out of the mission and for a refused
 // move (a second move of the tick, or a mover already there).
 int m_pass_door(lua_State* L)
