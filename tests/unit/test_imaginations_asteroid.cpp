@@ -511,7 +511,9 @@ TEST_F(ImaginationsCampaignTest, asteroid_big_one_back_on_the_rock_takes_the_sta
         << "down the stair within " << ticks << " ticks";
     EXPECT_GT(golem->xpos(), 46 * GRID_SIZE) << "by the stair, not off the deck";
     EXPECT_EQ("Fallen One", golem->stats()->name);
-    EXPECT_LE(golem->stats()->hitpoints(), 30.0f) << "the stair does not heal";
+    // He mends a point or so on the way, as any walker does; the stair
+    // would set him to the Stomper's 180.
+    EXPECT_LE(golem->stats()->hitpoints(), 40.0f) << "the stair does not heal";
     EXPECT_FALSE(saw_notification(fx.events, "The Big One stomps down!"));
     world.tick();
     EXPECT_FLOAT_EQ(4.0f, golem->stepsize()) << "still the Fallen One's pace";
