@@ -481,14 +481,15 @@ byte-identical; see docs/GAMEPLAY_FIXES_FROM_CLASSIC.md for the full audit):
 - **Curses and radar** render the followed walker's floor (terrain and
   filtered entities, with air/glass/stair glyphs); radar blips are filtered to
   the control floor.
-- **Level editor.** `current_floor` lives in `LevelEditorState`; terrain
-  paint/get/clear/smooth go through `grid_for_floor(current_floor)`.
-  PageUp/PageDown switch floors and Ctrl+PageUp adds one (`add_floor`); the Z
-  tiles are in the brush palette; objects are placed and selected on the
-  current floor (`some_hit` floor filter); the panel shows the floor; and
-  `viewscreen::editor_floor_override_` makes the editor (which has no control
-  walker) render the edited floor. It is keyboard-only, and Z-stairs need no
-  link UI because they are positional.
+- **Level editor.** The editor now edits a mission of levels instead of the
+  floors of one level (docs/multi-level-design.md): `current_level` in
+  `LevelEditorState` is the mission index of the edited level, every tool
+  works on that level, PageUp/PageDown step along its stack, Ctrl+PageUp on
+  the top level adds an interior level and Ctrl+PageDown takes the top one
+  out, the panel shows "Level k/n", and `viewscreen::editor_level_` makes the
+  editor (which has no control walker) show the edited level with its stack.
+  The Z tiles are in the brush palette. It is keyboard-only, and Z-stairs
+  need no link UI because they are positional.
 - **Concept Playground.** `tools/concept_mapgen` and
   `scripts/generate_concept_campaign.sh` build `builtin-dev/concept.glad`
   (levels 600-604: Stairs, Mind the Gap, Glasshouse, Drop Zone, Arc Range),
