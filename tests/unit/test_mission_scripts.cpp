@@ -799,17 +799,17 @@ struct LineupMission : TestGameWorld
             if (entity != nullptr)
                 gl->set_derived_stats(entity, order, family);
         };
-        auto level = std::make_unique<GameWorld>(4242u);
-        level->clear();
-        level->create_new_grid();
-        level->id = 9801;
-        second = og::mission::make_root(world()).add_level(std::move(level));
+        auto made = std::make_unique<GameWorld>(4242u);
+        made->clear();
+        made->create_new_grid();
+        made->id = 9801;
+        second = og::mission::make_root(world()).add_level(std::move(made));
     }
 
-    walker* thing(GameWorld& level, Order order, int family, int team, int x, int y)
+    walker* thing(GameWorld& into, Order order, int family, int team, int x, int y)
     {
-        MissionLevelScope in_level(level);
-        walker* w = level.add_ob(order, family);
+        MissionLevelScope in_level(into);
+        walker* w = into.add_ob(order, family);
         if (w == nullptr)
             return nullptr;
         w->setxy(static_cast<short>(x), static_cast<short>(y));
@@ -818,9 +818,9 @@ struct LineupMission : TestGameWorld
     }
 
     // A sitting authored living.
-    walker* npc(GameWorld& level, int team, int x, int y)
+    walker* npc(GameWorld& into, int team, int x, int y)
     {
-        walker* w = thing(level, Order::Living, FAMILY_SOLDIER, team, x, y);
+        walker* w = thing(into, Order::Living, FAMILY_SOLDIER, team, x, y);
         if (w == nullptr)
             return nullptr;
         w->set_real_team_num(255);
@@ -828,9 +828,9 @@ struct LineupMission : TestGameWorld
         return w;
     }
 
-    walker* marker(GameWorld& level, int team, int x, int y)
+    walker* marker(GameWorld& into, int team, int x, int y)
     {
-        return thing(level, Order::Special, FAMILY_RESERVED_TEAM, team, x, y);
+        return thing(into, Order::Special, FAMILY_RESERVED_TEAM, team, x, y);
     }
 
     GameWorld* second = nullptr;
