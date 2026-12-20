@@ -1330,7 +1330,6 @@ TEST_F(MissionFiles, every_shipped_missions_first_keyframe_fits_one_snapshot_mes
     restore_default_campaigns();
     constexpr std::size_t kLargestMessage =
         og::sim::kTransportHeaderSize + std::numeric_limits<std::uint16_t>::max();
-    const std::string user_path = get_user_path();
     int missions = 0;
     std::size_t largest = 0;
     for (const std::string& campaign : list_campaigns())
@@ -1339,10 +1338,12 @@ TEST_F(MissionFiles, every_shipped_missions_first_keyframe_fits_one_snapshot_mes
             << campaign;
         for (const int id : list_levels_v())
         {
-            // A level written to the user directory (by a player, or by the
-            // tests before this one) is not shipped.
-            if (og::io::physfs_real_dir(std::format("scen/scen{}.fss", id))
-                    .starts_with(user_path))
+            // A shipped level comes from the campaign's package; one written
+            // to the user directory (by a player, or by the tests before this
+            // one) is not shipped.
+            const std::filesystem::path source =
+                og::io::physfs_real_dir(std::format("scen/scen{}.fss", id));
+            if (source.filename() != campaign + ".glad")
                 continue;
             SCOPED_TRACE(std::format("{} level {}", campaign, id));
             LoadedMission mission(id);
