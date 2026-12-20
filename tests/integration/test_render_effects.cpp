@@ -8885,6 +8885,23 @@ walker* settle_on_a_stair(Stories& s, viewscreen* vs, std::vector<StoryFrame>& f
     return w;
 }
 
+// ctx().rng replaced for one test.
+class ScopedRandom
+{
+public:
+    explicit ScopedRandom(IRandom* replacement)
+        : saved_(ctx().rng)
+    {
+        ctx().rng = replacement;
+    }
+    ~ScopedRandom() { ctx().rng = saved_; }
+    ScopedRandom(const ScopedRandom&) = delete;
+    ScopedRandom& operator=(const ScopedRandom&) = delete;
+
+private:
+    IRandom* saved_;
+};
+
 std::size_t differing_pixels(const std::vector<RGB>& a, const std::vector<RGB>& b)
 {
     std::size_t n = 0;
@@ -9083,6 +9100,8 @@ TEST_F(RenderEffects, stack_twin_glide_under_the_look_up_hold_keeps_the_ghost)
     const std::vector<StoryFrame> stack = expect_same_stories(
         2, tile(PIX_GRASS1),
         [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+            // On again for the second run: the first ends with it off.
+            cfg.apply_setting("effects", "floor_glide", "on");
             KeyBindingGuard bind(0, KEY_LOOKUP, KEYCODE_v);
             SessionKeyStateGuard keystates;
             keystates.set(SDLK_V, true);
@@ -9129,17 +9148,8 @@ TEST_F(RenderEffects, stack_twin_glide_adds_no_render_rng_draws)
             return 0;
         }
     };
-    struct RngSwapGuard
-    {
-        IRandom* saved;
-        explicit RngSwapGuard(IRandom* replacement) : saved(ctx().rng)
-        {
-            ctx().rng = replacement;
-        }
-        ~RngSwapGuard() { ctx().rng = saved; }
-    };
     CountingRandom counter;
-    RngSwapGuard rng_swap(&counter);
+    ScopedRandom rng_swap(&counter);
     for (const char* mode : {"off", "on"})
     {
         SCOPED_TRACE(mode);
@@ -9303,9 +9313,14 @@ TEST_F(RenderEffects, stack_twin_a_forest_walker_hides_only_in_its_own_level_s_t
     const int elf_x = 160 + 3 * GRID_SIZE;
     const int gx = elf_x / GRID_SIZE;
     const int gy = 120 / GRID_SIZE;
+    // A hidden walker's outline dithers with random numbers: both runs draw
+    // the same ones.
+    SeededRandom random(1);
+    ScopedRandom rng_swap(&random);
     const std::vector<StoryFrame> stack = expect_same_stories(
         2, tile(PIX_GRASS1),
-        [elf_x, gx, gy](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+        [&random, elf_x, gx, gy](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+            random.seed(1);
             walker* const anchor = s.add(1, Order::Living, FAMILY_SOLDIER, 160, 120);
             ASSERT_NE(nullptr, anchor);
             walker* const elf = s.add(1, Order::Living, FAMILY_ELF, elf_x, 120);
