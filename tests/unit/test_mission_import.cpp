@@ -561,6 +561,7 @@ TEST_F(MissionImport, an_imported_entry_level_saves_as_a_level_of_one_floor_and_
         TestGameWorld again(9669);
         ASSERT_TRUE(og::data::load_level("scen9669.fss", again.world(), metadata));
         EXPECT_EQ(nullptr, again.world().mission());
+        ASSERT_TRUE(again.world().decor.valid());
         EXPECT_EQ(DECOR_SHRUB, cell(again.world().decor, 1, 1));
         EXPECT_EQ(once, save(again.world(), "scen9670.fss", "mi9669"));
     }
