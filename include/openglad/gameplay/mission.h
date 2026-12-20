@@ -124,6 +124,7 @@ private:
                                  std::int16_t y, TransferKind kind);
     friend bool move_now(walker& mover, GameWorld& target, std::int16_t x, std::int16_t y);
     friend void carry_mission(GameWorld& from, GameWorld& to);
+    friend void rebind_levels(GameWorld& root);
 
     // Makes `member` a level of this mission: its root, the root's entity
     // services, context bindings and settings.
@@ -197,6 +198,13 @@ void hand_settings(const GameWorld& root, GameWorld& member);
 // of another world's mission, and the mission is carried outside every
 // level's scope (asserted).
 void carry_mission(GameWorld& from, GameWorld& to);
+
+// Gives every other level of `root`'s mission the root's entity services,
+// context bindings and settings again, as add_level and carry_mission do, for
+// a step that changes the root's once its mission is built
+// (LevelRuntimeData::set_sim_context). A lone world has no other level. Call
+// it outside every level's scope, while the root holds the mission's state.
+void rebind_levels(GameWorld& root);
 
 // Runs fn on every level of `world`'s mission, in index order, each under its
 // MissionLevelScope; on a world with no mission, on the world itself.

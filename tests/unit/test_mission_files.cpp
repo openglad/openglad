@@ -118,6 +118,23 @@ std::vector<std::uint8_t> save_bytes(GameWorld& world, const std::string& filena
     return saved_bytes(filename);
 }
 
+// Removes the grid planes a save wrote for `grid` to the write dir's
+// temp/pix/ ("{grid}.png", "{grid}_f1.png", "{grid}_d0.png", ...).
+void remove_saved_grids(const std::string& grid)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    std::vector<fs::path> written;
+    for (const auto& entry : fs::directory_iterator(fs::path(get_user_path()) / "temp" / "pix", ec))
+    {
+        const std::string stem = entry.path().stem().string();
+        if (entry.path().extension() == ".png" && (stem == grid || stem.starts_with(grid + "_")))
+            written.push_back(entry.path());
+    }
+    for (const fs::path& path : written)
+        fs::remove(path, ec);
+}
+
 std::array<short, 6> trailing_links(const std::vector<std::uint8_t>& bytes)
 {
     std::array<short, 6> links{};
@@ -408,6 +425,48 @@ TEST_F(MissionFiles, a_level_with_no_link_keeps_its_old_version_and_bytes)
     EXPECT_EQ(plain, interior) << "the interior mark is the one byte that differs";
 }
 
+TEST_F(MissionFiles, a_shipped_level_with_no_link_saves_to_the_bytes_it_shipped_with)
+{
+    og::test::ScopedCampaignMountState mount_restore;
+    og::test::ScopedPackStoreState pack_store_restore;
+    restore_default_campaigns();
+
+    // Files the writer wrote before version 12, one for each version it still
+    // writes for a level with no stack link.
+    struct ShippedLevel
+    {
+        const char* campaign;
+        int id;
+        int version;
+        const char* what;
+    };
+    constexpr ShippedLevel kShipped[] = {
+        {"gladiator", 14, 9, "one floor, nothing newer"},
+        {"concept", 600, 10, "two floors"},
+        {"concept", 605, 11, "one floor with decor"},
+    };
+    int resaved_id = 9741;
+    for (const ShippedLevel& level : kShipped)
+    {
+        SCOPED_TRACE(std::format("{} level {}: {}", level.campaign, level.id, level.what));
+        ASSERT_EQ(CampaignPackageIoError::None, mount_campaign_package_with_error(level.campaign));
+        const std::string file = std::format("scen{}.fss", level.id);
+        const std::vector<std::uint8_t> shipped =
+            og::resources::read_file(("scen/" + file).c_str());
+        ASSERT_GT(shipped.size(), 3u);
+        ASSERT_EQ(level.version, shipped[3]);
+
+        TestGameWorld tw(level.id);
+        LevelFileMetadata metadata;
+        ASSERT_TRUE(og::data::load_level(file, tw.world(), metadata));
+        const std::string resaved = std::format("scen{}.fss", resaved_id++);
+        const bool saved = og::data::save_level(tw.world(), resaved, metadata);
+        remove_saved_grids(metadata.grid_file);
+        ASSERT_TRUE(saved);
+        EXPECT_EQ(shipped, saved_bytes(resaved));
+    }
+}
+
 TEST_F(MissionFiles, a_link_into_the_imported_interior_band_is_written_as_no_link)
 {
     TestGameWorld tw(9709);
@@ -644,6 +703,7 @@ TEST_F(MissionFiles, a_level_with_no_link_and_no_pad_into_an_interior_level_load
     ASSERT_TRUE(og::data::load_mission(9801, root, metadata, &report));
     EXPECT_EQ(9801, root.id);
     EXPECT_EQ(1, og::mission::level_count(root)) << "pads to other playable levels lead out";
+    EXPECT_EQ(nullptr, root.mission()) << "a level that loads alone has no mission object";
     EXPECT_EQ(2u, root.oblist.size());
     EXPECT_EQ(2, exit_pads(root));
     EXPECT_EQ("mf9801", metadata.grid_file);
@@ -937,6 +997,7 @@ TEST_F(MissionFiles, loading_a_mission_through_the_level_runtime_carries_it_into
     root.id = 9801;
     ASSERT_TRUE(mission.level.load());
     EXPECT_EQ(1, og::mission::level_count(root));
+    EXPECT_EQ(nullptr, root.mission());
     EXPECT_FALSE(root.below_link.present());
 
     LoadedMission broken(9841);
@@ -946,6 +1007,30 @@ TEST_F(MissionFiles, loading_a_mission_through_the_level_runtime_carries_it_into
     LoadedMission missing(kNoSuchLevel);
     EXPECT_FALSE(missing.loaded);
     EXPECT_EQ(LevelRuntimeData::IoError::OpenReadFailed, missing.level.last_io_error());
+}
+
+TEST_F(MissionFiles, a_new_sim_context_reaches_every_level_of_the_mission)
+{
+    ASSERT_TRUE(write_diamond());
+    LoadedMission mission(9811);
+    ASSERT_TRUE(mission.loaded);
+    GameWorld& root = mission.level.world();
+    ASSERT_EQ(6, og::mission::level_count(root));
+
+    // A launch that took a staged mission rewires it to the session's save,
+    // event log and settings store.
+    SaveData session_save;
+    og::sim::SimEventLog session_events;
+    cfg_store session_config;
+    mission.level.set_sim_context(&session_save, &session_events, &session_config);
+    for (int i = 0; i < og::mission::level_count(root); ++i)
+    {
+        GameplayContext context;
+        ASSERT_TRUE(og::mission::level_at(root, i)->populate_gameplay_context(context)) << i;
+        EXPECT_EQ(&session_save, context.save) << "level " << i;
+        EXPECT_EQ(&session_events, context.sim_events) << "level " << i;
+        EXPECT_EQ(&session_config, context.config) << "level " << i;
+    }
 }
 
 TEST_F(MissionFiles, attaching_another_world_carries_the_mission_and_leaves_the_old_world_lone)
@@ -972,17 +1057,43 @@ TEST_F(MissionFiles, attaching_another_world_carries_the_mission_and_leaves_the_
     EXPECT_EQ(nullptr, og::mission::level_by_id(external, 5));
     EXPECT_EQ(member, og::mission::level_by_id(external, 9812));
     EXPECT_EQ(&external, &og::mission::root_of(*member));
+    EXPECT_EQ(nullptr, owned.mission()) << "the old world is left with no mission object";
     EXPECT_EQ(1, og::mission::level_count(owned));
     EXPECT_EQ("9812:1:2", text(external.below_link));
+    walker* hero = nullptr;
     {
         ScopedContextWorld in_external(external);
         expect_member_runs(external, *member);
+        const auto found = std::find_if(member->oblist.begin(), member->oblist.end(),
+                                        [](const auto& ob) { return ob->team_num() == 0; });
+        ASSERT_NE(member->oblist.end(), found);
+        hero = found->get();
+        // One move applied on a tick (the hero comes up to the entry level),
+        // then one queued and not yet applied (back down).
+        ASSERT_TRUE(og::mission::request_transfer(*hero, external, 64, 128,
+                                                  og::mission::TransferKind::Stair));
+        external.tick();
+        ASSERT_EQ(&external, og::mission::level_of(*hero));
+        ASSERT_TRUE(og::mission::request_transfer(*hero, *member, 64, 128,
+                                                  og::mission::TransferKind::Stair));
     }
+    const std::uint32_t hero_id = hero->entity_id();
 
     mission.level.attach_world(nullptr);
     EXPECT_EQ(6, og::mission::level_count(owned));
     EXPECT_EQ(&owned, &og::mission::root_of(*member));
+    EXPECT_EQ(nullptr, external.mission()) << "the old world is left with no mission object";
     EXPECT_EQ(1, og::mission::level_count(external));
+    // The mission goes on where it was: the level that woke stays awake, the
+    // last tick's move keeps its outcome, and the queued move comes along and
+    // is applied on the next tick.
+    EXPECT_TRUE(og::mission::is_awake(*member));
+    ASSERT_NE(nullptr, owned.mission());
+    EXPECT_EQ(og::mission::TransferOutcome::Moved, owned.mission()->last_outcome(hero_id));
+    ASSERT_EQ(1u, owned.mission()->transfers().size());
+    EXPECT_EQ(hero_id, owned.mission()->transfers().front().entity_id);
+    owned.tick();
+    EXPECT_EQ(member, og::mission::level_of(*hero));
 
     // A world carried into itself keeps its mission.
     og::mission::carry_mission(owned, owned);
@@ -998,8 +1109,40 @@ TEST_F(MissionFiles, attaching_another_world_carries_the_mission_and_leaves_the_
     }
     GameWorld lone(3u);
     og::mission::carry_mission(lone, external);
+    EXPECT_EQ(nullptr, external.mission());
     EXPECT_EQ(1, og::mission::level_count(external));
     EXPECT_EQ(1, og::mission::level_count(lone));
+}
+
+TEST_F(MissionFiles, a_mission_carried_into_a_fresh_world_draws_ids_none_of_its_levels_hold)
+{
+    ASSERT_TRUE(write_diamond());
+    LoadedMission mission(9811);
+    ASSERT_TRUE(mission.loaded);
+    GameWorld& from = mission.level.world();
+    std::set<std::uint32_t> held;
+    for (int i = 0; i < og::mission::level_count(from); ++i)
+    {
+        const GameWorld& level = *og::mission::level_at(from, i);
+        for (const auto* list : {&level.oblist, &level.fxlist, &level.weaplist})
+            for (const auto& ob : *list)
+                held.insert(ob->entity_id());
+    }
+    ASSERT_FALSE(held.empty());
+    const std::uint32_t highest = *held.rbegin();
+
+    // A world that has drawn no id yet takes the mission.
+    TestGameWorld fresh(1);
+    GameWorld& to = fresh.world();
+    og::mission::carry_mission(from, to);
+    ASSERT_EQ(6, og::mission::level_count(to));
+    for (std::uint32_t n = 0; n <= highest; ++n)
+    {
+        walker* spawned = to.add_ob(Order::Living, FAMILY_SOLDIER);
+        ASSERT_NE(nullptr, spawned);
+        EXPECT_EQ(0u, held.count(spawned->entity_id()))
+            << "id " << spawned->entity_id() << " is held by a level of the mission";
+    }
 }
 
 TEST_F(MissionFiles, adopting_a_staged_mission_carries_it_with_the_staged_settings)
@@ -1058,6 +1201,7 @@ TEST_F(MissionFiles, adopting_a_staged_mission_carries_it_with_the_staged_settin
 
     ScopedContext in_dst(dst_ctx);
     ASSERT_TRUE(og::server::adopt_staged_world(dst_level, dst_save, stage));
+    EXPECT_EQ(nullptr, staged.mission()) << "the staged world is left with no mission object";
     EXPECT_EQ(1, og::mission::level_count(staged));
     stage.dispose();
 

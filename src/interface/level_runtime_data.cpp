@@ -52,6 +52,10 @@ void LevelRuntimeData::set_sim_context(SaveData* save,
     sim_context_events_ = events;
     sim_context_config_ = config;
     world().set_gameplay_context_bindings(save, events, config);
+    // The other levels of the world's mission take the new bindings too: a
+    // launch that took a staged level rewires it here, and its levels must
+    // not keep the stage's save and event log.
+    og::mission::rebind_levels(world());
 }
 
 static EntityFactory make_default_entity_factory()

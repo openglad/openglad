@@ -1534,6 +1534,7 @@ public:
         root_.id = entry_id;
         binding_.bind(root_);
         LevelFileIoError io_error = LevelFileIoError::None;
+        // Build up the file name (scen#.fss)
         if (!load_level(std::format("scen{}.fss", entry_id), root_, metadata, &io_error))
             return fail(MissionLoadError::LevelFile, entry_id, 0, io_error);
 

@@ -751,6 +751,20 @@ void carry_mission(GameWorld& from, GameWorld& to)
     Mission::rehome(from, to);
 }
 
+void rebind_levels(GameWorld& root)
+{
+    Mission* mission = root.mission();
+    // rule: A root given new context bindings once its mission is built (a launch that rewires the
+    //   staged level it took to the session's save and event log) gives them to every other level
+    //   of its mission too, with its entity services and settings; a lone world has no other level.
+    // tests: MissionFiles.a_new_sim_context_reaches_every_level_of_the_mission
+    if (mission == nullptr)
+        return;
+    assert(mission->holder_ == &root && "a mission's levels are rebound outside every level's scope");
+    for (auto& member : mission->members_)
+        mission->bind_member(*member);
+}
+
 void for_each_level(GameWorld& world, const std::function<void(GameWorld&)>& fn)
 {
     // plumbing: a world with no mission is run as it is, without a scope
