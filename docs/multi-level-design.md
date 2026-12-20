@@ -414,7 +414,7 @@ API (`og.api.version` becomes 6):
 
 | Gone | Instead |
 |---|---|
-| `w:floor()`, `w:set_floor(n)` | `w:level()` gives the level number. `w:send_to_level(id, x, y)` queues a move (6.2); it works on a sleeping level too. |
+| `w:floor()`, `w:set_floor(n)` | `w:level_id()` gives the level number; it is not `w:level()`, because `self.level` is already the walker's experience level and a method of that name would hide it. `w:send_to_level(id, x, y)` queues a move (6.2); it works on a sleeping level too. |
 | the floor argument of `query_genre`, `query_grid_passable`, `query_passable`, `query_object_passable`, `spawn_spot_clear`, `scrub_corpse_stain`, `body_spot_near` | `og.in_level(id, fn)` runs `fn` under that level's scope and returns what it returns. It works on a sleeping level. It is a script error for a number outside the mission, during load, and during campaign hooks. |
 | third result of `og.map_size()` | `og.mission_levels()` lists the level numbers; `og.level_awake(id)`. |
 | `w:sizez()` | nothing |

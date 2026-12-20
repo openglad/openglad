@@ -149,6 +149,7 @@
 ---@field lasty fun(self: og.Walker): number
 ---@field leader fun(self: og.Walker): og.Walker?
 ---@field level integer # read/write property over s_level/s_set_level (write-through, same narrowing)
+---@field level_id fun(self: og.Walker): integer # walker:level_id() -> integer: the number of the level of the mission that holds the walker.
 ---@field lifetime integer|fun(self: og.Walker): integer # write-through property: `self.lifetime = v` runs m_set_lifetime; reads answer the method (method-first)
 ---@field lineofsight fun(self: og.Walker): integer
 ---@field magicpoints number # read/write property over s_magicpoints/s_set_magicpoints (write-through, same narrowing)
@@ -215,6 +216,7 @@
 ---@field s_weapon_cost fun(self: og.Walker): integer
 ---@field save_all_protected fun(self: og.Walker): boolean
 ---@field seat_driven fun(self: og.Walker): boolean # walker:seat_driven() -> boolean: a seat drives this body (a user tag, or ACT_CONTROL).
+---@field send_to_level fun(self: og.Walker, level_id: integer, x: integer, y: integer): boolean # walker:send_to_level(level_id, x, y) -> boolean: queues a move of the walker to pixel (x, y) of that level of the mission, made at the end of the tick with t...
 ---@field set_act_type fun(self: og.Walker, n: integer) # walker:set_act_type(n) — write the AI act type.
 ---@field set_ani_type fun(self: og.Walker, value: integer)
 ---@field set_bonus_rounds fun(self: og.Walker, value: integer)
@@ -767,7 +769,9 @@
 ---@field i32 fun(v: integer): integer # Narrowing helpers reproducing C++ integer truncation (modular, C++20; cookbook R3, core pack only).
 ---@field i8 fun(v: integer): integer # Narrowing helpers reproducing C++ integer truncation (modular, C++20; cookbook R3, core pack only).
 ---@field image_lifetime fun(arg1: integer): integer
+---@field in_level fun(level_id: integer, fn: function, ...: any): any # og.in_level(level_id, fn, ...) -> what fn returns: calls fn(...) with that level of the mission as the level being run, then puts back the level that was bei...
 ---@field is_alive fun(entity: og.Walker): boolean # og.is_alive(handle) → entity still resolvable (and not flagged dead).
+---@field level_awake fun(level_id: integer): boolean # og.level_awake(level_id) -> boolean: whether that level of the mission is awake.
 ---@field level_completed fun(level: integer): boolean
 ---@field level_done fun(): integer
 ---@field level_id fun(): integer
@@ -779,6 +783,7 @@
 ---@field match_setting fun(s: "difficulty"|"fill_1"|"fill_2"|"fill_3"|"fill_4"|"gameplay_fixes"|"map_units_1"|"map_units_2"|"map_units_3"|"map_units_4"|"new_specials"|"respawn_mode"|"respawn_ticks"|"score_limit"|"strip_troops"|"team_count"|"time_limit"): integer # og.match_setting(name) — the lobby/save match knobs, reinterpreted as generic match settings.
 ---@field max fun(a: number, b: number): number # og.max(a, b) / og.min(a, b) — std::max / std::min EXACTLY: og.max answers b only when a < b, og.min answers b only when b < a, so every tie answers a (observ...
 ---@field min fun(arg1: number, arg2: number): number
+---@field mission_levels fun(): integer[] # og.mission_levels() -> the level numbers of the running mission: the entry level first, then every other level in the order the mission holds them.
 ---@field mod fun(a: integer, b: integer): integer
 ---@field mode_get fun(i: integer): integer # og.mode_get(i) — read replicated mode var i (0-based, error outside [0, 63]).
 ---@field mode_set fun(i: integer, v: integer) # og.mode_set(i, v) — write mode var i; v truncates to int32 (og.i32 semantics; non-integer numbers error).
