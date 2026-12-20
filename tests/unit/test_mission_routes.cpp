@@ -741,6 +741,8 @@ TEST_F(MissionRoutes, a_pad_with_no_pad_back_lands_on_the_arrival_spot_else_at_t
     GameWorld& marked = add_level(2);
     GameWorld& bare = add_level(3);
     GameWorld& with_back = add_level(4);
+    GameWorld& held_open = add_level(5);
+    spawn(held_open, 1, 300, 300);  // a foe keeps the mission going, so its levels are swept
     marker(marked, 1, 40, 40);
     walker* first = marker(marked, 0, 200, 100);
     marker(marked, 0, 300, 300);
