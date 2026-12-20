@@ -207,27 +207,32 @@ Per mission, held by one level at a time (the root, outside every level's turn):
 
 Outside a level's turn the root holds all of it. While a level is being run,
 that level holds it: the scope of 4.4 hands the mission's state from the level
-that held it to the level being run on entry, and back on exit (the big parts
-are moved, the rest copied). Sim code therefore reads and writes mission state
-through the level being run, as it always has, and no call site changes. One
-function lists every field that is handed over. The mission records which level
-holds the state now. Only that level may be entered from, and only the root may
-run the mission's tick; anything else is a programming error, asserted in a
-debug build.
+that held it to the level being run on entry, and back on exit. The settings
+are copied, so the level that hands them keeps them; of the state the sim
+writes, the big parts are moved and the rest copied. Sim code therefore reads
+and writes mission state through the level being run, as it always has, and no
+call site changes. One function lists every field that is handed over. The
+mission records which level holds the state now. Only that level may be entered
+from, and only the root may run the mission's tick; anything else is a
+programming error, asserted in a debug build.
 
 A member keeps the last settings it was handed. It is handed them again when
-the mission is built, after a snapshot is applied, and after every step that
-writes the session's settings into the root once the mission is loaded: the
-sync from the save (SDL and headless), the difficulty, the control policy, and
-the text client's staged start. Drawing code that reads a setting from the
-level it draws therefore sees the session's values. The mission rule bits of
-`type` are copied into every member once, when the mission is built.
+the mission is built, after a snapshot is applied, when the root is given new
+context bindings (the text client's staged start), and after every step that
+writes the session's settings into the root once the mission is loaded: the SDL
+sync from the save, the load's difficulty pass (below, SDL and headless), the
+control policy, and the host's team and cadence written into an adopted staged
+world. Drawing code that reads a setting from the level it draws therefore sees
+the session's values. The mission rule bits of `type` are copied into every
+member once, when the mission is built.
 
 A load scales the walkers its levels placed to the difficulty once, every level
 under its own scope, before the first tick (`og::mission::scale_placed_walkers`,
 used by the SDL game, the headless server, the replay runner and the text
 client). A foe in an interior level has the same hit points at the first tick
-as the same foe in the entry level.
+as the same foe in the entry level. In the local game the authority loads the
+mission itself and takes only the entry level from the display's first
+snapshot, so its session takes the display session's difficulty.
 
 ### 4.3 Clocks, random numbers, ids
 

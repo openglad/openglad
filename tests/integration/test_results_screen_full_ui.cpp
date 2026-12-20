@@ -1537,9 +1537,10 @@ TEST(ResultsScreenFullUi, troop_rows_show_negative_xp_and_gained_specials)
 // The troop rows come from screen::endgame's map of the heroes of the
 // battle, which reads every level of a mission: a hero standing in an
 // interior level of a mission loaded from its level files has its row, with
-// the experience it earned there.
+// the experience it earned there. The overview's foe line counts the foes of
+// every level against the total of the whole mission.
 // Break: endgame mapping the entry level's list only (that hero's row reads
-// no gain).
+// no gain); the screen's reload counting the entry level's foes only.
 TEST(ResultsScreenFullUi, the_troop_rows_of_a_mission_cover_a_hero_in_an_interior_level)
 {
     using namespace og::test::mission_play;
@@ -1593,6 +1594,20 @@ TEST(ResultsScreenFullUi, the_troop_rows_of_a_mission_cover_a_hero_in_an_interio
     const std::string row = std::format("troop_row Upstairs xp={:+.0f} ", gain);
     ASSERT_NE("troop_row Upstairs xp=+0 ", row);
 
+    // The fourth level's foe died: one of the mission's four foes is down.
+    GameWorld& far = *og::mission::level_by_id(scr.world(), kFar);
+    walker* far_foe = nullptr;
+    for (const auto& uptr : far.oblist)
+    {
+        if (uptr->query_order() == Order::Living && uptr->team_num() == 1)
+            far_foe = uptr.get();
+    }
+    ASSERT_NE(nullptr, far_foe);
+    {
+        og::mission::MissionLevelScope in_far(far);
+        far_foe->set_dead(1);
+    }
+
     const char saved_end = scr.world().end;
     scr.world().end = 0;
     results_screen_testing_set_force_full(true);
@@ -1615,5 +1630,9 @@ TEST(ResultsScreenFullUi, the_troop_rows_of_a_mission_cover_a_hero_in_an_interio
         << "the hero in the level above has its row with what it earned: " << row;
     EXPECT_EQ(0, count_result_traces("troop_row Upstairs xp=+0 "));
     EXPECT_GT(count_result_traces("troop_row Ena "), 0) << "control: an entry-level hero's row";
+    // The overview's foe line counts the live foes of every level and the
+    // total of the whole mission reloaded from its files.
+    EXPECT_TRUE(trace_contains("results", "overview_foes ending=1 line=1 of 4 Foes"))
+        << "one of the four foes of the mission's four levels is down";
     scr.world().delete_objects();
 }

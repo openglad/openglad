@@ -1230,6 +1230,22 @@ TEST_F(Mission, every_field_of_the_missions_state_goes_to_the_level_being_run_an
     expect_member_own();
 }
 
+// The settings are copied both ways, so the level that hands them keeps them:
+// the root while another level runs, and a level after its turn (a member
+// keeps the last settings it was handed).
+// Break: hand_over moving the settings (the completed set is left empty).
+TEST_F(Mission, a_scope_copies_the_settings_so_both_levels_keep_them)
+{
+    GameWorld& member = add_level(2);
+    set_settings(root(), 1);
+    {
+        MissionLevelScope in_member(member);
+        expect_settings(root(), 1, "the root, while the level runs");
+    }
+    expect_settings(member, 1, "the level, after its turn");
+    expect_settings(root(), 1, "the root, after the level's turn");
+}
+
 TEST_F(Mission, only_the_level_that_holds_the_missions_state_may_be_current)
 {
     GameWorld& second = add_level(2);

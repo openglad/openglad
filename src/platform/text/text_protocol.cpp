@@ -795,11 +795,12 @@ int run_text_staged_protocol_session(const TextStagedProtocolArgs& args)
     std::unique_ptr<LevelRuntimeData> level = std::move(taken.level);
     GameWorld& world = level->world();
     world.my_team = save.my_team;
-    og::mission::share_settings(world);
     text_ctx.rng = &world.rng_;
     set_gameplay_rng_override(&text_ctx.rng);
     // Rewire the adopted level's sim context from the stage's private
-    // save/events onto this session's.
+    // save/events onto this session's. Every other level of a mission is
+    // rebound with it and handed the root's settings, the team above
+    // included (og::mission::rebind_levels).
     level->set_sim_context(&save, &events, &cfg);
 
     // The obmap/current_game discipline (see the long note in the CLI shape

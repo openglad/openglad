@@ -167,8 +167,6 @@ void sync_world_from_save_data(GameWorld& world, const SaveData& save)
 
     world.withdraw_requested = false;
     world.withdraw_level = -1;
-    // Every other level of a mission holds the session's settings too.
-    og::mission::share_settings(world);
 }
 
 void clear_battle_stats(guy& member)

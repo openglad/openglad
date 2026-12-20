@@ -477,18 +477,24 @@ TEST_F(MissionPlay, the_server_load_places_the_crew_on_markers_in_two_levels_and
 // before the first tick: an interior foe has the hit points of the entry
 // level's identical foe.
 // Break: scaling the entry level's walkers only (the interior foes keep their
-// file's hit points); syncing the settings into the entry level only.
+// file's hit points); syncing the settings into the entry level only; a scope
+// moving the settings (the scaling pass leaves every interior level's
+// completed set empty).
 TEST_F(MissionPlay, after_the_server_load_every_level_holds_the_settings_and_every_foe_is_scaled_once)
 {
-    load(/*difficulty_setting=*/2, [](og::sim::LobbySaveDataEquivalent& lobby) {
-        lobby.respawn_mode = 1;
-        lobby.ctf_respawn_ticks = 40;
-        lobby.generator_rate = 2;
-        lobby.keep_fallen_heroes = 1;
-        lobby.new_specials = 1;
-        lobby.gameplay_fixes = 1;
-    });
+    load(
+        /*difficulty_setting=*/2,
+        [](og::sim::LobbySaveDataEquivalent& lobby) {
+            lobby.respawn_mode = 1;
+            lobby.ctf_respawn_ticks = 40;
+            lobby.generator_rate = 2;
+            lobby.keep_fallen_heroes = 1;
+            lobby.new_specials = 1;
+            lobby.gameplay_fixes = 1;
+        },
+        [](SaveData& save) { save.add_level_completed("gladiator", kNext); });
     ASSERT_EQ(200, root().difficulty);
+    ASSERT_EQ(1u, root().completed_levels.count(kNext));
     const float entry_hp = foe_of(kEntry)->stats()->max_hitpoints();
     for (int index = 0; index < og::mission::level_count(root()); ++index)
     {
@@ -502,6 +508,7 @@ TEST_F(MissionPlay, after_the_server_load_every_level_holds_the_settings_and_eve
         EXPECT_EQ(1, l.gameplay_fixes) << l.id;
         EXPECT_EQ(root().my_team, l.my_team) << l.id;
         EXPECT_EQ(root().allied_mode, l.allied_mode) << l.id;
+        EXPECT_EQ(root().completed_levels, l.completed_levels) << l.id;
         const walker* foe = foe_of(l.id);
         ASSERT_NE(nullptr, foe) << l.id;
         EXPECT_EQ(entry_hp, foe->stats()->max_hitpoints())

@@ -199,8 +199,10 @@ Mission& make_root(GameWorld& world);
 [[nodiscard]] std::vector<StackPlane> stack_of(GameWorld& world);
 
 // Hands every field of the mission's state (design 4.2), the settings
-// included, from the level that holds it to `to`: containers are moved, the
-// rest copied. `from` and `to` are two different levels of one mission.
+// included, from the level that holds it to `to`: the settings are copied, so
+// `from` keeps them too; of the state the sim writes, the containers are
+// moved and the rest copied. `from` and `to` are two different levels of one
+// mission.
 void hand_over(GameWorld& from, GameWorld& to);
 // Copies the settings the sim only reads from the root to a member, so a
 // member that is not being run (drawing reads it) shows the session's values,
@@ -225,9 +227,11 @@ void carry_mission(GameWorld& from, GameWorld& to);
 
 // Hands the root's settings (hand_settings) to every other level of
 // `world`'s mission, for a step that writes the session's settings into the
-// root once the mission is loaded: the sync from the save, the difficulty,
-// the control policy. A lone world has no other level. Call it outside every
-// level's scope, while the root holds the mission's state.
+// root once the mission is loaded: the SDL sync from the save, the load's
+// difficulty pass (scale_placed_walkers), the control policy, the host's
+// settings written into an adopted staged world. A lone world has no other
+// level. Call it outside every level's scope, while the root holds the
+// mission's state.
 void share_settings(GameWorld& world);
 
 // The pass a load runs once over the walkers its levels placed, after the

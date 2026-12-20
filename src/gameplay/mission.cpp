@@ -753,12 +753,17 @@ void each_setting(From& from, GameWorld& to, Pass&& pass)
     pass(to.completed_levels, from.completed_levels);
 }
 
+// Copies one setting (each_setting's pass for both hand-overs).
+constexpr auto copy_setting = [](auto& into, const auto& out) { into = out; };
+
 }  // namespace
 
 void hand_over(GameWorld& from, GameWorld& to)
 {
-    const auto move = [](auto& into, auto& out) { into = std::move(out); };
-    each_setting(from, to, move);
+    // The settings are copied, not moved, so the level that hands them keeps
+    // them too: the root while a level runs, and a level after its turn (a
+    // member keeps the last settings it was handed, design 4.2).
+    each_setting(from, to, copy_setting);
     // The state the sim writes.
     to.tick_count_ = from.tick_count_;
     to.level_done = from.level_done;
@@ -787,7 +792,7 @@ void hand_over(GameWorld& from, GameWorld& to)
 
 void hand_settings(const GameWorld& root, GameWorld& member)
 {
-    each_setting(root, member, [](auto& into, const auto& out) { into = out; });
+    each_setting(root, member, copy_setting);
     // rule: The mission's rule bits of type (free exit, generators, protected characters, tower,
     //   scripted) are the entry level's, stamped on every other level with the settings; INTERIOR
     //   is the level's own and is kept. The stamp is made again after a load clears the level.
@@ -807,10 +812,13 @@ void share_settings(GameWorld& world)
     GameWorld& root = root_of(world);
     Mission* mission = root.mission();
     // rule: A step that writes the session's settings into the entry level once its mission is
-    //   loaded (the sync from the save, the difficulty, the control policy) hands them to every
-    //   other level of the mission; a lone world has no other level.
+    //   loaded (the SDL sync from the save, the load's difficulty pass, the control policy, the
+    //   host's settings on an adopted staged world) hands them to every other level of the
+    //   mission; a lone world has no other level.
     // tests: MissionPlay.after_the_server_load_every_level_holds_the_settings_and_every_foe_is_scaled_once
     // tests: MissionPlay.the_control_policy_reaches_every_level
+    // tests: SdlMission.the_sync_from_the_save_hands_the_settings_to_every_level
+    // tests: SdlMission.a_hosted_game_that_adopts_a_staged_mission_hands_the_hosts_settings_to_every_level
     if (mission == nullptr)
         return;
     assert(mission->holder_ == &root && "the settings are shared while the root holds them");
@@ -1019,8 +1027,10 @@ MissionLevelScope::MissionLevelScope(GameWorld& level)
     entered_ = &level;
     previous_ = current;
     // rule: (the same rule: the state goes from the level that holds it to the level entered; the
-    //   root entered from outside its mission already holds it)
+    //   root entered from outside its mission already holds it; the settings are copied, so both
+    //   keep them)
     // tests: Mission.a_scope_hands_the_missions_state_to_the_level_and_back
+    // tests: Mission.a_scope_copies_the_settings_so_both_levels_keep_them
     if (holder_ != entered_)
         hand_over(*holder_, level);
     // rule: (the same rule: the level entered holds the state until the scope ends)
