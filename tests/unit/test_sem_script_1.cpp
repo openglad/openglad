@@ -1492,14 +1492,13 @@ TEST_F(SemScriptEntity, a_pack_calling_a_removed_floor_method_stops_with_an_erro
                             "    " + call + "\n"
                             "    og.log('after', '" + method + "')\n");
         EXPECT_FALSE(dispatch(self).has_value()) << "calling w:" << method << " is a script error";
-        ASSERT_FALSE(errors().empty());
         EXPECT_NE(std::string::npos,
                   last_error().find("attempt to call a nil value (method '" + method + "')"))
             << last_error();
         EXPECT_EQ((std::vector<std::string>{"before", method}), logged("before"))
             << "the hook runs up to the call";
         const auto& log = vm_log();
-        EXPECT_EQ(log.end(), std::find(log.begin(), log.end(), "after\t" + method))
+        EXPECT_EQ(0, std::count(log.begin(), log.end(), "after\t" + method))
             << "nothing after the call runs";
     }
 
