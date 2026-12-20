@@ -84,7 +84,7 @@ server there is no company file at all and every var reads 0.
 |---|---|---|
 | `watch_paid` | THE WATCH'S PAY, 900g, on the QUARTERMASTER page once level 7 is cleared | Level 15: Wall-Warden (lvl 6) and two Watchmen (lvl 5) join the gate |
 | `delve_counted` | COUNT THE DELVE GOLD (+800g), at the fire while `completed(9) and not completed(11)` | Level 11: two Gold-Wraiths (team-2 ghosts, lvl 6) rise off the far bank |
-| `provisions` | PROVISION PACKS, 300g each, capped at 3 | Levels 13-17 and 19-23: one drumstick per tier, plus a magic potion from tier 2, beside the lead start marker |
+| `provisions` | PROVISION PACKS, 300g each, capped at 3 | Levels 13-17 and 19-23: one drumstick per tier, plus a magic potion from tier 2, beside the lead start marker of the mission's entry level |
 | `sneak_bread` | BREAD FOR SNEAK, 60g, at the fire in the 19..21 window | Level 21: Sneak waits at lvl 5 on half strength (property writes; the betrayal itself stands) |
 | `delve_sunk` | SINK IT IN THE RIVER — **not a registered var**; narration only | None, by construction |
 

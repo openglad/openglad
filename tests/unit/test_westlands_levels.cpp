@@ -1,22 +1,27 @@
 // Shipped "War of the Westlands" campaign validation
 // (builtin/westlands.glad, authored by tools/westlands_mapgen).
 //
-// Every registered level (ids 1-17 and 19-26; 18 is the deliberate act gap)
-// is loaded through the production campaign-mount path and pinned against
-// the authoring invariants the generator promises:
-//   - structure: title/floors/grid geometry, briefing budgets, scenario type
-//     bits, start markers, army census (with tolerance), generators, the
-//     per-NPC v10 extras (spawn_delay / specials_disabled), the MAXOBS
-//     budget, and the exact exit-destination sets;
+// Every registered mission (ids 1-17 and 19-26; 18 is the deliberate act
+// gap) is loaded through the production campaign-mount path, with all of its
+// levels, and pinned against the authoring invariants the generator
+// promises. Thirteen missions are stacks of levels joined by stairs (an
+// entry level and its interior levels, numbered 1000 + 10 * mission + k);
+// every pin below covers every level of a mission:
+//   - structure: the mission's levels and their titles, one aligned stack,
+//     grid geometry, briefing budgets, scenario type bits, start markers,
+//     army census (with tolerance), generators, the per-NPC v10 extras
+//     (spawn_delay / specials_disabled), the MAXOBS budget, and the exact
+//     exit-destination sets;
 //   - the campaign GRAPH: exit-closure from level 1 reaches every level, the
 //     four branches (4, 6, 12, 24) hold, and backtrack exits only return to
 //     forward-graph predecessors;
 //   - the cast: SAVE_ALL levels carry the named team-0 Bearer, and the
 //     recurring named NPCs round-trip their teams and extras;
-//   - traversal: aligned Z-stair pairs on every floor boundary, footing for
-//     every authored entity, and A*-reachability (respecting floors, air
-//     holes and Z-stairs) from the lead start marker to every exit and
-//     every stair pair;
+//   - traversal (the shared og::mapgen audits the generator runs too):
+//     aligned stair pairs between every level and the one over it, footing
+//     for every authored entity, fall lines, and A*-reachability (respecting
+//     air holes and stairs) from the lead start marker to every exit, every
+//     staircase and every ground living and generator;
 //   - balance: 300-tick spectator smokes of the big battles with the
 //     designed stand-in crew (4x lvl-5 soldiers + a lvl-3 thief);
 //   - weather: the High Pass (level 5) is blizzard country — the terrain
@@ -34,11 +39,12 @@
 #include <openglad/core/weather.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
-#include <openglad/gameplay/obmap.h>
-#include <openglad/gameplay/pathfinding_grid.h>
+#include <openglad/gameplay/mapgen/builders.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/pixie_data.h>
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/statistics.h>
+#include <openglad/gameplay/team_start.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/interface/level_runtime_data.h>
 #include <openglad/interface/game_context.h>
@@ -46,6 +52,7 @@
 #include <openglad/resources/gparser.h>
 #include <openglad/resources/io_common.h>
 #include <openglad/resources/level_data_hooks.h>
+#include <openglad/resources/level_file_io.h>
 #include <openglad/resources/save_data.h>
 
 #include "test_gameplay_context_scope.h"
@@ -167,7 +174,9 @@ struct ShippedLevel
 {
     int id;
     const char* title;
-    int floors;
+    // The mission's levels in the order the mission holds them: the entry
+    // level (the mission's own number) first, then its interior levels.
+    std::vector<int> levels;
     int grid_w;
     int grid_h;
     int type_bits; // SCEN_TYPE_* (5 == CAN_EXIT | SAVE_ALL)
@@ -184,45 +193,73 @@ struct ShippedLevel
 const std::vector<ShippedLevel>& shipped_levels()
 {
     static const std::vector<ShippedLevel> levels = {
-        {1, "The Quiet Vale", 1, 60, 40, 0, 10, 1, 0, 9, 0, 2, 0, {2}},
-        {2, "The Forest Road", 1, 90, 40, 5, 9, 1, 0, 30, 0, 11, 7, {3, 1}},
+        {1, "The Quiet Vale", {1}, 60, 40, 0, 10, 1, 0, 9, 0, 2, 0, {2}},
+        {2, "The Forest Road", {2}, 90, 40, 5, 9, 1, 0, 30, 0, 11, 7,
+         {3, 1}},
         // (Content batch 2026-07: the Ford and Refuge waves scaled up to a
         // real flood — the act-1 defenses carry a lvl-6 ally skeleton camp
         // and lvl-9 door-wards respectively; counts moved 19->39 / 23->38,
         // beat ticks and per-walker levels unchanged.)
-        {3, "The Last Ford", 1, 70, 45, 4, 10, 7, 1, 39, 2, 30, 1, {4, 2}},
-        {4, "The Hidden Refuge", 2, 70, 50, 4, 10, 9, 1, 38, 2, 32, 1,
+        {3, "The Last Ford", {3}, 70, 45, 4, 10, 7, 1, 39, 2, 30, 1,
+         {4, 2}},
+        {4, "The Hidden Refuge", {4, 1041}, 70, 50, 4, 10, 9, 1, 38, 2, 32, 1,
          {5, 7, 3}},
-        {5, "The High Pass", 1, 60, 60, 4, 10, 4, 0, 25, 1, 4, 1, {6, 4}},
-        {6, "Under the Mountain", 3, 60, 60, 5, 28, 1, 0, 21, 1, 1, 0, {8, 9}},
-        {7, "The Frozen Wall", 3, 80, 45, 0, 25, 2, 1, 37, 2, 0, 0, {5}},
-        {8, "The Bridge of Shadow", 2, 70, 40, 4, 17, 4, 0, 33, 1, 0, 2, {10}},
-        {9, "The Lost Delve", 2, 60, 50, 4, 10, 1, 0, 37, 0, 4, 1, {8, 6}},
-        {10, "The Golden Wood", 2, 70, 50, 4, 12, 8, 4, 40, 1, 14, 1, {11, 8}},
-        {11, "The Great River", 1, 60, 80, 4, 10, 4, 1, 38, 2, 4, 1, {12, 10}},
-        {12, "The Falls", 2, 80, 50, 4, 8, 4, 0, 40, 2, 20, 1, {13, 19}},
-        {13, "The Plains of the Horse-lords", 1, 90, 50, 0, 15, 14, 0, 54, 3,
+        {5, "The High Pass", {5}, 60, 60, 4, 10, 4, 0, 25, 1, 4, 1, {6, 4}},
+        {6, "Under the Mountain", {6, 1062, 1061}, 60, 60, 5, 28, 1, 0, 21, 1,
+         1, 0, {8, 9}},
+        {7, "The Frozen Wall", {7, 1072, 1071}, 80, 45, 0, 25, 2, 1, 37, 2, 0,
+         0, {5}},
+        {8, "The Bridge of Shadow", {8, 1081}, 70, 40, 4, 17, 4, 0, 33, 1, 0,
+         2, {10}},
+        {9, "The Lost Delve", {9, 1091}, 60, 50, 4, 10, 1, 0, 37, 0, 4, 1,
+         {8, 6}},
+        {10, "The Golden Wood", {10, 1101}, 70, 50, 4, 12, 8, 4, 40, 1, 14, 1,
+         {11, 8}},
+        {11, "The Great River", {11}, 60, 80, 4, 10, 4, 1, 38, 2, 4, 1, {12, 10}},
+        {12, "The Falls", {12, 1121}, 80, 50, 4, 8, 4, 0, 40, 2, 20, 1,
+         {13, 19}},
+        {13, "The Plains of the Horse-lords", {13}, 90, 50, 0, 15, 14, 0, 54, 3,
          9, 0, {14, 12}},
-        {14, "The Wizard's Vale", 4, 60, 60, 0, 23, 0, 0, 23, 2, 0, 1,
-         {15, 13}},
-        {15, "The Deeping Wall", 2, 80, 50, 0, 26, 1, 1, 47, 2, 1, 0,
+        {14, "The Wizard's Vale", {14, 1141, 1142, 1143}, 60, 60, 0, 23, 0, 0,
+         23, 2, 0, 1, {15, 13}},
+        {15, "The Deeping Wall", {15, 1151}, 80, 50, 0, 26, 1, 1, 47, 2, 1, 0,
          {16, 14}},
-        {16, "The White City", 3, 90, 50, 0, 17, 18, 1, 80, 5, 7, 0, {17, 15}},
-        {17, "The Black Gate", 2, 90, 50, 0, 30, 7, 0, 58, 3, 0, 0, {24, 16}},
-        {19, "The Dead Marshes", 1, 90, 50, 5, 10, 1, 0, 45, 4, 6, 1,
+        {16, "The White City", {16, 1161, 1162}, 90, 50, 0, 17, 18, 1, 80, 5,
+         7, 0, {17, 15}},
+        {17, "The Black Gate", {17, 1171}, 90, 50, 0, 30, 7, 0, 58, 3, 0, 0,
+         {24, 16}},
+        {19, "The Dead Marshes", {19}, 90, 50, 5, 10, 1, 0, 45, 4, 6, 1,
          {20, 12}},
-        {20, "The Crossroads", 1, 80, 50, 4, 12, 9, 0, 33, 1, 18, 1, {21, 19}},
-        {21, "The Pass of the Spider", 1, 90, 40, 5, 9, 1, 0, 28, 1, 0, 2,
+        {20, "The Crossroads", {20}, 80, 50, 4, 12, 9, 0, 33, 1, 18, 1,
+         {21, 19}},
+        {21, "The Pass of the Spider", {21}, 90, 40, 5, 9, 1, 0, 28, 1, 0, 2,
          {22, 20}},
-        {22, "The Tower of the Moon", 4, 60, 50, 5, 8, 3, 0, 23, 2, 2, 1,
-         {23, 21}},
-        {23, "The Ash Plains", 1, 90, 50, 5, 9, 3, 0, 57, 3, 6, 1, {24, 22}},
-        {24, "The Mountain of Fire", 3, 90, 50, 5, 14, 24, 0, 74, 3, 13, 0,
-         {25, 26}},
-        {25, "The Scouring", 1, 60, 40, 0, 9, 1, 0, 15, 2, 0, 0, {26, 24}},
-        {26, "The Grey Ships", 1, 60, 35, 0, 9, 0, 0, 3, 0, 0, 0, {1}},
+        {22, "The Tower of the Moon", {22, 1221, 1222, 1223}, 60, 50, 5, 8, 3,
+         0, 23, 2, 2, 1, {23, 21}},
+        {23, "The Ash Plains", {23}, 90, 50, 5, 9, 3, 0, 57, 3, 6, 1, {24, 22}},
+        {24, "The Mountain of Fire", {24, 1241, 1242}, 90, 50, 5, 14, 24, 0, 74,
+         3, 13, 0, {25, 26}},
+        {25, "The Scouring", {25}, 60, 40, 0, 9, 1, 0, 15, 2, 0, 0, {26, 24}},
+        {26, "The Grey Ships", {26}, 60, 35, 0, 9, 0, 0, 3, 0, 0, 0, {1}},
     };
     return levels;
+}
+
+// The aligned stair pairs of each mission of several levels, all its level
+// boundaries together (a mission of one level has none).
+const std::map<int, int>& stair_pair_counts()
+{
+    static const std::map<int, int> counts = {
+        {4, 1},  {6, 2},  {7, 4},  {8, 2},  {9, 1},  {10, 3}, {12, 2},
+        {14, 3}, {15, 2}, {16, 6}, {17, 2}, {22, 3}, {24, 2},
+    };
+    return counts;
+}
+
+int expected_stair_pairs(int mission)
+{
+    const auto it = stair_pair_counts().find(mission);
+    return it == stair_pair_counts().end() ? 0 : it->second;
 }
 
 // The designed FORWARD story graph (design.md). Backtrack exits are the
@@ -258,49 +295,69 @@ struct ArmyCensus
     int specials_disabled = 0;
 };
 
+// The levels of the mission `world` is the entry level of, in the order the
+// mission holds them (a mission of one level: the world alone).
+std::vector<GameWorld*> mission_levels(GameWorld& world)
+{
+    std::vector<GameWorld*> levels;
+    for (int i = 0; i < og::mission::level_count(world); ++i)
+        levels.push_back(og::mission::level_at(world, i));
+    return levels;
+}
+
+// Every level of the mission, by the numbers its levels carry.
+std::vector<int> mission_level_ids(GameWorld& world)
+{
+    std::vector<int> ids;
+    for (const GameWorld* level : mission_levels(world))
+        ids.push_back(level->id);
+    return ids;
+}
+
+// The census of the whole mission: every level's object list.
 ArmyCensus take_census(GameWorld& world)
 {
     ArmyCensus census;
-    for (const auto& uptr : world.oblist)
-    {
-        walker* ob = uptr.get();
-        if (ob == nullptr)
-            continue;
-        if (ob->spawn_delay() > 0)
+    og::mission::for_each_object(world, [&census](walker& ob) {
+        if (ob.spawn_delay() > 0)
             ++census.delayed_spawns;
-        if (ob->specials_disabled())
+        if (ob.specials_disabled())
             ++census.specials_disabled;
-        const int team = ob->team_num();
+        const int team = ob.team_num();
         if (team < 0 || team > MAX_TEAM)
-            continue;
-        if (ob->query_order() == Order::Living)
+            return;
+        if (ob.query_order() == Order::Living)
         {
             ++census.livings[team];
             ++census.total_livings;
         }
-        else if (ob->query_order() == Order::Generator)
+        else if (ob.query_order() == Order::Generator)
         {
             ++census.generators[team];
         }
-        else if (ob->query_order() == Order::Special &&
-                 ob->family() == FAMILY_RESERVED_TEAM && team == 0)
+        else if (ob.query_order() == Order::Special &&
+                 ob.family() == FAMILY_RESERVED_TEAM && team == 0)
         {
             ++census.start_markers;
         }
-    }
+    });
     return census;
 }
 
+// The exits of every level of the mission.
 std::vector<walker*> find_exits(GameWorld& world)
 {
     std::vector<walker*> exits;
-    for (const auto& uptr : world.fxlist)
+    for (GameWorld* level : mission_levels(world))
     {
-        walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Treasure &&
-            ob->family() == FAMILY_EXIT)
+        for (const auto& uptr : level->fxlist)
         {
-            exits.push_back(ob);
+            walker* ob = uptr.get();
+            if (ob != nullptr && ob->query_order() == Order::Treasure &&
+                ob->family() == FAMILY_EXIT)
+            {
+                exits.push_back(ob);
+            }
         }
     }
     return exits;
@@ -315,243 +372,75 @@ std::vector<int> exit_destinations(GameWorld& world)
     return destinations;
 }
 
+// The first living of that name in any level of the mission.
 walker* find_named_living(GameWorld& world, const char* name)
 {
-    for (const auto& uptr : world.oblist)
-    {
-        walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Living &&
-            ob->stats() != nullptr && ob->stats()->name == name)
-        {
-            return ob;
-        }
-    }
-    return nullptr;
-}
-
-walker* find_lead_start_marker(GameWorld& world)
-{
-    for (const auto& uptr : world.oblist)
-    {
-        walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Special &&
-            ob->family() == FAMILY_RESERVED_TEAM && ob->team_num() == 0)
-        {
-            return ob;
-        }
-    }
-    return nullptr;
-}
-
-std::vector<walker*> find_start_markers(GameWorld& world)
-{
-    std::vector<walker*> markers;
-    for (const auto& uptr : world.oblist)
-    {
-        walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Special &&
-            ob->family() == FAMILY_RESERVED_TEAM && ob->team_num() == 0)
-        {
-            markers.push_back(ob);
-        }
-    }
-    return markers;
+    return og::mission::find_object(world, [name](const walker& ob) {
+        return ob.query_order() == Order::Living && ob.stats() != nullptr &&
+               ob.stats()->name == name;
+    });
 }
 
 int alive_livings_on_team(GameWorld& world, int team)
 {
     int count = 0;
-    for (const auto& uptr : world.oblist)
-    {
-        walker* ob = uptr.get();
-        if (ob != nullptr && !ob->dead() &&
-            ob->query_order() == Order::Living && ob->team_num() == team)
-        {
+    og::mission::for_each_object(world, [&count, team](walker& ob) {
+        if (!ob.dead() && ob.query_order() == Order::Living &&
+            ob.team_num() == team)
             ++count;
-        }
-    }
+    });
     return count;
 }
 
-// Multi-floor A* path-state encoding (walker_pathing.cpp's MAKE_STATE).
-PathState make_path_state(int x, int y, int floor)
+// A ground soldier on the lower cell of every stair pair of the mission (UP
+// on a level, DOWN on the cell over it in the level above, at the stack
+// link's offset). The reachability audit walks to every ground living, so
+// with these in place it walks to every staircase too. Returns how many it
+// placed.
+int add_stair_goals(GameWorld& world)
 {
-    return reinterpret_cast<PathState>(
-        static_cast<intptr_t>(floor) * FLOOR_STRIDE +
-        static_cast<intptr_t>(y / GRID_SIZE) * MAP_WIDTH + (x / GRID_SIZE));
-}
-
-// An aligned Z-stair pair on the boundary between floor and floor + 1.
-struct StairPair
-{
-    int floor;
-    int tx;
-    int ty;
-};
-
-std::vector<StairPair> find_stair_pairs(GameWorld& world)
-{
-    std::vector<StairPair> pairs;
-    for (int f = 0; f + 1 < world.floor_count(); ++f)
+    int goals = 0;
+    for (GameWorld* level : mission_levels(world))
     {
-        const PixieData& lo = world.grid_for_floor(f);
-        const PixieData& hi = world.grid_for_floor(f + 1);
+        GameWorld* above = og::mission::level_above(*level);
+        if (above == nullptr)
+            continue;
+        const PixieData& lo = level->grid;
+        const PixieData& hi = above->grid;
         if (!lo.valid() || !hi.valid())
             continue;
-        // The pair test indexes BOTH planes with the lower floor's width,
-        // which needs the shared-footprint invariant (game_world.h). Report
-        // a violation instead of comparing the wrong cells (non-fatal: this
-        // helper returns a value, and every caller pins the dims itself).
-        EXPECT_EQ(static_cast<int>(lo.w), static_cast<int>(hi.w))
-            << "floors " << f << "/" << (f + 1) << " grid width";
-        EXPECT_EQ(static_cast<int>(lo.h), static_cast<int>(hi.h))
-            << "floors " << f << "/" << (f + 1) << " grid height";
-        if (lo.w != hi.w || lo.h != hi.h)
-            continue;
+        og::mission::LevelScopeInMission in_level(*level);
         for (int ty = 0; ty < lo.h; ++ty)
+        {
             for (int tx = 0; tx < lo.w; ++tx)
             {
-                const int i = tx + ty * lo.w;
-                if (lo.data[static_cast<std::size_t>(i)] == PIX_ZSTAIR_UP &&
-                    hi.data[static_cast<std::size_t>(i)] == PIX_ZSTAIR_DOWN)
-                {
-                    pairs.push_back({f, tx, ty});
-                }
+                const int hx = tx + level->above_link.dx;
+                const int hy = ty + level->above_link.dy;
+                if (lo.data[static_cast<std::size_t>(tx + ty * lo.w)] != PIX_ZSTAIR_UP ||
+                    hx < 0 || hy < 0 || hx >= hi.w || hy >= hi.h ||
+                    hi.data[static_cast<std::size_t>(hx + hy * hi.w)] != PIX_ZSTAIR_DOWN)
+                    continue;
+                walker* goal = level->add_ob(Order::Living, FAMILY_SOLDIER);
+                EXPECT_NE(nullptr, goal) << "stair goal in level " << level->id;
+                if (goal == nullptr)
+                    continue;
+                goal->set_team_num(0);
+                goal->set_real_team_num(0);
+                EXPECT_TRUE(goal->setxy(tx * GRID_SIZE, ty * GRID_SIZE))
+                    << "stair goal at (" << tx << ", " << ty << ") level "
+                    << level->id;
+                ++goals;
             }
+        }
     }
-    return pairs;
+    return goals;
 }
 
-// --- Fall-line audit support (Wave E5). --------------------------------------
-// Single-cell ground passability: the Living arm of
-// GameWorld::query_grid_passable with none of the flyer / forestwalk /
-// ethereal escapes — the tiles a plain ground walker can STAND on. A fall
-// landing must be immediately standable; water, lava, boulder and torch
-// bases all bounce the faller into the engine's A5 landing nudge, and
-// levels must not rely on the nudge. Keep in lockstep with the classifier
-// in tools/westlands_mapgen/main.cpp.
-bool ground_cell_standable(unsigned char tile)
+// Each audit's failures, one EXPECT per failure so the report names them all.
+void expect_no_audit_errors(const std::vector<std::string>& errors)
 {
-    switch (tile)
-    {
-        case PIX_GRASS1:
-        case PIX_GRASS2:
-        case PIX_GRASS3:
-        case PIX_GRASS4:
-        case PIX_GRASS_DARK_1:
-        case PIX_GRASS_DARK_2:
-        case PIX_GRASS_DARK_3:
-        case PIX_GRASS_DARK_4:
-        case PIX_GRASS_DARK_LL:
-        case PIX_GRASS_DARK_UR:
-        case PIX_GRASS_DARK_B1:
-        case PIX_GRASS_DARK_B2:
-        case PIX_GRASS_DARK_BR:
-        case PIX_GRASS_DARK_R1:
-        case PIX_GRASS_DARK_R2:
-        case PIX_GRASS_RUBBLE:
-        case PIX_GRASS1_DAMAGED:
-        case PIX_GRASS_LIGHT_1:
-        case PIX_GRASS_LIGHT_TOP:
-        case PIX_GRASS_LIGHT_RIGHT_TOP:
-        case PIX_GRASS_LIGHT_RIGHT:
-        case PIX_GRASS_LIGHT_RIGHT_BOTTOM:
-        case PIX_GRASS_LIGHT_BOTTOM:
-        case PIX_GRASS_LIGHT_LEFT_BOTTOM:
-        case PIX_GRASS_LIGHT_LEFT:
-        case PIX_GRASS_LIGHT_LEFT_TOP:
-        case PIX_GRASSWATER_LL:
-        case PIX_GRASSWATER_LR:
-        case PIX_GRASSWATER_UL:
-        case PIX_GRASSWATER_UR:
-        case PIX_PAVEMENT1:
-        case PIX_PAVEMENT2:
-        case PIX_PAVEMENT3:
-        case PIX_COBBLE_1:
-        case PIX_COBBLE_2:
-        case PIX_COBBLE_3:
-        case PIX_COBBLE_4:
-        case PIX_FLOOR_PAVEL:
-        case PIX_FLOOR_PAVER:
-        case PIX_FLOOR_PAVEU:
-        case PIX_FLOOR_PAVED:
-        case PIX_PAVESTEPS1:
-        case PIX_PAVESTEPS2:
-        case PIX_PAVESTEPS2L:
-        case PIX_PAVESTEPS2R:
-        case PIX_FLOOR1:
-        case PIX_CARPET_LL:
-        case PIX_CARPET_B:
-        case PIX_CARPET_LR:
-        case PIX_CARPET_UR:
-        case PIX_CARPET_U:
-        case PIX_CARPET_UL:
-        case PIX_CARPET_L:
-        case PIX_CARPET_M:
-        case PIX_CARPET_M2:
-        case PIX_CARPET_R:
-        case PIX_CARPET_SMALL_HOR:
-        case PIX_CARPET_SMALL_VER:
-        case PIX_CARPET_SMALL_CUP:
-        case PIX_CARPET_SMALL_CAP:
-        case PIX_CARPET_SMALL_LEFT:
-        case PIX_CARPET_SMALL_RIGHT:
-        case PIX_CARPET_SMALL_TINY:
-        case PIX_DIRT_1:
-        case PIX_DIRTGRASS_UL1:
-        case PIX_DIRTGRASS_UR1:
-        case PIX_DIRTGRASS_LL1:
-        case PIX_DIRTGRASS_LR1:
-        case PIX_DIRT_DARK_1:
-        case PIX_DIRTGRASS_DARK_UL1:
-        case PIX_DIRTGRASS_DARK_UR1:
-        case PIX_DIRTGRASS_DARK_LL1:
-        case PIX_DIRTGRASS_DARK_LR1:
-        case PIX_PATH_1:
-        case PIX_PATH_2:
-        case PIX_PATH_3:
-        case PIX_PATH_4:
-        case PIX_SNOW1:
-        case PIX_SNOW2:
-        case PIX_MARSH1:
-        case PIX_MARSH2:
-        case PIX_ASH1:
-        case PIX_ASH2:
-        // Z tiles a ground walker occupies at the grid layer (stairs carry
-        // you off; glass and drop blocks resolve in movement) — all legal
-        // landings. PIX_AIR is deliberately NOT here: the audit chases air
-        // columns itself.
-        case PIX_ZSTAIR_UP:
-        case PIX_ZSTAIR_DOWN:
-        case PIX_GLASS:
-        case PIX_DROPBLOCK_UP:
-        case PIX_DROPBLOCK_RIGHT:
-        case PIX_DROPBLOCK_DOWN:
-        case PIX_DROPBLOCK_LEFT:
-            return true;
-        default:
-            return false; // walls, trees, water, lava, boulders, torches,
-                          // braziers, columns, jagged litter, void, air
-    }
-}
-
-// Base tile AND decor plane both standable for a ground walker.
-bool cell_standable(GameWorld& world, int floor, int tx, int ty)
-{
-    const PixieData& g = world.grid_for_floor(floor);
-    if (!g.valid() || tx < 0 || ty < 0 || tx >= g.w || ty >= g.h)
-        return false;
-    if (!ground_cell_standable(g.data[static_cast<std::size_t>(tx + ty * g.w)]))
-        return false;
-    const PixieData& dec = world.decor_for_floor(floor);
-    if (dec.valid() && dec.w == g.w && dec.h == g.h)
-    {
-        const unsigned char d = dec.data[static_cast<std::size_t>(tx + ty * dec.w)];
-        if (d < DECOR_MAX &&
-            kDecorRegistry[d].pass == DecorPassability::BlocksGround)
-            return false;
-    }
-    return true;
+    for (const std::string& error : errors)
+        ADD_FAILURE() << error;
 }
 
 } // namespace
@@ -571,24 +460,54 @@ TEST_F(WestlandsCampaignTest, levels_round_trip_the_authored_structure)
         EXPECT_EQ(expected.title, world.title) << "shipped level title";
         EXPECT_LE(std::strlen(expected.title), kTitleByteBudget)
             << "title overflows the 30-byte budget";
-        EXPECT_EQ(expected.floors, world.floor_count()) << "floor count";
-        EXPECT_EQ(expected.grid_w, static_cast<int>(world.grid.w));
-        EXPECT_EQ(expected.grid_h, static_cast<int>(world.grid.h));
-        for (int f = 0; f < world.floor_count(); ++f)
+
+        // The mission's levels, entry first, and one stack of them: each
+        // level over the one before it in storey order, at no offset, so a
+        // tile of one level lies straight over the same tile of the next.
+        ASSERT_EQ(expected.levels, mission_level_ids(world))
+            << "the mission's levels";
+        const std::vector<og::mission::StackPlane> stack =
+            og::mission::stack_of(world);
+        EXPECT_EQ(expected.levels.size(), stack.size())
+            << "every level of the mission is in one stack";
+        for (const og::mission::StackPlane& plane : stack)
         {
-            EXPECT_TRUE(world.grid_for_floor(f).valid())
-                << "floor " << f << " grid must round-trip";
-            // One footprint for the whole stack (game_world.h: "All floors
-            // share pixmaxx/pixmaxy"). The loader reads each plane's dims
-            // from its own PNG, so this is the pin: the cross-floor audits
-            // below index every floor with one width.
-            EXPECT_EQ(expected.grid_w, static_cast<int>(world.grid_for_floor(f).w))
-                << "floor " << f << " grid width";
-            EXPECT_EQ(expected.grid_h, static_cast<int>(world.grid_for_floor(f).h))
-                << "floor " << f << " grid height";
+            ASSERT_NE(nullptr, plane.level);
+            EXPECT_EQ(0, plane.dx) << "level " << plane.level->id;
+            EXPECT_EQ(0, plane.dy) << "level " << plane.level->id;
         }
-        EXPECT_EQ(expected.type_bits, static_cast<int>(world.type))
-            << "scenario type bits (CAN_EXIT / SAVE_ALL)";
+
+        for (GameWorld* level : mission_levels(world))
+        {
+            SCOPED_TRACE("level " + std::to_string(level->id));
+            const bool interior = level != &world;
+            EXPECT_EQ(interior, og::data::level_is_interior(level->id))
+                << "only the entry level is a level of its own";
+            if (interior)
+            {
+                // An interior level carries the mission's title and its own
+                // place in the stack ("<title> (level 2)").
+                const int k = level->id - (1000 + 10 * expected.id);
+                const std::string suffix =
+                    " (level " + std::to_string(k + 1) + ")";
+                EXPECT_EQ(std::string(expected.title)
+                                  .substr(0, kTitleByteBudget - suffix.size()) +
+                              suffix,
+                          level->title);
+            }
+            EXPECT_TRUE(level->grid.valid()) << "grid must round-trip";
+            // One footprint for the whole stack: every level has the
+            // entry's grid size.
+            EXPECT_EQ(expected.grid_w, static_cast<int>(level->grid.w))
+                << "grid width";
+            EXPECT_EQ(expected.grid_h, static_cast<int>(level->grid.h))
+                << "grid height";
+            const int interior_bit = interior ? 0x80 : 0;
+            EXPECT_EQ(expected.type_bits | interior_bit,
+                      static_cast<int>(static_cast<unsigned char>(level->type)))
+                << "scenario type bits (CAN_EXIT / SAVE_ALL, and INTERIOR on "
+                   "an interior level)";
+        }
         EXPECT_TRUE(fx.level.generated)
             << "mapgen output carries the SCEN_TYPE_GENERATED provenance "
                "mark (metadata-side; world.type above stays clean)";
@@ -779,16 +698,15 @@ TEST_F(WestlandsCampaignTest, save_all_levels_guard_the_named_bearer)
 
         // Wave F2: the Bearer alone carries npc_flags bit 2 ("protected"),
         // scoping the SAVE_ALL watch to him — named allies dying no longer
-        // fail the mission. Exactly one protected walker per SAVE_ALL level.
+        // fail the mission. Exactly one protected walker per SAVE_ALL
+        // mission, all of its levels together.
         EXPECT_TRUE(bearer->save_all_protected())
             << "the Bearer must carry the protected flag";
         int protected_count = 0;
-        for (const auto& uptr : world.oblist)
-        {
-            const walker* ob = uptr.get();
-            if (ob != nullptr && ob->save_all_protected())
+        og::mission::for_each_object(world, [&protected_count](walker& ob) {
+            if (ob.save_all_protected())
                 ++protected_count;
-        }
+        });
         EXPECT_EQ(1, protected_count)
             << "the SAVE_ALL watch must cover the Bearer and ONLY him";
     }
@@ -871,18 +789,14 @@ TEST_F(WestlandsCampaignTest, grey_wizard_falls_unnamed)
     EXPECT_EQ(nullptr, find_named_living(world, "Grey Wizard"))
         << "the as-built package ships the span's stand-in unnamed";
 
-    walker* wizard = nullptr;
-    for (const auto& uptr : world.oblist)
-    {
-        walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Living &&
-            ob->family() == FAMILY_MAGE && ob->team_num() == 0)
-        {
-            wizard = ob;
-            break;
-        }
-    }
+    walker* wizard = og::mission::find_object(world, [](const walker& ob) {
+        return ob.query_order() == Order::Living &&
+               ob.family() == FAMILY_MAGE && ob.team_num() == 0;
+    });
     ASSERT_NE(nullptr, wizard) << "the span must still be barred";
+    // The span is the mission's entry level (the crew's start): he bars it
+    // from the first tick.
+    EXPECT_EQ(&world, og::mission::level_of(*wizard));
     EXPECT_TRUE(wizard->stats()->name.empty());
     EXPECT_EQ(9, static_cast<int>(wizard->stats()->level()));
     EXPECT_EQ(ACT_GUARD, wizard->act_type()) << "he holds mid-span";
@@ -894,120 +808,56 @@ TEST_F(WestlandsCampaignTest, grey_wizard_falls_unnamed)
 }
 
 // ---------------------------------------------------------------------------
-// (4) Traversal structure: aligned stair pairs on every floor boundary, and
-// every authored entity standing on ground its footprint can occupy.
+// (4) Traversal structure: aligned stair pairs between every level of a
+// mission and the level over it, and every authored entity standing on
+// ground its footprint can occupy. These run the shared og::mapgen audits,
+// the ones tools/westlands_mapgen runs on every mission it builds.
 // ---------------------------------------------------------------------------
-TEST_F(WestlandsCampaignTest, stairs_on_every_floor_boundary)
+TEST_F(WestlandsCampaignTest, stairs_on_every_level_boundary)
 {
     for (const ShippedLevel& expected : shipped_levels())
     {
-        if (expected.floors < 2)
-            continue;
         SCOPED_TRACE("scen" + std::to_string(expected.id));
         LoadedWestlandsLevel fx(expected.id);
         ASSERT_TRUE(fx.loaded);
         GameWorld& world = fx.world();
-        ASSERT_EQ(expected.floors, world.floor_count());
+        ASSERT_EQ(expected.levels, mission_level_ids(world));
 
-        for (int f = 0; f + 1 < world.floor_count(); ++f)
-        {
-            const PixieData& lo = world.grid_for_floor(f);
-            const PixieData& hi = world.grid_for_floor(f + 1);
-            ASSERT_TRUE(lo.valid());
-            ASSERT_TRUE(hi.valid());
-            ASSERT_EQ(lo.w, hi.w);
-            ASSERT_EQ(lo.h, hi.h);
-            int pairs = 0;
-            const int cells = lo.w * lo.h;
-            for (int i = 0; i < cells; ++i)
-            {
-                if (lo.data[static_cast<std::size_t>(i)] == PIX_ZSTAIR_UP &&
-                    hi.data[static_cast<std::size_t>(i)] == PIX_ZSTAIR_DOWN)
-                {
-                    ++pairs;
-                }
-            }
-            EXPECT_GE(pairs, 1) << "floor boundary " << f << "<->" << f + 1
-                                << " needs an aligned UP/DOWN stair pair";
-        }
+        // Every level but the top one has a level over it: one boundary per
+        // pair of neighbouring levels, each of which the audit below needs
+        // an aligned UP/DOWN stair pair on.
+        int boundaries = 0;
+        for (GameWorld* level : mission_levels(world))
+            if (og::mission::level_above(*level) != nullptr)
+                ++boundaries;
+        EXPECT_EQ(static_cast<int>(expected.levels.size()) - 1, boundaries)
+            << "the levels of a mission stand in one stack";
+        expect_no_audit_errors(og::mapgen::audit_stairs(world, true));
     }
 }
 
-// Stair-clearance audit (B2 tooling rule, docs/z-axis-design.md; mirrors
-// tools/westlands_mapgen's self-check): neither a stair-pair cell nor any of
-// its 4-neighborhood arrival cells, on EITHER floor of the pair, may hold an
-// ACT_GUARD post, a generator, or ground-blocking decor. An immobile blocker
-// there used to seal the staircase outright ("the stairs are blocked from
-// above so I can't ascend"); the engine's blocked-arrival nudge now rescues
-// it at runtime, but no shipped level may RELY on the nudge. Roaming livings
-// are fine (they move off; the nudge covers the transient).
+// Stair-clearance audit (B2 tooling rule, docs/z-axis-design.md; the same
+// audit tools/westlands_mapgen's self-check runs): neither a stair-pair cell
+// nor any of its 4-neighborhood arrival cells, on EITHER level of the pair,
+// may hold an ACT_GUARD post, a generator, or ground-blocking decor. An
+// immobile blocker there used to seal the staircase outright ("the stairs
+// are blocked from above so I can't ascend"); the engine's blocked-arrival
+// nudge now rescues it at runtime, but no shipped level may RELY on the
+// nudge. Roaming livings are fine (they move off; the nudge covers the
+// transient).
 TEST_F(WestlandsCampaignTest, stair_cells_and_arrivals_clear_of_immobile_blockers)
 {
-    static constexpr int kArrivalOffsets[5][2] = {
-        {0, 0}, {0, -1}, {-1, 0}, {1, 0}, {0, 1}};
     for (const ShippedLevel& expected : shipped_levels())
     {
-        if (expected.floors < 2)
+        if (expected.levels.size() < 2)
             continue;
         SCOPED_TRACE("scen" + std::to_string(expected.id));
         LoadedWestlandsLevel fx(expected.id);
         ASSERT_TRUE(fx.loaded);
         GameWorld& world = fx.world();
-
-        auto audit_arrival_cell = [&](int pf, int nx, int ny)
-        {
-            const PixieData& g = world.grid_for_floor(pf);
-            if (!g.valid() || nx < 0 || ny < 0 || nx >= g.w || ny >= g.h)
-                return;
-            const PixieData& dec = world.decor_for_floor(pf);
-            if (dec.valid() && nx < dec.w && ny < dec.h)
-            {
-                const unsigned char d = dec.data[static_cast<std::size_t>(nx + ny * dec.w)];
-                EXPECT_FALSE(
-                    d < DECOR_MAX &&
-                    kDecorRegistry[d].pass == DecorPassability::BlocksGround)
-                    << "blocking decor " << static_cast<int>(d)
-                    << " on stair cell/arrival (" << nx << ", " << ny
-                    << ") floor " << pf;
-            }
-            const int x0 = nx * GRID_SIZE;
-            const int y0 = ny * GRID_SIZE;
-            for (const auto& uptr : world.oblist)
-            {
-                walker* ob = uptr.get();
-                if (ob == nullptr || ob->floor() != pf)
-                    continue;
-                const Order order = ob->query_order();
-                const bool immobile_post =
-                    order == Order::Generator ||
-                    (order == Order::Living &&
-                     ob->act_type() == ACT_GUARD);
-                if (!immobile_post)
-                    continue;
-                EXPECT_FALSE(ob->xpos() + ob->sizex() > x0 &&
-                             ob->xpos() < x0 + GRID_SIZE &&
-                             ob->ypos() + ob->sizey() > y0 &&
-                             ob->ypos() < y0 + GRID_SIZE)
-                    << (order == Order::Generator ? "generator"
-                                                  : "ACT_GUARD post")
-                    << " (family " << static_cast<int>(ob->family())
-                    << ") posted on stair cell/arrival (" << nx << ", " << ny
-                    << ") floor " << pf << " would seal the staircase";
-            }
-        };
-
-        const std::vector<StairPair> pairs = find_stair_pairs(world);
-        ASSERT_FALSE(pairs.empty());
-        for (const StairPair& stair : pairs)
-        {
-            for (const auto& off : kArrivalOffsets)
-            {
-                audit_arrival_cell(stair.floor, stair.tx + off[0],
-                                   stair.ty + off[1]);
-                audit_arrival_cell(stair.floor + 1, stair.tx + off[0],
-                                   stair.ty + off[1]);
-            }
-        }
+        ASSERT_EQ(expected.levels, mission_level_ids(world));
+        // Without the boundary rule the audit reports clearance alone.
+        expect_no_audit_errors(og::mapgen::audit_stairs(world, false));
     }
 }
 
@@ -1019,126 +869,78 @@ TEST_F(WestlandsCampaignTest, entities_stand_on_passable_ground)
         LoadedWestlandsLevel fx(expected.id);
         ASSERT_TRUE(fx.loaded);
         GameWorld& world = fx.world();
+        ASSERT_EQ(expected.levels, mission_level_ids(world));
 
-        auto check_footing = [&](walker* ob)
+        // Every ground unit's centre lies on its own level's grid (the audit
+        // below judges the tile under it).
+        for (GameWorld* level : mission_levels(world))
         {
-            if (ob == nullptr)
-                return;
-            EXPECT_TRUE(world.query_grid_passable(
-                static_cast<float>(ob->xpos()),
-                static_cast<float>(ob->ypos()), ob, ob->floor()))
-                << "order " << static_cast<int>(ob->query_order())
-                << " family " << static_cast<int>(ob->family()) << " at tile ("
-                << ob->xpos() / GRID_SIZE << ", " << ob->ypos() / GRID_SIZE
-                << ") floor " << ob->floor() << " stands on impassable ground";
-            // Ground troops must not spawn hanging over an air hole.
-            if (ob->query_order() == Order::Living &&
-                !ob->stats()->query_bit_flags(BIT_FLYING))
+            const PixieData& g = level->grid;
+            for (const auto& uptr : level->oblist)
             {
-                const PixieData& g = world.grid_for_floor(ob->floor());
+                const walker* ob = uptr.get();
+                if (ob == nullptr || ob->query_order() != Order::Living ||
+                    ob->stats()->query_bit_flags(BIT_FLYING))
+                    continue;
                 const int tx = (ob->xpos() + ob->sizex() / 2) / GRID_SIZE;
                 const int ty = (ob->ypos() + ob->sizey() / 2) / GRID_SIZE;
-                ASSERT_TRUE(tx >= 0 && ty >= 0 && tx < g.w && ty < g.h);
-                EXPECT_NE(PIX_AIR, g.data[static_cast<std::size_t>(tx + ty * g.w)])
+                EXPECT_TRUE(tx >= 0 && ty >= 0 && tx < g.w && ty < g.h)
                     << "ground unit family " << static_cast<int>(ob->family())
-                    << " spawns over air at tile (" << tx << ", " << ty
-                    << ") floor " << ob->floor();
+                    << " at (" << tx << ", " << ty << ") is off level "
+                    << level->id;
             }
-        };
-        for (const auto& uptr : world.oblist)
-            check_footing(uptr.get());
-        for (const auto& uptr : world.fxlist)
-            check_footing(uptr.get());
+        }
+        expect_no_audit_errors(og::mapgen::audit_footing(world));
     }
 }
 
-// Fall-line audit (Wave E5, mirrors tools/westlands_mapgen's self-check):
-// any AIR cell a ground walker can actually step into — 8-adjacent to a
-// standable cell of the SAME floor — must land its faller cleanly. Chase
-// the column down through stacked AIR; the landing cell must be standable
-// (base AND decor): never a wall top, water, lava or blocking decor.
-// Falling past floor 0 is a pit death, a designed mechanic, and stays
-// legal. The engine's A5 nudge can rescue a blocked landing, but no
-// shipped level may RELY on the nudge.
+// Fall-line audit (Wave E5, the same audit tools/westlands_mapgen's
+// self-check runs): any AIR cell a ground walker can actually step into
+// (8-adjacent to a standable cell of the SAME level) must land its faller
+// cleanly. The audit chases the column down through the levels under it;
+// the landing cell must be standable (base AND decor): never a wall top,
+// water, lava or blocking decor, and no more than 4 stories down, the knee
+// of the 50% fall-damage cap. Falling past the bottom level is a pit death,
+// a designed mechanic, and stays legal. The engine's A5 nudge can rescue a
+// blocked landing, but no shipped level may RELY on the nudge.
 TEST_F(WestlandsCampaignTest, air_fall_lines_land_on_standable_ground)
 {
     for (const ShippedLevel& expected : shipped_levels())
     {
-        if (expected.floors < 2)
+        if (expected.levels.size() < 2)
             continue;
         SCOPED_TRACE("scen" + std::to_string(expected.id));
         LoadedWestlandsLevel fx(expected.id);
         ASSERT_TRUE(fx.loaded);
         GameWorld& world = fx.world();
+        ASSERT_EQ(expected.levels, mission_level_ids(world));
 
-        // The fall column below walks DOWN through the floors while indexing
-        // each one with floor f's width. That is only sound because every
-        // floor shares one footprint (game_world.h: "All floors share
-        // pixmaxx/pixmaxy (same footprint)") -- and the loader takes each
-        // plane's dims straight from its PNG, so nothing downstream enforces
-        // it. Pin the invariant here: a mis-sized plane must fail loudly
-        // instead of silently auditing the wrong cells.
-        const PixieData& base_grid = world.grid_for_floor(0);
-        ASSERT_TRUE(base_grid.valid()) << "floor 0 grid";
-        for (int f = 0; f < world.floor_count(); ++f)
+        // The fall column lies straight down the stack (every stack link of
+        // a Westlands mission has no offset), so every level must share the
+        // entry level's footprint: pin it here, so a mis-sized grid fails
+        // loudly instead of the audit judging cells off its edge.
+        for (GameWorld* level : mission_levels(world))
         {
-            const PixieData& fg = world.grid_for_floor(f);
-            ASSERT_TRUE(fg.valid()) << "floor " << f << " grid";
-            ASSERT_EQ(static_cast<int>(base_grid.w), static_cast<int>(fg.w))
-                << "floor " << f << " grid width must match floor 0";
-            ASSERT_EQ(static_cast<int>(base_grid.h), static_cast<int>(fg.h))
-                << "floor " << f << " grid height must match floor 0";
+            ASSERT_TRUE(level->grid.valid()) << "level " << level->id << " grid";
+            ASSERT_EQ(static_cast<int>(world.grid.w),
+                      static_cast<int>(level->grid.w))
+                << "level " << level->id << " grid width must match the entry";
+            ASSERT_EQ(static_cast<int>(world.grid.h),
+                      static_cast<int>(level->grid.h))
+                << "level " << level->id << " grid height must match the entry";
         }
-
-        for (int f = 1; f < world.floor_count(); ++f)
-        {
-            const PixieData& g = world.grid_for_floor(f);
-            ASSERT_TRUE(g.valid());
-            for (int ty = 0; ty < g.h; ++ty)
-            {
-                for (int tx = 0; tx < g.w; ++tx)
-                {
-                    if (g.data[static_cast<std::size_t>(tx + ty * g.w)] != PIX_AIR)
-                        continue;
-                    bool fall_entry = false;
-                    for (int dy = -1; dy <= 1 && !fall_entry; ++dy)
-                        for (int dx = -1; dx <= 1 && !fall_entry; ++dx)
-                            if ((dx != 0 || dy != 0) &&
-                                cell_standable(world, f, tx + dx, ty + dy))
-                                fall_entry = true;
-                    if (!fall_entry)
-                        continue; // open sky no walker can step into
-                    int lf = f - 1;
-                    while (lf > 0 && world.grid_for_floor(lf)
-                                             .data[static_cast<std::size_t>(tx + ty * g.w)] == PIX_AIR)
-                        --lf;
-                    if (world.grid_for_floor(lf).data[static_cast<std::size_t>(tx + ty * g.w)] ==
-                        PIX_AIR)
-                        continue; // fell past floor 0: pit death by design
-                    EXPECT_TRUE(cell_standable(world, lf, tx, ty))
-                        << "fall line at tile (" << tx << ", " << ty
-                        << ") floor " << f
-                        << " lands on impassable ground of floor " << lf
-                        << " (the level must not rely on the engine's "
-                           "landing nudge)";
-                    // Fall-DEPTH bound (fall damage, mirrors the mapgen
-                    // fall-depth audit): no shipped fall line may drop more
-                    // than 4 stories — the knee of the 50% damage cap.
-                    EXPECT_LE(f - lf, 4)
-                        << "fall line at tile (" << tx << ", " << ty
-                        << ") floor " << f << " drops " << (f - lf)
-                        << " stories to floor " << lf
-                        << " — deeper than the 4-story fall-damage cap knee";
-                }
-            }
-        }
+        expect_no_audit_errors(og::mapgen::audit_fall_lines(world, 4));
     }
 }
 
 // ---------------------------------------------------------------------------
 // (5) A*-reachability: from the lead start marker (the spot the player's
-// first character takes) a ground probe must be able to path to every exit
-// and to every Z-stair pair, respecting passability, air holes, and floors.
+// first character takes, in the mission's entry level) a ground probe must
+// be able to path to every exit and to every stair pair of the mission,
+// respecting passability and air holes, and taking the stairs from level to
+// level. The shared audit walks to every exit and every ground living; a
+// soldier stood on the lower cell of each stair pair makes it walk to every
+// staircase too.
 // ---------------------------------------------------------------------------
 TEST_F(WestlandsCampaignTest, exits_and_stairs_reachable_from_the_lead_start)
 {
@@ -1148,97 +950,25 @@ TEST_F(WestlandsCampaignTest, exits_and_stairs_reachable_from_the_lead_start)
         LoadedWestlandsLevel fx(expected.id);
         ASSERT_TRUE(fx.loaded);
         GameWorld& world = fx.world();
-        ASSERT_NE(nullptr, world.myobmap.get());
-
-        walker* lead = find_lead_start_marker(world);
-        ASSERT_NE(nullptr, lead) << "the crew's lead start marker";
-
-        // A ground probe on the lead marker; removed from the obmap so it
-        // never self-blocks a solve.
-        walker* probe = world.add_ob(Order::Living, FAMILY_SOLDIER);
-        ASSERT_NE(nullptr, probe);
-        probe->set_team_num(0);
-        probe->set_real_team_num(0);
-        probe->set_floor(lead->floor());
-        ASSERT_TRUE(probe->setxy(lead->xpos(), lead->ypos()));
-        (void)world.myobmap->remove(probe);
-
+        ASSERT_EQ(expected.levels, mission_level_ids(world));
         ASSERT_NE(nullptr, current_game);
-        GameplayPathfindingState* pathing =
-            ensure_pathfinding_state(*current_game);
-        ASSERT_NE(nullptr, pathing);
-
-        const PathState start = make_path_state(
-            probe->xpos(), probe->ypos(), probe->floor());
-        auto expect_reachable = [&](int gx, int gy, int gfloor,
-                                    const std::string& what)
-        {
-            std::vector<PathState> path;
-            float total_cost = 0.0f;
-            pathing->solve_for_point(probe, static_cast<short>(gx),
-                                     static_cast<short>(gy), start,
-                                     make_path_state(gx, gy, gfloor), path,
-                                     total_cost);
-            EXPECT_FALSE(path.empty())
-                << what << " at tile (" << gx / GRID_SIZE << ", "
-                << gy / GRID_SIZE << ") floor " << gfloor
-                << " is unreachable from the lead start marker";
-        };
-
-        for (walker* exit_ob : find_exits(world))
-        {
-            expect_reachable(exit_ob->xpos(), exit_ob->ypos(),
-                             exit_ob->floor(),
-                             "exit to " +
-                                 std::to_string(static_cast<int>(
-                                     exit_ob->stats()->level())));
-        }
-        for (const StairPair& stair : find_stair_pairs(world))
-        {
-            expect_reachable(stair.tx * GRID_SIZE, stair.ty * GRID_SIZE,
-                             stair.floor, "stair pair");
-        }
+        ASSERT_EQ(expected_stair_pairs(expected.id), add_stair_goals(world))
+            << "the mission's stair pairs";
+        EXPECT_EQ(expected.exit_destinations.size(), find_exits(world).size())
+            << "the exits the walk must reach";
+        expect_no_audit_errors(og::mapgen::audit_reachability(world));
     }
 }
 
 // ---------------------------------------------------------------------------
 // (5b) A*-reachability of the ARMIES (Wave E3, the trapped-orc rule): every
-// living and every generator must be reachable from the lead start marker by
-// a ground probe — kill-all levels demand the player can close with every
-// foe, and CAN_EXIT levels promise no foe is sealed away. Flyers are exempt
-// (ghosts hover over lava, meres and air pits by design). Any DELIBERATE
-// ground exception needs an entry here WITH a comment, kept in lockstep with
-// tools/westlands_mapgen/main.cpp's reachability_exceptions().
+// living and every generator, in every level of the mission, must be
+// reachable from the lead start marker by a ground probe: kill-all missions
+// demand the player can close with every foe, and CAN_EXIT missions promise
+// no foe is sealed away. Flyers are exempt (ghosts hover over lava, meres and
+// air pits by design). The shared audit allows no exception; the generator
+// runs the same one.
 // ---------------------------------------------------------------------------
-namespace {
-
-struct ReachabilityException
-{
-    int id;
-    int floor;
-    int tx;
-    int ty;
-};
-
-const std::vector<ReachabilityException>& reachability_exceptions()
-{
-    static const std::vector<ReachabilityException> exceptions = {
-        // (none: every ground living and generator in the shipped package
-        //  is reachable from the lead start marker.)
-    };
-    return exceptions;
-}
-
-bool reachability_exception_allowed(int id, int floor, int tx, int ty)
-{
-    for (const ReachabilityException& e : reachability_exceptions())
-        if (e.id == id && e.floor == floor && e.tx == tx && e.ty == ty)
-            return true;
-    return false;
-}
-
-} // namespace
-
 TEST_F(WestlandsCampaignTest, livings_and_generators_reachable_from_the_lead_start)
 {
     for (const ShippedLevel& expected : shipped_levels())
@@ -1247,62 +977,9 @@ TEST_F(WestlandsCampaignTest, livings_and_generators_reachable_from_the_lead_sta
         LoadedWestlandsLevel fx(expected.id);
         ASSERT_TRUE(fx.loaded);
         GameWorld& world = fx.world();
-        ASSERT_NE(nullptr, world.myobmap.get());
-
-        walker* lead = find_lead_start_marker(world);
-        ASSERT_NE(nullptr, lead) << "the crew's lead start marker";
-
-        // A ground probe on the lead marker; removed from the obmap so it
-        // never self-blocks a solve.
-        walker* probe = world.add_ob(Order::Living, FAMILY_SOLDIER);
-        ASSERT_NE(nullptr, probe);
-        probe->set_team_num(0);
-        probe->set_real_team_num(0);
-        probe->set_floor(lead->floor());
-        ASSERT_TRUE(probe->setxy(lead->xpos(), lead->ypos()));
-        (void)world.myobmap->remove(probe);
-
+        ASSERT_EQ(expected.levels, mission_level_ids(world));
         ASSERT_NE(nullptr, current_game);
-        GameplayPathfindingState* pathing =
-            ensure_pathfinding_state(*current_game);
-        ASSERT_NE(nullptr, pathing);
-
-        const PathState start = make_path_state(
-            probe->xpos(), probe->ypos(), probe->floor());
-        for (const auto& uptr : world.oblist)
-        {
-            walker* ob = uptr.get();
-            if (ob == nullptr || ob == probe)
-                continue;
-            const Order order = ob->query_order();
-            if (order != Order::Living && order != Order::Generator)
-                continue;
-            if (order == Order::Living &&
-                ob->stats()->query_bit_flags(BIT_FLYING))
-            {
-                continue; // flyers cross lava/water/pits by design
-            }
-            const int tx = ob->xpos() / GRID_SIZE;
-            const int ty = ob->ypos() / GRID_SIZE;
-            if (reachability_exception_allowed(expected.id, ob->floor(), tx,
-                                               ty))
-                continue;
-            const PathState goal =
-                make_path_state(ob->xpos(), ob->ypos(), ob->floor());
-            if (goal == start)
-                continue; // shares the lead marker's cell
-            std::vector<PathState> path;
-            float total_cost = 0.0f;
-            pathing->solve_for_point(probe, static_cast<short>(ob->xpos()),
-                                     static_cast<short>(ob->ypos()), start,
-                                     goal, path, total_cost);
-            EXPECT_FALSE(path.empty())
-                << "order " << static_cast<int>(order) << " family "
-                << static_cast<int>(ob->family()) << " at tile (" << tx
-                << ", " << ty << ") floor " << ob->floor()
-                << " is unreachable from the lead start marker (fix the "
-                   "map or add a reachability-allowlist entry)";
-        }
+        expect_no_audit_errors(og::mapgen::audit_reachability(world));
     }
 }
 
@@ -1340,9 +1017,6 @@ void check_battle_smoke(std::size_t partition)
             ASSERT_TRUE(fx.loaded);
             GameWorld& world = fx.world();
 
-            const std::vector<walker*> markers = find_start_markers(world);
-            ASSERT_GE(markers.size(), 5u) << "the crew needs its formation";
-
             struct StandIn
             {
                 int family;
@@ -1352,17 +1026,34 @@ void check_battle_smoke(std::size_t partition)
                 {FAMILY_SOLDIER, 5}, {FAMILY_SOLDIER, 5}, {FAMILY_SOLDIER, 5},
                 {FAMILY_SOLDIER, 5}, {FAMILY_THIEF, 3},
             };
+            // Each stand-in is made in the level of the start marker it
+            // takes and stands on it (og::team_start: the entry level's
+            // markers first, in list order); the markers stay where they
+            // are, as they always did here.
+            og::team_start::TeamStart start(world);
             std::vector<std::uint32_t> crew_ids;
             for (std::size_t i = 0; i < std::size(kCrew); ++i)
             {
-                walker* stand_in =
-                    world.add_ob(Order::Living, kCrew[i].family);
-                ASSERT_NE(nullptr, stand_in);
-                stand_in->set_team_num(0);
-                stand_in->set_real_team_num(0);
-                stand_in->stats()->set_level(kCrew[i].stat_level);
-                stand_in->set_floor(markers[i]->floor());
-                stand_in->setxy(markers[i]->xpos(), markers[i]->ypos());
+                const og::team_start::StartSpot spot =
+                    start.claim(0, og::team_start::MarkerChoice::OwnTeam);
+                ASSERT_NE(nullptr, spot.marker)
+                    << "the crew needs its formation: no start marker for "
+                       "stand-in "
+                    << i;
+                const walker* marker = spot.marker;
+                walker* stand_in = start.make_in(
+                    spot, [i, marker](GameWorld& level) -> walker* {
+                        walker* made =
+                            level.add_ob(Order::Living, kCrew[i].family);
+                        if (made == nullptr)
+                            return nullptr;
+                        made->set_team_num(0);
+                        made->set_real_team_num(0);
+                        made->stats()->set_level(kCrew[i].stat_level);
+                        made->setxy(marker->xpos(), marker->ypos());
+                        return made;
+                    });
+                ASSERT_NE(nullptr, stand_in) << "stand-in " << i;
                 crew_ids.push_back(stand_in->entity_id());
             }
 
@@ -1381,7 +1072,7 @@ void check_battle_smoke(std::size_t partition)
             int crew_alive = 0;
             for (const std::uint32_t crew_id : crew_ids)
             {
-                walker* member = world.find_by_id(crew_id);
+                walker* member = og::mission::find_by_id(world, crew_id);
                 if (member != nullptr && !member->dead())
                     ++crew_alive;
             }
@@ -1440,9 +1131,9 @@ TEST_F(WestlandsCampaignTest, high_pass_always_snows)
     GameWorld& world = fx.world();
 
     int snow_tiles = 0;
-    for (int f = 0; f < world.floor_count(); ++f)
+    for (const GameWorld* level : mission_levels(world))
     {
-        const PixieData& g = world.grid_for_floor(f);
+        const PixieData& g = level->grid;
         ASSERT_TRUE(g.valid());
         const int cells = g.w * g.h;
         for (int i = 0; i < cells; ++i)
@@ -1482,21 +1173,20 @@ TEST_F(WestlandsCampaignTest, high_pass_always_snows)
 // ---------------------------------------------------------------------------
 TEST_F(WestlandsCampaignTest, authored_guards_load_as_guards_and_hold_post)
 {
-    // scen14 "The Wizard's Vale": 23 tower-garrison guards, team 2 only.
+    // scen14 "The Wizard's Vale": 23 tower-garrison guards, team 2 only, in
+    // the four levels of the mission.
     LoadedWestlandsLevel fx(14, /*seed=*/42);
     ASSERT_TRUE(fx.loaded);
     GameWorld& world = fx.world();
 
     std::vector<walker*> guards;
-    for (const auto& uptr : world.oblist)
-    {
-        walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Living &&
-            ob->act_type() == ACT_GUARD)
-            guards.push_back(ob);
-    }
+    og::mission::for_each_object(world, [&guards](walker& ob) {
+        if (ob.query_order() == Order::Living && ob.act_type() == ACT_GUARD)
+            guards.push_back(&ob);
+    });
     ASSERT_EQ(23u, guards.size())
         << "scen14 authors 23 Living GUARD commands (mapgen guard posts)";
+    int entry_guards = 0;
     for (std::size_t i = 0; i < guards.size(); ++i)
     {
         EXPECT_EQ(2, static_cast<int>(guards[i]->team_num()))
@@ -1504,7 +1194,12 @@ TEST_F(WestlandsCampaignTest, authored_guards_load_as_guards_and_hold_post)
         EXPECT_FALSE(guards[i]->guard_hold_post())
             << "guard " << i
             << ": enemy guards ship wake-enabled (ambush posts)";
+        if (og::mission::level_of(*guards[i]) == &world)
+            ++entry_guards;
     }
+    // The vale's own level (the entry) posts six mages and the four door
+    // golems; the other thirteen hold the tower's levels over it.
+    EXPECT_EQ(10, entry_guards);
 
     std::vector<std::pair<float, float>> posts;
     posts.reserve(guards.size());
@@ -1528,6 +1223,15 @@ TEST_F(WestlandsCampaignTest, authored_guards_load_as_guards_and_hold_post)
             << " woke with no foe on the level — no wake without a genuine "
                "sighting";
     }
+    // The ten guards of the entry level took their turns above. Nobody from
+    // the players' side climbed, so the tower's levels slept through: a
+    // level's garrison wakes when the crew arrives in it, not before.
+    for (GameWorld* level : mission_levels(world))
+    {
+        if (level == &world)
+            continue;
+        EXPECT_FALSE(og::mission::is_awake(*level)) << "level " << level->id;
+    }
 
     // Cross-check a second level's authored count: scen2 "The Forest Road"
     // posts 19 team-2 wolf-pocket guards across the ambushes (Wave E1: the
@@ -1538,17 +1242,14 @@ TEST_F(WestlandsCampaignTest, authored_guards_load_as_guards_and_hold_post)
     ASSERT_TRUE(road.loaded);
     int road_guards = 0;
     int road_wakers = 0;
-    for (const auto& uptr : road.world().oblist)
-    {
-        const walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Living &&
-            ob->act_type() == ACT_GUARD)
+    og::mission::for_each_object(road.world(), [&](walker& ob) {
+        if (ob.query_order() == Order::Living && ob.act_type() == ACT_GUARD)
         {
             ++road_guards;
-            if (!ob->guard_hold_post())
+            if (!ob.guard_hold_post())
                 ++road_wakers;
         }
-    }
+    });
     EXPECT_EQ(19, road_guards);
     EXPECT_EQ(19, road_wakers)
         << "all 19 wolf-pocket guards are team-2 ambushers: wake-enabled";

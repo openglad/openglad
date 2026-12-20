@@ -202,12 +202,12 @@ inline std::vector<walker*> deploy_crew([[maybe_unused]] LevelRuntimeData& level
                                         const std::vector<int>& families,
                                         int team_level)
 {
-    for (auto& uptr : world.oblist)
-    {
-        walker* w = uptr.get();
-        if (w != nullptr)
-            w->set_difficulty(static_cast<std::uint32_t>(w->stats()->level()));
-    }
+    // The walkers every level of the mission placed take their levels and
+    // the difficulty once, before the crew is made, through the pass every
+    // host runs after a load (the SDL game, the dedicated server, the text
+    // client, the replay runner). A sleeping interior level's foes are
+    // scaled too: the company meets them as the game fields them.
+    og::mission::scale_placed_walkers(world);
 
     // Each member is made in the level of the start marker it will take (the
     // entry level of a mission when none is left): og::team_start, the text

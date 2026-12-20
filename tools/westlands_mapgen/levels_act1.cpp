@@ -29,32 +29,32 @@ namespace {
 // north scrub, the pond, the village green, and the two huts that survive
 // both visits (A and C). Levels add their own structures (1: huts B and D;
 // 25: the burned lot, the old hall, the stockade) before smoothing.
-void paint_quiet_vale_base(GameWorld& w)
+void paint_quiet_vale_base(Stack& w)
 {
-    paint_rect(w.grid, 0, 0, 7, 16, PIX_TREE_M1);          // west wood, north
-    paint_rect(w.grid, 0, 24, 7, 39, PIX_TREE_M1);         // and south of the gap
-    paint_rect(w.grid, 20, 1, 30, 4, PIX_GRASS_DARK_1);    // north scrub
-    paint_rect(w.grid, 42, 2, 52, 10, PIX_GRASS_LIGHT_1);  // pond fringe
-    paint_rect(w.grid, 44, 3, 50, 8, PIX_WATER1);          // the pond
-    paint_rect(w.grid, 26, 17, 32, 22, PIX_GRASS_LIGHT_1); // village green
-    paint_rect(w.grid, 18, 12, 22, 15, PIX_WALL2);         // hut A
-    paint_rect(w.grid, 20, 24, 24, 27, PIX_WALL2);         // hut C
+    paint_rect(w.grid(0), 0, 0, 7, 16, PIX_TREE_M1);          // west wood, north
+    paint_rect(w.grid(0), 0, 24, 7, 39, PIX_TREE_M1);         // and south of the gap
+    paint_rect(w.grid(0), 20, 1, 30, 4, PIX_GRASS_DARK_1);    // north scrub
+    paint_rect(w.grid(0), 42, 2, 52, 10, PIX_GRASS_LIGHT_1);  // pond fringe
+    paint_rect(w.grid(0), 44, 3, 50, 8, PIX_WATER1);          // the pond
+    paint_rect(w.grid(0), 26, 17, 32, 22, PIX_GRASS_LIGHT_1); // village green
+    paint_rect(w.grid(0), 18, 12, 22, 15, PIX_WALL2);         // hut A
+    paint_rect(w.grid(0), 20, 24, 24, 27, PIX_WALL2);         // hut C
 }
 
 // Post-smooth decor shared by both visits: hut A/C hearths and doors, the
 // well on the green, the west and east roads, and lanes A and C.
-void paint_quiet_vale_decor(GameWorld& w)
+void paint_quiet_vale_decor(Stack& w)
 {
-    paint_pavement(w.grid, 19, 13, 21, 14); // hut A hearth
-    paint_pavement(w.grid, 20, 15, 20, 15); // and south door
-    paint_pavement(w.grid, 21, 25, 23, 26); // hut C hearth
-    paint_pavement(w.grid, 22, 24, 22, 24); // and north door
-    paint_pavement(w.grid, 28, 19, 30, 21); // the well on the green
-    paint(w.grid, 29, 20, PIX_WATER1);
-    paint_path(w.grid, 2, 19, 25, 20);      // west road
-    paint_path(w.grid, 33, 19, 57, 20);     // east road
-    paint_path(w.grid, 20, 16, 20, 18);     // lane A
-    paint_path(w.grid, 22, 21, 22, 23);     // lane C
+    paint_pavement(w.grid(0), 19, 13, 21, 14); // hut A hearth
+    paint_pavement(w.grid(0), 20, 15, 20, 15); // and south door
+    paint_pavement(w.grid(0), 21, 25, 23, 26); // hut C hearth
+    paint_pavement(w.grid(0), 22, 24, 22, 24); // and north door
+    paint_pavement(w.grid(0), 28, 19, 30, 21); // the well on the green
+    paint(w.grid(0), 29, 20, PIX_WATER1);
+    paint_path(w.grid(0), 2, 19, 25, 20);      // west road
+    paint_path(w.grid(0), 33, 19, 57, 20);     // east road
+    paint_path(w.grid(0), 20, 16, 20, 18);     // lane A
+    paint_path(w.grid(0), 22, 21, 22, 23);     // lane C
 }
 
 // 1 THE QUIET VALE: village night-raid. Wolves (orcs) rush the green from
@@ -65,20 +65,20 @@ void paint_quiet_vale_decor(GameWorld& w)
 void build_quiet_vale(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(1, true, &hooks);
-    init_world(level, 1, 60, 40);
-    GameWorld& w = level.world();
+    Stack w(level.world());
+    init_world(w, 1, 60, 40);
 
     paint_quiet_vale_base(w);
-    paint_rect(w.grid, 30, 10, 34, 13, PIX_WALL2); // hut B
-    paint_rect(w.grid, 32, 25, 36, 28, PIX_WALL2); // hut D
+    paint_rect(w.grid(0), 30, 10, 34, 13, PIX_WALL2); // hut B
+    paint_rect(w.grid(0), 32, 25, 36, 28, PIX_WALL2); // hut D
     smooth_world(w);
     paint_quiet_vale_decor(w);
-    paint_pavement(w.grid, 31, 11, 33, 12); // hut B hearth
-    paint_pavement(w.grid, 32, 13, 32, 13); // and south door
-    paint_pavement(w.grid, 33, 26, 35, 27); // hut D hearth
-    paint_pavement(w.grid, 34, 25, 34, 25); // and north door
-    paint_path(w.grid, 32, 14, 32, 18);     // lane B
-    paint_path(w.grid, 34, 21, 34, 24);     // lane D
+    paint_pavement(w.grid(0), 31, 11, 33, 12); // hut B hearth
+    paint_pavement(w.grid(0), 32, 13, 32, 13); // and south door
+    paint_pavement(w.grid(0), 33, 26, 35, 27); // hut D hearth
+    paint_pavement(w.grid(0), 34, 25, 34, 25); // and north door
+    paint_path(w.grid(0), 32, 14, 32, 18);     // lane B
+    paint_path(w.grid(0), 34, 21, 34, 24);     // lane D
 
     // The wolves (team 2): the west-gap rush. All scrubs are level 1 — the
     // night raid's menace is numbers and the Riders behind it, not stats
@@ -152,14 +152,14 @@ void build_quiet_vale(const LevelDataHooks& hooks)
 void build_forest_road(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(2, true, &hooks);
-    init_world(level, 1, 90, 40);
-    GameWorld& w = level.world();
+    Stack w(level.world());
+    init_world(w, 1, 90, 40);
     w.type = static_cast<char>(SCEN_TYPE_CAN_EXIT | SCEN_TYPE_SAVE_ALL);
 
-    paint_rect(w.grid, 0, 0, 89, 39, PIX_TREE_M1);   // the forest, wall to wall
-    paint_rect(w.grid, 2, 16, 10, 25, PIX_GRASS1);   // west muster clearing
-    paint_rect(w.grid, 2, 27, 6, 30, PIX_GRASS1);    // the rider den
-    paint_rect(w.grid, 3, 25, 4, 27, PIX_GRASS1);    // and its connector
+    paint_rect(w.grid(0), 0, 0, 89, 39, PIX_TREE_M1);   // the forest, wall to wall
+    paint_rect(w.grid(0), 2, 16, 10, 25, PIX_GRASS1);   // west muster clearing
+    paint_rect(w.grid(0), 2, 27, 6, 30, PIX_GRASS1);    // the rider den
+    paint_rect(w.grid(0), 3, 25, 4, 27, PIX_GRASS1);    // and its connector
     // Seg A runs one column further east (x=26) than the original cut so
     // it meets bend 1's east column FLUSH (2026-07-10, forest-pathing RCA
     // 4.5i): the old junction left a one-cell grass strip at bend-1 SE —
@@ -168,12 +168,12 @@ void build_forest_road(const LevelDataHooks& hooks)
     // livelock (three crew bodies frozen 350+ ticks). The engine fix
     // (living.cpp shove probe) breaks the livelock itself; widening the
     // junction removes the pocket so columns never form there at all.
-    paint_rect(w.grid, 11, 19, 26, 22, PIX_GRASS1);  // seg A, east
-    paint_rect(w.grid, 23, 8, 26, 19, PIX_GRASS1);   // bend 1, north
-    paint_rect(w.grid, 26, 8, 45, 11, PIX_GRASS1);   // seg B, east
-    paint_rect(w.grid, 43, 11, 46, 28, PIX_GRASS1);  // bend 2, south
-    paint_rect(w.grid, 39, 25, 42, 27, PIX_GRASS1);  // glade east connector
-    paint_rect(w.grid, 28, 24, 38, 28, PIX_GRASS1);  // the wolf glade
+    paint_rect(w.grid(0), 11, 19, 26, 22, PIX_GRASS1);  // seg A, east
+    paint_rect(w.grid(0), 23, 8, 26, 19, PIX_GRASS1);   // bend 1, north
+    paint_rect(w.grid(0), 26, 8, 45, 11, PIX_GRASS1);   // seg B, east
+    paint_rect(w.grid(0), 43, 11, 46, 28, PIX_GRASS1);  // bend 2, south
+    paint_rect(w.grid(0), 39, 25, 42, 27, PIX_GRASS1);  // glade east connector
+    paint_rect(w.grid(0), 28, 24, 38, 28, PIX_GRASS1);  // the wolf glade
     // The glade's WEST door (Wave E1): a 2-wide cut from seg A's east end.
     // With one door off bend 2 the glade was a pure dead end whose wolves
     // sat 7 Euclidean tiles from the road across an uncrossable tree band
@@ -181,23 +181,23 @@ void build_forest_road(const LevelDataHooks& hooks)
     // players) into grinding at the wall. Two doors make it a RISKY
     // SHORTCUT instead: brave the wolves and the pool bank, skip bend 1
     // and seg B entirely.
-    paint_rect(w.grid, 26, 22, 27, 24, PIX_GRASS1);
-    paint_rect(w.grid, 46, 25, 68, 28, PIX_GRASS1);  // seg C, east
-    paint_rect(w.grid, 56, 18, 57, 24, PIX_GRASS1);  // pocket 2 connector
-    paint_rect(w.grid, 52, 13, 61, 18, PIX_GRASS1);  // pocket 2
-    paint_rect(w.grid, 66, 14, 69, 25, PIX_GRASS1);  // bend 3, north
-    paint_rect(w.grid, 69, 14, 86, 17, PIX_GRASS1);  // seg D, east
-    paint_rect(w.grid, 80, 10, 87, 20, PIX_GRASS1);  // east clearing
-    paint_rect(w.grid, 31, 25, 34, 27, PIX_WATER1);  // the glade pool
+    paint_rect(w.grid(0), 26, 22, 27, 24, PIX_GRASS1);
+    paint_rect(w.grid(0), 46, 25, 68, 28, PIX_GRASS1);  // seg C, east
+    paint_rect(w.grid(0), 56, 18, 57, 24, PIX_GRASS1);  // pocket 2 connector
+    paint_rect(w.grid(0), 52, 13, 61, 18, PIX_GRASS1);  // pocket 2
+    paint_rect(w.grid(0), 66, 14, 69, 25, PIX_GRASS1);  // bend 3, north
+    paint_rect(w.grid(0), 69, 14, 86, 17, PIX_GRASS1);  // seg D, east
+    paint_rect(w.grid(0), 80, 10, 87, 20, PIX_GRASS1);  // east clearing
+    paint_rect(w.grid(0), 31, 25, 34, 27, PIX_WATER1);  // the glade pool
     smooth_world(w);
     // The worn road, following the corridor centerlines.
-    paint_path(w.grid, 11, 20, 25, 21);
-    paint_path(w.grid, 24, 9, 25, 19);
-    paint_path(w.grid, 26, 9, 44, 10);
-    paint_path(w.grid, 44, 11, 45, 27);
-    paint_path(w.grid, 46, 26, 67, 27);
-    paint_path(w.grid, 67, 15, 68, 25);
-    paint_path(w.grid, 69, 15, 85, 16);
+    paint_path(w.grid(0), 11, 20, 25, 21);
+    paint_path(w.grid(0), 24, 9, 25, 19);
+    paint_path(w.grid(0), 26, 9, 44, 10);
+    paint_path(w.grid(0), 44, 11, 45, 27);
+    paint_path(w.grid(0), 46, 26, 67, 27);
+    paint_path(w.grid(0), 67, 15, 68, 25);
+    paint_path(w.grid(0), 69, 15, 85, 16);
 
     // The hunt (team 2): pursuit riders wake BEHIND the company — waves 1
     // and 2 in the muster clearing, wave 3 riding out of the den. With
@@ -312,11 +312,11 @@ void build_forest_road(const LevelDataHooks& hooks)
     // road (DECOR_SHRUB blocks nothing), a few pebbles worn into the path,
     // and old bones around the rider den and the wolf pockets. Nothing on
     // this map's decor plane blocks ground — the road must stay runnable.
-    for (int y = 0; y < w.grid.h; ++y)
+    for (int y = 0; y < w.grid(0).h; ++y)
     {
-        for (int x = 0; x < w.grid.w; ++x)
+        for (int x = 0; x < w.grid(0).w; ++x)
         {
-            const unsigned char t = w.grid.data[static_cast<std::size_t>(x + y * w.grid.w)];
+            const unsigned char t = w.grid(0).data[static_cast<std::size_t>(x + y * w.grid(0).w)];
             const bool plain_grass = (t == PIX_GRASS1 || t == PIX_GRASS2 ||
                                       t == PIX_GRASS3 || t == PIX_GRASS4);
             const bool worn_path = (t == PIX_PATH_1 || t == PIX_PATH_2 ||
@@ -364,28 +364,28 @@ void build_forest_road(const LevelDataHooks& hooks)
 void build_last_ford(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(3, true, &hooks);
-    init_world(level, 1, 70, 45);
-    GameWorld& w = level.world();
+    Stack w(level.world());
+    init_world(w, 1, 70, 45);
     // Extermination win stays (no CAN_EXIT), but from the Forest Road on
     // the cargo travels with the company: SAVE_ALL rides on the Bearer.
     w.type = static_cast<char>(SCEN_TYPE_SAVE_ALL);
 
-    paint_rect(w.grid, 30, 0, 39, 44, PIX_WATER1);         // the river
-    paint_rect(w.grid, 0, 0, 10, 8, PIX_TREE_M1);          // west-bank woods
-    paint_rect(w.grid, 2, 30, 12, 40, PIX_TREE_M1);
-    paint_rect(w.grid, 14, 4, 22, 9, PIX_GRASS_DARK_1);    // trampled scrub
-    paint_rect(w.grid, 8, 16, 16, 20, PIX_GRASS_DARK_1);
-    paint_rect(w.grid, 16, 28, 24, 34, PIX_GRASS_DARK_1);
-    paint_rect(w.grid, 48, 8, 58, 14, PIX_GRASS_LIGHT_1);  // east-bank fields
-    paint_rect(w.grid, 50, 28, 60, 34, PIX_GRASS_LIGHT_1);
-    paint_rect(w.grid, 60, 0, 69, 6, PIX_TREE_M1);         // east-bank woods
-    paint_rect(w.grid, 62, 38, 69, 44, PIX_TREE_M1);
-    paint_rect(w.grid, 41, 14, 42, 18, PIX_WALL2);         // earthworks flanking
-    paint_rect(w.grid, 41, 26, 42, 30, PIX_WALL2);         // the ford road
+    paint_rect(w.grid(0), 30, 0, 39, 44, PIX_WATER1);         // the river
+    paint_rect(w.grid(0), 0, 0, 10, 8, PIX_TREE_M1);          // west-bank woods
+    paint_rect(w.grid(0), 2, 30, 12, 40, PIX_TREE_M1);
+    paint_rect(w.grid(0), 14, 4, 22, 9, PIX_GRASS_DARK_1);    // trampled scrub
+    paint_rect(w.grid(0), 8, 16, 16, 20, PIX_GRASS_DARK_1);
+    paint_rect(w.grid(0), 16, 28, 24, 34, PIX_GRASS_DARK_1);
+    paint_rect(w.grid(0), 48, 8, 58, 14, PIX_GRASS_LIGHT_1);  // east-bank fields
+    paint_rect(w.grid(0), 50, 28, 60, 34, PIX_GRASS_LIGHT_1);
+    paint_rect(w.grid(0), 60, 0, 69, 6, PIX_TREE_M1);         // east-bank woods
+    paint_rect(w.grid(0), 62, 38, 69, 44, PIX_TREE_M1);
+    paint_rect(w.grid(0), 41, 14, 42, 18, PIX_WALL2);         // earthworks flanking
+    paint_rect(w.grid(0), 41, 26, 42, 30, PIX_WALL2);         // the ford road
     smooth_world(w);
-    paint_path(w.grid, 30, 21, 39, 23); // THE FORD: the only crossing
-    paint_path(w.grid, 2, 21, 29, 23);  // west approach
-    paint_path(w.grid, 40, 21, 66, 23); // east road
+    paint_path(w.grid(0), 30, 21, 39, 23); // THE FORD: the only crossing
+    paint_path(w.grid(0), 2, 21, 29, 23);  // west approach
+    paint_path(w.grid(0), 40, 21, 66, 23); // east road
     paint_decor(w, 0, 24, 19, DECOR_TORCH1);  // torch standards on the approach
     paint_decor(w, 0, 24, 25, DECOR_TORCH1);
     paint_decor(w, 0, 27, 19, DECOR_TORCH1);
@@ -399,13 +399,13 @@ void build_last_ford(const LevelDataHooks& hooks)
     // north at (55,25), the shelf row 26 makes the turn, and the lane runs
     // west along row 27 to the Bearer: nothing outside has line of sight
     // on the cargo, and the way in is one body at a time past the wards.
-    paint_rect(w.grid, 51, 25, 56, 25, PIX_WALL2); // north wall
-    paint(w.grid, 55, 25, PIX_GRASS1);             // the mouth
-    paint_rect(w.grid, 51, 26, 54, 26, PIX_WALL2); // the dogleg shelf
-    paint(w.grid, 56, 26, PIX_WALL2);
-    paint(w.grid, 51, 27, PIX_WALL2);
-    paint(w.grid, 56, 27, PIX_WALL2);
-    paint_rect(w.grid, 51, 28, 56, 28, PIX_WALL2); // south wall
+    paint_rect(w.grid(0), 51, 25, 56, 25, PIX_WALL2); // north wall
+    paint(w.grid(0), 55, 25, PIX_GRASS1);             // the mouth
+    paint_rect(w.grid(0), 51, 26, 54, 26, PIX_WALL2); // the dogleg shelf
+    paint(w.grid(0), 56, 26, PIX_WALL2);
+    paint(w.grid(0), 51, 27, PIX_WALL2);
+    paint(w.grid(0), 56, 27, PIX_WALL2);
+    paint_rect(w.grid(0), 51, 28, 56, 28, PIX_WALL2); // south wall
 
     // The waves (team 2), sized against the WHOLE defense — the crew, the
     // two rearguard soldiers, the four lvl-9 door-wards, and above all the
@@ -542,42 +542,42 @@ void build_last_ford(const LevelDataHooks& hooks)
 void build_hidden_refuge(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(4, true, &hooks);
-    init_world(level, 2, 70, 50);
-    GameWorld& w = level.world();
+    Stack w(level.world());
+    init_world(w, 2, 70, 50);
     // Kill-all win stays; SAVE_ALL protects the named cargo (Burden's Road).
     w.type = static_cast<char>(SCEN_TYPE_SAVE_ALL);
 
-    // Floor 0: the valley walls with three gaps, the hall, huts, pool,
+    // Storey 0: the valley walls with three gaps, the hall, huts, pool,
     // gardens.
-    paint_rect(w.grid, 0, 0, 69, 6, PIX_TREE_M1);    // north band
-    paint_rect(w.grid, 50, 0, 53, 6, PIX_GRASS1);    // the north path gap
-    paint_rect(w.grid, 0, 44, 69, 49, PIX_TREE_M1);  // south band
-    paint_rect(w.grid, 34, 44, 37, 49, PIX_GRASS1);  // the south road gap
-    paint_rect(w.grid, 0, 7, 6, 43, PIX_TREE_M1);    // west band
-    paint_rect(w.grid, 0, 22, 6, 27, PIX_GRASS1);    // the vale mouth
-    paint_rect(w.grid, 64, 7, 69, 43, PIX_TREE_M1);  // east band — no gap;
+    paint_rect(w.grid(0), 0, 0, 69, 6, PIX_TREE_M1);    // north band
+    paint_rect(w.grid(0), 50, 0, 53, 6, PIX_GRASS1);    // the north path gap
+    paint_rect(w.grid(0), 0, 44, 69, 49, PIX_TREE_M1);  // south band
+    paint_rect(w.grid(0), 34, 44, 37, 49, PIX_GRASS1);  // the south road gap
+    paint_rect(w.grid(0), 0, 7, 6, 43, PIX_TREE_M1);    // west band
+    paint_rect(w.grid(0), 0, 22, 6, 27, PIX_GRASS1);    // the vale mouth
+    paint_rect(w.grid(0), 64, 7, 69, 43, PIX_TREE_M1);  // east band — no gap;
                                                      // the hall backs onto it
-    paint_rect(w.grid, 44, 18, 58, 32, PIX_WALL2);   // the hall of the council
-    paint_rect(w.grid, 49, 23, 53, 27, PIX_CARPET_M); // the council carpet
-    paint_rect(w.grid, 20, 14, 24, 17, PIX_WALL2);   // three huts
-    paint_rect(w.grid, 18, 30, 22, 33, PIX_WALL2);
-    paint_rect(w.grid, 30, 36, 34, 39, PIX_WALL2);
-    paint_rect(w.grid, 25, 13, 34, 21, PIX_GRASS_LIGHT_1); // pool fringe
-    paint_rect(w.grid, 27, 15, 32, 19, PIX_WATER1);        // the pool
-    paint_rect(w.grid, 40, 12, 60, 16, PIX_GRASS_LIGHT_1); // gardens
-    paint_rect(w.grid, 40, 34, 60, 38, PIX_GRASS_LIGHT_1);
-    // Floor 1: open sky, the hall's upper story, the open gallery center
+    paint_rect(w.grid(0), 44, 18, 58, 32, PIX_WALL2);   // the hall of the council
+    paint_rect(w.grid(0), 49, 23, 53, 27, PIX_CARPET_M); // the council carpet
+    paint_rect(w.grid(0), 20, 14, 24, 17, PIX_WALL2);   // three huts
+    paint_rect(w.grid(0), 18, 30, 22, 33, PIX_WALL2);
+    paint_rect(w.grid(0), 30, 36, 34, 39, PIX_WALL2);
+    paint_rect(w.grid(0), 25, 13, 34, 21, PIX_GRASS_LIGHT_1); // pool fringe
+    paint_rect(w.grid(0), 27, 15, 32, 19, PIX_WATER1);        // the pool
+    paint_rect(w.grid(0), 40, 12, 60, 16, PIX_GRASS_LIGHT_1); // gardens
+    paint_rect(w.grid(0), 40, 34, 60, 38, PIX_GRASS_LIGHT_1);
+    // Storey 1: open sky, the hall's upper story, the open gallery center
     // overlooking the chamber (air = fall-through).
-    paint_rect(w.grid_for_floor(1), 0, 0, 69, 49, PIX_AIR);
-    paint_rect(w.grid_for_floor(1), 44, 18, 58, 32, PIX_WALL2);
-    paint_rect(w.grid_for_floor(1), 47, 21, 55, 29, PIX_AIR);
+    paint_rect(w.grid(1), 0, 0, 69, 49, PIX_AIR);
+    paint_rect(w.grid(1), 44, 18, 58, 32, PIX_WALL2);
+    paint_rect(w.grid(1), 47, 21, 55, 29, PIX_AIR);
     smooth_world(w);
-    // Floor 0: the pavement ring around the carpet, the west door, braziers.
-    paint_pavement(w.grid, 45, 19, 57, 22);
-    paint_pavement(w.grid, 45, 28, 57, 31);
-    paint_pavement(w.grid, 45, 23, 48, 27);
-    paint_pavement(w.grid, 54, 23, 57, 27);
-    paint_pavement(w.grid, 44, 24, 44, 26); // hall door, west face
+    // Storey 0: the pavement ring around the carpet, the west door, braziers.
+    paint_pavement(w.grid(0), 45, 19, 57, 22);
+    paint_pavement(w.grid(0), 45, 28, 57, 31);
+    paint_pavement(w.grid(0), 45, 23, 48, 27);
+    paint_pavement(w.grid(0), 54, 23, 57, 27);
+    paint_pavement(w.grid(0), 44, 24, 44, 26); // hall door, west face
     paint_decor(w, 0, 46, 20, DECOR_BRAZIER);
     paint_decor(w, 0, 56, 20, DECOR_BRAZIER);
     paint_decor(w, 0, 46, 30, DECOR_BRAZIER);
@@ -585,30 +585,30 @@ void build_hidden_refuge(const LevelDataHooks& hooks)
     paint_decor(w, 0, 43, 23, DECOR_TORCH1); // torch posts flanking the
     paint_decor(w, 0, 43, 27, DECOR_TORCH1); // hall door's road approach
                                              // (rows 24-26 stay open)
-    paint_pavement(w.grid, 21, 15, 23, 16); // hut hearths and doors
-    paint_pavement(w.grid, 22, 17, 22, 17);
-    paint_pavement(w.grid, 19, 31, 21, 32);
-    paint_pavement(w.grid, 20, 30, 20, 30);
-    paint_pavement(w.grid, 31, 37, 33, 38);
-    paint_pavement(w.grid, 32, 36, 32, 36);
+    paint_pavement(w.grid(0), 21, 15, 23, 16); // hut hearths and doors
+    paint_pavement(w.grid(0), 22, 17, 22, 17);
+    paint_pavement(w.grid(0), 19, 31, 21, 32);
+    paint_pavement(w.grid(0), 20, 30, 20, 30);
+    paint_pavement(w.grid(0), 31, 37, 33, 38);
+    paint_pavement(w.grid(0), 32, 36, 32, 36);
     // Harden hut 3 into the cargo's bolt-hole: re-paint its south face as
     // raw rock AFTER smoothing (smoothed wallside faces are flyer-passable
     // and the north-gap Riders FLY; raw rock blocks every mover and shot),
     // so the hearth's only way in is the one-tile north door.
-    paint_rect(w.grid, 30, 39, 34, 39, PIX_WALL2);
-    paint_path(w.grid, 2, 24, 43, 25);   // vale road, mouth to hall door
-    paint_path(w.grid, 51, 7, 52, 23);   // north path (through the hall's
+    paint_rect(w.grid(0), 30, 39, 34, 39, PIX_WALL2);
+    paint_path(w.grid(0), 2, 24, 43, 25);   // vale road, mouth to hall door
+    paint_path(w.grid(0), 51, 7, 52, 23);   // north path (through the hall's
                                          // north door, up to the gap)
-    paint_path(w.grid, 35, 26, 36, 43);  // south road
-    paint_path(w.grid, 22, 18, 22, 23);  // hut lanes
-    paint_path(w.grid, 20, 26, 20, 29);
-    paint_path(w.grid, 32, 26, 32, 35);
-    // Floor 1: the gallery walkway ring and its braziers (kept clear of the
+    paint_path(w.grid(0), 35, 26, 36, 43);  // south road
+    paint_path(w.grid(0), 22, 18, 22, 23);  // hut lanes
+    paint_path(w.grid(0), 20, 26, 20, 29);
+    paint_path(w.grid(0), 32, 26, 32, 35);
+    // Storey 1: the gallery walkway ring and its braziers (kept clear of the
     // elf wardens' 2x2 footprints at (50,19)/(50,30)).
-    paint_pavement(w.grid_for_floor(1), 45, 19, 57, 20);
-    paint_pavement(w.grid_for_floor(1), 45, 30, 57, 31);
-    paint_pavement(w.grid_for_floor(1), 45, 21, 46, 29);
-    paint_pavement(w.grid_for_floor(1), 56, 21, 57, 29);
+    paint_pavement(w.grid(1), 45, 19, 57, 20);
+    paint_pavement(w.grid(1), 45, 30, 57, 31);
+    paint_pavement(w.grid(1), 45, 21, 46, 29);
+    paint_pavement(w.grid(1), 56, 21, 57, 29);
     paint_decor(w, 1, 53, 19, DECOR_BRAZIER);
     paint_decor(w, 1, 53, 31, DECOR_BRAZIER);
     stair_pair(w, 0, 46, 28); // SW corner of the hall interior
@@ -763,28 +763,28 @@ void build_hidden_refuge(const LevelDataHooks& hooks)
 void build_scouring(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(25, true, &hooks);
-    init_world(level, 1, 60, 40);
-    GameWorld& w = level.world();
+    Stack w(level.world());
+    init_world(w, 1, 60, 40);
 
     paint_quiet_vale_base(w);
     // V1: hut B is BURNED — rubble where its walls stood: dark scorched
     // grass (same TYPE_GRASS_DARK genre the legacy combined rubble tile
     // had, so the autotiler shapes the patch identically) under a PEBBLES
     // decor plane.
-    paint_rect(w.grid, 30, 10, 34, 13, PIX_GRASS_DARK_1);
+    paint_rect(w.grid(0), 30, 10, 34, 13, PIX_GRASS_DARK_1);
     paint_decor_rect(w, 0, 30, 10, 34, 13, DECOR_PEBBLES);
     // V2: hut D grows into THE OLD HALL, the chief's den.
-    paint_rect(w.grid, 32, 25, 38, 30, PIX_WALL2);
+    paint_rect(w.grid(0), 32, 25, 38, 30, PIX_WALL2);
     // V3: the ruffians' stockade astride the east road (gap rows 19-20).
-    paint_rect(w.grid, 38, 15, 38, 18, PIX_WALL2);
-    paint_rect(w.grid, 38, 21, 38, 24, PIX_WALL2);
+    paint_rect(w.grid(0), 38, 15, 38, 18, PIX_WALL2);
+    paint_rect(w.grid(0), 38, 21, 38, 24, PIX_WALL2);
     smooth_world(w);
     paint_quiet_vale_decor(w); // no lane B — the hut it served is ash
     paint_decor(w, 0, 31, 11, DECOR_BOULDER_2); // charred beams in the burned lot
     paint_decor(w, 0, 33, 12, DECOR_BOULDER_3);
-    paint_pavement(w.grid, 33, 26, 37, 29); // the old hall's floor
-    paint_pavement(w.grid, 35, 25, 35, 25); // and north door
-    paint_path(w.grid, 35, 21, 35, 24);     // the hall lane
+    paint_pavement(w.grid(0), 33, 26, 37, 29); // the old hall's floor
+    paint_pavement(w.grid(0), 35, 25, 35, 25); // and north door
+    paint_path(w.grid(0), 35, 21, 35, 24);     // the hall lane
     // V5: torches at the stockade gate — their watch.
     paint_decor(w, 0, 39, 16, DECOR_TORCH1);
     paint_decor(w, 0, 39, 23, DECOR_TORCH1);
@@ -872,20 +872,20 @@ void build_scouring(const LevelDataHooks& hooks)
 void build_grey_ships(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(26, true, &hooks);
-    init_world(level, 1, 60, 35);
-    GameWorld& w = level.world();
+    Stack w(level.world());
+    init_world(w, 1, 60, 35);
 
-    paint_rect(w.grid, 0, 0, 14, 34, PIX_WATER1);          // the sea
-    paint_rect(w.grid, 15, 0, 20, 34, PIX_GRASS_LIGHT_1);  // the strand
-    paint_rect(w.grid, 24, 0, 59, 4, PIX_TREE_M1);         // framing woods
-    paint_rect(w.grid, 26, 30, 59, 34, PIX_TREE_M1);
-    paint_rect(w.grid, 22, 6, 30, 10, PIX_GRASS_LIGHT_1);  // dunes
-    paint_rect(w.grid, 40, 22, 48, 26, PIX_GRASS_LIGHT_1);
+    paint_rect(w.grid(0), 0, 0, 14, 34, PIX_WATER1);          // the sea
+    paint_rect(w.grid(0), 15, 0, 20, 34, PIX_GRASS_LIGHT_1);  // the strand
+    paint_rect(w.grid(0), 24, 0, 59, 4, PIX_TREE_M1);         // framing woods
+    paint_rect(w.grid(0), 26, 30, 59, 34, PIX_TREE_M1);
+    paint_rect(w.grid(0), 22, 6, 30, 10, PIX_GRASS_LIGHT_1);  // dunes
+    paint_rect(w.grid(0), 40, 22, 48, 26, PIX_GRASS_LIGHT_1);
     smooth_world(w);
-    paint_pavement(w.grid, 6, 16, 20, 18); // THE PIER, shore to sea
+    paint_pavement(w.grid(0), 6, 16, 20, 18); // THE PIER, shore to sea
     paint_decor(w, 0, 6, 16, DECOR_TORCH1);      // gangplank posts framing the
     paint_decor(w, 0, 6, 18, DECOR_TORCH1);      // boarding cell
-    paint_path(w.grid, 21, 16, 58, 17);    // the last road
+    paint_path(w.grid(0), 21, 16, 58, 17);    // the last road
     paint_decor(w, 0, 30, 12, DECOR_BOULDER_1);  // the farewell stones
     paint_decor(w, 0, 34, 20, DECOR_BOULDER_1);
     paint_decor(w, 0, 38, 12, DECOR_BOULDER_1);
@@ -944,16 +944,16 @@ void build_act1(const LevelDataHooks& hooks)
 
 std::vector<ExpectedLevel> act1_expectations()
 {
-    // {id, floors, title, starts, t0 liv/gen, t1 liv/gen, t2 liv/gen,
+    // {id, levels, title, starts, t0 liv/gen, t1 liv/gen, t2 liv/gen,
     //  delayed spawns, specials-disabled, stairs-every-boundary, exit dests}
     return {
-        {1, 1, "The Quiet Vale", 10, 1, 0, 0, 0, 9, 0, 2, 0, true, {2}},
-        {2, 1, "The Forest Road", 9, 1, 0, 0, 0, 30, 0, 11, 7, true, {3, 1}},
-        {3, 1, "The Last Ford", 10, 7, 1, 0, 0, 39, 2, 30, 1, true, {4, 2}},
-        {4, 2, "The Hidden Refuge", 10, 9, 1, 0, 0, 38, 2, 32, 1, true,
+        {1, {1}, "The Quiet Vale", 10, 1, 0, 0, 0, 9, 0, 2, 0, true, {2}},
+        {2, {2}, "The Forest Road", 9, 1, 0, 0, 0, 30, 0, 11, 7, true, {3, 1}},
+        {3, {3}, "The Last Ford", 10, 7, 1, 0, 0, 39, 2, 30, 1, true, {4, 2}},
+        {4, {4, 1041}, "The Hidden Refuge", 10, 9, 1, 0, 0, 38, 2, 32, 1, true,
          {5, 7, 3}},
-        {25, 1, "The Scouring", 9, 1, 0, 0, 0, 15, 2, 0, 0, true, {26, 24}},
-        {26, 1, "The Grey Ships", 9, 0, 0, 0, 0, 3, 0, 0, 0, true, {1}},
+        {25, {25}, "The Scouring", 9, 1, 0, 0, 0, 15, 2, 0, 0, true, {26, 24}},
+        {26, {26}, "The Grey Ships", 9, 0, 0, 0, 0, 3, 0, 0, 0, true, {1}},
     };
 }
 

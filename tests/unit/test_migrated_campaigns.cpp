@@ -6,7 +6,9 @@
 // is pinned by test_concept_levels.cpp.
 //
 // What is pinned here (design: tile-layering, test plan item 4):
-//   - every level loads through the production campaign-mount path;
+//   - every level loads through the production campaign-mount path (a
+//     mission with all of its levels: each pin below covers every level of
+//     the mission);
 //   - decor planes are well-formed: grid-matching dims, known ids, never
 //     over air / Z-stair / void bases;
 //   - per-level decor-cell count pins (exact, kDemoLevels-style) so a
@@ -34,6 +36,7 @@
 #include <openglad/core/decordefs.h>
 #include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/pixie_data.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
@@ -220,7 +223,7 @@ struct ProbeKit
         return true;
     }
 
-    std::array<bool, 5> at(GameWorld& world, int tx, int ty, int floor) const
+    std::array<bool, 5> at(GameWorld& level, int tx, int ty) const
     {
         const std::array<walker*, 5> probes = {ground.get(), weapon.get(),
                                                flyer.get(), forest.get(),
@@ -228,9 +231,9 @@ struct ProbeKit
         std::array<bool, 5> out{};
         for (std::size_t i = 0; i < probes.size(); ++i)
         {
-            out[i] = world.query_grid_passable(
+            out[i] = level.query_grid_passable(
                 static_cast<float>(tx * GRID_SIZE),
-                static_cast<float>(ty * GRID_SIZE), probes[i], floor);
+                static_cast<float>(ty * GRID_SIZE), probes[i]);
         }
         return out;
     }
@@ -267,12 +270,13 @@ private:
     std::string previous_;
 };
 
+// The decor cells of every level of the mission.
 int count_decor_cells(const GameWorld& world)
 {
     int total = 0;
-    for (int f = 0; f < world.floor_count(); ++f)
+    for (const GameWorld* level : og::mission::levels(world))
     {
-        const PixieData& dec = world.decor_for_floor(f);
+        const PixieData& dec = level->decor;
         if (!dec.valid())
             continue;
         const std::size_t cells =
@@ -306,16 +310,16 @@ TEST_F(MigratedCampaignTest, decor_planes_are_wellformed_and_pinned)
                    "always does";
             GameWorld& world = level.world();
 
-            for (int f = 0; f < world.floor_count(); ++f)
+            for (const GameWorld* mission_level : og::mission::levels(world))
             {
-                const PixieData& dec = world.decor_for_floor(f);
+                const PixieData& dec = mission_level->decor;
                 if (!dec.valid())
                     continue;
-                const PixieData& g = world.grid_for_floor(f);
+                const PixieData& g = mission_level->grid;
                 ASSERT_TRUE(g.valid());
                 ASSERT_TRUE(dec.w == g.w && dec.h == g.h)
-                    << pkg.campaign << " scen" << pin.id << " floor " << f
-                    << ": decor plane dims mismatch";
+                    << pkg.campaign << " scen" << pin.id << " level "
+                    << mission_level->id << ": decor plane dims mismatch";
                 for (int ty = 0; ty < dec.h; ++ty)
                 {
                     for (int tx = 0; tx < dec.w; ++tx)
@@ -334,7 +338,7 @@ TEST_F(MigratedCampaignTest, decor_planes_are_wellformed_and_pinned)
                                         base != PIX_VOID1)
                                 << pkg.campaign << " scen" << pin.id
                                 << ": decor over air/stair/void at (" << tx
-                                << ", " << ty << ") floor " << f;
+                                << ", " << ty << ") level " << mission_level->id;
                         }
                     }
                 }
@@ -346,9 +350,9 @@ TEST_F(MigratedCampaignTest, decor_planes_are_wellformed_and_pinned)
 
             if (pkg.fully_migrated)
             {
-                for (int f = 0; f < world.floor_count(); ++f)
+                for (const GameWorld* mission_level : og::mission::levels(world))
                 {
-                    const PixieData& g = world.grid_for_floor(f);
+                    const PixieData& g = mission_level->grid;
                     ASSERT_TRUE(g.valid());
                     const std::size_t cells = static_cast<std::size_t>(g.w) *
                                               static_cast<std::size_t>(g.h);
@@ -357,8 +361,8 @@ TEST_F(MigratedCampaignTest, decor_planes_are_wellformed_and_pinned)
                         leftovers += is_legacy_combined_tile(g.data[c]) ? 1
                                                                         : 0;
                     EXPECT_EQ(0, leftovers)
-                        << pkg.campaign << " scen" << pin.id << " floor "
-                        << f
+                        << pkg.campaign << " scen" << pin.id << " level "
+                        << mission_level->id
                         << ": grid_migrate left combined-tile bytes behind";
                 }
             }
@@ -389,9 +393,10 @@ TEST_F(MigratedCampaignTest, decor_composition_reproduces_legacy_semantics)
             ProbeKit kit;
             ASSERT_TRUE(kit.make(world)) << "probe kit";
 
-            for (int f = 0; f < world.floor_count(); ++f)
+            for (int index = 0; index < og::mission::level_count(world); ++index)
             {
-                const PixieData& dec = world.decor_for_floor(f);
+                GameWorld* const mission_level = og::mission::level_at(world, index);
+                const PixieData& dec = mission_level->decor;
                 if (!dec.valid())
                     continue;
                 for (int ty = 0; ty < dec.h; ++ty)
@@ -407,15 +412,16 @@ TEST_F(MigratedCampaignTest, decor_composition_reproduces_legacy_semantics)
                         if (tx + 1 >= dec.w || ty + 1 >= dec.h)
                             continue;
                         SCOPED_TRACE(std::string(pkg.campaign) + " scen" +
-                                     std::to_string(pin.id) + " floor " +
-                                     std::to_string(f) + " cell (" +
+                                     std::to_string(pin.id) + " level " +
+                                     std::to_string(mission_level->id) +
+                                     " cell (" +
                                      std::to_string(tx) + ", " +
                                      std::to_string(ty) + ") decor " +
                                      std::to_string(d));
                         ASSERT_LT(d, DECOR_MAX);
                         const DecorDef& def = kDecorRegistry[d];
                         const std::array<bool, 5> got =
-                            kit.at(world, tx, ty, f);
+                            kit.at(*mission_level, tx, ty);
                         if (def.pass == DecorPassability::BlocksGround)
                         {
                             EXPECT_EQ(kBlockedVector, got)
