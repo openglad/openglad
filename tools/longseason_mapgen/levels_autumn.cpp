@@ -340,11 +340,20 @@ void build_cold_seams(const LevelDataHooks& hooks)
     for (int i = 0; i < 4; ++i)
         place_living(d, FAMILY_GHOST, 2, 0, riders[i][0], riders[i][1], 2,
                      false, false, (i % 2) ? 500 : 0);
-    // Warm nests prowling the vein gaps the routes must thread.
+    // Warm nests prowling the vein gaps the routes must thread. (The two
+    // late nests, and the two fire elementals of the 700 wake below, at
+    // level 1, from 2, since the deep seams became their own level: it
+    // sleeps until the crew climbs down, so its shifts now wake on the
+    // crew's arrival, not on the clock, and the second shift lands on a
+    // crew already spent in the gallery. On twenty seeds the stand-in
+    // crew of eight at curve 5 (scripts/longseason_playtest.sh, 6,000
+    // ticks) cleared the mission on none with them at level 2 and on
+    // twelve at level 1; the level as it shipped before, its two storeys
+    // one map, cleared on thirteen.)
     place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 37, 15, 2);
     place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 43, 21, 2);
-    place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 26, 38, 2, false, false, 1100);
-    place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 52, 36, 2, false, false, 1100);
+    place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 26, 38, 1, false, false, 1100);
+    place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 52, 36, 1, false, false, 1100);
     // The breach warden — the level's mini-boss, and the signpost for the
     // optional vault (4x4 footprint inside the breach carve; he holds the
     // breach — the vault signpost must stay where the doc points).
@@ -353,8 +362,8 @@ void build_cold_seams(const LevelDataHooks& hooks)
     for (const auto& c : breach_watch)
         place_living(d, FAMILY_SKELETON, 2, 0, c[0], c[1], 2);
     // The seams wake at tick 700 — punishes camping the crossing.
-    place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 30, 8, 2, false, false, 700);
-    place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 24, 36, 2, false, false, 700);
+    place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 30, 8, 1, false, false, 700);
+    place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 24, 36, 1, false, false, 700);
     place_living(d, FAMILY_GHOST, 2, 0, 40, 12, 2, false, false, 700);
     place_living(d, FAMILY_GHOST, 2, 0, 36, 32, 2, false, false, 700);
 
