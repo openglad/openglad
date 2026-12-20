@@ -721,7 +721,8 @@ TEST(WorldSnapshot, entity_snapshot_layout_matches_dirty_field_table)
 {
     static_assert(std::is_standard_layout_v<og::sim::EntitySnapshot>);
     static_assert(std::is_trivially_copyable_v<og::sim::EntitySnapshot>);
-    EXPECT_EQ(97u, og::sim::kEntitySnapshotTableFieldCount) << "v24 added the level index";
+    EXPECT_EQ(95u, og::sim::kEntitySnapshotTableFieldCount)
+        << "v24 dropped sizez and floor and added the level index";
     EXPECT_EQ(2u, og::sim::kEntitySnapshotManualFieldCount);
     EXPECT_EQ(og::dirty::FIELD_COUNT, og::sim::kEntitySnapshotTrackedFieldCount);
 
