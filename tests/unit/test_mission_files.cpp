@@ -1,0 +1,1089 @@
+/* Copyright (C) 1995-2002  FSGames. Ported by Sean Ford and Yan Shosh
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ */
+// The level files of a mission (docs/multi-level-design.md, section 3): the
+// stack links and the interior mark of a version-12 level file, the grid
+// names, the level lists, loading a mission from its entry level, carrying a
+// loaded mission into another world, and the exits of a mission.
+
+#include "../test_game_world_fixture.h"
+#include "../test_save_state_guard.h"
+#include "unit_pack_store_guard.h"
+
+#include <gtest/gtest.h>
+
+#include <openglad/core/constants.h>
+#include <openglad/core/decordefs.h>
+#include <openglad/core/order.h>
+#include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/gameplay_context.h>
+#include <openglad/gameplay/lobby_state.h>
+#include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/obmap.h>
+#include <openglad/gameplay/sim_event_log.h>
+#include <openglad/gameplay/statistics.h>
+#include <openglad/gameplay/walker.h>
+#include <openglad/interface/game_context.h>
+#include <openglad/interface/level_runtime_data.h>
+#include <openglad/resources/campaign_metadata.h>
+#include <openglad/resources/filesystem.h>
+#include <openglad/resources/gparser.h>
+#include <openglad/resources/io_common.h>
+#include <openglad/resources/level_data_hooks.h>
+#include <openglad/resources/level_file_io.h>
+#include <openglad/resources/level_selection.h>
+#include <openglad/resources/save_data.h>
+#include <openglad/server/match_stage.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <format>
+#include <initializer_list>
+#include <list>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace {
+
+using og::data::LevelFileIoError;
+using og::data::LevelFileMetadata;
+using og::data::MissionLinkKind;
+using og::data::MissionLoadError;
+using og::data::MissionLoadMode;
+using og::data::MissionLoadReport;
+using Link = GameWorld::StackLink;
+
+// A level number no test writes a file for.
+constexpr int kNoSuchLevel = 9998;
+
+std::string text(const Link& link)
+{
+    return std::format("{}:{}:{}", link.level_id, link.dx, link.dy);
+}
+
+std::string text(const og::data::DroppedMissionLink& dropped)
+{
+    return std::format("{} {} {} {}", dropped.level_id, static_cast<int>(dropped.kind),
+                       dropped.target_id, static_cast<int>(dropped.why));
+}
+
+std::string dropped_text(MissionLinkKind kind, int level_id, int target_id, MissionLoadError why)
+{
+    return text(og::data::DroppedMissionLink{level_id, kind, target_id, why});
+}
+
+std::vector<std::string> dropped_texts(const MissionLoadReport& report)
+{
+    std::vector<std::string> out;
+    for (const auto& dropped : report.dropped)
+        out.push_back(text(dropped));
+    return out;
+}
+
+std::string saved_path(const std::string& filename)
+{
+    return "temp/scen/" + filename;
+}
+
+std::vector<std::uint8_t> saved_bytes(const std::string& filename)
+{
+    return og::resources::read_file(saved_path(filename).c_str());
+}
+
+bool write_bytes(const std::string& filename, const std::vector<std::uint8_t>& bytes)
+{
+    return og::resources::write_file(saved_path(filename).c_str(), bytes.data(), bytes.size());
+}
+
+// Saves `world` as `filename` with grid `grid` through the production writer
+// and returns the file's bytes (empty when the writer fails).
+std::vector<std::uint8_t> save_bytes(GameWorld& world, const std::string& filename,
+                                     const std::string& grid, bool generated = false)
+{
+    LevelFileMetadata metadata;
+    metadata.grid_file = grid;
+    metadata.generated = generated;
+    if (!og::data::save_level(world, filename, metadata))
+        return {};
+    return saved_bytes(filename);
+}
+
+std::array<short, 6> trailing_links(const std::vector<std::uint8_t>& bytes)
+{
+    std::array<short, 6> links{};
+    std::memcpy(links.data(), bytes.data() + bytes.size() - sizeof(links), sizeof(links));
+    return links;
+}
+
+void set_trailing_links(std::vector<std::uint8_t>& bytes, const std::array<short, 6>& links)
+{
+    std::memcpy(bytes.data() + bytes.size() - sizeof(links), links.data(), sizeof(links));
+}
+
+// One level file: its number, interior mark, mission rule bits, stack links,
+// exit pads (to these levels, in this order) and team-1 soldiers.
+struct LevelSpec
+{
+    int id = 0;
+    bool interior = false;
+    char rules = 0;
+    Link below{};
+    Link above{};
+    std::vector<int> pads{};
+    int soldiers = 0;
+};
+
+// Saves `spec` as scen<id>.fss with grid mf<id> through the production writer
+// into the write dir's temp/ tree.
+bool write_level(const LevelSpec& spec)
+{
+    TestGameWorld tw(spec.id);
+    GameWorld& w = tw.world();
+    w.type = static_cast<char>(spec.rules | (spec.interior ? SCEN_TYPE_INTERIOR : 0));
+    w.below_link = spec.below;
+    w.above_link = spec.above;
+    for (std::size_t i = 0; i < spec.pads.size(); ++i)
+    {
+        walker* pad = w.add_fx_ob(Order::Treasure, FAMILY_EXIT);
+        if (pad == nullptr)
+            return false;
+        pad->setxy(static_cast<short>(64 + 32 * (i % 16)), static_cast<short>(320 + 32 * (i / 16)));
+        pad->stats()->set_level(spec.pads[i]);
+    }
+    for (int i = 0; i < spec.soldiers; ++i)
+    {
+        walker* soldier = w.add_ob(Order::Living, FAMILY_SOLDIER);
+        if (soldier == nullptr)
+            return false;
+        soldier->set_team_num(1);
+        soldier->setxy(static_cast<short>(64 + 32 * i), 200);
+    }
+    LevelFileMetadata metadata;
+    metadata.grid_file = std::format("mf{}", spec.id);
+    return og::data::save_level(w, std::format("scen{}.fss", spec.id), metadata);
+}
+
+bool write_levels(std::initializer_list<LevelSpec> specs)
+{
+    return std::all_of(specs.begin(), specs.end(), write_level);
+}
+
+// The mission of entry level 9811, whose order of discovery is not the order
+// of its numbers' files: 9811 links down to 9812 and up to 9813 and has pads
+// to 9814 and 9815; 9812 and 9814 both have a pad to 9816; 9813 has a pad
+// back to 9811 and one out of the mission.
+bool write_diamond()
+{
+    constexpr char kRules = SCEN_TYPE_CAN_EXIT | SCEN_TYPE_GEN_EXIT;
+    return write_levels({
+        {.id = 9811, .rules = kRules, .below = {9812, 1, 2}, .above = {9813, -3, 4},
+         .pads = {9814, 9815}, .soldiers = 1},
+        {.id = 9812, .interior = true, .rules = SCEN_TYPE_SAVE_ALL, .above = {9811, -1, -2},
+         .pads = {9816}, .soldiers = 2},
+        {.id = 9813, .interior = true, .below = {9811, 3, -4}, .pads = {9811, kNoSuchLevel},
+         .soldiers = 1},
+        {.id = 9814, .interior = true, .pads = {9816}},
+        {.id = 9815, .interior = true},
+        {.id = 9816, .interior = true},
+    });
+}
+
+bool on_map(const GameWorld& level, const walker* w)
+{
+    return level.myobmap != nullptr &&
+           level.myobmap->walker_to_pos.find(const_cast<walker*>(w)) !=
+               level.myobmap->walker_to_pos.end();
+}
+
+int exit_pads(const GameWorld& level)
+{
+    return static_cast<int>(std::count_if(level.fxlist.begin(), level.fxlist.end(), [](const auto& ob) {
+        return ob->query_order() == Order::Treasure && ob->family() == FAMILY_EXIT;
+    }));
+}
+
+// Points the installed gameplay context at `world` for the scope.
+class ScopedContextWorld
+{
+public:
+    explicit ScopedContextWorld(GameWorld& world) : previous_(current_game->world)
+    {
+        current_game->world = &world;
+    }
+    ~ScopedContextWorld() { current_game->world = previous_; }
+    ScopedContextWorld(const ScopedContextWorld&) = delete;
+    ScopedContextWorld& operator=(const ScopedContextWorld&) = delete;
+
+private:
+    GameWorld* previous_ = nullptr;
+};
+
+// Installs `context` for the scope.
+class ScopedContext
+{
+public:
+    explicit ScopedContext(GameplayContext& context) : previous_(current_game)
+    {
+        current_game = &context;
+    }
+    ~ScopedContext() { current_game = previous_; }
+    ScopedContext(const ScopedContext&) = delete;
+    ScopedContext& operator=(const ScopedContext&) = delete;
+
+private:
+    GameplayContext* previous_ = nullptr;
+};
+
+// A team-0 hero of `root` moved into `member` wakes it at the end of the
+// root's next tick, and the member takes its first turn on the tick after:
+// the member is a level of the root's mission and runs with it.
+void expect_member_runs(GameWorld& root, GameWorld& member, walker* hero = nullptr)
+{
+    if (hero == nullptr)
+    {
+        hero = root.add_ob(Order::Living, FAMILY_SOLDIER);
+        ASSERT_NE(nullptr, hero);
+        hero->set_team_num(0);
+        hero->setxy(64, 128);
+    }
+    ASSERT_FALSE(og::mission::is_awake(member));
+    ASSERT_TRUE(og::mission::move_now(*hero, member, 64, 128));
+    root.tick();
+    EXPECT_TRUE(og::mission::is_awake(member));
+    root.tick();
+    EXPECT_EQ(1u, member.level_tick_count());
+}
+
+// A level loaded through LevelRuntimeData::load, as the game loads one.
+struct LoadedMission
+{
+    LevelRuntimeData level;
+    SaveData save;
+    og::sim::SimEventLog events;
+    GameContext gc;
+    ScopedGameplayContext gameplay;
+    bool loaded = false;
+
+    explicit LoadedMission(int id)
+        : level(id, true, &headless_level_data_hooks()), gameplay(level, save, events, cfg)
+    {
+        level.world().rng_.state_ = 4242u;
+        level.set_sim_context(&save, &events, &cfg);
+        gc.rng = &level.world().rng_;
+        push_test_context(&gc);
+        loaded = level.load();
+    }
+    ~LoadedMission() { pop_test_context(); }
+    LoadedMission(const LoadedMission&) = delete;
+    LoadedMission& operator=(const LoadedMission&) = delete;
+};
+
+og::sim::LobbyCharacterSlot host_slot()
+{
+    og::sim::LobbyCharacterData character;
+    character.guy_id = 100;
+    character.name = "Host";
+    character.family = FAMILY_SOLDIER;
+    character.strength = 10;
+    character.dexterity = 11;
+    character.constitution = 12;
+    character.intelligence = 13;
+    character.armor = 14;
+    character.level = 3;
+    character.teamnum = 0;
+    return {.slot_index = 0u, .character = character};
+}
+
+// Mounts the write dir's temp/ tree, so the production loader finds the
+// level files this suite writes as scen/scen<N>.fss and their grids as
+// pix/mf<N>.png, as it would in a mounted campaign package.
+class MissionFiles : public ::testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        const std::string user_path = get_user_path();
+        ASSERT_TRUE(og::resources::set_write_dir(user_path));
+        // Fails harmlessly when the user dir is still mounted.
+        (void)og::resources::mount(user_path.c_str(), nullptr, 1);
+        create_dir(user_path + "temp");
+        create_dir(user_path + "temp/scen");
+        create_dir(user_path + "temp/pix");
+        temp_path_ = user_path + "temp";
+        mounted_ = og::resources::mount(temp_path_.c_str(), nullptr, 1);
+        ASSERT_TRUE(mounted_);
+        og::data::clear_level_exit_cache();
+    }
+
+    void TearDown() override
+    {
+        og::data::clear_level_exit_cache();
+        if (mounted_)
+            (void)og::resources::unmount(temp_path_.c_str());
+    }
+
+private:
+    std::string temp_path_;
+    bool mounted_ = false;
+};
+
+} // namespace
+
+// --- The version-12 level file -----------------------------------------------
+
+TEST_F(MissionFiles, a_level_with_a_stack_link_saves_as_version_12_with_its_links_and_type)
+{
+    TestGameWorld tw(9701);
+    GameWorld& w = tw.world();
+    w.type = static_cast<char>(SCEN_TYPE_INTERIOR | SCEN_TYPE_CAN_EXIT);
+    w.below_link = {9702, 3, -4};
+    w.above_link = {9703, -5, 6};
+    const std::vector<std::uint8_t> bytes = save_bytes(w, "scen9701.fss", "mf9701", true);
+    ASSERT_GT(bytes.size(), 42u);
+    EXPECT_EQ(12, bytes[3]);
+    EXPECT_EQ(0xC1, bytes[42]) << "interior, generated and the free exit in the type byte";
+    EXPECT_EQ((std::array<short, 6>{9702, 3, -4, 9703, -5, 6}), trailing_links(bytes));
+
+    GameWorld loaded(0);
+    LevelFileMetadata metadata;
+    LevelFileIoError err = LevelFileIoError::None;
+    ASSERT_TRUE(og::data::load_level("scen9701.fss", loaded, metadata, &err))
+        << static_cast<int>(err);
+    EXPECT_EQ("9702:3:-4", text(loaded.below_link));
+    EXPECT_EQ("9703:-5:6", text(loaded.above_link));
+    EXPECT_EQ(static_cast<char>(SCEN_TYPE_INTERIOR | SCEN_TYPE_CAN_EXIT), loaded.type);
+    EXPECT_TRUE(metadata.generated);
+}
+
+TEST_F(MissionFiles, version_12_is_the_version_11_file_with_the_two_links_after_it)
+{
+    TestGameWorld tw(9704);
+    GameWorld& w = tw.world();
+    walker* soldier = w.add_ob(Order::Living, FAMILY_SOLDIER);
+    ASSERT_NE(nullptr, soldier);
+    soldier->set_team_num(1);
+    soldier->setxy(64, 64);
+    PixieData& decor = w.decor_for_floor(0);
+    decor.frames = 1;
+    decor.w = w.grid.w;
+    decor.h = w.grid.h;
+    decor.data = std::make_unique<unsigned char[]>(
+        static_cast<std::size_t>(w.grid.w) * static_cast<std::size_t>(w.grid.h));
+    decor.data[7] = DECOR_TORCH1;
+
+    const std::vector<std::uint8_t> v11 = save_bytes(w, "scen9704.fss", "mf9704");
+    w.below_link = {9705, 1, 2};
+    w.above_link = {9706, -3, 4};
+    const std::vector<std::uint8_t> v12 = save_bytes(w, "scen9705.fss", "mf9704");
+    ASSERT_GT(v11.size(), 4u);
+    ASSERT_EQ(11, v11[3]);
+    ASSERT_EQ(12, v12[3]);
+    ASSERT_EQ(v11.size() + 12, v12.size());
+    EXPECT_TRUE(std::equal(v11.begin(), v11.begin() + 3, v12.begin()));
+    EXPECT_TRUE(std::equal(v11.begin() + 4, v11.end(), v12.begin() + 4))
+        << "everything between the version byte and the links is the version-11 file";
+    EXPECT_EQ((std::array<short, 6>{9705, 1, 2, 9706, -3, 4}), trailing_links(v12));
+}
+
+TEST_F(MissionFiles, a_level_with_no_link_keeps_its_old_version_and_bytes)
+{
+    TestGameWorld tw(9707);
+    GameWorld& w = tw.world();
+    const std::vector<std::uint8_t> plain = save_bytes(w, "scen9707.fss", "mf9707");
+    ASSERT_GT(plain.size(), 42u);
+    EXPECT_EQ(9, plain[3]);
+
+    w.type = SCEN_TYPE_INTERIOR;
+    std::vector<std::uint8_t> interior = save_bytes(w, "scen9708.fss", "mf9707");
+    ASSERT_EQ(plain.size(), interior.size()) << "an interior level with no link is version 9 too";
+    EXPECT_EQ(0x80, interior[42]);
+    interior[42] = 0;
+    EXPECT_EQ(plain, interior) << "the interior mark is the one byte that differs";
+}
+
+TEST_F(MissionFiles, a_link_into_the_imported_interior_band_is_written_as_no_link)
+{
+    TestGameWorld tw(9709);
+    GameWorld& w = tw.world();
+    const std::vector<std::uint8_t> plain = save_bytes(w, "scen9709.fss", "mf9709");
+    ASSERT_FALSE(plain.empty());
+
+    for (const short band : {short{32000}, short{32015}})
+    {
+        w.below_link = {band, 1, 1};
+        w.above_link = {band, 2, 2};
+        EXPECT_EQ(plain, save_bytes(w, "scen9710.fss", "mf9709")) << band;
+    }
+    for (const short outside : {short{31999}, short{32016}})
+    {
+        w.below_link = {outside, 1, 1};
+        w.above_link = {};
+        const std::vector<std::uint8_t> bytes = save_bytes(w, "scen9710.fss", "mf9709");
+        ASSERT_FALSE(bytes.empty());
+        EXPECT_EQ(12, bytes[3]) << outside;
+    }
+
+    w.below_link = {32000, 1, 1};
+    w.above_link = {9711, 2, 2};
+    const std::vector<std::uint8_t> mixed = save_bytes(w, "scen9710.fss", "mf9709");
+    ASSERT_FALSE(mixed.empty());
+    EXPECT_EQ((std::array<short, 6>{-1, 0, 0, 9711, 2, 2}), trailing_links(mixed));
+}
+
+TEST_F(MissionFiles, a_link_to_level_zero_or_below_reads_as_no_link)
+{
+    TestGameWorld tw(9712);
+    GameWorld& w = tw.world();
+    w.below_link = {9713, 1, 1};
+    std::vector<std::uint8_t> bytes = save_bytes(w, "scen9712.fss", "mf9712");
+    ASSERT_FALSE(bytes.empty());
+    set_trailing_links(bytes, {0, 5, 6, -7, 8, 9});
+    ASSERT_TRUE(write_bytes("scen9712.fss", bytes));
+
+    GameWorld loaded(0);
+    LevelFileMetadata metadata;
+    ASSERT_TRUE(og::data::load_level("scen9712.fss", loaded, metadata));
+    EXPECT_EQ("-1:0:0", text(loaded.below_link));
+    EXPECT_EQ("-1:0:0", text(loaded.above_link));
+}
+
+TEST_F(MissionFiles, a_version_12_file_whose_floor_count_is_not_one_does_not_load)
+{
+    TestGameWorld tw(9714);
+    GameWorld& w = tw.world();
+    w.below_link = {9715, 0, 0};
+    const std::vector<std::uint8_t> bytes = save_bytes(w, "scen9714.fss", "mf9714");
+    ASSERT_GT(bytes.size(), 14u);
+    // The floor count byte, its one decor flag, then the 12 link bytes.
+    const std::size_t floor_count_at = bytes.size() - 14;
+    ASSERT_EQ(1, bytes[floor_count_at]);
+    for (const std::uint8_t floors : {std::uint8_t{0}, std::uint8_t{2}})
+    {
+        std::vector<std::uint8_t> patched = bytes;
+        patched[floor_count_at] = floors;
+        ASSERT_TRUE(write_bytes("scen9714.fss", patched));
+        GameWorld loaded(0);
+        LevelFileMetadata metadata;
+        LevelFileIoError err = LevelFileIoError::None;
+        EXPECT_FALSE(og::data::load_level("scen9714.fss", loaded, metadata, &err))
+            << static_cast<int>(floors);
+        EXPECT_EQ(LevelFileIoError::ParseFailed, err) << static_cast<int>(floors);
+    }
+}
+
+TEST_F(MissionFiles, a_version_12_level_round_trips_and_its_objects_have_no_floor_or_height)
+{
+    TestGameWorld tw(9716);
+    GameWorld& w = tw.world();
+    w.below_link = {9717, 2, -2};
+    walker* soldier = w.add_ob(Order::Living, FAMILY_SOLDIER);
+    ASSERT_NE(nullptr, soldier);
+    soldier->set_team_num(1);
+    soldier->setxy(64, 64);
+    const std::vector<std::uint8_t> flat = save_bytes(w, "scen9716.fss", "mf9716");
+    soldier->set_worldz(7.0f);
+    const std::vector<std::uint8_t> raised = save_bytes(w, "scen9718.fss", "mf9716");
+    ASSERT_GT(flat.size(), 75u);
+    EXPECT_EQ(flat, raised) << "a version-12 object's height is not written";
+
+    // The one object's record starts after the 49-byte header: order, family,
+    // x, y, team, facing, command, level (2), name (12), then its reserved
+    // bytes, whose first three held the floor and height in versions 10 and 11.
+    ASSERT_EQ(static_cast<std::uint8_t>(Order::Living), flat[49]);
+    ASSERT_EQ(FAMILY_SOLDIER, flat[50]);
+    std::vector<std::uint8_t> patched = flat;
+    patched[72] = 3;
+    patched[73] = 9;
+    ASSERT_TRUE(write_bytes("scen9719.fss", patched));
+
+    TestGameWorld reader(9719);
+    LevelFileMetadata metadata;
+    ASSERT_TRUE(og::data::load_level("scen9719.fss", reader.world(), metadata));
+    ASSERT_EQ(1u, reader.world().oblist.size());
+    EXPECT_EQ(0, reader.world().oblist.front()->floor());
+    EXPECT_EQ(0.0f, reader.world().oblist.front()->worldz());
+
+    // Loaded and saved, then loaded and saved again: the same bytes.
+    TestGameWorld first(9716);
+    ASSERT_TRUE(og::data::load_level("scen9716.fss", first.world(), metadata));
+    EXPECT_EQ("9717:2:-2", text(first.world().below_link));
+    const std::vector<std::uint8_t> once = save_bytes(first.world(), "mf_once.fss", metadata.grid_file);
+    ASSERT_GT(once.size(), 4u);
+    EXPECT_EQ(12, once[3]);
+    TestGameWorld second(9716);
+    ASSERT_TRUE(og::data::load_level("mf_once.fss", second.world(), metadata));
+    EXPECT_EQ(once, save_bytes(second.world(), "mf_twice.fss", metadata.grid_file));
+}
+
+TEST_F(MissionFiles, a_level_of_several_floors_is_saved_without_its_links)
+{
+    TestGameWorld tw(9721);
+    GameWorld& w = tw.world();
+    w.set_floor_count(2);
+    PixieData& upper = w.grid_for_floor(1);
+    upper.frames = 1;
+    upper.w = w.grid.w;
+    upper.h = w.grid.h;
+    const std::size_t cells = static_cast<std::size_t>(upper.w) * static_cast<std::size_t>(upper.h);
+    upper.data = std::make_unique<unsigned char[]>(cells);
+    std::fill(upper.data.get(), upper.data.get() + cells, static_cast<unsigned char>(PIX_GRASS1));
+    w.smoother_for_floor(1).set_target(upper);
+    w.below_link = {9722, 1, 1};
+
+    const std::vector<std::uint8_t> bytes = save_bytes(w, "scen9721.fss", "mf9721");
+    ASSERT_FALSE(bytes.empty());
+    EXPECT_EQ(10, bytes[3]);
+    GameWorld loaded(0);
+    LevelFileMetadata metadata;
+    ASSERT_TRUE(og::data::load_level("scen9721.fss", loaded, metadata));
+    EXPECT_EQ(2, loaded.floor_count());
+    EXPECT_FALSE(loaded.below_link.present());
+}
+
+TEST_F(MissionFiles, the_grid_name_of_a_level_is_scen_and_four_digits_then_lv_and_five)
+{
+    EXPECT_EQ("scen0001", og::data::level_grid_name(1));
+    EXPECT_EQ("scen0820", og::data::level_grid_name(820));
+    EXPECT_EQ("scen9999", og::data::level_grid_name(9999));
+    EXPECT_EQ("lv10000", og::data::level_grid_name(10000));
+    EXPECT_EQ("lv32767", og::data::level_grid_name(32767));
+}
+
+TEST_F(MissionFiles, the_type_peek_reads_the_raw_type_byte_and_refuses_what_the_loader_refuses)
+{
+    const auto peek = [](const std::string& stem, unsigned char expected_type) {
+        unsigned char type = 0xEE;
+        const LevelFileIoError err = og::data::load_scenario_type_with_error(stem, type);
+        EXPECT_EQ(expected_type, type) << stem;
+        return err;
+    };
+    const auto header = [](std::uint8_t version, std::size_t filler, int type) {
+        std::vector<std::uint8_t> bytes = {'F', 'S', 'S', version};
+        bytes.resize(bytes.size() + filler, 'x');
+        if (type >= 0)
+            bytes.push_back(static_cast<std::uint8_t>(type));
+        return bytes;
+    };
+
+    EXPECT_EQ(LevelFileIoError::OpenReadFailed, peek(std::format("scen{}", kNoSuchLevel), 0));
+    EXPECT_EQ(LevelFileIoError::OpenReadFailed, peek("../scen9723", 0));
+
+    ASSERT_TRUE(write_bytes("scen9723.fss", {'F', 'S'}));
+    EXPECT_EQ(LevelFileIoError::ParseFailed, peek("scen9723", 0));
+    ASSERT_TRUE(write_bytes("scen9723.fss", {'X', 'Y', 'Z', 12}));
+    EXPECT_EQ(LevelFileIoError::InvalidHeader, peek("scen9723", 0));
+    ASSERT_TRUE(write_bytes("scen9723.fss", header(13, 38, 0x80)));
+    EXPECT_EQ(LevelFileIoError::UnsupportedVersion, peek("scen9723", 0));
+    ASSERT_TRUE(write_bytes("scen9723.fss", header(1, 38, 0x80)));
+    EXPECT_EQ(LevelFileIoError::UnsupportedVersion, peek("scen9723", 0));
+    ASSERT_TRUE(write_bytes("scen9723.fss", header(4, 8, -1)));
+    EXPECT_EQ(LevelFileIoError::None, peek("scen9723", 0)) << "version 4 has no type byte";
+    ASSERT_TRUE(write_bytes("scen9723.fss", header(5, 8, 0x80)));
+    EXPECT_EQ(LevelFileIoError::None, peek("scen9723", 0x80)) << "version 5 has no title";
+    EXPECT_TRUE(og::data::level_is_interior(9723));
+    ASSERT_TRUE(write_bytes("scen9723.fss", header(12, 38, -1)));
+    EXPECT_EQ(LevelFileIoError::ParseFailed, peek("scen9723", 0));
+    EXPECT_FALSE(og::data::level_is_interior(9723));
+    ASSERT_TRUE(write_bytes("scen9723.fss", header(12, 38, 0xC0)));
+    EXPECT_EQ(LevelFileIoError::None, peek("scen9723", 0xC0));
+    EXPECT_TRUE(og::data::level_is_interior(9723));
+    ASSERT_TRUE(write_bytes("scen9723.fss", header(12, 38, 0x40)));
+    EXPECT_EQ(LevelFileIoError::None, peek("scen9723", 0x40));
+    EXPECT_FALSE(og::data::level_is_interior(9723));
+}
+
+// --- The level lists ---------------------------------------------------------
+
+TEST_F(MissionFiles, the_level_lists_leave_interior_levels_out_and_the_full_list_keeps_them)
+{
+    ASSERT_TRUE(write_levels({{.id = 9731}, {.id = 9732, .interior = true}}));
+    // A file whose header does not read is listed, as it always was.
+    ASSERT_TRUE(write_bytes("scen9733.fss", {'j', 'u', 'n', 'k'}));
+
+    const std::list<int> levels = list_levels();
+    const std::vector<int> levels_v = list_levels_v();
+    const std::vector<int> all = list_all_level_numbers();
+    const auto has = [](const auto& list, int id) {
+        return std::find(list.begin(), list.end(), id) != list.end();
+    };
+    EXPECT_TRUE(has(levels, 9731));
+    EXPECT_FALSE(has(levels, 9732));
+    EXPECT_TRUE(has(levels, 9733));
+    EXPECT_EQ(std::vector<int>(levels.begin(), levels.end()), levels_v);
+    EXPECT_TRUE(has(all, 9731));
+    EXPECT_TRUE(has(all, 9732));
+    EXPECT_TRUE(has(all, 9733));
+    EXPECT_EQ(levels_v.size() + 1, all.size()) << "the full list adds only the interior level";
+    EXPECT_TRUE(std::is_sorted(levels_v.begin(), levels_v.end()));
+    EXPECT_TRUE(std::is_sorted(all.begin(), all.end()));
+}
+
+// --- Loading a mission -------------------------------------------------------
+
+TEST_F(MissionFiles, a_level_with_no_link_and_no_pad_into_an_interior_level_loads_alone)
+{
+    ASSERT_TRUE(write_levels({
+        {.id = 9801, .pads = {9802, kNoSuchLevel}, .soldiers = 2},
+        {.id = 9802},
+    }));
+    TestGameWorld tw(1);
+    GameWorld& root = tw.world();
+    LevelFileMetadata metadata;
+    MissionLoadReport report;
+    ASSERT_TRUE(og::data::load_mission(9801, root, metadata, &report));
+    EXPECT_EQ(9801, root.id);
+    EXPECT_EQ(1, og::mission::level_count(root)) << "pads to other playable levels lead out";
+    EXPECT_EQ(2u, root.oblist.size());
+    EXPECT_EQ(2, exit_pads(root));
+    EXPECT_EQ("mf9801", metadata.grid_file);
+    EXPECT_EQ(MissionLoadError::None, report.error);
+    EXPECT_TRUE(report.member_metadata.empty());
+    EXPECT_TRUE(report.dropped.empty());
+}
+
+TEST_F(MissionFiles, a_mission_is_loaded_breadth_first_from_its_entry_level)
+{
+    ASSERT_TRUE(write_diamond());
+    TestGameWorld tw(1);
+    GameWorld& root = tw.world();
+    LevelFileMetadata metadata;
+    MissionLoadReport report;
+    ASSERT_TRUE(og::data::load_mission(9811, root, metadata, &report));
+
+    // The entry level, its links (below, above), its pads in object order,
+    // then what the first of those reaches.
+    const std::vector<int> expected = {9811, 9812, 9813, 9814, 9815, 9816};
+    ASSERT_EQ(static_cast<int>(expected.size()), og::mission::level_count(root));
+    for (int i = 0; i < og::mission::level_count(root); ++i)
+        EXPECT_EQ(expected[static_cast<std::size_t>(i)], og::mission::level_at(root, i)->id) << i;
+    ASSERT_EQ(expected.size() - 1, report.member_metadata.size());
+    for (std::size_t i = 1; i < expected.size(); ++i)
+        EXPECT_EQ(std::format("mf{}", expected[i]), report.member_metadata[i - 1].grid_file);
+    EXPECT_EQ("mf9811", metadata.grid_file);
+    EXPECT_TRUE(report.dropped.empty());
+    EXPECT_EQ("9812:1:2", text(root.below_link));
+    EXPECT_EQ("9813:-3:4", text(root.above_link));
+    EXPECT_EQ("9811:-1:-2", text(og::mission::level_by_id(root, 9812)->above_link));
+    EXPECT_EQ(og::mission::level_by_id(root, 9812), og::mission::level_below(root));
+    EXPECT_EQ(og::mission::level_by_id(root, 9813), og::mission::level_above(root));
+}
+
+TEST_F(MissionFiles, each_loaded_level_holds_its_objects_on_its_own_map_with_ids_unique_across_the_mission)
+{
+    ASSERT_TRUE(write_diamond());
+    TestGameWorld tw(1);
+    GameWorld& root = tw.world();
+    LevelFileMetadata metadata;
+    ASSERT_TRUE(og::data::load_mission(9811, root, metadata));
+    EXPECT_EQ(&root, current_game->world) << "the context is the root's again";
+
+    const std::vector<std::size_t> soldiers = {1, 2, 1, 0, 0, 0};
+    std::set<std::uint32_t> ids;
+    std::size_t objects = 0;
+    for (int i = 0; i < og::mission::level_count(root); ++i)
+    {
+        GameWorld& level = *og::mission::level_at(root, i);
+        EXPECT_EQ(soldiers[static_cast<std::size_t>(i)], level.oblist.size()) << level.id;
+        for (const auto& ob : level.oblist)
+        {
+            EXPECT_TRUE(on_map(level, ob.get())) << level.id;
+            for (int j = 0; j < og::mission::level_count(root); ++j)
+            {
+                if (j != i)
+                    EXPECT_FALSE(on_map(*og::mission::level_at(root, j), ob.get())) << level.id;
+            }
+        }
+        for (const auto* list : {&level.oblist, &level.fxlist})
+        {
+            for (const auto& ob : *list)
+            {
+                ids.insert(ob->entity_id());
+                ++objects;
+            }
+        }
+    }
+    EXPECT_EQ(10u, objects) << "4 soldiers and 6 pads";
+    EXPECT_EQ(objects, ids.size()) << "every object of the mission has its own id";
+}
+
+TEST_F(MissionFiles, every_loaded_level_takes_the_entry_levels_rules_and_settings_and_keeps_its_interior_mark)
+{
+    ASSERT_TRUE(write_diamond());
+    TestGameWorld tw(1);
+    GameWorld& root = tw.world();
+    root.gameplay_fixes = 7;
+    root.new_specials = 5;
+    LevelFileMetadata metadata;
+    ASSERT_TRUE(og::data::load_mission(9811, root, metadata));
+
+    EXPECT_EQ(static_cast<char>(SCEN_TYPE_CAN_EXIT | SCEN_TYPE_GEN_EXIT), root.type);
+    for (int i = 1; i < og::mission::level_count(root); ++i)
+    {
+        const GameWorld& level = *og::mission::level_at(root, i);
+        EXPECT_EQ(static_cast<char>(SCEN_TYPE_INTERIOR | SCEN_TYPE_CAN_EXIT | SCEN_TYPE_GEN_EXIT),
+                  level.type)
+            << level.id << ": the file's own rule bits give way to the entry level's";
+        EXPECT_EQ(7, level.gameplay_fixes) << level.id;
+        EXPECT_EQ(5, level.new_specials) << level.id;
+    }
+}
+
+TEST_F(MissionFiles, a_link_to_a_missing_level_fails_a_strict_load_and_is_dropped_by_a_lenient_one)
+{
+    ASSERT_TRUE(write_levels({{.id = 9821, .below = {kNoSuchLevel, 0, 0}, .soldiers = 1}}));
+    {
+        TestGameWorld tw(1);
+        GameWorld& root = tw.world();
+        LevelFileMetadata metadata;
+        MissionLoadReport report;
+        EXPECT_FALSE(og::data::load_mission(9821, root, metadata, &report));
+        EXPECT_EQ(MissionLoadError::MissingLevel, report.error);
+        EXPECT_EQ(9821, report.level_id);
+        EXPECT_EQ(kNoSuchLevel, report.target_id);
+        EXPECT_EQ(LevelFileIoError::OpenReadFailed, report.file_error);
+        EXPECT_TRUE(root.oblist.empty()) << "a failed load leaves the root cleared";
+        EXPECT_EQ(1, og::mission::level_count(root));
+        EXPECT_EQ(&root, current_game->world);
+    }
+    TestGameWorld tw(1);
+    GameWorld& root = tw.world();
+    LevelFileMetadata metadata;
+    MissionLoadReport report;
+    ASSERT_TRUE(og::data::load_mission(9821, root, metadata, &report, MissionLoadMode::Lenient));
+    EXPECT_EQ(MissionLoadError::None, report.error);
+    EXPECT_FALSE(root.below_link.present());
+    EXPECT_EQ(1u, root.oblist.size());
+    EXPECT_EQ(std::vector<std::string>{dropped_text(MissionLinkKind::Below, 9821, kNoSuchLevel,
+                                                    MissionLoadError::MissingLevel)},
+              dropped_texts(report));
+}
+
+TEST_F(MissionFiles, a_link_to_a_level_that_is_not_interior_fails_a_strict_load_and_is_dropped_by_a_lenient_one)
+{
+    ASSERT_TRUE(write_levels({
+        {.id = 9831, .above = {9832, 2, 2}},
+        {.id = 9832, .below = {9831, -2, -2}},
+    }));
+    {
+        TestGameWorld tw(1);
+        LevelFileMetadata metadata;
+        MissionLoadReport report;
+        EXPECT_FALSE(og::data::load_mission(9831, tw.world(), metadata, &report));
+        EXPECT_EQ(MissionLoadError::NotInterior, report.error);
+        EXPECT_EQ(9831, report.level_id);
+        EXPECT_EQ(9832, report.target_id);
+        EXPECT_EQ(LevelFileIoError::None, report.file_error);
+    }
+    TestGameWorld tw(1);
+    GameWorld& root = tw.world();
+    LevelFileMetadata metadata;
+    MissionLoadReport report;
+    ASSERT_TRUE(og::data::load_mission(9831, root, metadata, &report, MissionLoadMode::Lenient));
+    EXPECT_EQ(1, og::mission::level_count(root));
+    EXPECT_FALSE(root.above_link.present());
+    EXPECT_EQ(std::vector<std::string>{dropped_text(MissionLinkKind::Above, 9831, 9832,
+                                                    MissionLoadError::NotInterior)},
+              dropped_texts(report));
+}
+
+TEST_F(MissionFiles, link_ends_that_disagree_fail_a_strict_load_and_are_dropped_by_a_lenient_one)
+{
+    ASSERT_TRUE(write_levels({
+        // The offsets of the two ends must be opposite: dy is not.
+        {.id = 9841, .below = {9842, 1, 1}},
+        {.id = 9842, .interior = true, .above = {9841, -1, 1}},
+        // Nor is dx here.
+        {.id = 9843, .above = {9844, 2, 3}},
+        {.id = 9844, .interior = true, .below = {9843, 2, -3}},
+        // A link to the level itself has no other end.
+        {.id = 9845, .above = {9845, 0, 0}},
+    }));
+    for (const int entry : {9841, 9843, 9845})
+    {
+        TestGameWorld tw(1);
+        LevelFileMetadata metadata;
+        MissionLoadReport report;
+        EXPECT_FALSE(og::data::load_mission(entry, tw.world(), metadata, &report)) << entry;
+        EXPECT_EQ(MissionLoadError::LinkEndsDisagree, report.error) << entry;
+        EXPECT_EQ(entry, report.level_id);
+        EXPECT_EQ(1, og::mission::level_count(tw.world())) << entry;
+    }
+
+    TestGameWorld tw(1);
+    GameWorld& root = tw.world();
+    LevelFileMetadata metadata;
+    MissionLoadReport report;
+    ASSERT_TRUE(og::data::load_mission(9841, root, metadata, &report, MissionLoadMode::Lenient));
+    ASSERT_EQ(2, og::mission::level_count(root)) << "the level stays; its link goes";
+    EXPECT_FALSE(root.below_link.present());
+    EXPECT_FALSE(og::mission::level_by_id(root, 9842)->above_link.present());
+    EXPECT_EQ((std::vector<std::string>{
+                  dropped_text(MissionLinkKind::Below, 9841, 9842, MissionLoadError::LinkEndsDisagree),
+                  dropped_text(MissionLinkKind::Above, 9842, 9841, MissionLoadError::LinkEndsDisagree),
+              }),
+              dropped_texts(report));
+
+    TestGameWorld self(1);
+    MissionLoadReport self_report;
+    ASSERT_TRUE(og::data::load_mission(9845, self.world(), metadata, &self_report,
+                                       MissionLoadMode::Lenient));
+    EXPECT_FALSE(self.world().above_link.present());
+    EXPECT_EQ(std::vector<std::string>{dropped_text(MissionLinkKind::Above, 9845, 9845,
+                                                    MissionLoadError::LinkEndsDisagree)},
+              dropped_texts(self_report));
+}
+
+TEST_F(MissionFiles, a_mission_of_more_than_32_levels_fails_a_strict_load_and_a_lenient_one_stops_at_32)
+{
+    LevelSpec entry{.id = 9901};
+    for (int id = 9902; id <= 9933; ++id)
+        entry.pads.push_back(id);
+    ASSERT_TRUE(write_level(entry));
+    ASSERT_TRUE(write_level({.id = 9902, .interior = true, .below = {9934, 0, 0}}));
+    for (int id = 9903; id <= 9933; ++id)
+        ASSERT_TRUE(write_level({.id = id, .interior = true}));
+    ASSERT_TRUE(write_level({.id = 9934, .interior = true, .above = {9902, 0, 0}}));
+    {
+        TestGameWorld tw(1);
+        LevelFileMetadata metadata;
+        MissionLoadReport report;
+        EXPECT_FALSE(og::data::load_mission(9901, tw.world(), metadata, &report));
+        EXPECT_EQ(MissionLoadError::TooManyLevels, report.error);
+        EXPECT_EQ(9901, report.level_id);
+        EXPECT_EQ(9933, report.target_id) << "the 32nd pad would be the 33rd level";
+        EXPECT_EQ(1, og::mission::level_count(tw.world()));
+    }
+    TestGameWorld tw(1);
+    GameWorld& root = tw.world();
+    LevelFileMetadata metadata;
+    MissionLoadReport report;
+    ASSERT_TRUE(og::data::load_mission(9901, root, metadata, &report, MissionLoadMode::Lenient));
+    EXPECT_EQ(og::mission::kMaxLevels, og::mission::level_count(root));
+    EXPECT_EQ(nullptr, og::mission::level_by_id(root, 9933));
+    EXPECT_EQ(32, exit_pads(root)) << "the pad stays; it leads nowhere in this mission";
+    EXPECT_FALSE(og::mission::level_by_id(root, 9902)->below_link.present());
+    EXPECT_EQ((std::vector<std::string>{
+                  dropped_text(MissionLinkKind::Pad, 9901, 9933, MissionLoadError::TooManyLevels),
+                  dropped_text(MissionLinkKind::Below, 9902, 9934, MissionLoadError::TooManyLevels),
+              }),
+              dropped_texts(report));
+}
+
+TEST_F(MissionFiles, a_level_file_that_does_not_load_fails_the_mission_in_either_mode)
+{
+    ASSERT_TRUE(write_levels({
+        {.id = 9851, .below = {9852, 0, 0}, .soldiers = 1},
+        {.id = 9852, .interior = true, .above = {9851, 0, 0}},
+    }));
+    std::filesystem::remove(get_user_path() + "temp/pix/mf9852.png");
+    for (const MissionLoadMode mode : {MissionLoadMode::Strict, MissionLoadMode::Lenient})
+    {
+        TestGameWorld tw(1);
+        LevelFileMetadata metadata;
+        MissionLoadReport report;
+        EXPECT_FALSE(og::data::load_mission(9851, tw.world(), metadata, &report, mode));
+        EXPECT_EQ(MissionLoadError::LevelFile, report.error);
+        EXPECT_EQ(9852, report.level_id);
+        EXPECT_EQ(0, report.target_id);
+        EXPECT_EQ(LevelFileIoError::ParseFailed, report.file_error) << "its grid is gone";
+        EXPECT_TRUE(tw.world().oblist.empty());
+        EXPECT_EQ(1, og::mission::level_count(tw.world()));
+    }
+
+    TestGameWorld tw(1);
+    LevelFileMetadata metadata;
+    MissionLoadReport report;
+    EXPECT_FALSE(og::data::load_mission(kNoSuchLevel, tw.world(), metadata, &report));
+    EXPECT_EQ(MissionLoadError::LevelFile, report.error);
+    EXPECT_EQ(kNoSuchLevel, report.level_id);
+    EXPECT_EQ(LevelFileIoError::OpenReadFailed, report.file_error);
+}
+
+// --- Carrying a loaded mission ----------------------------------------------
+
+TEST_F(MissionFiles, loading_a_mission_through_the_level_runtime_carries_it_into_its_world)
+{
+    ASSERT_TRUE(write_diamond());
+    ASSERT_TRUE(write_levels({
+        {.id = 9801},
+        {.id = 9841, .below = {9842, 1, 1}},
+        {.id = 9842, .interior = true, .above = {9841, -1, 1}},
+    }));
+
+    LoadedMission mission(9811);
+    ASSERT_TRUE(mission.loaded);
+    GameWorld& root = mission.level.world();
+    ASSERT_EQ(6, og::mission::level_count(root));
+    for (int i = 1; i < og::mission::level_count(root); ++i)
+        EXPECT_EQ(&root, &og::mission::root_of(*og::mission::level_at(root, i))) << i;
+    EXPECT_EQ("9812:1:2", text(root.below_link));
+    EXPECT_EQ("9813:-3:4", text(root.above_link));
+    expect_member_runs(root, *og::mission::level_by_id(root, 9813));
+
+    // A lone level loaded into the same world leaves it a lone world.
+    root.id = 9801;
+    ASSERT_TRUE(mission.level.load());
+    EXPECT_EQ(1, og::mission::level_count(root));
+    EXPECT_FALSE(root.below_link.present());
+
+    LoadedMission broken(9841);
+    EXPECT_FALSE(broken.loaded);
+    EXPECT_EQ(LevelRuntimeData::IoError::ParseFailed, broken.level.last_io_error())
+        << "a mission whose links do not agree is a level that does not parse";
+    LoadedMission missing(kNoSuchLevel);
+    EXPECT_FALSE(missing.loaded);
+    EXPECT_EQ(LevelRuntimeData::IoError::OpenReadFailed, missing.level.last_io_error());
+}
+
+TEST_F(MissionFiles, attaching_another_world_carries_the_mission_and_leaves_the_old_world_lone)
+{
+    ASSERT_TRUE(write_diamond());
+    GameWorld external(77u);
+    {
+        // A mission the attached world held is dropped.
+        auto stale = std::make_unique<GameWorld>(5u);
+        stale->clear();
+        stale->create_new_grid();
+        stale->id = 5;
+        ASSERT_NE(nullptr, og::mission::make_root(external).add_level(std::move(stale)));
+    }
+    LoadedMission mission(9811);
+    ASSERT_TRUE(mission.loaded);
+    GameWorld& owned = mission.level.world();
+    GameWorld* const member = og::mission::level_by_id(owned, 9812);
+    ASSERT_NE(nullptr, member);
+
+    mission.level.attach_world(&external);
+    ASSERT_EQ(&external, &mission.level.world());
+    EXPECT_EQ(6, og::mission::level_count(external));
+    EXPECT_EQ(nullptr, og::mission::level_by_id(external, 5));
+    EXPECT_EQ(member, og::mission::level_by_id(external, 9812));
+    EXPECT_EQ(&external, &og::mission::root_of(*member));
+    EXPECT_EQ(1, og::mission::level_count(owned));
+    EXPECT_EQ("9812:1:2", text(external.below_link));
+    {
+        ScopedContextWorld in_external(external);
+        expect_member_runs(external, *member);
+    }
+
+    mission.level.attach_world(nullptr);
+    EXPECT_EQ(6, og::mission::level_count(owned));
+    EXPECT_EQ(&owned, &og::mission::root_of(*member));
+    EXPECT_EQ(1, og::mission::level_count(external));
+
+    // A world carried into itself keeps its mission.
+    og::mission::carry_mission(owned, owned);
+    EXPECT_EQ(6, og::mission::level_count(owned));
+}
+
+TEST_F(MissionFiles, adopting_a_staged_mission_carries_it_with_the_staged_settings)
+{
+    og::test::ScopedCampaignMountState mount_restore;
+    og::test::ScopedPackStoreState pack_store_restore;
+    restore_default_campaigns();
+    restore_default_settings();
+    ASSERT_EQ(CampaignPackageIoError::None, mount_campaign_package_with_error("gladiator"));
+
+    og::server::MatchStage stage({.networked = false});
+    og::server::MatchStageInputs inputs;
+    inputs.equivalent.current_campaign = "gladiator";
+    inputs.equivalent.scen_num = 1;
+    inputs.equivalent.numplayers = 1;
+    inputs.equivalent.team_list = {host_slot()};
+    inputs.difficulty = 1;
+    inputs.match_seed = 7u;
+    stage.observe_inputs(inputs, /*now_ms=*/0);
+    ASSERT_EQ(og::server::StageStatus::Staged, stage.status());
+    GameWorld& staged = *stage.world();
+
+    LevelRuntimeData dst_level(1, /*headless=*/true, &headless_level_data_hooks());
+    SaveData dst_save;
+    GameWorld& dst = dst_level.world();
+    og::sim::SimEventLog dst_events;
+    IRandom* dst_rng = &dst.rng_;
+    bool dst_active = false;
+    GameplayContext dst_ctx;
+    dst_ctx.world = &dst;
+    dst_ctx.save = &dst_save;
+    dst_ctx.sim_events = &dst_events;
+    dst_ctx.config = &cfg;
+    dst_ctx.session_rng_ref = &dst_rng;
+    dst_ctx.gameplay_active_ref = &dst_active;
+    dst.tick_count_ = 0;
+    dst.reset_level_progress();
+
+    // The staged settings differ from the world the stage is adopted into,
+    // and the staged mission has a second level, which takes them.
+    staged.keep_fallen_heroes = static_cast<short>(dst.keep_fallen_heroes + 1);
+    staged.new_specials = static_cast<short>(dst.new_specials + 1);
+    staged.gameplay_fixes = static_cast<short>(dst.gameplay_fixes + 1);
+    staged.control_policy = static_cast<std::uint8_t>(dst.control_policy + 1);
+    auto fresh = std::make_unique<GameWorld>(5u);
+    fresh->clear();
+    fresh->create_new_grid();
+    fresh->id = 2;
+    GameWorld* const member = og::mission::make_root(staged).add_level(std::move(fresh));
+    ASSERT_NE(nullptr, member);
+
+    const short keep_fallen_heroes = staged.keep_fallen_heroes;
+    const short new_specials = staged.new_specials;
+    const short gameplay_fixes = staged.gameplay_fixes;
+    const std::uint8_t control_policy = staged.control_policy;
+
+    ScopedContext in_dst(dst_ctx);
+    ASSERT_TRUE(og::server::adopt_staged_world(dst_level, dst_save, stage));
+    EXPECT_EQ(1, og::mission::level_count(staged));
+    stage.dispose();
+
+    ASSERT_EQ(2, og::mission::level_count(dst));
+    EXPECT_EQ(member, og::mission::level_by_id(dst, 2));
+    EXPECT_EQ(&dst, &og::mission::root_of(*member));
+    EXPECT_EQ(keep_fallen_heroes, member->keep_fallen_heroes);
+    EXPECT_EQ(new_specials, member->new_specials);
+    EXPECT_EQ(gameplay_fixes, member->gameplay_fixes);
+    EXPECT_EQ(control_policy, member->control_policy);
+
+    walker* host = nullptr;
+    for (const auto& ob : dst.oblist)
+    {
+        if (ob->query_order() == Order::Living && ob->stats()->name == "Host")
+            host = ob.get();
+    }
+    ASSERT_NE(nullptr, host);
+    expect_member_runs(dst, *member, host);
+}
+
+// --- The exits of a mission --------------------------------------------------
+
+TEST_F(MissionFiles, the_exits_of_a_level_are_the_pads_of_its_mission_that_lead_out_and_no_interior_level_is_accessible)
+{
+    ASSERT_TRUE(write_levels({
+        {.id = 9951, .below = {9952, 0, 0}, .pads = {9953, 9955}},
+        {.id = 9952, .interior = true, .above = {9951, 0, 0}, .pads = {9956, 9951}},
+        {.id = 9953, .interior = true, .pads = {9957}},
+    }));
+    const std::string campaign = "mission_files_test";
+    SaveData save;
+    save.reset();
+    save.current_campaign = campaign;
+    save.scen_num = 9951;
+    save.add_level_completed(campaign, 9951);
+    save.add_level_completed(campaign, 9953);
+
+    const std::vector<int> expected = {og::data::campaign_first_level(campaign), 9951, 9955, 9956,
+                                       9957};
+    EXPECT_EQ(expected, og::data::accessible_levels(save))
+        << "the exits of 9951's mission are in 9951 and in 9952; 9953's lead to 9957; neither "
+           "interior level is accessible on its own, completed or not";
+    EXPECT_EQ(expected, og::data::accessible_levels(save));
+    EXPECT_FALSE(og::data::level_selection_allowed(save, 9952));
+}

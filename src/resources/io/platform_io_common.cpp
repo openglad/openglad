@@ -417,7 +417,7 @@ std::vector<int> scan_level_numbers(bool playable_only)
             continue;
         unsigned char type = 0;
         if (playable_only &&
-            og::data::load_scenario_type_with_error(stem.c_str(), type) ==
+            og::data::load_scenario_type_with_error(stem, type) ==
                 og::data::LevelFileIoError::None &&
             (type & static_cast<unsigned char>(SCEN_TYPE_INTERIOR)) != 0)
             continue;

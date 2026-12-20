@@ -221,12 +221,12 @@ void Mission::rehome(GameWorld& from, GameWorld& to)
         return;
     assert(from.mission_root_ == nullptr && to.mission_root_ == nullptr &&
            "a mission is carried between two worlds that are no level of another's");
+    to.mission_.reset();
     // rule: Carrying a loaded world's content into another world carries its mission too: the
     //   destination's old mission is dropped, and a source with no mission leaves the destination
     //   a lone world.
     // tests: MissionFiles.loading_a_mission_through_the_level_runtime_carries_it_into_its_world
     // tests: MissionFiles.attaching_another_world_carries_the_mission_and_leaves_the_old_world_lone
-    to.mission_.reset();
     if (from.mission_ == nullptr)
         return;
     Mission& old = *from.mission_;

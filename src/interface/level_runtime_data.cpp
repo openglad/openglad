@@ -657,9 +657,9 @@ void LevelRuntimeData::attach_world(GameWorld* world)
     else
         world_->set_detach_callback({});
     // The old world's mission comes along with its content, once the new
-    // world holds its services, bindings and settings.
-    if (old_world != nullptr)
-        og::mission::carry_mission(*old_world, *world_);
+    // world holds its services, bindings and settings. (A world is always
+    // attached: the constructor attaches the owned one.)
+    og::mission::carry_mission(*old_world, *world_);
 }
 
 walker* LevelRuntimeData::add_ob(Order order, std::int32_t family, bool atstart)

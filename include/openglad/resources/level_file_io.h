@@ -185,10 +185,11 @@ LevelFileIoError load_scenario_title_with_error(const char* filename,
 // Read a scenario title from a .fss file. Returns "none" on failure.
 std::string load_scenario_title(const char* filename);
 
-// Read the type byte of scen/<filename>.fss from its header alone (the raw
-// byte, SCEN_TYPE_GENERATED included). A version-2 to 4 file has none and
-// reads as 0; a version this build cannot read is UnsupportedVersion.
-LevelFileIoError load_scenario_type_with_error(const char* filename,
+// Read the type byte of scen/<stem>.fss from its header alone (the raw byte,
+// SCEN_TYPE_GENERATED included). A version-2 to 4 file has none and reads as
+// 0; a version this build cannot read is UnsupportedVersion. out_type is 0
+// on any error.
+LevelFileIoError load_scenario_type_with_error(const std::string& stem,
                                                unsigned char& out_type);
 
 // True when scen<level_id>.fss reads and is marked SCEN_TYPE_INTERIOR.

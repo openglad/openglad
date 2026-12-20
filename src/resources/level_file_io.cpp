@@ -1431,13 +1431,13 @@ std::string load_scenario_title(const char* filename)
     return out_title;
 }
 
-LevelFileIoError load_scenario_type_with_error(const char* filename,
+LevelFileIoError load_scenario_type_with_error(const std::string& stem,
                                                unsigned char& out_type)
 {
     out_type = 0;
-    if (filename == nullptr || !is_safe_virtual_basename(filename, 64))
+    if (!is_safe_virtual_basename(stem, 64))
         return LevelFileIoError::OpenReadFailed;
-    auto infile = og::io::og_open_read("scen/", (std::string(filename) + ".fss").c_str());
+    auto infile = og::io::og_open_read("scen/", (stem + ".fss").c_str());
     if (!infile)
         return LevelFileIoError::OpenReadFailed;
 
@@ -1467,7 +1467,7 @@ LevelFileIoError load_scenario_type_with_error(const char* filename,
 bool level_is_interior(int level_id)
 {
     unsigned char type = 0;
-    return load_scenario_type_with_error(std::format("scen{}", level_id).c_str(), type) ==
+    return load_scenario_type_with_error(std::format("scen{}", level_id), type) ==
                LevelFileIoError::None &&
            (type & static_cast<unsigned char>(SCEN_TYPE_INTERIOR)) != 0;
 }
@@ -1597,7 +1597,7 @@ private:
         const int target_id = link.level_id;
         unsigned char type = 0;
         const LevelFileIoError peek =
-            load_scenario_type_with_error(std::format("scen{}", target_id).c_str(), type);
+            load_scenario_type_with_error(std::format("scen{}", target_id), type);
         MissionLoadError why = MissionLoadError::None;
         if (peek != LevelFileIoError::None)
             why = MissionLoadError::MissingLevel;
