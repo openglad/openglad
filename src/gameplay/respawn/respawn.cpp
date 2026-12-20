@@ -1198,13 +1198,14 @@ void respawn_scan_anchors(GameWorld& world)
         respawn.anchor_count[t] = 0;
     // Every level of the mission, in index order.
     // rule: A scripted mode's respawn anchors per team are the team start markers of every level of
-    //   the mission (consumed/dead ones included), in level index order and list order, teams 0-3
-    //   only, up to the per-team cap; markers of other teams and extras beyond the cap are ignored.
+    //   the mission (consumed/dead ones included), each with the index of its level, in level index
+    //   order and list order, teams 0-3 only, up to the per-team cap; markers of other teams and
+    //   extras beyond the cap are ignored.
     // tests: ModeTick.stage_init_activates_without_a_tick
     // tests: ModeBindings.respawn_anchors_read_back_and_validate
     // tests: SemRespawn.respawn_anchors_take_score_team_markers_up_to_the_cap
     // tests: MissionTeam.respawn_anchors_are_the_start_markers_of_every_level
-    og::mission::for_each_object(world, [&respawn](walker& w) {
+    og::mission::for_each_object(world, [&world, &respawn](walker& w) {
         if (w.query_order() != Order::Special || w.family() != FAMILY_RESERVED_TEAM)
             return;
         const unsigned char team = w.team_num();
@@ -1213,6 +1214,8 @@ void respawn_scan_anchors(GameWorld& world)
             return;
         respawn.anchor_x[team][respawn.anchor_count[team]] = w.xpos();
         respawn.anchor_y[team][respawn.anchor_count[team]] = w.ypos();
+        respawn.anchor_level[team][respawn.anchor_count[team]] = static_cast<std::uint8_t>(
+            og::mission::index_of(og::mission::level_holding(world, &w)));
         respawn.anchor_count[team]++;
     });
 }

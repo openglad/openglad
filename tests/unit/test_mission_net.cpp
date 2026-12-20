@@ -25,6 +25,7 @@
 #include <openglad/gameplay/game_client.h>
 #include <openglad/gameplay/game_server.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/input_action.h>
 #include <openglad/gameplay/input_state.h>
 #include <openglad/gameplay/mission.h>
@@ -32,6 +33,7 @@
 #include <openglad/gameplay/net_constants.h>
 #include <openglad/gameplay/net_transport_inprocess.h>
 #include <openglad/gameplay/obmap.h>
+#include <openglad/gameplay/possession.h>
 #include <openglad/gameplay/replay.h>
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/statistics.h>
@@ -347,6 +349,8 @@ TEST(MissionNet, a_keyframe_of_a_three_level_mission_round_trips_every_level)
 // A lone world's keyframe keeps the layout it had before missions, apart from
 // three differences: the format byte (19), one byte at the end of every
 // entity record (its level index, 0) and a zero member count at the very end.
+// (A level with respawn anchors, which a classic level never has, carries one
+// more byte per anchor: its level index.)
 // Break: serialize_member_tail left out of the keyframe payload.
 TEST(MissionNet, a_lone_worlds_keyframe_differs_from_the_old_layout_by_three_bytes_only)
 {
@@ -439,7 +443,8 @@ TEST(MissionNet, a_snapshot_of_more_levels_than_a_mission_holds_is_refused)
 }
 
 // The comparison behind replay checks and the transport's serialization check
-// names a difference in the tail, or in an entity's level, field by field.
+// names a difference in the tail, in an entity's level or in a respawn
+// anchor's level, field by field.
 // Break: compare_world_snapshot without compare_members.
 TEST(MissionNet, the_first_difference_names_a_differing_tail_field)
 {
@@ -475,6 +480,12 @@ TEST(MissionNet, the_first_difference_names_a_differing_tail_field)
     failure = og::sim::find_first_snapshot_difference(4, expected, actual);
     ASSERT_TRUE(failure.has_value());
     EXPECT_EQ("oblist[0].level_index", failure->field);
+
+    actual = expected;
+    actual.respawn.anchor_level[1][0] = 3;
+    failure = og::sim::find_first_snapshot_difference(4, expected, actual);
+    ASSERT_TRUE(failure.has_value());
+    EXPECT_EQ("respawn.anchor_level[1][0]", failure->field);
 }
 
 // An event's level rides the wire in both event batches.
@@ -541,6 +552,99 @@ TEST(MissionNet, a_keyframe_of_another_mission_strikes)
     EXPECT_TRUE(link.client().fatal_desync());
     EXPECT_TRUE(mirror.root().oblist.empty()) << "nothing of the snapshot was applied";
     EXPECT_TRUE(mirror.level(1).oblist.empty());
+}
+
+namespace {
+
+// The server's snapshots of a two-level mission (a hero in the entry level, a
+// foe in the other) reach `mirror` until the client gives up as out of step.
+// Every apply must be refused whole: no level of the mirror gains a walker.
+void expect_every_snapshot_refused(MissionSide& mirror)
+{
+    MissionSide host({2});
+    walker* hero = host.living(0, 0, 160, 160);
+    host.living(1, 1, 320, 320);
+    {
+        const WorldSnapshot keyframe =
+            host.run([&] { return og::sim::capture_keyframe_snapshot(host.root()); });
+        EXPECT_FALSE(mirror.run([&] { return og::sim::apply_snapshot(mirror.root(), keyframe); }));
+    }
+    Link link(host, &mirror);
+    link.bind(hero);
+    for (int i = 0; i < 8 && !link.client().fatal_desync(); ++i)
+        link.step();
+    EXPECT_TRUE(link.client().fatal_desync());
+    for (int index = 0; index < og::mission::level_count(mirror.root()); ++index)
+        EXPECT_TRUE(mirror.level(index).oblist.empty()) << "level " << index << " gained walkers";
+}
+
+} // namespace
+
+// A keyframe of a mission with another count of levels is refused whole,
+// whether the mirror holds fewer levels (a lone world: the snapshot's other
+// level is never looked up in it) or more.
+// Break: snapshot_fits_mission without its count comparison.
+TEST(MissionNet, a_keyframe_of_another_count_of_levels_strikes)
+{
+    {
+        SCOPED_TRACE("a lone mirror");
+        MissionSide lone;
+        expect_every_snapshot_refused(lone);
+    }
+    {
+        SCOPED_TRACE("a mirror of three levels");
+        MissionSide larger({2, 3});
+        expect_every_snapshot_refused(larger);
+    }
+}
+
+// A keyframe whose other level has the mirror's number but another grid size
+// is refused whole, entities included, not only its grid.
+// Break: snapshot_fits_mission without its grid size comparison.
+TEST(MissionNet, a_keyframe_whose_level_has_another_grid_size_strikes)
+{
+    MissionSide narrower({2});
+    narrower.level(1).resize_grid(30, 60);
+    ASSERT_EQ(30, narrower.level(1).grid.w);
+    expect_every_snapshot_refused(narrower);
+}
+
+// The session's settings ride the snapshot in the entry level's state, and
+// the apply hands them to every other level of the mirror, which drawing
+// code reads where a walker stands.
+// Break: apply_snapshot without its hand_settings call.
+TEST(MissionNet, a_snapshot_hands_the_sessions_settings_to_every_level_of_the_mirror)
+{
+    MissionSide host({2, 3});
+    host.living(0, 0, 160, 160);
+    host.root().difficulty = 3;
+    host.root().new_specials = 1;
+    host.root().gameplay_fixes = 1;
+    host.root().generator_rate = 2;
+    host.root().respawn_mode = 1;
+    host.root().timer_wait = 7;
+    MissionSide mirror({2, 3});
+    ASSERT_NE(host.root().difficulty, mirror.level(1).difficulty);
+    ASSERT_NE(host.root().new_specials, mirror.level(1).new_specials);
+    ASSERT_NE(host.root().gameplay_fixes, mirror.level(1).gameplay_fixes);
+    ASSERT_NE(host.root().generator_rate, mirror.level(1).generator_rate);
+    ASSERT_NE(host.root().respawn_mode, mirror.level(1).respawn_mode);
+    ASSERT_NE(host.root().timer_wait, mirror.level(1).timer_wait);
+
+    const WorldSnapshot keyframe =
+        host.run([&] { return og::sim::capture_keyframe_snapshot(host.root()); });
+    ASSERT_TRUE(mirror.run([&] { return og::sim::apply_snapshot(mirror.root(), keyframe); }));
+    for (int index = 1; index < 3; ++index)
+    {
+        SCOPED_TRACE(index);
+        const GameWorld& level = mirror.level(index);
+        EXPECT_EQ(3, level.difficulty);
+        EXPECT_EQ(1, level.new_specials);
+        EXPECT_EQ(1, level.gameplay_fixes);
+        EXPECT_EQ(2, level.generator_rate);
+        EXPECT_EQ(1, level.respawn_mode);
+        EXPECT_EQ(7, static_cast<int>(level.timer_wait));
+    }
 }
 
 // --- A move between levels -----------------------------------------------------
@@ -620,6 +724,95 @@ TEST(MissionNet, a_walker_that_changes_level_arrives_in_the_mirrors_level_by_tha
     EXPECT_FALSE(on_map(mirror.level(0), mirrored));
     EXPECT_EQ(host.level(0).living_count, mirror.level(0).living_count);
     EXPECT_EQ(host.level(1).living_count, mirror.level(1).living_count);
+}
+
+// A possessed host whose ride ended on the tick it changed level leaves its
+// former rider behind: on the mirror, which still holds the two linked, the
+// host's move carries nobody, and the rider stays the same object in the
+// level its own record names.
+// Break: move_walkers_to_their_levels moving with og::mission::move_now (the
+// mirror's stale link drags the rider along, and the level it was dragged to
+// removes it).
+TEST(MissionNet, a_ride_that_ended_as_its_host_moved_leaves_the_rider_where_its_record_says)
+{
+    MissionSide host({2});
+    walker* rider = host.living(0, 0, 160, 160);
+    walker* ridden = host.living(0, 1, 224, 160);
+    ridden->set_act_type(ACT_GUARD); // a seat's body is never taken
+    host.run([&] { ASSERT_TRUE(og::sim::possess(host.root(), *rider, *ridden, 0).ok); });
+    ASSERT_TRUE(rider->hidden());
+
+    MissionSide mirror({2});
+    const WorldSnapshot linked =
+        host.run([&] { return og::sim::capture_keyframe_snapshot(host.root()); });
+    ASSERT_TRUE(mirror.run([&] { return og::sim::apply_snapshot(mirror.root(), linked); }));
+    walker* const mirrored_rider = find_in(mirror.level(0).oblist, rider->entity_id());
+    walker* const mirrored_host = find_in(mirror.level(0).oblist, ridden->entity_id());
+    ASSERT_NE(nullptr, mirrored_rider);
+    ASSERT_NE(nullptr, mirrored_host);
+    ASSERT_EQ(rider->entity_id(), mirrored_host->possess_link()) << "the mirror holds the ride";
+    ASSERT_TRUE(mirrored_rider->hidden());
+
+    host.run([&] {
+        ASSERT_EQ(rider, og::sim::release_possession(host.root(), *ridden));
+        ASSERT_TRUE(og::mission::move_now(*ridden, host.level(1), 480, 400));
+    });
+    ASSERT_EQ(&host.level(0), og::mission::level_of(*rider)) << "the ride ended first";
+    const WorldSnapshot parted =
+        host.run([&] { return og::sim::capture_keyframe_snapshot(host.root()); });
+    ASSERT_TRUE(mirror.run([&] { return og::sim::apply_snapshot(mirror.root(), parted); }));
+
+    EXPECT_EQ(mirrored_rider, find_in(mirror.level(0).oblist, rider->entity_id()))
+        << "the former rider is the same object, in the level its record names";
+    EXPECT_EQ(nullptr, find_in(mirror.level(1).oblist, rider->entity_id()));
+    EXPECT_EQ(mirrored_host, find_in(mirror.level(1).oblist, ridden->entity_id()));
+    EXPECT_FALSE(mirrored_rider->hidden());
+    EXPECT_EQ(0u, mirrored_rider->possess_link());
+    const WorldSnapshot again =
+        mirror.run([&] { return og::sim::peek_keyframe_snapshot(mirror.root()); });
+    EXPECT_EQ("none", difference(og::sim::find_first_snapshot_difference(0, parted, again)));
+}
+
+// A hero that changes level keeps its character on the mirror: the walker in
+// the mirror's other level is the same object, with the guy of the same id
+// and name, and the mirror's keyframe is the server's.
+// Break: rebind_guys binding the walkers of the entry level only.
+TEST(MissionNet, a_hero_keeps_its_character_on_the_mirror_when_it_changes_level)
+{
+    MissionSide host({2});
+    walker* hero = host.living(0, 0, 160, 160);
+    host.living(0, 1, 560, 560); // a foe far off: the level goes on, deltas flow
+    {
+        auto character = std::make_unique<guy>(FAMILY_SOLDIER);
+        character->name = "Tamsin";
+        character->id = 41;
+        hero->set_owned_myguy(std::move(character));
+    }
+    MissionSide mirror({2});
+    Link link(host, &mirror);
+    link.bind(hero);
+    link.sync();
+    walker* const mirrored = find_in(mirror.level(0).oblist, hero->entity_id());
+    ASSERT_NE(nullptr, mirrored);
+    ASSERT_NE(nullptr, mirrored->myguy);
+
+    host.run([&] { ASSERT_TRUE(og::mission::move_now(*hero, host.level(1), 320, 320)); });
+    link.step();
+    ASSERT_EQ("delta", link.broadcast());
+    ASSERT_EQ(host.root().tick_count_, link.client().last_seen_server_tick());
+    EXPECT_EQ(mirrored, find_in(mirror.level(1).oblist, hero->entity_id()))
+        << "the same object, in the level above";
+    ASSERT_NE(nullptr, mirrored->myguy) << "the hero kept its character";
+    EXPECT_EQ(41, mirrored->myguy->id);
+    EXPECT_EQ("Tamsin", mirrored->myguy->name);
+
+    const WorldSnapshot server_view =
+        host.run([&] { return og::sim::peek_keyframe_snapshot(host.root()); });
+    const WorldSnapshot mirror_view =
+        mirror.run([&] { return og::sim::peek_keyframe_snapshot(mirror.root()); });
+    EXPECT_EQ("none",
+              difference(og::sim::find_first_snapshot_difference(0, server_view, mirror_view)));
+    EXPECT_EQ(server_view.snapshot_hash, mirror_view.snapshot_hash);
 }
 
 // A walker that changes level starts its smoothing afresh at its new spot;

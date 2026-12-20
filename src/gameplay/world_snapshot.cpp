@@ -741,6 +741,7 @@ void serialize_respawn_state(std::vector<std::uint8_t>& buffer,
         {
             append_i16(buffer, respawn.anchor_x[team][i]);
             append_i16(buffer, respawn.anchor_y[team][i]);
+            append_u8(buffer, respawn.anchor_level[team][i]);
         }
     }
 
@@ -784,6 +785,7 @@ void deserialize_respawn_state(ByteReader& reader,
         {
             respawn.anchor_x[team][i] = reader.read_i16("respawn_anchor.x");
             respawn.anchor_y[team][i] = reader.read_i16("respawn_anchor.y");
+            respawn.anchor_level[team][i] = reader.read_u8("respawn_anchor.level");
         }
     }
 
@@ -2542,23 +2544,32 @@ bool snapshot_fits_mission(GameWorld& world, const og::sim::WorldSnapshot& snaps
 
 // A walker whose record names another level of the mission than the one that
 // holds it moves there first, to the record's spot exactly: the same object
-// with the same id, no landing search, no removal logged
-// (og::mission::move_now). Its fields are written after, by the update.
+// with the same id, no landing search, no removal logged, and nothing moved
+// with it (og::mission::move_exactly: a possessed host's hidden rider goes
+// where its own record says, which may be the level it is in). Its fields are
+// written after, by the update. A lone world has no other level.
 void move_walkers_to_their_levels(GameWorld& world, const EntitySnapshotLookup& ob_snapshots)
 {
+    const int level_count = og::mission::level_count(world);
+    if (level_count == 1)
+        return;
     std::vector<std::pair<walker*, const og::sim::EntitySnapshot*>> moves;
-    og::mission::for_each_object(world, [&](walker& entity) {
-        const auto found = ob_snapshots.find(entity.entity_id());
-        const GameWorld* const level = og::mission::level_of(entity);
-        if (found != ob_snapshots.end() && level != nullptr &&
-            found->second->level_index != og::mission::index_of(*level))
-            moves.emplace_back(&entity, found->second);
-    });
+    for (int index = 0; index < level_count; ++index)
+    {
+        for (const auto& entry : og::mission::level_at(world, index)->oblist)
+        {
+            const auto found = entry != nullptr ? ob_snapshots.find(entry->entity_id())
+                                                : ob_snapshots.end();
+            if (found != ob_snapshots.end() &&
+                static_cast<int>(found->second->level_index) != index)
+                moves.emplace_back(entry.get(), found->second);
+        }
+    }
     for (const auto& [entity, record] : moves)
     {
-        (void)og::mission::move_now(*entity,
-                                    *og::mission::level_at(world, record->level_index),
-                                    record->xpos, record->ypos);
+        (void)og::mission::move_exactly(*entity,
+                                        *og::mission::level_at(world, record->level_index),
+                                        record->xpos, record->ypos);
     }
 }
 
@@ -2808,6 +2819,7 @@ void capture_mode_state(const GameWorld& world, og::sim::WorldSnapshot& snapshot
         {
             snapshot.respawn.anchor_x[team][i] = respawn.anchor_x[team][i];
             snapshot.respawn.anchor_y[team][i] = respawn.anchor_y[team][i];
+            snapshot.respawn.anchor_level[team][i] = respawn.anchor_level[team][i];
         }
     }
     snapshot.respawn.respawn_queue.assign(
@@ -2854,6 +2866,7 @@ void apply_mode_state(GameWorld& world, const og::sim::WorldSnapshot& snapshot)
         {
             respawn.anchor_x[team][i] = snapshot.respawn.anchor_x[team][i];
             respawn.anchor_y[team][i] = snapshot.respawn.anchor_y[team][i];
+            respawn.anchor_level[team][i] = snapshot.respawn.anchor_level[team][i];
         }
     }
     respawn.respawn_queue.assign(

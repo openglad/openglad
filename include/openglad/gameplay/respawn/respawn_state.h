@@ -66,6 +66,9 @@ struct RespawnState
     std::uint8_t anchor_count[4] = {};      // team start markers (level init scan)
     std::int16_t anchor_x[4][kRespawnMaxAnchorsPerTeam] = {};
     std::int16_t anchor_y[4][kRespawnMaxAnchorsPerTeam] = {};
+    // The index of the mission level each anchor's marker stands in (0 in a
+    // world that is no mission; snapshot v19).
+    std::uint8_t anchor_level[4][kRespawnMaxAnchorsPerTeam] = {};
     std::vector<RespawnEntry> respawn_queue;   // cap kRespawnMaxQueueEntries
 };
 

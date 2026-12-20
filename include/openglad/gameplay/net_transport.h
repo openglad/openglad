@@ -224,9 +224,11 @@ constexpr std::uint8_t net_message_type_value(NetMessageType message_type) noexc
 // every keyframe and delta payload ends with the levels' tail (a u8 member
 // count, then per other level: i16 number, u8 awake, u32 rng_state, u32
 // level_tick_count, i32 living_count and a grid block); every sim event
-// gains a u8 level after `c`. Snapshot format v19, replay format v26. A
-// lone world's keyframe differs from v18's by the format byte, the level
-// byte of each entity record and a zero member count.
+// gains a u8 level after `c`; every respawn anchor gains a u8 level index
+// after its y. Snapshot format v19, replay format v26. A lone world's
+// keyframe differs from v18's by the format byte, the level byte of each
+// entity record, one byte per respawn anchor (none on a classic level) and a
+// zero member count.
 inline constexpr std::uint8_t kNetworkProtocolVersion = 24;
 
 // Global networked player-index cap (seats across ALL peers). Distinct from

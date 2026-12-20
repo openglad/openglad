@@ -444,6 +444,10 @@ bool compare_mode_snapshot_state(const WorldSnapshot& expected,
                 !compare_value(std::format("respawn.anchor_y[{}][{}]", team, i),
                                expected_respawn.anchor_y[team][i],
                                actual_respawn.anchor_y[team][i],
+                               failure) ||
+                !compare_value(std::format("respawn.anchor_level[{}][{}]", team, i),
+                               expected_respawn.anchor_level[team][i],
+                               actual_respawn.anchor_level[team][i],
                                failure))
             {
                 return false;

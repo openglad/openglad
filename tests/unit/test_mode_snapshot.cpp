@@ -106,6 +106,7 @@ void populate_full_mode_state(GameWorld& world)
         {
             respawn.anchor_x[t][i] = static_cast<std::int16_t>(t * 100 + i + 1);
             respawn.anchor_y[t][i] = static_cast<std::int16_t>(t * 100 + i + 2);
+            respawn.anchor_level[t][i] = static_cast<std::uint8_t>((t + i) % 5 + 1);
         }
     }
     for (int i = 0; i < og::sim::kRespawnMaxQueueEntries; ++i)
@@ -178,6 +179,8 @@ void expect_snapshot_matches_world(const og::sim::WorldSnapshot& snapshot,
             EXPECT_EQ(respawn.anchor_x[t][i], snapshot.respawn.anchor_x[t][i])
                 << "anchor " << t << "/" << i;
             EXPECT_EQ(respawn.anchor_y[t][i], snapshot.respawn.anchor_y[t][i])
+                << "anchor " << t << "/" << i;
+            EXPECT_EQ(respawn.anchor_level[t][i], snapshot.respawn.anchor_level[t][i])
                 << "anchor " << t << "/" << i;
         }
     }

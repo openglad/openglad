@@ -17,6 +17,7 @@
 #include <openglad/gameplay/sim_emit.h>
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/statistics.h>
+#include <openglad/gameplay/team_start.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/world_snapshot.h>
 #include <openglad/interface/input.h>
@@ -1592,40 +1593,53 @@ int average_team_level(GameWorld& world, short team)
 // Level-entry start markers are consumed and destroyed at load, and nothing
 // here may draw world.rng_ — a fully blocked neighborhood fails the add
 // instead of teleporting (the respawn engine's standing rule).
+// The walker is made in the entry level (`world`). In a mission an anchor is
+// tried in the level its marker stands in, and the ring around the teammate
+// in the teammate's level, the teammate being searched in every level; a
+// spot in another level moves the walker there, exactly (it was probed
+// clear).
 bool place_stock_seat_walker(GameWorld& world, walker* w, short team)
 {
+    const auto put = [&world, w](GameWorld& level, short x, short y, int floor) {
+        w->set_floor(floor); // set_floor BEFORE setxy: the obmap is floor-keyed
+        if (&level == &world)
+            w->setxy(x, y);
+        else
+            (void)og::mission::move_exactly(*w, level, x, y);
+    };
+
     if (team >= 0 &&
         static_cast<std::size_t>(team) < std::size(world.respawn.anchor_count))
     {
         for (std::uint8_t i = 0; i < world.respawn.anchor_count[team]; ++i)
         {
+            GameWorld* const level =
+                og::mission::level_at(world, world.respawn.anchor_level[team][i]);
             const short x = world.respawn.anchor_x[team][i];
             const short y = world.respawn.anchor_y[team][i];
-            if (!og::sim::respawn_spot_clear(world, w, x, y, /*floor=*/0))
+            if (level == nullptr ||
+                !og::sim::respawn_spot_clear(*level, w, x, y, /*floor=*/0))
                 continue;
-            w->set_floor(0); // set_floor BEFORE setxy: the obmap is floor-keyed
-            w->setxy(x, y);
+            put(*level, x, y, 0);
             return true;
         }
     }
 
-    walker* anchor = nullptr;
-    for (const auto& uptr : world.oblist)
-    {
-        walker* const entity = uptr.get();
-        if (entity == nullptr || entity == w || entity->dead() ||
-            entity->query_order() != Order::Living ||
-            static_cast<short>(entity->team_num()) != team)
-        {
-            continue;
-        }
-        if (anchor == nullptr || entity->user() != -1)
-            anchor = entity;
-        if (entity->user() != -1)
-            break; // a player-held walker is the preferred ring center
-    }
+    // Every level of the mission, in index order: the first teammate a
+    // player holds is the preferred ring center, else the first one.
+    const auto teammate = [w, team](const walker& entity) {
+        return &entity != w && !entity.dead() &&
+               entity.query_order() == Order::Living &&
+               static_cast<short>(entity.team_num()) == team;
+    };
+    walker* anchor = og::mission::find_object(world, [&teammate](const walker& entity) {
+        return teammate(entity) && entity.user() != -1;
+    });
+    if (anchor == nullptr)
+        anchor = og::mission::find_object(world, teammate);
     if (anchor == nullptr)
         return false;
+    GameWorld& level = og::mission::level_holding(world, anchor);
 
     static constexpr short kRing[8][2] = {
         {1, 0}, {-1, 0}, {0, 1}, {0, -1},
@@ -1639,10 +1653,9 @@ bool place_stock_seat_walker(GameWorld& world, walker* w, short team)
                 anchor->xpos() + dir[0] * radius * GRID_SIZE);
             const short y = static_cast<short>(
                 anchor->ypos() + dir[1] * radius * GRID_SIZE);
-            if (!og::sim::respawn_spot_clear(world, w, x, y, anchor->floor()))
+            if (!og::sim::respawn_spot_clear(level, w, x, y, anchor->floor()))
                 continue;
-            w->set_floor(anchor->floor());
-            w->setxy(x, y);
+            put(level, x, y, anchor->floor());
             return true;
         }
     }
@@ -1682,10 +1695,11 @@ walker* resolve_or_spawn_seat_walker(GameWorld& world,
     }
     // setxy routes obmap updates through obmap::move, which early-outs on an
     // unchanged position — re-register explicitly (the respawn engine's
-    // ensure_obmap_registration rule).
-    og::sim::ensure_obmap_registration(world, stock);
+    // ensure_obmap_registration rule), in the level the walker now stands in.
+    og::sim::ensure_obmap_registration(og::mission::level_holding(world, stock),
+                                       stock);
     stock->set_spawn_point(stock->xpos(), stock->ypos(),
-                           static_cast<std::uint8_t>(stock->floor()));
+                           og::team_start::spawn_floor_byte(*stock));
     spawned_out = true;
     return stock;
 }

@@ -1378,6 +1378,45 @@ TEST_F(Mission, move_now_moves_at_once_and_refuses_a_walker_outside_the_mission)
     EXPECT_TRUE(in_list(member.oblist, hero));
 }
 
+// A mirror's move: the walker itself, to exactly the spot named, and nothing
+// with it; a possessed host leaves its hidden rider where it was. Refused as
+// move_now is.
+TEST_F(Mission, move_exactly_moves_that_walker_alone_and_refuses_one_outside_the_mission)
+{
+    walker* rider = spawn(root(), 0, 64, 64);
+    walker* host = spawn(root(), 1, 96, 64);
+    ASSERT_TRUE(og::sim::possess(root(), *rider, *host, 0).ok);
+    GameWorld& member = add_level(2);
+    const int living_before = root().living_count;
+
+    ASSERT_TRUE(og::mission::move_exactly(*host, member, 200, 216));
+    EXPECT_TRUE(in_list(member.oblist, host));
+    EXPECT_EQ(200, host->xpos());
+    EXPECT_EQ(216, host->ypos());
+    EXPECT_TRUE(on_map(member, host));
+    EXPECT_FALSE(on_map(root(), host));
+    EXPECT_TRUE(in_list(root().oblist, rider)) << "the rider stays behind";
+    EXPECT_FALSE(in_list(member.oblist, rider));
+    EXPECT_EQ(living_before - 1, root().living_count);
+    EXPECT_TRUE(root().removed_entity_ids().empty()) << "a move logs no removal";
+
+    // The rider's own move takes it too, still hidden and off the map.
+    ASSERT_TRUE(og::mission::move_exactly(*rider, member, 200, 216));
+    EXPECT_TRUE(in_list(member.oblist, rider));
+    EXPECT_FALSE(on_map(member, rider));
+
+    EXPECT_FALSE(og::mission::move_exactly(*host, member, 64, 64)) << "already there";
+    walker* flash = root().add_fx_ob(Order::FX, FAMILY_FLASH);
+    ASSERT_NE(nullptr, flash);
+    EXPECT_FALSE(og::mission::move_exactly(*flash, member, 64, 64)) << "effects stay behind";
+    GameWorld stranger(9u);
+    stranger.clear();
+    stranger.entity_factory = root().entity_factory;
+    walker* outsider = stranger.add_ob(Order::Living, FAMILY_SOLDIER);
+    EXPECT_FALSE(og::mission::move_exactly(*outsider, member, 64, 64));
+    EXPECT_FALSE(og::mission::move_exactly(*host, stranger, 64, 64));
+}
+
 TEST_F(Mission, a_request_needs_a_walker_in_another_level_of_the_same_mission)
 {
     walker* hero = spawn(root(), 0, 64, 64);
