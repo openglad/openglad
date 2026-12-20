@@ -2603,8 +2603,8 @@ void expect_awake_from_the_sources_to_the_entry(
 // and the Wild takes its first turn on the second. Without the pack the foot
 // sleeps until one of the company goes down to it, and no foe there moves
 // (the galleries wake on the first tick either way: two archers of the Watch
-// stand in them). The Wild holds no generator: its attackers are the foes at
-// the foot, and the galleries lie between them and the top.
+// stand in them). The Wild and its two generators stand at the foot, and the
+// galleries lie between them and the top.
 // Break: deleting sieges.lua's registration for 7, or a level number in the
 // table that is no level of the mission (a script error, which is only
 // logged).
@@ -2612,7 +2612,8 @@ TEST_F(WestlandsFireSim, the_frozen_wall_wakes_the_wild_at_the_walls_foot)
 {
     auto with_pack = start_the_mission(7);
     ASSERT_TRUE(with_pack[1071].found && with_pack[1072].found);
-    EXPECT_TRUE(levels_with_foe_generators(with_pack).empty());
+    EXPECT_EQ(std::set<int>{1071}, levels_with_foe_generators(with_pack))
+        << "the Wild's tent and bone pile stand at the wall's foot";
     std::set<int> attackers;
     for (const auto& [id, level] : with_pack)
         if (level.foes > 0)

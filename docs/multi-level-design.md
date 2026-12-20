@@ -195,6 +195,16 @@ the collision map, the reach maps, `rng_`, `level_tick_count_`, the on-load
 latch, `living_count`, id, title, par, the INTERIOR bit, stack links, dirty
 tiles, removed-id log.
 
+The head-count that throttles spawning is the mission's: the sum of
+`living_count` over every level of the mission, asleep or awake
+(`og::mission::living_total`), as the one map's count was the whole map's. A
+generator's roll and its stop at MAXOBS read it, and so does `og.living_count`
+(a big slime's split). The roll still draws twice, in the same order; only the
+bound of its threshold reads the mission's count. A lone level's count is its
+own, so a level that is not part of a mission spawns exactly as before.
+`living_count` itself stays per level: it is on the wire per level and
+compared per level by replays.
+
 Per mission, held by one level at a time (the root, outside every level's turn):
 
 * state the sim writes: `tick_count_`, every end-state field (`level_done`,
