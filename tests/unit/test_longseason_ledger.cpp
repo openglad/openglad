@@ -24,6 +24,7 @@
 #include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/pixie_data.h>
 #include <openglad/gameplay/script/campaign_hooks.h>
 #include <openglad/gameplay/script/family_hooks.h>
@@ -197,15 +198,15 @@ bool ground_byte_standable(unsigned char t)
     }
 }
 
-bool tile_standable(GameWorld& world, int floor, int tx, int ty)
+bool tile_standable(const GameWorld& level, int tx, int ty)
 {
-    const PixieData& g = world.grid_for_floor(floor);
+    const PixieData& g = level.grid;
     if (!g.valid() || tx < 0 || ty < 0 || tx >= g.w || ty >= g.h)
         return false;
     if (!ground_byte_standable(static_cast<unsigned char>(
             g.data[static_cast<std::size_t>(tx + ty * g.w)])))
         return false;
-    const PixieData& dec = world.decor_for_floor(floor);
+    const PixieData& dec = level.decor;
     if (dec.valid() && dec.w == g.w && dec.h == g.h)
     {
         const unsigned char d = static_cast<unsigned char>(
@@ -217,12 +218,10 @@ bool tile_standable(GameWorld& world, int floor, int tx, int ty)
     return true;
 }
 
-bool tile_entity_free(GameWorld& world, int floor, int tx, int ty)
+bool tile_entity_free(const GameWorld& level, int tx, int ty)
 {
     const auto overlaps = [&](walker* ob) {
         if (ob == nullptr)
-            return false;
-        if (ob->floor() != floor)
             return false;
         const int x0 = ob->xpos() / GRID_SIZE;
         const int y0 = ob->ypos() / GRID_SIZE;
@@ -230,67 +229,66 @@ bool tile_entity_free(GameWorld& world, int floor, int tx, int ty)
         const int y1 = (ob->ypos() + ob->sizey() - 1) / GRID_SIZE;
         return tx >= x0 && tx <= x1 && ty >= y0 && ty <= y1;
     };
-    for (const auto& uptr : world.oblist)
+    for (const auto& uptr : level.oblist)
         if (overlaps(uptr.get()))
             return false;
-    for (const auto& uptr : world.fxlist)
+    for (const auto& uptr : level.fxlist)
         if (overlaps(uptr.get()))
             return false;
     return true;
 }
 
+// The helpers below look at every level of the mission (a lone level alone).
 std::vector<walker*> find_living_by_name(GameWorld& world, const char* name)
 {
     std::vector<walker*> found;
-    for (const auto& uptr : world.oblist)
-    {
-        walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Living &&
-            ob->stats() != nullptr && ob->stats()->name == name)
-            found.push_back(ob);
-    }
+    og::mission::for_each_object(world, [&found, name](walker& ob) {
+        if (ob.query_order() == Order::Living && ob.stats() != nullptr &&
+            ob.stats()->name == name)
+            found.push_back(&ob);
+    });
     return found;
 }
 
 int count_livings_on_team(GameWorld& world, int team)
 {
     int count = 0;
-    for (const auto& uptr : world.oblist)
-    {
-        walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Living &&
-            ob->team_num() == team)
+    og::mission::for_each_object(world, [&count, team](walker& ob) {
+        if (ob.query_order() == Order::Living && ob.team_num() == team)
             count++;
-    }
+    });
     return count;
 }
 
 int count_fx_family(GameWorld& world, int family)
 {
     int count = 0;
-    for (const auto& uptr : world.fxlist)
-    {
-        walker* ob = uptr.get();
-        if (ob != nullptr && ob->family() == family)
-            count++;
-    }
+    for (const GameWorld* level : og::mission::levels(world))
+        for (const auto& uptr : level->fxlist)
+        {
+            walker* ob = uptr.get();
+            if (ob != nullptr && ob->family() == family)
+                count++;
+        }
     return count;
 }
 
 std::vector<int> exit_destinations(GameWorld& world)
 {
     std::vector<int> destinations;
-    for (const auto& uptr : world.fxlist)
-    {
-        walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Treasure &&
-            ob->family() == FAMILY_EXIT && ob->stats() != nullptr)
-            destinations.push_back(ob->stats()->level());
-    }
+    for (const GameWorld* level : og::mission::levels(world))
+        for (const auto& uptr : level->fxlist)
+        {
+            walker* ob = uptr.get();
+            if (ob != nullptr && ob->query_order() == Order::Treasure &&
+                ob->family() == FAMILY_EXIT && ob->stats() != nullptr)
+                destinations.push_back(ob->stats()->level());
+        }
     std::sort(destinations.begin(), destinations.end());
     return destinations;
 }
 
+// The crew's start markers: all in the level the crew enters.
 std::vector<walker*> start_markers(GameWorld& world)
 {
     std::vector<walker*> markers;
@@ -304,7 +302,7 @@ std::vector<walker*> start_markers(GameWorld& world)
     return markers;
 }
 
-// A deterministic end-state fingerprint: every entity's placement and
+// A deterministic end-state fingerprint: every entity's level, placement and
 // health folded into one value (identical sims produce identical floats,
 // so the llround view is exact).
 std::uint64_t world_fingerprint(GameWorld& world)
@@ -319,7 +317,6 @@ std::uint64_t world_fingerprint(GameWorld& world)
             return;
         fold(static_cast<std::uint64_t>(static_cast<std::int64_t>(ob->xpos())));
         fold(static_cast<std::uint64_t>(static_cast<std::int64_t>(ob->ypos())));
-        fold(static_cast<std::uint64_t>(static_cast<std::int64_t>(ob->floor())));
         fold(static_cast<std::uint64_t>(ob->family()));
         fold(static_cast<std::uint64_t>(ob->team_num()));
         fold(static_cast<std::uint64_t>(ob->dead()));
@@ -328,12 +325,16 @@ std::uint64_t world_fingerprint(GameWorld& world)
                 std::llround(static_cast<double>(ob->stats()->hitpoints()) *
                              256.0)));
     };
-    for (const auto& uptr : world.oblist)
-        fold_ob(uptr.get());
-    for (const auto& uptr : world.fxlist)
-        fold_ob(uptr.get());
-    for (const auto& uptr : world.weaplist)
-        fold_ob(uptr.get());
+    for (const GameWorld* level : og::mission::levels(world))
+    {
+        fold(static_cast<std::uint64_t>(level->id));
+        for (const auto& uptr : level->oblist)
+            fold_ob(uptr.get());
+        for (const auto& uptr : level->fxlist)
+            fold_ob(uptr.get());
+        for (const auto& uptr : level->weaplist)
+            fold_ob(uptr.get());
+    }
     return hash;
 }
 
@@ -349,7 +350,6 @@ void place_crew(GameWorld& world, int count, int level)
         crew->set_team_num(0);
         crew->set_real_team_num(0);
         crew->stats()->set_level(level);
-        crew->set_floor(markers[static_cast<std::size_t>(i)]->floor());
         crew->setxy(markers[static_cast<std::size_t>(i)]->xpos(),
                     markers[static_cast<std::size_t>(i)]->ypos());
     }
@@ -747,13 +747,13 @@ for lvl = 1, D.LEVEL_COUNT do
 end
 for lvl = 1, D.LEVEL_COUNT do
   local s = D.SUPPLY[lvl]
-  local line = "SUPPLY " .. lvl .. " " .. s.floor
+  local line = "SUPPLY " .. lvl .. " " .. s.level_id
   for i = 1, #s.tiles do
     line = line .. " " .. s.tiles[i][1] .. " " .. s.tiles[i][2]
   end
   og.log(line)
 end
-local fair = "FAIR " .. D.FAIR.floor
+local fair = "FAIR " .. D.FAIR.level_id
 for i = 1, #D.FAIR.helpers do
   fair = fair .. " " .. D.FAIR.helpers[i][1] .. " " .. D.FAIR.helpers[i][2]
 end
@@ -761,17 +761,17 @@ for i = 1, #D.FAIR.food do
   fair = fair .. " " .. D.FAIR.food[i][1] .. " " .. D.FAIR.food[i][2]
 end
 og.log(fair)
-local coll = "COLLECTORS " .. D.COLLECTORS.floor
+local coll = "COLLECTORS " .. D.COLLECTORS.level_id
 for i = 1, #D.COLLECTORS.tiles do
   coll = coll .. " " .. D.COLLECTORS.tiles[i][1] .. " " .. D.COLLECTORS.tiles[i][2]
 end
 og.log(coll)
-local carried = "CARRIED " .. D.CARRIED.floor
+local carried = "CARRIED " .. D.CARRIED.level_id
 for i = 1, #D.CARRIED.tiles do
   carried = carried .. " " .. D.CARRIED.tiles[i][1] .. " " .. D.CARRIED.tiles[i][2]
 end
 og.log(carried)
-og.log("DOORCOIN " .. D.DOOR_COIN.floor .. " " .. D.DOOR_COIN.tile[1] ..
+og.log("DOORCOIN " .. D.DOOR_COIN.level_id .. " " .. D.DOOR_COIN.tile[1] ..
        " " .. D.DOOR_COIN.tile[2])
 local prot = "PROTECTED"
 for lvl = 1, D.LEVEL_COUNT do
@@ -849,10 +849,10 @@ TEST_F(LedgerBookTest, ledger_data_mirror_matches_the_shipped_package)
     ASSERT_TRUE(protectees_seen);
     ASSERT_EQ(19u, exits_by_level.size());
     ASSERT_EQ(19u, supply_by_level.size());
-    ASSERT_EQ(9u, fair.size());        // floor + 2 helper + 2 food tiles
-    ASSERT_EQ(5u, collectors.size());  // floor + 2 tiles
-    ASSERT_EQ(7u, carried.size());     // floor + 3 tiles
-    ASSERT_EQ(3u, door_coin.size());   // floor + 1 tile
+    ASSERT_EQ(9u, fair.size());        // level + 2 helper + 2 food tiles
+    ASSERT_EQ(5u, collectors.size());  // level + 2 tiles
+    ASSERT_EQ(7u, carried.size());     // level + 3 tiles
+    ASSERT_EQ(3u, door_coin.size());   // level + 1 tile
 
     for (int id = 1; id <= 19; ++id)
     {
@@ -878,30 +878,40 @@ TEST_F(LedgerBookTest, ledger_data_mirror_matches_the_shipped_package)
             << "level " << id << ": PROTECTED_NOTE drifted from the "
                                  "package's protected bit";
 
-        // Every supply spot: floor + 10 standable, entity-free tiles.
+        // Every supply spot: the level its tiles lie in + 10 standable,
+        // entity-free tiles of that level. The row names a level of this
+        // mission, and the level the crew enters: the hooks that spawn the
+        // supplies run for the entry level.
         const std::vector<int>& supply = supply_by_level[std::to_string(id)];
         ASSERT_EQ(21u, supply.size()) << "level " << id;
-        const int floor = supply[0];
+        EXPECT_EQ(id, supply[0])
+            << "level " << id << ": the supplies land in the entry level";
+        const GameWorld* supply_level = og::mission::level_by_id(world, supply[0]);
+        ASSERT_NE(nullptr, supply_level)
+            << "level " << id << ": the supply row names level " << supply[0]
+            << ", not a level of this mission";
         for (std::size_t i = 1; i + 1 < supply.size(); i += 2)
         {
             const int tx = supply[i];
             const int ty = supply[i + 1];
-            EXPECT_TRUE(tile_standable(world, floor, tx, ty))
+            EXPECT_TRUE(tile_standable(*supply_level, tx, ty))
                 << "level " << id << " supply (" << tx << "," << ty << ")";
-            EXPECT_TRUE(tile_entity_free(world, floor, tx, ty))
+            EXPECT_TRUE(tile_entity_free(*supply_level, tx, ty))
                 << "level " << id << " supply (" << tx << "," << ty << ")";
         }
 
         const auto check_tiles = [&](const std::vector<int>& data,
                                      const char* what) {
-            const int tile_floor = data[0];
+            EXPECT_EQ(id, data[0]) << what << ": lands in the entry level";
+            const GameWorld* tile_level = og::mission::level_by_id(world, data[0]);
+            ASSERT_NE(nullptr, tile_level)
+                << what << " names level " << data[0]
+                << ", not a level of this mission";
             for (std::size_t i = 1; i + 1 < data.size(); i += 2)
             {
-                EXPECT_TRUE(tile_standable(world, tile_floor, data[i],
-                                           data[i + 1]))
+                EXPECT_TRUE(tile_standable(*tile_level, data[i], data[i + 1]))
                     << what << " (" << data[i] << "," << data[i + 1] << ")";
-                EXPECT_TRUE(tile_entity_free(world, tile_floor, data[i],
-                                             data[i + 1]))
+                EXPECT_TRUE(tile_entity_free(*tile_level, data[i], data[i + 1]))
                     << what << " (" << data[i] << "," << data[i + 1] << ")";
             }
         };
@@ -927,7 +937,7 @@ TEST_F(LedgerBookTest, ledger_data_mirror_matches_the_shipped_package)
 
     // The Collector tiles sit ON the shipped toll road (the proven west
     // approach lane: paint_path x1..23, y29..30 — levels_winter.cpp).
-    EXPECT_EQ(0, collectors[0]);
+    EXPECT_EQ(14, collectors[0]);
     for (std::size_t i = 1; i + 1 < collectors.size(); i += 2)
     {
         EXPECT_GE(collectors[i], 1);
@@ -973,8 +983,11 @@ SimEndState run_level_300(int id, std::uint32_t seed)
     SimEndState state;
     state.rng_state = world.rng_.state_;
     state.ticks = world.tick_count_;
-    state.oblist_size = world.oblist.size();
-    state.fxlist_size = world.fxlist.size();
+    for (const GameWorld* level : og::mission::levels(world))
+    {
+        state.oblist_size += level->oblist.size();
+        state.fxlist_size += level->fxlist.size();
+    }
     state.t0_livings = count_livings_on_team(world, 0);
     state.t1_livings = count_livings_on_team(world, 1);
     state.t2_livings = count_livings_on_team(world, 2);
@@ -1055,7 +1068,7 @@ TEST_F(LedgerCampaignTest, fair_round_posts_stallkeeper_and_potboy)
         walker* helper = found[0];
         EXPECT_EQ(0, static_cast<int>(helper->team_num())) << e.name;
         EXPECT_EQ(2, helper->stats()->level()) << e.name;
-        EXPECT_EQ(0, static_cast<int>(helper->floor())) << e.name;
+        EXPECT_EQ(9, og::mission::level_holding(world, helper).id) << e.name;
         EXPECT_EQ(e.tx * GRID_SIZE, static_cast<int>(helper->xpos()))
             << e.name;
         EXPECT_EQ(e.ty * GRID_SIZE, static_cast<int>(helper->ypos()))
@@ -1179,7 +1192,7 @@ TEST_F(LedgerCampaignTest, advance_debt_sends_two_collectors_up_the_toll_road)
     {
         EXPECT_EQ(2, static_cast<int>(found[i]->team_num()));
         EXPECT_EQ(4, found[i]->stats()->level());
-        EXPECT_EQ(0, static_cast<int>(found[i]->floor()));
+        EXPECT_EQ(14, og::mission::level_holding(world, found[i]).id);
         EXPECT_EQ(expected_tiles[i][0] * GRID_SIZE,
                   static_cast<int>(found[i]->xpos()));
         EXPECT_EQ(expected_tiles[i][1] * GRID_SIZE,
@@ -1218,7 +1231,8 @@ TEST_F(LedgerCampaignTest, carried_scale_one_per_four_kept_coins_capped)
             EXPECT_EQ(0, static_cast<int>(found[i]->team_num()));
             EXPECT_EQ(4, found[i]->stats()->level());
             EXPECT_EQ(ACT_GUARD, static_cast<int>(found[i]->act_type()));
-            EXPECT_EQ(0, static_cast<int>(found[i]->floor()));
+            EXPECT_EQ(18, og::mission::level_holding(world, found[i]).id)
+                << "the Carried stand in the gatehall the crew enters";
             EXPECT_EQ(expected_tiles[i][0] * GRID_SIZE,
                       static_cast<int>(found[i]->xpos()));
             EXPECT_EQ(expected_tiles[i][1] * GRID_SIZE,
