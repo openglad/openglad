@@ -197,13 +197,15 @@ public:
     
     void reset();
     
-    // Copy team from the guys in an oblist (dead heroes dropped unless
-    // keep_fallen_heroes). preserve_exp_level (#213, versus arenas): a
-    // rebuilt entry keeps the PRIOR roster entry's exp and level (matched
-    // by guy::id; the re-level-from-exp step is skipped, so level-up stat
-    // gains never apply either) — cash/score folding is untouched. Guys
-    // with no prior entry (mid-level recruits) re-level normally.
-    void update_guys(const std::list<std::unique_ptr<walker>>& oblist,
+    // Copy team from the guys of `team`, the walkers of a level or of every
+    // level of a mission (og::mission::heroes), in order (dead heroes
+    // dropped unless keep_fallen_heroes). preserve_exp_level (#213, versus
+    // arenas): a rebuilt entry keeps the PRIOR roster entry's exp and level
+    // (matched by guy::id; the re-level-from-exp step is skipped, so
+    // level-up stat gains never apply either) — cash/score folding is
+    // untouched. Guys with no prior entry (mid-level recruits) re-level
+    // normally. Walkers without a guy are skipped.
+    void update_guys(std::span<walker* const> team,
                      bool preserve_exp_level = false);
     // Networked "as if played alone" save: overlay only the characters owned by
     // owner_player_index (matched via guy::owner_player_index) back into their
@@ -211,7 +213,7 @@ public:
     // every other slot — other players' characters and this player's
     // not-brought characters — untouched. Keeps the roster dense; campaign and
     // score fields are intentionally left as-is (only character growth persists).
-    void merge_owned_guys_from(const std::list<std::unique_ptr<walker>>& oblist,
+    void merge_owned_guys_from(std::span<walker* const> team,
                                std::uint8_t owner_player_index,
                                bool preserve_exp_level = false);
     // Multi-seat variant: overlay the characters owned by ANY of the given
@@ -220,7 +222,7 @@ public:
     // ignored; an effectively empty list is a no-op. preserve_exp_level
     // (#213): a surviving overlay keeps the DISK slot's exp/level instead
     // of re-leveling from the session exp.
-    void merge_owned_guys_from(const std::list<std::unique_ptr<walker>>& oblist,
+    void merge_owned_guys_from(std::span<walker* const> team,
                                std::span<const std::uint8_t> owner_player_indices,
                                bool preserve_exp_level = false);
     bool load(const std::string& filename);

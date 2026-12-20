@@ -1,3 +1,4 @@
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/world_snapshot.h>
 #include <openglad/core/constants.h>
 #include <openglad/core/pixdefs.h>
@@ -3640,7 +3641,7 @@ TEST(WorldSnapshot, campaign_tag_does_not_ride_the_snapshot_wire_but_survives_th
     disk.team_list[0]->campaign_tag = 3;
     disk.team_size = 1;
 
-    disk.merge_owned_guys_from(mirror.oblist, std::uint8_t{1});
+    disk.merge_owned_guys_from(og::mission::heroes(mirror), std::uint8_t{1});
 
     ASSERT_EQ(1, static_cast<int>(disk.team_size));
     ASSERT_NE(nullptr, disk.team_list[0]);

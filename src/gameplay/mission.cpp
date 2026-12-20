@@ -832,6 +832,16 @@ bool move_now(walker& mover, GameWorld& target, std::int16_t x, std::int16_t y)
     return true;
 }
 
+LevelScopeInMission::LevelScopeInMission(GameWorld& level)
+{
+    // rule: Code that runs alike in a lone world and in a mission enters the level's scope only in
+    //   a mission of several levels; a lone world runs with no scope at all.
+    // tests: MissionTeam.a_seat_whose_hero_stands_in_an_interior_level_moves_it
+    // tests: MissionTeam.a_bot_respawns_in_its_own_level
+    if (level_count(level) > 1)
+        scope_.emplace(level);
+}
+
 // --- MissionLevelScope --------------------------------------------------------
 
 MissionLevelScope::MissionLevelScope(GameWorld& level)

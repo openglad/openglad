@@ -248,4 +248,17 @@ private:
     std::uint8_t previous_stamp_ = 0;
 };
 
+// The MissionLevelScope of `level` when `level` belongs to a mission of more
+// than one level; nothing at all for a lone world, which runs as it always
+// has (no scope, whatever world is current). For code that runs the same in
+// both: a seat's input, a respawn, a team's start.
+class LevelScopeInMission
+{
+public:
+    explicit LevelScopeInMission(GameWorld& level);
+
+private:
+    std::optional<MissionLevelScope> scope_;
+};
+
 }  // namespace og::mission

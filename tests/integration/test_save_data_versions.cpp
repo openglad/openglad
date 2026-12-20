@@ -24,6 +24,7 @@
 #include <SDL3/SDL.h>
 
 #include "test_save_state_guard.h"
+#include "walker_list_view.h"
 
 static void rw_write(SDL_IOStream* out, const void* data, size_t len)
 {
@@ -1690,7 +1691,7 @@ TEST(SaveDataVersions, save_data_update_guys_copies_only_live_entries_with_myguy
     oblist.push_back(std::move(live_no_guy));
 
     SaveData data;
-    data.update_guys(oblist);
+    data.update_guys(walkers_of(oblist));
 
     ASSERT_EQ(1, (int)data.team_size) << "update_guys should copy only live walkers with myguy";
     ASSERT_TRUE(data.team_list[0] != nullptr) << "copied guy should exist";

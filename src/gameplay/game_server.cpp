@@ -25,7 +25,6 @@
 #include <climits>
 #include <cstddef>
 #include <format>
-#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -474,24 +473,6 @@ GameWorld& seat_level(GameWorld& world, const walker* control)
     return (level != nullptr && og::mission::level_count(world) > 1) ? *level : world;
 }
 
-// The scope a seat's input runs under: the level of its body, opened only
-// when that is another level of the mission than the world the server holds.
-class SeatScope
-{
-public:
-    SeatScope(GameWorld& world, const walker* control)
-        : level_(seat_level(world, control))
-    {
-        if (&level_ != &world)
-            scope_.emplace(level_);
-    }
-
-    [[nodiscard]] GameWorld& level() const noexcept { return level_; }
-
-private:
-    GameWorld& level_;
-    std::optional<og::mission::MissionLevelScope> scope_;
-};
 
 std::string player_name_from_control(const walker* control,
                                      std::size_t player_index)
@@ -1470,11 +1451,12 @@ void GameServer::process_disconnected_players(std::uint32_t expected_tick)
         walker* const previous_control = disconnected.control;
         {
             // The seat's input runs in the level its body stands in.
-            const SeatScope in_level(world_, disconnected.control);
+            GameWorld& level = seat_level(world_, disconnected.control);
+            const og::mission::LevelScopeInMission in_level(level);
             sim_process_player_input(
                 disconnected.repeated_input,
                 disconnected.control,
-                in_level.level(),
+                level,
                 static_cast<short>(disconnected.player_index),
                 disconnected.team_num,
                 player_input_debounce_[disconnected.player_index],
@@ -2534,11 +2516,12 @@ bool GameServer::apply_polled_inputs(std::uint32_t expected_tick)
         {
             // The seat's input runs in the level its body stands in; every
             // write to the server's world below waits for the scope to close.
-            const SeatScope in_level(world_, seat.control);
+            GameWorld& level = seat_level(world_, seat.control);
+            const og::mission::LevelScopeInMission in_level(level);
             result = sim_process_player_input(
                 input,
                 seat.control,
-                in_level.level(),
+                level,
                 static_cast<short>(player_index),
                 seat.team_num,
                 player_input_debounce_[player_index],

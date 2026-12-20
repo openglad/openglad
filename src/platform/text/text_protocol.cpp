@@ -6,6 +6,7 @@
 #include <openglad/interface/ui/text_protocol.h>
 
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/team_start.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/script/campaign_hooks.h>
 #include <openglad/gameplay/sim_event_log.h>
@@ -658,11 +659,19 @@ int run_text_protocol_session(const TextProtocolArgs& args)
             w->set_difficulty(static_cast<std::uint32_t>(w->stats()->level()));
     }
 
-    // Create team walkers and add to the level
-    std::vector<walker*> crew;
+    // Create team walkers and add to the level. Each member is made in the
+    // level of the start marker it will take (the entry level of a mission
+    // when none is left), claimed here in the crew's order: team-0 markers
+    // first, then any team's.
+    og::team_start::TeamStart start(world);
+    std::vector<std::pair<walker*, og::team_start::StartSpot>> crew;
     for (size_t i = 0; i < args.team_families.size(); i++) {
         int family = args.team_families[i];
-        walker* w = level.add_ob(Order::Living, family);
+        const og::team_start::StartSpot spot =
+            start.claim(0, og::team_start::MarkerChoice::TeamZeroFirst);
+        walker* w = start.make_in(spot, [family](GameWorld& member_level) {
+            return member_level.add_ob(Order::Living, family);
+        });
         if (w) {
             w->set_team_num(0);
             w->set_real_team_num(0);
@@ -690,7 +699,7 @@ int run_text_protocol_session(const TextProtocolArgs& args)
             TRACE("text_protocol", "crew %zu class=%d body=%d", i,
                   static_cast<int>(w->myguy->family),
                   static_cast<int>(w->family()));
-            crew.push_back(w);
+            crew.emplace_back(w, spot);
         }
     }
 
@@ -703,39 +712,10 @@ int run_text_protocol_session(const TextProtocolArgs& args)
     // users/real teams no roster spawn assigns, and the foreign-marker
     // fallback below is load-bearing for the pinned og_unit_sim baselines
     // (the roster spawn teleports instead). Falls back to a random teleport
-    // when markers run out.
-    auto find_team_marker = [&world](int team) -> walker* {
-        for (const auto& entity : world.oblist) {
-            walker* const m = entity.get();
-            if (m == nullptr || m->dead())
-                continue;
-            if (m->query_order() != Order::Special ||
-                m->family() != FAMILY_RESERVED_TEAM)
-                continue;
-            if (team != -1 && m->team_num() != team)
-                continue;
-            return m;
-        }
-        return nullptr;
-    };
-    auto next_team_marker = [&find_team_marker]() -> walker* {
-        if (walker* m = find_team_marker(0))
-            return m;
-        return find_team_marker(-1);
-    };
-    for (walker* w : crew) {
-        if (walker* marker = next_team_marker()) {
-            // set_floor MUST precede setxy (setxy re-buckets the
-            // floor-keyed obmap).
-            w->set_floor(marker->floor());
-            w->setxy(marker->xpos(), marker->ypos());
-            marker->set_dead(1);
-        } else {
-            w->teleport();
-        }
-    }
-    while (walker* leftover = next_team_marker())
-        leftover->set_dead(1);
+    // when markers run out. Both share og::team_start for the markers.
+    for (const auto& [w, spot] : crew)
+        start.place(*w, spot);
+    start.finish();
 
     // Wire up sim pointers on all entities
     world.enemy_freeze = 0;

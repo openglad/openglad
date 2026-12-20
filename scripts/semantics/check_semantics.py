@@ -151,6 +151,7 @@ SCOPE_CPP: tuple[str, ...] = (
     "src/gameplay/smooth.cpp",
     "src/gameplay/specials_view.cpp",
     "src/gameplay/stats.cpp",
+    "src/gameplay/team_start.cpp",
     "src/gameplay/timed_effects.cpp",
     "src/gameplay/treasure.cpp",
     "src/gameplay/walker.cpp",

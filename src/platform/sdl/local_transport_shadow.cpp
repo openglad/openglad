@@ -4,6 +4,7 @@
 #include <openglad/core/runtime_trace.h>
 #include <openglad/core/test_trace.h>
 #include <openglad/core/util.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/game_client.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/game_server.h>
@@ -366,11 +367,10 @@ void persist_owned_characters_to_save0(
         // its tagged roster member. Production paths pass explicit bindings so
         // an empty roster can still persist its wallet.
         short team = world_screen.save_data.my_team;
-        for (const auto& uptr : world_screen.world().oblist)
+        // Every level of a mission.
+        for (const walker* const entity : og::mission::heroes(world_screen.world()))
         {
-            const walker* const entity = uptr.get();
-            if (entity != nullptr && entity->myguy != nullptr &&
-                entity->myguy->owner_player_index == owner)
+            if (entity->myguy->owner_player_index == owner)
             {
                 team = static_cast<short>(entity->team_num());
                 break;

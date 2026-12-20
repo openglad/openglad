@@ -34,6 +34,7 @@ extern int g_picker_mainmenu_calls;
 extern int g_picker_max_mainmenu_calls;
 
 #include <openglad/interface/ui/picker_ui_state.h>
+#include "walker_list_view.h"
 static inline PickerState& pks() { return *og::runtime::current_session->picker_; }
 
 
@@ -314,7 +315,7 @@ TEST(SaveLoadTeam, merge_owned_guys_persists_only_own_characters) {
     // Merge player 0's own characters back into a fresh load of save0.
     SaveData merged;
     ASSERT_EQ(SaveDataIoError::None, merged.load_with_error("save0"));
-    merged.merge_owned_guys_from(oblist, /*owner_player_index=*/0);
+    merged.merge_owned_guys_from(walkers_of(oblist), /*owner_player_index=*/0);
 
     // Brought, owned characters gained their session progress.
     ASSERT_TRUE(merged.team_list[0] != nullptr);
@@ -379,7 +380,7 @@ TEST(SaveLoadTeam, merge_owned_guys_drops_dead_own_characters) {
 
     SaveData merged;
     ASSERT_EQ(SaveDataIoError::None, merged.load_with_error("save0"));
-    merged.merge_owned_guys_from(oblist, /*owner_player_index=*/0);
+    merged.merge_owned_guys_from(walkers_of(oblist), /*owner_player_index=*/0);
 
     // The dead character is gone; the roster compacted to the two survivors.
     EXPECT_EQ(2, static_cast<int>(merged.team_size))
@@ -543,7 +544,7 @@ TEST(SaveLoadTeam, update_guys_keep_fallen_keeps_dead_hero) {
 
     SaveData keep;
     keep.keep_fallen_heroes = 1;
-    keep.update_guys(oblist);
+    keep.update_guys(walkers_of(oblist));
 
     ASSERT_EQ(3, static_cast<int>(keep.team_size))
         << "keep_fallen_heroes must keep the dead hero on the roster";
@@ -560,7 +561,7 @@ TEST(SaveLoadTeam, update_guys_keep_fallen_keeps_dead_hero) {
 
     // Default (permadeath on) still drops the dead hero from the same oblist.
     SaveData drop;
-    drop.update_guys(oblist);
+    drop.update_guys(walkers_of(oblist));
     ASSERT_EQ(2, static_cast<int>(drop.team_size))
         << "default keep_fallen_heroes=0 must still drop dead heroes";
     ASSERT_TRUE(drop.team_list[0] != nullptr);
@@ -616,7 +617,7 @@ TEST(SaveLoadTeam, merge_owned_guys_keep_fallen_preserves_died_slot) {
     ASSERT_EQ(SaveDataIoError::None, merged.load_with_error("save0"));
     ASSERT_EQ(1, static_cast<int>(merged.keep_fallen_heroes))
         << "keep_fallen_heroes must roundtrip through save0";
-    merged.merge_owned_guys_from(oblist, /*owner_player_index=*/0);
+    merged.merge_owned_guys_from(walkers_of(oblist), /*owner_player_index=*/0);
 
     ASSERT_EQ(3, static_cast<int>(merged.team_size))
         << "the died slot must be preserved, not dropped";

@@ -12,6 +12,7 @@
 #include <iterator>
 #include <string>
 #include <gtest/gtest.h>
+#include "walker_list_view.h"
 
 TEST(SaveDataUnit, save_data_update_guys_clamps_to_max_team_size)
 {
@@ -30,7 +31,7 @@ TEST(SaveDataUnit, save_data_update_guys_clamps_to_max_team_size)
         oblist.push_back(std::move(w));
     }
 
-    save.update_guys(oblist);
+    save.update_guys(walkers_of(oblist));
 
     ASSERT_TRUE(static_cast<int>(save.team_size) == MAX_TEAM_SIZE);
     ASSERT_TRUE(save.team_list.front() != nullptr);
@@ -53,7 +54,7 @@ TEST(SaveDataUnit, merge_owned_guys_rejects_nonowners_and_invalid_roster_slots)
     scalar_no_owner.team_list[0] = make_member("UNCHANGED", 10);
     scalar_no_owner.team_size = 1;
     const guy* const scalar_member = scalar_no_owner.team_list[0].get();
-    scalar_no_owner.merge_owned_guys_from(empty_level, guy::kNoOwner);
+    scalar_no_owner.merge_owned_guys_from(walkers_of(empty_level), guy::kNoOwner);
     ASSERT_EQ(1, static_cast<int>(scalar_no_owner.team_size));
     ASSERT_TRUE(scalar_no_owner.team_list[0] != nullptr);
     EXPECT_EQ(scalar_member, scalar_no_owner.team_list[0].get())
@@ -68,7 +69,7 @@ TEST(SaveDataUnit, merge_owned_guys_rejects_nonowners_and_invalid_roster_slots)
     const guy* const span_member = span_no_owner.team_list[0].get();
     const std::array<std::uint8_t, 2> no_owners = {
         guy::kNoOwner, guy::kNoOwner};
-    span_no_owner.merge_owned_guys_from(empty_level, no_owners);
+    span_no_owner.merge_owned_guys_from(walkers_of(empty_level), no_owners);
     ASSERT_EQ(1, static_cast<int>(span_no_owner.team_size));
     ASSERT_TRUE(span_no_owner.team_list[0] != nullptr);
     EXPECT_EQ(span_member, span_no_owner.team_list[0].get())
@@ -89,7 +90,7 @@ TEST(SaveDataUnit, merge_owned_guys_rejects_nonowners_and_invalid_roster_slots)
     walker_with_invalid_slot->set_owned_myguy(std::move(invalid_guy));
     walker_with_invalid_slot->set_dead(0);
     level.push_back(std::move(walker_with_invalid_slot));
-    invalid_slot.merge_owned_guys_from(level, std::uint8_t{1});
+    invalid_slot.merge_owned_guys_from(walkers_of(level), std::uint8_t{1});
     ASSERT_EQ(1, static_cast<int>(invalid_slot.team_size));
     ASSERT_TRUE(invalid_slot.team_list[0] != nullptr);
     EXPECT_EQ("PRESERVED", invalid_slot.team_list[0]->name)
@@ -99,7 +100,7 @@ TEST(SaveDataUnit, merge_owned_guys_rejects_nonowners_and_invalid_roster_slots)
 
     SaveData sparse;
     sparse.team_size = 1;
-    sparse.merge_owned_guys_from(empty_level, std::uint8_t{1});
+    sparse.merge_owned_guys_from(walkers_of(empty_level), std::uint8_t{1});
     EXPECT_EQ(0, static_cast<int>(sparse.team_size))
         << "a sparse legacy roster is re-densified without a null entry";
     EXPECT_TRUE(sparse.team_list[0] == nullptr);
@@ -146,7 +147,7 @@ TEST(SaveDataUnit, update_guys_preserves_held_back_entries)
         oblist.push_back(make_survivor_walker(sent));
     }
 
-    save.update_guys(oblist);
+    save.update_guys(walkers_of(oblist));
 
     ASSERT_EQ(2, static_cast<int>(save.team_size))
         << "held-back entry must survive the roster rebuild";
@@ -176,7 +177,7 @@ TEST(SaveDataUnit, update_guys_survives_held_back_with_empty_oblist)
 
     std::list<std::unique_ptr<walker>> oblist; // nobody came back
 
-    save.update_guys(oblist);
+    save.update_guys(walkers_of(oblist));
 
     ASSERT_EQ(1, static_cast<int>(save.team_size));
     ASSERT_TRUE(save.team_list[0] != nullptr);
@@ -209,7 +210,7 @@ TEST(SaveDataUnit, update_guys_cap_drops_new_recruits_before_held_back)
         oblist.push_back(make_survivor_walker(g));
     }
 
-    save.update_guys(oblist);
+    save.update_guys(walkers_of(oblist));
 
     ASSERT_EQ(MAX_TEAM_SIZE, static_cast<int>(save.team_size));
     const int survivor_capacity = MAX_TEAM_SIZE - kHeldBack;
@@ -291,7 +292,7 @@ TEST(SaveDataUnit, update_guys_carries_campaign_tag_through_both_passes)
         oblist.push_back(make_survivor_walker(sent));
     }
 
-    save.update_guys(oblist);
+    save.update_guys(walkers_of(oblist));
 
     ASSERT_EQ(2, static_cast<int>(save.team_size));
     ASSERT_EQ(std::string("SENT"), save.team_list[0]->name);
@@ -341,7 +342,7 @@ TEST(SaveDataUnit, merge_owned_guys_restores_the_disk_tag_for_every_slot)
         level.push_back(make_survivor_walker(stamped));
     }
 
-    save.merge_owned_guys_from(level, std::uint8_t{1});
+    save.merge_owned_guys_from(walkers_of(level), std::uint8_t{1});
 
     ASSERT_EQ(3, static_cast<int>(save.team_size));
     ASSERT_EQ(std::string("KEPT"), save.team_list[0]->name);

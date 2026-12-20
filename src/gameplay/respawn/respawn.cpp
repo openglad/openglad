@@ -25,7 +25,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdlib>
-#include <optional>
 
 namespace og::sim {
 
@@ -80,22 +79,6 @@ walker* classic_fire_respawn(GameWorld& world, const RespawnEntry& entry,
     // tests: MissionTeam.a_hero_who_dies_in_an_interior_level_respawns_at_home_when_the_spot_is_clear
     return in_mission(level) ? static_cast<std::uint8_t>(og::mission::index_of(level)) : floor;
 }
-
-// The level a revive or a fresh body runs in: the scope of that level, opened
-// only in a mission (a lone world runs as it is, with no scope).
-class RespawnLevelScope
-{
-public:
-    explicit RespawnLevelScope(GameWorld& level)
-    {
-        // plumbing: a lone world needs no scope
-        if (in_mission(level))
-            scope_.emplace(level);
-    }
-
-private:
-    std::optional<og::mission::MissionLevelScope> scope_;
-};
 
 } // namespace
 
@@ -854,7 +837,7 @@ walker* classic_fire_player_respawn(GameWorld& world,
     const bool has_spawn_point = w->spawn_x() >= 0 && w->spawn_y() >= 0;
     {
         // The revive runs in the level the body lies in.
-        RespawnLevelScope in_level(level);
+        og::mission::LevelScopeInMission in_level(level);
         scrub_corpse_drops(level, w, CorpseDropScrub::All);
         // rule: (the rule above: a character walking again elsewhere cancels the revive)
         // tests: RespawnEngine.fire_time_live_duplicate_cancels_the_revive
@@ -990,7 +973,7 @@ walker* classic_fire_respawn(GameWorld& world, const RespawnEntry& entry,
     if (entry.kind == 0)
         return classic_fire_player_respawn(world, entry, home_move);
     GameWorld& level = bot_entry_level(world, entry);
-    RespawnLevelScope in_level(level);
+    og::mission::LevelScopeInMission in_level(level);
     return classic_fire_ai_respawn(level, entry);
 }
 
@@ -1286,7 +1269,7 @@ void respawn_flush_revive_all(GameWorld& world)
     for (int index = 0; index < og::mission::level_count(world); ++index)
     {
         GameWorld& level = *og::mission::level_at(world, index);
-        RespawnLevelScope in_level(level);
+        og::mission::LevelScopeInMission in_level(level);
         // plumbing: the level's object list in its order; the rule is above
         for (const auto& uptr : level.oblist)
         {

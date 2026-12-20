@@ -46,9 +46,10 @@ struct NetWinFoldCapture {
 };
 
 // Snapshot the deploy roster from the world's player-owned walkers (one entry
-// per walker carrying a myguy, dead or alive). Call BEFORE the fold's
-// update_guys, though world.oblist is fold-invariant so the ordering only
-// matters for robustness. team = walker team_num() == the money team.
+// per walker carrying a myguy, dead or alive, in every level of a mission:
+// og::mission::heroes). Call BEFORE the fold's update_guys, though the object
+// lists are fold-invariant so the ordering only matters for robustness.
+// team = walker team_num() == the money team.
 std::vector<WinShareContributor> collect_deployed_contributors(
     const GameWorld& world);
 

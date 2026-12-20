@@ -22,6 +22,7 @@
 #include <openglad/interface/render/view.h>
 #include <openglad/interface/session_state.h>
 #include <openglad/interface/ui/picker_common.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/families/belt.h>
 #include <openglad/gameplay/families/family_descriptor.h>
@@ -98,7 +99,6 @@ void pending_hostile_wave_counts(const GameWorld& world, walker* viewer,
     if (viewer == nullptr)
         return;
 
-    const std::uint32_t now = world.level_tick_count();
     bool have_min = false;
     std::uint32_t min_ticks = 0;
     const auto fold_min = [&](std::uint32_t remaining) {
@@ -108,17 +108,23 @@ void pending_hostile_wave_counts(const GameWorld& world, walker* viewer,
             min_ticks = remaining;
         }
     };
-    for (const auto& uptr : world.oblist)
+    // Every level of a mission (the foe count it is subtracted from counts
+    // them all); a delayed spawn wakes by its own level's tick count.
+    for (const GameWorld* level : og::mission::levels(world))
     {
-        walker* const w = uptr.get();
-        if (w == nullptr || w->dead() || !w->dormant() ||
-            w->query_order() != Order::Living || viewer->is_friendly(w))
-            continue;
+        const std::uint32_t now = level->level_tick_count();
+        for (const auto& uptr : level->oblist)
+        {
+            walker* const w = uptr.get();
+            if (w == nullptr || w->dead() || !w->dormant() ||
+                w->query_order() != Order::Living || viewer->is_friendly(w))
+                continue;
 
-        pending = static_cast<short>(pending + 1);
-        const std::uint32_t wake_tick =
-            static_cast<std::uint32_t>(w->spawn_delay()) + 1u;
-        fold_min(wake_tick > now ? wake_tick - now : 0u);
+            pending = static_cast<short>(pending + 1);
+            const std::uint32_t wake_tick =
+                static_cast<std::uint32_t>(w->spawn_delay()) + 1u;
+            fold_min(wake_tick > now ? wake_tick - now : 0u);
+        }
     }
 
     if (og::sim::classic_respawn_active(world))

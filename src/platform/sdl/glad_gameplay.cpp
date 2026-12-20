@@ -13,6 +13,7 @@
 
 #include <openglad/core/test_trace.h>
 #include <openglad/core/util.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/lobby_server.h>
 #include <openglad/resources/company.h>
@@ -430,15 +431,13 @@ short remaining_team(screen* s, char myteam)
 {
     short myfoes = 0;
 
-    const auto& foelist = s->world().oblist;
-    for (auto& uptr : foelist)
-    {
-        walker* w = uptr.get();
-        if (w && !w->dead() &&
-            (w->query_order() == Order::Living) &&
-            (myteam == w->team_num()))
+    // Every level of a mission.
+    og::mission::for_each_object(s->world(), [&myfoes, myteam](walker& w) {
+        if (!w.dead() &&
+            (w.query_order() == Order::Living) &&
+            (myteam == w.team_num()))
             myfoes++;
-    }
+    });
 
     return myfoes;
 }

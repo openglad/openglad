@@ -28,6 +28,7 @@
 #include <array>
 #include <list>
 #include <memory>
+#include "walker_list_view.h"
 
 namespace
 {
@@ -209,7 +210,7 @@ TEST(BeltPersistence, merge_owned_guys_keeps_the_session_belt)
     ASSERT_EQ(SaveDataIoError::None, merged.load_with_error("save0"));
     ASSERT_EQ(kWarriorBelt, merged.team_list[0]->belt)
         << "the disk record must hold its own belt before the merge";
-    merged.merge_owned_guys_from(oblist, /*owner_player_index=*/0);
+    merged.merge_owned_guys_from(walkers_of(oblist), /*owner_player_index=*/0);
     ASSERT_TRUE(merged.team_list[0] != nullptr);
     EXPECT_EQ(4000u, merged.team_list[0]->exp) << "the merge ran";
     EXPECT_EQ(kMageBelt, merged.team_list[0]->belt)

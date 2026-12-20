@@ -13,6 +13,7 @@
 #include <openglad/interface/screen.h>
 #include <openglad/interface/sound.h>
 #include <openglad/interface/render/text.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/families/belt.h>
 #include <openglad/gameplay/families/family_descriptor.h>
@@ -506,15 +507,15 @@ int get_num_foes(LevelRuntimeData& level, short viewer_team)
 {
     int result = 0;
     
-	for(auto& uptr : level.world().oblist)
+	// Every level of a mission.
+	og::mission::for_each_object(level.world(), [&result, viewer_team](walker& ob)
 	{
-	    walker* ob = uptr.get();
-		if (ob && !ob->dead() && ob->query_order() == Order::Living &&
-		    ob->team_num() != static_cast<unsigned char>(viewer_team))
+		if (!ob.dead() && ob.query_order() == Order::Living &&
+		    ob.team_num() != static_cast<unsigned char>(viewer_team))
 		{
 		    result++;
 		}
-	}
+	});
 	
 	return result;
 }
