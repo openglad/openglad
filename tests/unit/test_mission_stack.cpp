@@ -229,8 +229,10 @@ TEST_F(MissionStack, every_entity_of_an_assembled_mission_has_an_id_of_its_own)
         for (const auto& uptr : level.fxlist)
             EXPECT_EQ(uptr.get(), level.find_by_id(uptr->entity_id())) << "level " << level.id;
         if (i > 0)
+        {
             EXPECT_TRUE(level.removed_entity_ids().empty())
                 << "an adopted level's old removed ids name nothing of the mission";
+        }
     }
 
     // An entity made afterwards in any level draws a fresh id from the root.

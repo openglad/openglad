@@ -24,6 +24,7 @@
 #include <openglad/resources/filesystem.h>
 #include <openglad/resources/io_common.h>
 #include <openglad/resources/level_file_io.h>
+#include <openglad/resources/level_selection.h>
 #include <openglad/resources/mapgen/stack_files.h>
 
 #include <cstdint>
@@ -63,6 +64,13 @@ PixieData& level_grid(GameWorld& w)
 PixieData& level_grid(StackDraft& d)
 {
     return d.grid(0);
+}
+
+StackHeader titled(const char* title)
+{
+    StackHeader header;
+    header.title = title;
+    return header;
 }
 
 void copy_services(const GameWorld& from, GameWorld& to)
@@ -254,7 +262,7 @@ TEST_F(StackFiles, a_level_that_cannot_be_written_fails_the_finish_and_says_whic
     create_dir(nowhere);
     ASSERT_TRUE(og::resources::set_write_dir(nowhere));
     std::string error;
-    std::unique_ptr<GameWorld> root = finish_stack(d, 640, StackHeader{"Nowhere"}, &error);
+    std::unique_ptr<GameWorld> root = finish_stack(d, 640, titled("Nowhere"), &error);
     ASSERT_TRUE(og::resources::set_write_dir(user_path_));
     EXPECT_EQ(nullptr, root);
     EXPECT_EQ("could not write level 640 (scen640.fss)", error);
@@ -263,7 +271,7 @@ TEST_F(StackFiles, a_level_that_cannot_be_written_fails_the_finish_and_says_whic
     StackDraft again(tw.world());
     init_world(again, 1, 6, 6);
     ASSERT_TRUE(og::resources::set_write_dir(nowhere));
-    EXPECT_EQ(nullptr, finish_stack(again, 641, StackHeader{"Nowhere"}));
+    EXPECT_EQ(nullptr, finish_stack(again, 641, titled("Nowhere")));
     ASSERT_TRUE(og::resources::set_write_dir(user_path_));
     std::filesystem::remove_all(nowhere, ec);
 }
