@@ -88,6 +88,8 @@ void set_control_policy(
     // GameWorld::player_machine (mismatched std::array sizes do not assign).
     world.control_policy = policy;
     world.player_machine = machines;
+    // Every other level of a mission is handed the same policy.
+    og::mission::share_settings(world);
 }
 
 std::array<bool, kPlayerMachineSlots> deployed_players_from_roster(

@@ -741,12 +741,9 @@ int run_text_protocol_session(const TextProtocolArgs& args)
     // keeps base-family hitpoints while generator SPAWNS get fully leveled
     // stats via create_weapon — which silently skews balance playtests.
     // Runs before the crew spawns so crew walkers (leveled through
-    // guy::update_derived_stats) are never touched.
-    for (auto& uptr : world.oblist) {
-        walker* w = uptr.get();
-        if (w != nullptr)
-            w->set_difficulty(static_cast<std::uint32_t>(w->stats()->level()));
-    }
+    // guy::update_derived_stats) are never touched; every level of a mission
+    // takes the settings and has its walkers scaled once.
+    og::mission::scale_placed_walkers(world);
 
     // Create team walkers and add to the level
     // Each member is made in the level of the start marker it will take (the
@@ -889,7 +886,9 @@ int run_text_staged_protocol_session(const TextStagedProtocolArgs& args)
     text_ctx.rng = &world.rng_;
     set_gameplay_rng_override(&text_ctx.rng);
     // Rewire the adopted level's sim context from the stage's private
-    // save/events onto this session's.
+    // save/events onto this session's. Every other level of a mission is
+    // rebound with it and handed the root's settings, the team above
+    // included (og::mission::rebind_levels).
     level->set_sim_context(&save, &events, &cfg);
 
     // The obmap/current_game discipline (see the long note in the CLI shape

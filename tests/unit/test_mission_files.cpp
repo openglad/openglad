@@ -23,6 +23,7 @@
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/lobby_state.h>
 #include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/mission_routes.h>
 #include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/statistics.h>
@@ -148,7 +149,8 @@ void set_trailing_links(std::vector<std::uint8_t>& bytes, const std::array<short
 }
 
 // One level file: its number, interior mark, mission rule bits, stack links,
-// exit pads (to these levels, in this order) and team-1 soldiers.
+// exit pads (to these levels, in this order), team-1 soldiers and team-0
+// start markers.
 struct LevelSpec
 {
     int id = 0;
@@ -158,6 +160,7 @@ struct LevelSpec
     Link above{};
     std::vector<int> pads{};
     int soldiers = 0;
+    int markers = 0;
 };
 
 // Saves `spec` as scen<id>.fss with grid mf<id> through the production writer
@@ -184,6 +187,14 @@ bool write_level(const LevelSpec& spec)
             return false;
         soldier->set_team_num(1);
         soldier->setxy(static_cast<short>(64 + 32 * i), static_cast<short>(200));
+    }
+    for (int i = 0; i < spec.markers; ++i)
+    {
+        walker* marker = w.add_ob(Order::Special, FAMILY_RESERVED_TEAM);
+        if (marker == nullptr)
+            return false;
+        marker->set_team_num(0);
+        marker->setxy(static_cast<short>(96 + 48 * i), static_cast<short>(128));
     }
     LevelFileMetadata metadata;
     metadata.grid_file = std::format("mf{}", spec.id);
@@ -801,6 +812,54 @@ TEST_F(MissionFiles, every_loaded_level_takes_the_entry_levels_rules_and_setting
         EXPECT_EQ(7, level.gameplay_fixes) << level.id;
         EXPECT_EQ(5, level.new_specials) << level.id;
     }
+}
+
+// Break: dropping the arrival-spot note from the mission's loader (every
+// level then has none, and a pad with no pad back lands at the centre).
+TEST_F(MissionFiles, loading_a_mission_notes_each_levels_first_team_zero_marker_as_its_arrival_spot)
+{
+    ASSERT_TRUE(write_levels({
+        {.id = 9781, .below = {9782, 0, 0}, .pads = {9783}, .markers = 1},
+        {.id = 9782, .interior = true, .above = {9781, 0, 0}},
+        {.id = 9783, .interior = true, .pads = {kNoSuchLevel}, .markers = 2},
+    }));
+    TestGameWorld tw(1);
+    GameWorld& root = tw.world();
+    LevelFileMetadata metadata;
+    ASSERT_TRUE(og::data::load_mission(9781, root, metadata));
+    ASSERT_EQ(3, og::mission::level_count(root));
+    const og::mission::Mission* mission = root.mission();
+    ASSERT_NE(nullptr, mission);
+
+    const auto box = [](const og::mission::ArrivalSpot* spot) {
+        return spot == nullptr ? std::string("none")
+                               : std::format("{},{} {}x{}", spot->x, spot->y, spot->w, spot->h);
+    };
+    const auto first_marker = [](const GameWorld& level) {
+        for (const auto& ob : level.oblist)
+        {
+            if (ob->query_order() == Order::Special && ob->family() == FAMILY_RESERVED_TEAM)
+                return std::format("{},{} {}x{}", ob->xpos(), ob->ypos(), ob->sizex(), ob->sizey());
+        }
+        return std::string("none");
+    };
+    EXPECT_EQ(first_marker(root), box(mission->arrival_spot(0)));
+    EXPECT_EQ("none", box(mission->arrival_spot(1))) << "a level with no team-0 marker has no spot";
+    GameWorld& padded = *og::mission::level_by_id(root, 9783);
+    EXPECT_EQ("96,128", first_marker(padded).substr(0, 6));
+    EXPECT_EQ(first_marker(padded), box(mission->arrival_spot(2)))
+        << "the first of the level's two markers, read from its file";
+
+    // The team takes the markers (they are swept as the team stands on them);
+    // the spot stays, and a pad into 9783 lands on it, not at the centre.
+    walker* hero = root.add_ob(Order::Living, FAMILY_SOLDIER);
+    ASSERT_NE(nullptr, hero);
+    hero->set_team_num(0);
+    for (const auto& ob : padded.oblist)
+        ob->set_dead(1);
+    const auto landing = og::mission::pad_arrival(root, padded, *hero);
+    EXPECT_EQ(96 + (padded.oblist.front()->sizex() - hero->sizex()) / 2, landing.first);
+    EXPECT_EQ(128 + (padded.oblist.front()->sizey() - hero->sizey()) / 2, landing.second);
 }
 
 TEST_F(MissionFiles, a_link_to_a_missing_level_fails_a_strict_load_and_is_dropped_by_a_lenient_one)

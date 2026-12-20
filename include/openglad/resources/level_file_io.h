@@ -103,8 +103,10 @@ struct MissionLoadReport {
 // levels in the order they are found: a level's below link, its above link,
 // then its exit pads in object order. A pad naming a level that is not
 // interior, or has no file, pulls nothing in (it leads out of the mission).
-// Then every stack link must agree with its other end. A level with no link
-// and no pad into a mission stays a lone world (no mission object).
+// Then every stack link must agree with its other end, and the arrival spot
+// of every level is noted (og::mission::note_arrival_spots: its first team-0
+// start marker, before any team takes it). A level with no link and no pad
+// into a mission stays a lone world (no mission object).
 // While a level's file is read, the installed gameplay context (if any)
 // points at that level; it is restored on return. On failure `root` is
 // cleared (no mission, no content) and `report` says why.

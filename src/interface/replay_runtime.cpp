@@ -1,5 +1,6 @@
 #include <openglad/interface/replay_runtime.h>
 
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/replay.h>
 #include <openglad/gameplay/input_state.h>
 #include <openglad/gameplay/walker.h>
@@ -171,11 +172,7 @@ bool og::runtime::initialize_replay_screen(screen& game_screen,
 
     game_screen.sync_world_from_save_data();
     game_screen.world().difficulty = header.difficulty;
-    for (auto& uptr : game_screen.world().oblist)
-    {
-        if (walker* w = uptr.get(); w != nullptr)
-            w->set_difficulty(static_cast<Uint32>(w->stats()->level()));
-    }
+    og::mission::scale_placed_walkers(game_screen.world());
 
     og::sim::apply_snapshot(game_screen.world(), initial_snapshot);
     game_screen.save_data.my_team = game_screen.world().my_team;

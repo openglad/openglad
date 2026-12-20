@@ -19,6 +19,11 @@
 #include <gtest/gtest.h>
 #include <SDL3/SDL.h>
 #include "test_input_helpers.h"
+#include "mission_play_files.h"
+#include "test_save_state_guard.h"
+
+#include <openglad/gameplay/mission.h>
+#include <openglad/resources/io_common.h>
 
 #include <array>
 #include <atomic>
@@ -1527,4 +1532,107 @@ TEST(ResultsScreenFullUi, troop_rows_show_negative_xp_and_gained_specials)
         << "the OK button is what ends the troop page";
     EXPECT_FALSE(trace_contains("results", "exit world_end"))
         << "the injector's world().end failsafe must never be the exit";
+}
+
+// The troop rows come from screen::endgame's map of the heroes of the
+// battle, which reads every level of a mission: a hero standing in an
+// interior level of a mission loaded from its level files has its row, with
+// the experience it earned there. The overview's foe line counts the foes of
+// every level against the total of the whole mission.
+// Break: endgame mapping the entry level's list only (that hero's row reads
+// no gain); the screen's reload counting the entry level's foes only.
+TEST(ResultsScreenFullUi, the_troop_rows_of_a_mission_cover_a_hero_in_an_interior_level)
+{
+    using namespace og::test::mission_play;
+    og::test::ScopedCampaignMountState mount_restore;
+    restore_default_campaigns();
+    restore_default_settings();
+#ifdef TESTING
+    set_mounted_campaign_for_testing("");
+#endif
+    ASSERT_EQ(CampaignPackageIoError::None, mount_campaign_package_with_error("gladiator"));
+    ScopedPlayMount files;
+    ASSERT_TRUE(files.mounted());
+    ASSERT_TRUE(write_play_mission());
+
+    // Four members: three take the entry level's markers, the fourth the
+    // marker of the level above.
+    screen& scr = *og::runtime::current_session->myscreen_;
+    SaveData& save = scr.save_data;
+    save.reset();
+    save.current_campaign = "gladiator";
+    save.current_levels[save.current_campaign] = static_cast<short>(kEntry);
+    save.scen_num = static_cast<short>(kEntry);
+    save.numplayers = 1;
+    const std::array<const char*, 4> names = {"Ena", "Dio", "Tria", "Upstairs"};
+    for (std::size_t i = 0; i < names.size(); ++i)
+    {
+        auto member = std::make_unique<guy>(FAMILY_SOLDIER);
+        member->name = names[i];
+        member->id = static_cast<int>(501 + i);
+        member->teamnum = 0;
+        save.team_list[i] = std::move(member);
+    }
+    save.team_size = static_cast<unsigned char>(names.size());
+    ASSERT_EQ(LoadSavedGameError::None, load_saved_game_with_error(nullptr, &scr));
+
+    walker* upstairs = nullptr;
+    for (walker* w : og::mission::heroes(scr.world()))
+    {
+        if (w->myguy != nullptr && w->myguy->name == "Upstairs")
+            upstairs = w;
+    }
+    ASSERT_NE(nullptr, upstairs);
+    ASSERT_EQ(og::mission::level_by_id(scr.world(), kAbove), og::mission::level_of(*upstairs))
+        << "the fourth member stands in the level above";
+    // What it earned up there: half the way to its next level.
+    const short level = upstairs->myguy->level;
+    const std::uint32_t gap = calculate_exp(level + 1) - upstairs->myguy->exp;
+    upstairs->myguy->exp += gap / 2;
+    const float gain = 60.0f * static_cast<float>(gap / 2) /
+                       static_cast<float>(calculate_exp(level + 1));
+    const std::string row = std::format("troop_row Upstairs xp={:+.0f} ", gain);
+    ASSERT_NE("troop_row Upstairs xp=+0 ", row);
+
+    // The fourth level's foe died: one of the mission's four foes is down.
+    GameWorld& far = *og::mission::level_by_id(scr.world(), kFar);
+    walker* far_foe = nullptr;
+    for (const auto& uptr : far.oblist)
+    {
+        if (uptr->query_order() == Order::Living && uptr->team_num() == 1)
+            far_foe = uptr.get();
+    }
+    ASSERT_NE(nullptr, far_foe);
+    {
+        og::mission::MissionLevelScope in_far(far);
+        far_foe->set_dead(1);
+    }
+
+    const char saved_end = scr.world().end;
+    scr.world().end = 0;
+    results_screen_testing_set_force_full(true);
+    {
+        ResultsThreadState st{};
+        SDL_Thread* thread = SDL_CreateThread(results_ui_troops_then_ok_injector,
+                                              "results_mission_troops", &st);
+        ASSERT_TRUE(thread != nullptr) << "failed to create the troops injector thread";
+        trace_clear();
+        (void)scr.endgame(1, -1);
+        int rc = 0;
+        SDL_WaitThread(thread, &rc);
+        ASSERT_TRUE(st.started && st.finished && st.loop_seen && st.clicks_delivered)
+            << "the injector must reach a live results loop and have every press sampled";
+    }
+    results_screen_testing_set_force_full(false);
+    scr.world().end = saved_end;
+
+    EXPECT_GT(count_result_traces(row.c_str()), 0)
+        << "the hero in the level above has its row with what it earned: " << row;
+    EXPECT_EQ(0, count_result_traces("troop_row Upstairs xp=+0 "));
+    EXPECT_GT(count_result_traces("troop_row Ena "), 0) << "control: an entry-level hero's row";
+    // The overview's foe line counts the live foes of every level and the
+    // total of the whole mission reloaded from its files.
+    EXPECT_TRUE(trace_contains("results", "overview_foes ending=1 line=1 of 4 Foes"))
+        << "one of the four foes of the mission's four levels is down";
+    scr.world().delete_objects();
 }

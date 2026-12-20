@@ -1837,6 +1837,8 @@ void screen::sync_world_from_save_data()
 
     world_.withdraw_requested = false;
     world_.withdraw_level = -1;
+    // Every other level of a mission holds the session's settings too.
+    og::mission::share_settings(world_);
 }
 
 void screen::sync_save_data_from_world()

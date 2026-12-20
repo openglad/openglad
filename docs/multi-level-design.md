@@ -159,13 +159,23 @@ GameWorld (root, index 0)
      transfer queue, routes, census
 ```
 
+A level joins a mission empty, and its content is loaded after it has joined,
+so that every entity in it draws its id from the root's counter. `add_level`
+refuses a world that already holds an entity in any list, dead ones included,
+a world that already belongs to a mission, and a level past the limit of 32.
+
 The mission object is part of a world's loaded content. The three steps that
 carry a loaded world into another one (`replace_loaded_world_state`,
 `LevelRuntimeData::attach_world`, `og::server::adopt_staged_world`) carry the
-mission with it, drop the destination's old mission, re-point every member at
-the new root, and give each member the context bindings and entity services
-the root gets. The source is left a lone world. `GameWorld::clear()` drops the
-mission. `GameWorld::move_entities_from` is never used on a world that has one.
+mission with it and drop the destination's old mission. The mission object
+itself moves, so every field it holds goes along: its levels, which of them are
+awake, the queued moves and their outcomes, the arrival spots. The census and
+exits it made for the old root are thrown away and made afresh on the next
+question. Every member is then re-pointed at the new root and given the context
+bindings, entity services and settings the root gets, by the same function that
+binds a member when it joins. The source is left a lone world.
+`GameWorld::clear()` drops the mission. `GameWorld::move_entities_from` is
+never used on a world that has one.
 
 `og::mission::root_of(world)`, `level_count(world)`, `level_at(world, index)`,
 `index_of(world)`, `level_by_id(world, id)` work for lone worlds too.
@@ -182,7 +192,7 @@ the collision map, the reach maps, `rng_`, `level_tick_count_`, the on-load
 latch, `living_count`, id, title, par, the INTERIOR bit, stack links, dirty
 tiles, removed-id log.
 
-Per mission, held by the root only:
+Per mission, held by one level at a time (the root, outside every level's turn):
 
 * state the sim writes: `tick_count_`, every end-state field (`level_done`,
   `game_ended`, `ending`, `next_level`, `end`, `retry`, withdraw fields),
@@ -197,14 +207,32 @@ Per mission, held by the root only:
 
 Outside a level's turn the root holds all of it. While a level is being run,
 that level holds it: the scope of 4.4 hands the mission's state from the level
-that held it to the level being run on entry, and back on exit (the big parts
-are moved, the rest copied). Sim code therefore reads and writes mission state
-through the level being run, as it always has, and no call site changes. One
-function lists every field that is handed over. A member keeps the last
-settings it was handed, and is handed them again when the mission is built and
-after a snapshot is applied, so drawing code that reads a setting from the
-level it draws sees the session's values. The mission rule bits of `type` are
-copied into every member once, when the mission is built.
+that held it to the level being run on entry, and back on exit. The settings
+are copied, so the level that hands them keeps them; of the state the sim
+writes, the big parts are moved and the rest copied. Sim code therefore reads
+and writes mission state through the level being run, as it always has, and no
+call site changes. One function lists every field that is handed over. The
+mission records which level holds the state now. Only that level may be entered
+from, and only the root may run the mission's tick; anything else is a
+programming error, asserted in a debug build.
+
+A member keeps the last settings it was handed. It is handed them again when
+the mission is built, after a snapshot is applied, when the root is given new
+context bindings (the text client's staged start), and after every step that
+writes the session's settings into the root once the mission is loaded: the SDL
+sync from the save, the load's difficulty pass (below, SDL and headless), the
+control policy, and the host's team and cadence written into an adopted staged
+world. Drawing code that reads a setting from the level it draws therefore sees
+the session's values. The mission rule bits of `type` are copied into every
+member once, when the mission is built.
+
+A load scales the walkers its levels placed to the difficulty once, every level
+under its own scope, before the first tick (`og::mission::scale_placed_walkers`,
+used by the SDL game, the headless server, the replay runner and the text
+client). A foe in an interior level has the same hit points at the first tick
+as the same foe in the entry level. In the local game the authority loads the
+mission itself and takes only the entry level from the display's first
+snapshot, so its session takes the display session's difficulty.
 
 ### 4.3 Clocks, random numbers, ids
 
@@ -305,26 +333,38 @@ the level it was queued in. Otherwise:
    walker dirty for the network.
 3. Links. After a move no walker holds a pointer to a walker in another level.
    In the source level every pointer at the mover (foe, leader, owner,
-   collision partner, controller) is cleared. The mover's own foe, owner,
-   collision partner and controller are cleared, with its path. Leaders and
-   owners lost this way, on either side, are remembered by id in fields of
-   their own and taken up again when both stand in one level (section 7.3).
+   collision partner, controller) is cleared. The mover drops its own foe,
+   leader, owner, collision partner and a controller other than itself, with
+   its path. Leaders and owners lost this way, on either side, are remembered
+   by id in fields of their own and taken up again when both stand in one level
+   (section 7.3). No setter ever stores a pointer to a walker in another level:
+   a foe there is refused, and a leader or owner there is remembered by id.
 4. A possessed host carries its hidden rider with it in the same step.
 5. Falls. Each level fallen adds one to the count; the fall settles, and
    charges its damage once, when the walker lands on anything but air.
 
 ### 6.3 Exit pads
 
-A pad's destination is its level stat, as today. If that level is in the
-mission the pad is a door: a seated hero who touches it queues a move to that
-level (6.2), to the pad there that leads back, or to the spot that level's
-first start marker had when loaded when there is none, or to the nearest clear
-cell to the level's centre. A walker that arrives on a pad has its exit latch
-set to that pad: the pad does nothing for it until it has stepped off. A
-character run by the computer uses such a pad only while it is on its way
-through it (section 7.2). A pad whose destination is outside the mission
-behaves exactly as today; it may be used when no foe is left in any level, or
-at once when the mission is a free-exit one.
+A pad's destination is its level stat, as today. If that level is another
+level of the mission the pad is a door: a seated hero who touches it queues a
+move to that level (6.2) with no prompt and no "Foes remain". It lands on the
+first live pad there, in effects-list order, that leads back. With none, it
+lands on that level's arrival spot. With no arrival spot either, it lands at
+the centre of the level. The landing search of 6.2 then takes the nearest clear
+cell. A walker that arrives on a pad has its exit latch set to that pad: the
+pad does nothing for it until it has stepped off. A character run by the
+computer uses such a pad only while its way names it (section 7.2).
+
+A level's arrival spot is the box of the first team-0 start marker in its
+object list. The mission loader notes it for every level once the whole
+mission is loaded, before the team is placed and the markers are removed. A
+level with no team-0 marker has no arrival spot.
+
+A pad that names its own level is not a door: it keeps the rules of an exit
+out, like a pad whose destination is outside the mission. Such a pad behaves
+exactly as today; it may be used when no foe is left in any level, or at once
+when the mission is a free-exit one. It does not count as an exit for routes,
+and it does not let the census wait for the exit (section 5).
 
 ### 6.4 What stays behind
 
@@ -353,37 +393,99 @@ level. In a mission, when its own level has none:
 
 If there is one, the walker is given a **way**: the stair or pad in its own
 level that starts the shortest route there. It walks to it exactly as it would
-walk to a far foe, and the exit carries it. Ties go to the lower link (below,
-above, then pads in object order), then to the nearest tile. Routes use stairs
-and pads only; nobody plans a fall. A walker that holds its post, sleeps until
-it sees a foe, or would not chase a far foe on its own level does not take a
-way either.
+walk to a far foe, and the exit carries it. Routes use stairs and pads only;
+nobody plans a fall.
+
+How the way is chosen:
+
+* The way is asked for by the foe hand-out, for a walker it left with no foe,
+  and only in a mission of several levels. A walker with a foe in its own level
+  takes no way. Setting a foe ends the way.
+* Only a computer-run Living on its own (`ACT_RANDOM`) takes a way: not a
+  seat's walker, a guard asleep at its post or held at it, a sitter, or a
+  family that does not move.
+* A level's exits, in order: its down stairs, its up stairs, then its doors
+  (6.3) in effects-list order. A stair counts only while a level of the
+  mission lies on its side of the stack. Air is never an exit.
+* Routes are counted in exits crossed, breadth first. Each level keeps the
+  first exit of the walker's level that reached it, so of two shortest routes
+  the one that starts with the earlier exit wins. Of two target levels at the
+  same distance, the one with the lower mission index wins.
+* A level holds a foe of the walker when it holds a live Living or generator
+  of another colour, neither dormant nor hidden. There is no cloak roll.
+* A route for a walker that is not friendly to `my_team` crosses awake levels
+  only.
+* Of the stair tiles that start the route, the walker takes the nearest
+  (Manhattan distance from the tile of its box's top-left corner), the first in
+  row-major order on a tie. A door is walked onto at its centre.
+* A walker still latched on the stair tile or pad its way would start from (it
+  arrived there and has not stepped off) takes no way until the latch lets go.
+  A stair latch lets go once the walker's centre leaves the arrival cell, so a
+  foe that came down a stair and has nobody left to fight goes back up it.
+* A bot with a way takes it instead of wandering: a SEARCH order of 300
+  rounds that walks the way while the bot has no live foe. It draws no random
+  number for this.
 
 ### 7.3 Followers
 
 Setting a leader that stands in another level stores the remembered id, not
-the pointer. A walker whose remembered leader is on another level is on its way
-to that level (same route rule) and takes the leader up again on arrival; the
-same holds for a summoned creature and its owner. If the leader or owner dies
-or leaves the mission the memory is dropped.
+the pointer. Setting a leader in the walker's own level follows it and ends
+both the memory and the way; setting no leader leaves the memory as it is. A
+walker whose remembered leader is on another level is on its way to that level
+(same route rule, asleep or awake levels alike) and takes the leader up again
+once both stand in one level. A summoned creature does the same for a
+remembered owner, after its leader. Any other walker that remembers an owner
+(a tent's troop, for one) does not go after it. If the leader or owner dies or
+leaves the mission the memory is dropped.
+
+The fallbacks:
+
+* When no route reaches the remembered leader's level, the follower keeps the
+  memory and takes the way any walker of its side would take (7.2).
+* A walker set to follow by Summon Defense takes as leader the nearest seat's
+  walker of its own level. With none there, it takes the live seat's walker of
+  the nearest level a route reaches (fewest exits, asleep or awake, the lower
+  index on a tie), which it remembers and goes after.
+* Releasing men (the second press of Summon Defense) reaches every level of the
+  mission in index order. It also ends the memory of every walker, in any
+  level, that remembers the hero as the leader it lost.
+* A creature with a lifetime (a summon, a tent's troop) dies when it has no
+  owner. An owner remembered by id in another level counts as an owner, so the
+  creature lives on, its lifetime counting down as usual, while that owner
+  lives. A tent's troop that followed the heroes through a pad lives on while
+  its tent stands.
 
 ### 7.4 Seats, the team, respawns
 
 * The team is placed on its start markers in every level of the mission, in
-  level index order and object order within a level. A hero's spawn point is
-  its marker's spot and level. Leftover markers are removed in every level.
-  A level that holds a hero after placement wakes at the end of the first tick
-  by the normal rule; the entry level is awake from the start.
-* Input for a seat runs in the level its character stands in.
-* Switching character, and the search for a new character when yours dies,
-  look in your own level first and then in the other levels in index order. The
-  team is wiped out only when no level holds a living member.
+  level index order and object order within a level. A member of a save's
+  roster takes the first live start marker of its own team; a test crew member
+  takes a team-0 marker first, then one of any team. A marker a member took is
+  never handed out again. A member is made in the level of its marker; a member
+  with no marker left is made in the entry level. A hero's spawn point is its
+  marker's spot and level. Leftover markers are removed in every level. A level
+  that holds a hero after placement wakes at the end of the first tick by the
+  normal rule; the entry level is awake from the start.
+* Input for a seat runs in the level its character stands in. A seat whose new
+  body stands in another level spends the tick on the change: the body takes
+  the seat and drops its queued commands, weapon and leader, as any body the
+  seat changes to does, and does nothing else until the seat's next input.
+* The seat search order. Switching character cycles the seat's own level first;
+  when nobody there qualifies, it takes the first eligible body, in list order,
+  of the other levels in index order. The search for a new character when
+  yours dies, with either control policy, looks in your own level first and
+  then in the other levels in index order. The team is wiped out only when no
+  level holds a living member.
 * The respawn step reads every level: the death scan, the pending-foe test, the
   duplicate test and the corpse lookup. A respawn entry's floor byte is the
   index of the level the body lies in. A revive runs under that level's scope.
-  A respawn that brings a hero home moves it at once, inside the respawn step,
-  by steps 2 and 3 of 6.2; when the home spot is not clear the hero revives
-  where it fell.
+* Respawn homes. A hero's home is its spawn point: the spot in the level its
+  spawn point names (the level of the marker it was placed on). A hero who died
+  in another level is moved home at once, inside the respawn step, by steps 2
+  and 3 of 6.2 with no landing search, when its home spot is clear, and
+  revives there. When the home spot is not clear it revives where it fell. The
+  flush at the end of a mission never moves a hero. A scripted mode's respawn
+  anchors per team are the team start markers of every level.
 
 ## 8. Ending, score, save
 
@@ -393,7 +495,14 @@ or leaves the mission the memory is dropped.
   every level, on the server and on each mirror, and revives a hero where it
   lies.
 * The results screen counts foes over every level and reloads the whole
-  mission to count the total.
+  mission to count the total. Its troop rows come from the heroes of every
+  level, so a hero who ends the mission in an interior level shows what it
+  earned there.
+* The foe count beside the counters (`GameWorld::remaining_foes`, and
+  `og.remaining_foes` for scripts) counts the live hostile Livings of every
+  level.
+* A load of a mission already completed purges the foes of every level and
+  keeps the team and the exit pads, in the SDL game and on the headless server.
 * The completion mark, the cursor, the time bonus (the entry level's par and
   limit against the mission timer) and withdraw use the entry level's number.
 * Pause, the exit question and a freeze stop or slow the whole mission.
@@ -409,6 +518,16 @@ or leaves the mission the memory is dropped.
 * A handle belongs to the level its entity is in. While another level is being
   run it reads as gone ("stale or dead entity handle"), also inside the
   dispatch that made it. Scripts carry numbers across levels, not handles.
+* The classic lineup stage runs once, on the root. It counts and strips every
+  level, asleep or awake, the entry level first: a team's units, its deployed
+  fighters and where they stand are added up over the levels, and a deployed
+  fighter in any level keeps its team from fielding. A team's start marker is
+  its first one in level order. A squad with no site of its own is measured
+  against every level but looks for its spot in the entry level, and fill
+  squads are fielded there.
+* The fill's human power census adds up the heroes of every level, asleep or
+  awake, the entry level first, each level's heroes read in that level.
+* `og.remaining_foes(w)` counts the mission (section 8).
 
 API (`og.api.version` becomes 6):
 

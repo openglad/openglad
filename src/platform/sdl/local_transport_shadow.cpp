@@ -634,6 +634,29 @@ void adopt_display_session_settings(screen& server_screen,
         }
     }
 #endif
+    // The adopted world may be a mission: its other levels hold the host's
+    // team and cadence too.
+    og::mission::share_settings(server_screen.world());
+}
+
+// The session the authoritative world of a transport shadow runs in: no
+// display, no legacy globals, the display's view count, and the display
+// session's difficulty. On the display-seed path the authority loads the
+// mission itself (load_saved_game scales the placed walkers of every level to
+// its session's difficulty) and the display keyframe then replaces the entry
+// level's walkers only, so an interior level's foes are scaled as the
+// player's are only if the two sessions agree.
+std::unique_ptr<og::runtime::GameSession> make_authority_session(
+    const og::runtime::GameSession& display,
+    short numviews)
+{
+    og::runtime::GameSession::Config server_cfg;
+    server_cfg.numviews = numviews;
+    server_cfg.create_display = false;
+    server_cfg.install_legacy_globals = false;
+    auto authority = std::make_unique<og::runtime::GameSession>(server_cfg);
+    authority->current_difficulty_ = display.current_difficulty_;
+    return authority;
 }
 
 void apply_palette_id(screen& gameplay_screen, std::uint8_t palette_id)
@@ -2311,11 +2334,8 @@ void reset_local_transport_shadow(GameSession& session,
         });
     }
 
-    GameSession::Config server_cfg;
-    server_cfg.numviews = gameplay_screen.numviews;
-    server_cfg.create_display = false;
-    server_cfg.install_legacy_globals = false;
-    runtime->server_session = std::make_unique<GameSession>(server_cfg);
+    runtime->server_session =
+        make_authority_session(session, gameplay_screen.numviews);
     runtime->server_session->isolated_company_session_ =
         runtime->isolated_company;
     const std::shared_ptr<og::sim::InProcessTransport>
@@ -2637,11 +2657,8 @@ void reset_network_host_transport_shadow(
     runtime->server_transport = std::move(server_transport);
     runtime->server_transport->accept_connections();
 
-    GameSession::Config server_cfg;
-    server_cfg.numviews = gameplay_screen.numviews;
-    server_cfg.create_display = false;
-    server_cfg.install_legacy_globals = false;
-    runtime->server_session = std::make_unique<GameSession>(server_cfg);
+    runtime->server_session =
+        make_authority_session(session, gameplay_screen.numviews);
 
     // This machine's local seats are the lobby bindings on the loopback peer,
     // in local_slot order. Each binding carries the session's explicit

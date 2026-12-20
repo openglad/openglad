@@ -158,12 +158,9 @@ LoadSavedGameError load_saved_game_with_error(const char *filename, screen *scre
         static_cast<short>(og::ui::difficulty_percent(og::runtime::current_session->current_difficulty_));
 
 	TRACE("game", "level loaded: scen%d", screenp->world().id);
-	for(auto& uptr : screenp->world().oblist)
-	{
-	    walker* w = uptr.get();
-		if (w)
-			w->set_difficulty(static_cast<Uint32>(w->stats()->level()));
-	}
+	// Every level of the mission takes the settings and the difficulty, and
+	// every walker its levels placed is scaled once.
+	og::mission::scale_placed_walkers(screenp->world());
 
 	// Spawn the deployed roster through the ONE production spawn path
 	// (#218 spawn-triplet collapse): benched members skipped, battle stats
