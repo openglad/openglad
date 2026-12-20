@@ -18,6 +18,7 @@
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/sound_source.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/resources/company.h>
 #include <openglad/resources/save_data.h>
 
@@ -1232,6 +1233,88 @@ TEST(RuntimeCoveragePaths, screen_dispatch_plays_a_placed_sound_only_where_a_loc
 
     for (short view_index = 0; view_index < s->numviews; ++view_index)
         s->viewob[view_index]->clear_text();
+}
+
+// In a mission of several levels a placed sound is heard only by a view that
+// shows the level it was made in, and only inside that view's box; an
+// unplaced cue is heard everywhere (docs/multi-level-design.md section 11).
+TEST(RuntimeCoveragePaths, screen_dispatch_plays_a_placed_sound_only_for_a_view_of_its_level)
+{
+    clear_level_lists();
+
+    screen* s = og::runtime::current_session->myscreen_;
+    ASSERT_TRUE(s != nullptr) << "active screen should be available";
+    if (!s)
+        return;
+
+    ScopedViewCount two_views(*s, 2);
+    ASSERT_TRUE(s->viewob[0] != nullptr && s->viewob[1] != nullptr);
+    GameWorld& world = s->world();
+    auto made = std::make_unique<GameWorld>(7u);
+    made->clear();
+    made->create_new_grid();
+    made->id = 77;
+    GameWorld* const cellar = og::mission::make_root(world).add_level(std::move(made));
+    ASSERT_NE(nullptr, cellar);
+    walker* const upstairs = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    ASSERT_NE(nullptr, upstairs);
+    walker* downstairs = nullptr;
+    {
+        og::mission::MissionLevelScope in_cellar(*cellar);
+        downstairs = cellar->add_ob(Order::Living, FAMILY_SOLDIER);
+    }
+    ASSERT_NE(nullptr, downstairs);
+
+    // View 0 shows level 0, x 0..160, y 0..200; view 1 shows level 1,
+    // x 1000..1160, y 1000..1200.
+    for (short v = 0; v < 2; ++v)
+    {
+        s->viewob[v]->global_player_index_ = v;
+        s->viewob[v]->topx = v * 1000;
+        s->viewob[v]->topy = v * 1000;
+        s->viewob[v]->xview = 160;
+        s->viewob[v]->yview = 200;
+    }
+    s->viewob[0]->control = upstairs;
+    s->viewob[1]->control = downstairs;
+
+    ScopedPlatformBridgeState restore_bridge;
+    std::vector<int> played;
+    PlatformBridge recorder = platform_bridge();
+    recorder.play_sound = [&played](int sound_id) { played.push_back(sound_id); };
+    set_platform_bridge(recorder);
+
+    auto sound_at = [](std::uint32_t id, std::int32_t x, std::int32_t y, std::uint8_t level) {
+        og::sim::Event ev;
+        ev.kind = og::sim::EventKind::PlaySound;
+        ev.a = id;
+        ev.target_player = -1;
+        ev.level = level;
+        ev.c = og::sim::pack_sound_source(x, y, 16, 16);
+        return ev;
+    };
+    og::sim::Event cue;
+    cue.kind = og::sim::EventKind::PlaySound;
+    cue.a = 35;  // c == 0: unplaced
+    cue.level = 1;
+
+    og::sim::SimEventBatch batch;
+    batch.events.push_back(sound_at(31, 50, 50, 0));      // level 0, in view 0
+    batch.events.push_back(sound_at(32, 50, 50, 1));      // level 1, but view 0's box
+    batch.events.push_back(sound_at(33, 1050, 1050, 1));  // level 1, in view 1
+    batch.events.push_back(sound_at(34, 1050, 1050, 0));  // level 0, but view 1's box
+    batch.events.push_back(cue);                          // unplaced: everywhere
+    s->dispatch_cosmetic_events(batch);
+
+    EXPECT_EQ((std::vector<int>{31, 33, 35}), played)
+        << "a placed sound plays only for a view showing its level and its spot";
+
+    for (short view_index = 0; view_index < s->numviews; ++view_index)
+    {
+        s->viewob[view_index]->control = nullptr;
+        s->viewob[view_index]->clear_text();
+    }
+    clear_level_lists();
 }
 
 TEST(RuntimeCoveragePaths, screen_dispatch_game_flow_events_handles_direct_batches)

@@ -17,6 +17,7 @@
 #include <openglad/core/order.h>
 #include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/kit_state.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/statistics.h>
@@ -29,6 +30,7 @@
 
 #include "test_ability_select_scope.h"
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -400,6 +402,52 @@ TEST(CursesRenderer, zstair_tiles_render_with_direction_glyphs)
     EXPECT_EQ(term.char_at(center_row, center_col - 1), U'>')
         << "down-stair to the left renders '>'";
 }
+
+// In a mission the client draws the level that holds the followed character:
+// its tiles and its walkers, not the entry level's. The label counts the
+// levels of its stack from the bottom; the title stays the mission's.
+TEST(CursesRenderer, draws_the_level_of_the_followed_character_in_a_mission)
+{
+    HandWorld hw(20, 20);
+    hw.world().title = "Keep";
+    hw.world().id = 5;
+    hw.add_creature(11, 10, FAMILY_ARCHER, /*team*/ 1);  // in the entry level
+
+    auto made = std::make_unique<GameWorld>(1);
+    auto* cells = new unsigned char[20 * 20];
+    std::fill(cells, cells + 20 * 20, static_cast<unsigned char>(PIX_WATER1));
+    made->grid = PixieData(1, 20, 20, cells);
+    made->mysmoother.set_target(made->grid);
+    made->pixmaxx = 20 * GRID_SIZE;
+    made->pixmaxy = 20 * GRID_SIZE;
+    made->id = 6;
+    GameWorld* const cellar = og::mission::make_root(hw.world()).add_level(std::move(made));
+    ASSERT_NE(nullptr, cellar);
+    hw.world().below_link = GameWorld::StackLink{6, 0, 0};
+    cellar->above_link = GameWorld::StackLink{5, 0, 0};
+    walker* const hero = cellar->add_ob(Order::Living, FAMILY_SOLDIER);
+    ASSERT_NE(nullptr, hero);
+    hero->set_order(Order::Living);
+    hero->set_family(static_cast<std::uint8_t>(FAMILY_SOLDIER));
+    hero->setxy(10 * GRID_SIZE, 10 * GRID_SIZE);
+    hero->set_team_num(0);
+
+    HeadlessTerminal term(21, 60);
+    term.set_unicode(false);
+    CursesRenderer renderer;
+    renderer.draw(term, hw.world(), hero->entity_id());
+
+    const int vp_top = 2;
+    const int vp_h = 21 - 2 - 6;
+    const int center_row = vp_top + vp_h / 2;
+    const int center_col = 60 / 2;
+    EXPECT_EQ(U'@', term.char_at(center_row, center_col)) << "the followed character";
+    EXPECT_EQ(U'~', term.char_at(center_row, center_col + 1))
+        << "the cellar's water, not the entry level's archer on grass";
+    EXPECT_NE(term.text_row(0).find("Keep"), std::string::npos) << term.text_row(0);
+    EXPECT_NE(term.text_row(1).find("FLR: 1/2"), std::string::npos) << term.text_row(1);
+}
+
 
 // Tile layering: cells with a decor byte render the decor glyph over the base
 // tile when the decor defines one (torch/boulder cells were genre-UNKNOWN

@@ -920,6 +920,11 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 		               std::min(plane_count - 1,
 		                        static_cast<Sint32>(std::ceil(glide_camera_z_))))
 		    : steady_top;
+		// The parallax scrolls in the tiles of the stack's lowest plane, so a
+		// level's offset only moves where it lies against the others (0 for
+		// a world's own floors and for a stack without offsets).
+		const Sint32 frame_x = planes.at(0).dx * GRID_SIZE;
+		const Sint32 frame_y = planes.at(0).dy * GRID_SIZE;
 		for (Sint32 f = 0; f <= floor_top; ++f)
 		{
 			// Per-floor presentation (alpha/scale/scroll + the skip and
@@ -945,14 +950,21 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 			const Sint32 fcy = yloc + yview / 2;
 			if (fp.shift)
 			{
-				topx = par_topx + static_cast<Sint32>(static_cast<float>(par_topx) * fp.pf);
-				topy = par_topy + static_cast<Sint32>(static_cast<float>(par_topy) * fp.pf);
+				const Sint32 frame_topx = par_topx + frame_x;
+				const Sint32 frame_topy = par_topy + frame_y;
+				topx = frame_topx + static_cast<Sint32>(static_cast<float>(frame_topx) * fp.pf)
+				    - frame_x;
+				topy = frame_topy + static_cast<Sint32>(static_cast<float>(frame_topy) * fp.pf)
+				    - frame_y;
 			}
 			// A level of a stack lies at its tile offset from the pane's
 			// level: its window is the parallax-shifted camera moved by the
 			// offset (planes of a world's own floors sit at offset 0).
 			topx += plane.dx * GRID_SIZE;
 			topy += plane.dy * GRID_SIZE;
+			// A window an offset moved reads its own sign.
+			const bool moved_x = frame_x != 0 || plane.dx != 0;
+			const bool moved_y = frame_y != 0 || plane.dy != 0;
 			// A faded/ghosted non-camera floor (alpha<255) renders 1:1 onto an
 			// off-screen layer, then composites back smoothly scaled about the
 			// viewport centre + faded (seam-free). The camera floor and opaque
@@ -988,8 +1000,8 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 			// The pad shift can push topx/topy newly negative mid-pass; the
 			// parallax shift alone preserves sign, so unpadded passes keep the
 			// camera's xneg/yneg (byte-identical).
-			const Sint32 pass_xneg = (topx < 0) ? 1 : xneg;
-			const Sint32 pass_yneg = (topy < 0) ? 1 : yneg;
+			const Sint32 pass_xneg = (topx < 0) ? 1 : (moved_x ? 0 : xneg);
+			const Sint32 pass_yneg = (topy < 0) ? 1 : (moved_y ? 0 : yneg);
 			PixieData& gridp = plane.world->grid_for_floor(plane.floor);
 			// Decor plane (BASE+DECOR layering): gated on validity + matching
 			// dims, so a level without decor renders through exactly the
