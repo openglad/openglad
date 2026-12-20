@@ -204,7 +204,7 @@ void Routes::refresh(GameWorld& root)
             //   level; a dead pad, and a pad that leads out of the mission, is not.
             // tests: MissionRoutes.a_bot_crosses_a_pad_only_on_its_way
             // tests: MissionRoutes.an_exit_tie_goes_below_then_above_then_to_the_first_pad
-            if (ob == nullptr || !GameWorld::live_exit_pad(*ob))
+            if (ob == nullptr || !Mission::live_exit_pad(*ob))
                 continue;
             GameWorld* const destination = level_by_id(root, ob->stats()->level());
             // rule: (the same rule: a pad out of the mission is no exit)
@@ -407,7 +407,7 @@ void choose_way(GameWorld& level, walker& w)
 
 bool door_leads_in(GameWorld& level, const walker& pad)
 {
-    return level_count(level) > 1 && GameWorld::live_exit_pad(pad) &&
+    return level_count(level) > 1 && Mission::live_exit_pad(pad) &&
            level_by_id(level, pad.stats()->level()) != nullptr;
 }
 
@@ -435,7 +435,7 @@ std::pair<std::int16_t, std::int16_t> pad_arrival(GameWorld& source, GameWorld& 
         //   search then takes the nearest clear cell within reach.
         // tests: MissionRoutes.a_hero_on_a_pad_into_the_mission_moves_with_no_prompt_and_lands_latched_on_the_return_pad
         // tests: MissionRoutes.a_pad_with_no_pad_back_lands_on_the_arrival_spot_else_at_the_centre
-        if (ob != nullptr && GameWorld::live_exit_pad(*ob) && ob->stats()->level() == source.id)
+        if (ob != nullptr && Mission::live_exit_pad(*ob) && ob->stats()->level() == source.id)
             return centred_on(*ob);
     }
     const walker* const marker = first_start_marker(target);
@@ -468,7 +468,7 @@ void latch_arrival(GameWorld& level, walker& w)
         //   whose box its box overlaps), as a first contact latches it: standing on it, or moving
         //   on it, does not send it back; stepping off and on again does.
         // tests: MissionRoutes.a_hero_on_a_pad_into_the_mission_moves_with_no_prompt_and_lands_latched_on_the_return_pad
-        if (ob != nullptr && GameWorld::live_exit_pad(*ob) && boxes_overlap(w, *ob))
+        if (ob != nullptr && Mission::live_exit_pad(*ob) && boxes_overlap(w, *ob))
         {
             w.latch_exit_contact(ob);
             return;

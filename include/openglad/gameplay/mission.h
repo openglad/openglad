@@ -116,6 +116,8 @@ public:
 
     // The census and the exits of the mission's levels (mission_routes.h).
     [[nodiscard]] Routes& routes() noexcept { return routes_; }
+    // Is `ob` a live exit pad (GameWorld::live_exit_pad)?
+    [[nodiscard]] static bool live_exit_pad(const walker& ob);
 
     // The mission's tick (docs/multi-level-design.md section 5), run by the
     // root's GameWorld::tick() while the root holds the mission's state, that

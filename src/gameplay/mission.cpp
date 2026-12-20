@@ -238,6 +238,11 @@ int Mission::index_of(const GameWorld& level) const noexcept
     return 1 + static_cast<int>(found - members_.begin());
 }
 
+bool Mission::live_exit_pad(const walker& ob)
+{
+    return GameWorld::live_exit_pad(ob);
+}
+
 bool Mission::awake(int index) const noexcept
 {
     return index >= 0 && index < level_count() && ((awake_ >> index) & 1u) != 0;
