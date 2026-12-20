@@ -15,7 +15,8 @@ before.
    a sleeping level acts: no foe moves, no tent spawns, no script hook runs.
    From the moment it wakes it runs until the mission ends, whether or not
    anybody is still inside. A level script can wake a level itself, so a
-   mission whose foes come to the crew (a siege) wakes them from its start.
+   mission whose foes come to the crew (a siege, or generators that press the
+   crew) wakes them from its start.
 2. **Stairs, holes and exit pads carry you to another level.** A staircase puts
    you on the matching stair of the level above or below. An air tile drops you
    onto the level below. An exit pad that leads to a level inside the mission
@@ -540,7 +541,7 @@ API (`og.api.version` becomes 6):
 | `w:floor()`, `w:set_floor(n)` | `w:level_id()` gives the level number; it is not `w:level()`, because `self.level` is already the walker's experience level and a method of that name would hide it. `w:send_to_level(id, x, y)` queues a move (6.2); it works on a sleeping level too. |
 | the floor argument of `query_genre`, `query_grid_passable`, `query_passable`, `query_object_passable`, `spawn_spot_clear`, `scrub_corpse_stain`, `body_spot_near` | `og.in_level(id, fn)` runs `fn` under that level's scope and returns what it returns. It works on a sleeping level. It is a script error for a number outside the mission, during load, and during campaign hooks. |
 | third result of `og.map_size()` | `og.mission_levels()` lists the level numbers; `og.level_awake(id)`. |
-| a floor whose foes climbed to the crew from the first tick | `og.wake_level(id)` wakes that level as a hero's arrival would (section 5, step 4) and answers true; it stays awake until the mission ends. A mission whose foes come to the crew (a siege, an ambush) calls it from the entry level's `on_load`. It is a script error for a number outside the mission, during load, and during campaign hooks. |
+| a floor whose foes climbed to the crew from the first tick | `og.wake_level(id)` wakes that level as a hero's arrival would (section 5, step 4) and answers true; it stays awake until the mission ends. A mission whose foes come to the crew (a siege, an ambush, generators that pace the crew) calls it from the entry level's `on_load`. It is a script error for a number outside the mission, during load, and during campaign hooks. |
 | `w:sizez()` | nothing |
 
 `og.level_id()` gives the number of the level being run. `w:worldz()` stays: it
@@ -634,17 +635,18 @@ All 23 multi-floor levels (Westlands 13, Long Season 4, Concept 5, Imaginations
 The entry level is chosen by the rule of 3.4; the other floors become interior
 levels. Campaign scripts that named a floor name a level. The balance tables
 for these missions are measured again, because a mission now wakes one level at
-a time. Of the 23 levels only one is staged as an attack on the crew: The
-Frozen Wall (Westlands 7), whose entry level wakes the wall's foot and
-galleries on its first tick (`og.wake_level`, from the campaign's pack), so the
-Wild climbs to the crew as it did. In every other one the crew goes to the
-foes (a descent, a delve, a tower, a climb) or the attackers stand in the
-entry level. A generator in an interior level of such a mission starts when
-the crew reaches its level, no sooner: the deep den under the vault of Under
-the Mountain (Westlands 6) and the storey generators of the two towers the
-crew climbs, The Wizard's Vale (14) and The Tower of the Moon (22), sent their
-foes to the crew from the first tick while each was one level of several
-floors.
+a time. In four of the 23 the foes come at the crew from a level where nobody
+of the crew's side stands at the start; their entry levels wake that level on
+the first tick (`og.wake_level`, from the campaign's pack), so the foes come to
+the crew as they did. The Frozen Wall (Westlands 7) is staged as an attack: it
+wakes the wall's foot and the galleries, and the Wild climbs. Three pace the
+crew with generators: Under the Mountain (6) wakes the deep den's vault under
+the descent, and The Wizard's Vale (14) and The Tower of the Moon (22) the two
+storeys of each tower that hold its generators. Only the levels that hold the
+attackers or the generators wake. In every other one the crew goes to the foes
+(a descent, a delve, a tower, a climb) or the attackers stand in the entry
+level, and a generator in an interior level starts when someone of the crew's
+side reaches its level.
 
 ## 14. Removed
 

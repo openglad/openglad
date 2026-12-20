@@ -287,12 +287,12 @@ void build_wizards_vale(const LevelDataHooks& hooks)
     // pair OUTBRED the siege, 35 foes at contact growing to ~97 by tick
     // 6000; a besieged tower that multiplies is unwinnable at any power.
     // At 3 the answer thickens but the ring can still be broken.)
-    // (Both generators stand on storeys above the ground, which are levels
-    // of their own now, 1141 and 1142, asleep until the company climbs into
-    // them. The tower musters nothing while the company breaks the ring
-    // below; each generator starts when the company reaches its storey.
-    // While the tower was one level of four floors both mustered from the
-    // first tick and sent their mages down to the ring.)
+    // (Both generators stand on storeys above the ground, levels of their
+    // own, 1141 and 1142, which would sleep until the company climbed into
+    // them. The campaign pack wakes both from the ring's on_load
+    // (westlands.fire, lib/sieges.lua), so the tower musters from the
+    // first tick and sends its mages down to the ring while the company
+    // breaks it, as it did while the tower was one level of four floors.)
     place_generator(w, FAMILY_TOWER, 2, 1, 28, 26, 3);
     place_generator(w, FAMILY_TOWER, 2, 2, 28, 30, 3);
 
