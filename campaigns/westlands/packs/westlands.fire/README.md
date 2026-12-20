@@ -129,6 +129,21 @@ Every other mission of stacked levels is one the company walks into (a
 descent, a delve, a tower or a climb), or one whose attackers stand in the
 entry level already: their levels wake when the company arrives.
 
+Measured on The Frozen Wall with the stand-in crew of eight at crew level 4,
+Gameplay Fixes and New Specials on, forty seeds: survivors at tick 600 read
+0.10 (0.05) when the wall was one map of three floors, 0.15 (0.08) with the
+foot asleep and 0.17 (0.11) with it woken; the crew's damage taken by then
+2,049, 1,916 and 1,917. The crew falls at the wall on every measure, so the
+survivors sit on their floor and cannot judge the level. Played on to tick
+6,000 (`scripts/westlands_playtest.sh`, the same crew, ten seeds), the
+crew is gone by tick 600 on nine runs of ten as one map (the last at tick
+1,500) and on eight woken (the other two at tick 900), and the Wild ends
+the run 34.0 strong on average as one map and 38.1 woken. The stand-in
+crew does not hold the posts: in the runs traced it walked off the ribbon
+and fell into the foot within its first 45 ticks, which wakes the foot
+without the pack, so these measures see the wake only in those ticks. A
+player who holds the wall meets the Wild only because the foot is woken.
+
 ## Networked play
 
 Campaign state is per-machine, like the campaign cursor: the host's camp

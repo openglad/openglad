@@ -14,7 +14,8 @@ before.
 1. **A level sleeps until someone from the players' side walks in.** Nothing in
    a sleeping level acts: no foe moves, no tent spawns, no script hook runs.
    From the moment it wakes it runs until the mission ends, whether or not
-   anybody is still inside.
+   anybody is still inside. A level script can wake a level itself, so a
+   mission whose foes come to the crew (a siege) wakes them from its start.
 2. **Stairs, holes and exit pads carry you to another level.** A staircase puts
    you on the matching stair of the level above or below. An air tile drops you
    onto the level below. An exit pad that leads to a level inside the mission
@@ -632,7 +633,12 @@ All 23 multi-floor levels (Westlands 13, Long Season 4, Concept 5, Imaginations
 The entry level is chosen by the rule of 3.4; the other floors become interior
 levels. Campaign scripts that named a floor name a level. The balance tables
 for these missions are measured again, because a mission now wakes one level at
-a time.
+a time. Of the 23 levels only one is staged as an attack on the crew: The
+Frozen Wall (Westlands 7), whose entry level wakes the wall's foot and
+galleries on its first tick (`og.wake_level`, from the campaign's pack), so the
+Wild climbs to the crew as it did. In every other one the crew goes to the
+foes (a descent, a delve, a tower, a climb) or the attackers stand in the
+entry level.
 
 ## 14. Removed
 
