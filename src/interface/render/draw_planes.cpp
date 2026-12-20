@@ -15,8 +15,8 @@
 DrawPlanes::DrawPlanes(GameWorld& level, bool whole_stack)
     : level_(&level)
 {
-    // A world with stacked floors draws its own floors, and so does the
-    // editor's level.
+    // A world with stacked floors draws its own floors, and so does a
+    // camera fixed on a floor.
     if (level.floor_count() > 1 || !whole_stack)
         return;
     const std::vector<og::mission::StackPlane> stack = og::mission::stack_of(level);

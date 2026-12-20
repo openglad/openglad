@@ -281,12 +281,12 @@ void publish_primary_render_sample(const viewscreen& view,
 // thief bomb (FAMILY_BOMB) is inert while its fuse burns — it must not
 // shake; its detonation spawns a FAMILY_EXPLOSION child (bomb_on_death)
 // which does. Render-only, gated on cfg "effects" screen_shake, and never
-// in the level editor's floor-override path. The caller saves topx/topy
-// first and restores them after the shaken draw.
+// in the level editor's draw or a floor-override camera. The caller saves
+// topx/topy first and restores them after the shaken draw.
 void apply_screen_shake(viewscreen& view, GameWorld& world,
                         const walker* controlob)
 {
-	if (view.editor_floor_override_ >= 0 ||
+	if (view.editor_floor_override_ >= 0 || view.editor_authoring_view_ ||
 	    !cfg.is_on("effects", "screen_shake"))
 		return;
 	const Sint32 camera_floor =
@@ -328,11 +328,12 @@ void apply_screen_shake(viewscreen& view, GameWorld& world,
 // Look-up hold: true while THIS viewport's player physically holds their
 // KEY_LOOKUP binding. Read at render time only (KEY_LOOKUP is client-side —
 // it never enters InputState or the wire), and never in the editor's
-// floor-override draw (the editor owns its own floor navigation). keystates_
-// can be null in headless/early-boot paths — treat as released.
+// draw or a floor-override camera (the editor owns its own level
+// navigation). keystates_ can be null in headless/early-boot paths — treat
+// as released.
 bool look_up_key_held(const viewscreen& view)
 {
-	if (view.editor_floor_override_ >= 0)
+	if (view.editor_floor_override_ >= 0 || view.editor_authoring_view_)
 		return false;
 	if (og::runtime::current_session == nullptr ||
 	    og::runtime::current_session->keystates_ == nullptr)
@@ -507,6 +508,12 @@ static float floor_glide_z_at(Sint32 i, Sint32 n, float from_eff, float to,
 
 GameWorld& viewscreen::shown_level(GameWorld& world) const
 {
+	// The level editor shows the level it edits (an index past the levels of
+	// `world`'s mission names none).
+	GameWorld* const edited =
+	    (editor_level_ >= 0) ? og::mission::level_at(world, editor_level_) : nullptr;
+	if (edited != nullptr)
+		return *edited;
 	if (control != nullptr && og::mission::tracks(world, control))
 	{
 		// A dead hero about to respawn is shown the level of the spot it
@@ -805,8 +812,8 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 	// pane's level asks).
 	GameWorld& vworld = shown_level(data->world());
 	shown_level_ = og::mission::index_of(vworld);
-	// The level editor edits one level at a time: it draws that level's own
-	// floors.
+	// A camera fixed on a floor draws that level's own floors; the level
+	// editor draws the stack of the level it edits, as play does.
 	const DrawPlanes planes(vworld, editor_floor_override_ < 0);
     interpolation_alpha = query_render_interpolation_alpha();
 
@@ -1492,9 +1499,10 @@ void viewscreen::draw_floor_effects(const DrawPlanes& planes, int floor)
 	// Stair direction affordance (B1): pulse an up/down chevron over the
 	// camera floor's PIX_ZSTAIR tiles, under the sprites. Core usability —
 	// deliberately NOT an "effects" cfg toggle — but never in the level
-	// editor (its floor-override path keeps authoring pixels untouched).
-	// Levels without stair tiles render byte-identically.
-	if (camera_pass && editor_floor_override_ < 0 &&
+	// editor (its authoring view keeps authoring pixels untouched) or a
+	// floor-override camera. Levels without stair tiles render
+	// byte-identically.
+	if (camera_pass && editor_floor_override_ < 0 && !editor_authoring_view_ &&
 	    draw_stair_overlays(this, pworld.grid_for_floor(plane.floor)))
 		TRACE("render", "stair_overlay floor=%d", floor);
 	// Cheap pass tests lead: cfg.is_on walks two string maps, and a

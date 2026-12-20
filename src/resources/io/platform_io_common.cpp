@@ -23,6 +23,7 @@
 #include <openglad/resources/gloader.h>
 #include <openglad/resources/gparser.h>
 #include <openglad/resources/level_file_io.h>
+#include <openglad/resources/level_selection.h>
 #include <openglad/resources/zip_api.h>
 
 #include <algorithm>
@@ -32,9 +33,12 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 // Path helpers (defined per-platform in platform_io.cpp or platform_headless.cpp)
 std::string get_user_path();
@@ -550,6 +554,14 @@ CampaignMutationError mutate_packaged_campaign(const std::string& campaign_id,
 // Level/campaign deletion
 // ---------------------------------------------------------------------------
 
+void remove_unpacked_level_files(int id, const std::string& grid)
+{
+    std::error_code ec;
+    std::filesystem::remove(std::format("{}temp/scen/scen{}.fss", get_user_path(), id), ec);
+    std::filesystem::remove(std::format("{}temp/pix/{}.png", get_user_path(), grid), ec);
+    std::filesystem::remove(std::format("{}temp/pix/{}_d0.png", get_user_path(), grid), ec);
+}
+
 // Delete this level from the mounted campaign
 void delete_level(int id)
 {
@@ -557,15 +569,30 @@ void delete_level(int id)
     if(campaign.size() == 0)
         return;
 
-    (void)mutate_packaged_campaign(campaign, campaign, [id] {
-        // Delete data file
-        std::string path = std::format("{}temp/scen/scen{}.fss", get_user_path(), id);
-        std::error_code ec;
-        std::filesystem::remove(path, ec);
-        // Delete terrain file
-        path = std::format("{}temp/pix/{}.png", get_user_path(),
-                           og::data::level_grid_name(id));
-        std::filesystem::remove(path, ec);
+    // The level's own files, and the interior levels of the mission it
+    // starts that no other mission of the package reaches. A level that does
+    // not load takes its canonical grid name.
+    std::vector<std::pair<int, std::string>> doomed = og::data::mission_level_files(id);
+    if (doomed.empty())
+        doomed.emplace_back(id, og::data::level_grid_name(id));
+    if (doomed.size() > 1)
+    {
+        std::set<int> reached_elsewhere;
+        for (const int other : list_levels_v())
+        {
+            if (other == id)
+                continue;
+            for (const auto& file : og::data::mission_level_files(other))
+                reached_elsewhere.insert(file.first);
+        }
+        std::erase_if(doomed, [id, &reached_elsewhere](const auto& file) {
+            return file.first != id && reached_elsewhere.contains(file.first);
+        });
+    }
+
+    (void)mutate_packaged_campaign(campaign, campaign, [&doomed] {
+        for (const auto& [number, grid] : doomed)
+            remove_unpacked_level_files(number, grid);
         return true;
     });
 

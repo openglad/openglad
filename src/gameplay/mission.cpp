@@ -202,6 +202,34 @@ GameWorld* Mission::add_level(std::unique_ptr<GameWorld> level)
     return &member;
 }
 
+std::unique_ptr<GameWorld> Mission::remove_level(GameWorld& level)
+{
+    const int index = index_of(level);
+    // rule: The entry level is never taken out of its mission, nor is a world that is no level of
+    //   it: remove_level refuses (null, nothing changes).
+    // tests: Mission.taking_a_level_out_moves_the_later_levels_down_with_their_flags_and_spots
+    if (index <= 0)
+        return nullptr;
+    assert(holder_ == root_ && "a level is taken out of its mission outside every level's scope");
+    const auto at = members_.begin() + (index - 1);
+    std::unique_ptr<GameWorld> removed = std::move(*at);
+    members_.erase(at);
+    // The awake flags of the levels after it move down one bit (index + 1 may be 32).
+    const std::uint64_t flags = awake_;
+    awake_ = static_cast<std::uint32_t>((flags & ((std::uint64_t{1} << index) - 1u)) |
+                                        ((flags >> (index + 1)) << index));
+    // rule: The levels after a level taken out move down one index with their arrival spots; a
+    //   level whose spot was never noted had none to take out.
+    // tests: Mission.taking_a_level_out_moves_the_later_levels_down_with_their_flags_and_spots
+    if (static_cast<std::size_t>(index) < arrival_spots_.size())
+        arrival_spots_.erase(arrival_spots_.begin() + index);
+    // The queued moves name levels by index, and the census and exits were made for the old list.
+    transfers_.clear();
+    routes_ = Routes{};
+    removed->mission_root_ = nullptr;
+    return removed;
+}
+
 void Mission::bind_member(GameWorld& member)
 {
     member.mission_root_ = root_;

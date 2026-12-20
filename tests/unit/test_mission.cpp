@@ -907,6 +907,53 @@ TEST_F(Mission, clearing_the_entry_level_drops_its_mission)
     EXPECT_EQ(1, og::mission::level_count(root()));
 }
 
+// The level editor's Ctrl+PageDown takes a level out of the mission it holds.
+// Break: erasing the level without moving the later levels' awake flags down
+// (the level after it reads as asleep); leaving the removed level's arrival
+// spot at its index (the level after it takes the removed one's spot).
+TEST_F(Mission, taking_a_level_out_moves_the_later_levels_down_with_their_flags_and_spots)
+{
+    walker* hero = spawn(root(), 0, 64, 64);
+    GameWorld& second = add_level(2);
+    GameWorld& third = add_level(3);
+    GameWorld& fourth = add_level(4);
+    walker* in_third = spawn(third, 1, 320, 320);
+    ASSERT_TRUE(og::mission::move_now(*hero, fourth, 64, 64));
+    tick();
+    ASSERT_TRUE(og::mission::is_awake(fourth));
+    ASSERT_FALSE(og::mission::is_awake(second));
+    ASSERT_FALSE(og::mission::is_awake(third));
+    mission().set_arrival_spots({std::nullopt, og::mission::ArrivalSpot{2, 2, 16, 16},
+                                 og::mission::ArrivalSpot{3, 3, 16, 16},
+                                 og::mission::ArrivalSpot{4, 4, 16, 16}});
+
+    EXPECT_EQ(nullptr, mission().remove_level(root())) << "the entry level stays";
+    GameWorld stranger(5u);
+    EXPECT_EQ(nullptr, mission().remove_level(stranger));
+    EXPECT_EQ(4, mission().level_count());
+
+    std::unique_ptr<GameWorld> removed = mission().remove_level(third);
+    ASSERT_EQ(&third, removed.get());
+    EXPECT_EQ(nullptr, removed->mission_root()) << "a lone world once out";
+    EXPECT_TRUE(in_list(removed->oblist, in_third)) << "its objects go with it";
+    EXPECT_EQ(3, mission().level_count());
+    EXPECT_EQ(&second, og::mission::level_at(root(), 1));
+    EXPECT_EQ(&fourth, og::mission::level_at(root(), 2));
+    EXPECT_EQ(nullptr, og::mission::level_by_id(root(), 3));
+    EXPECT_TRUE(og::mission::is_awake(fourth)) << "the awake flag moves down with its level";
+    EXPECT_FALSE(og::mission::is_awake(second));
+    const og::mission::ArrivalSpot* spot = mission().arrival_spot(2);
+    ASSERT_NE(nullptr, spot);
+    EXPECT_EQ(4, spot->x) << "the spot moves down with its level";
+    EXPECT_EQ(nullptr, mission().arrival_spot(3));
+
+    // A level past the noted spots has none to take out.
+    mission().set_arrival_spots({std::nullopt});
+    EXPECT_NE(nullptr, mission().remove_level(fourth));
+    EXPECT_EQ(2, mission().level_count());
+    EXPECT_EQ(nullptr, mission().arrival_spot(1));
+}
+
 // A carry hands the Mission object itself to the new root, so whatever it
 // holds goes along (a field added to the class later included): its levels,
 // which of them are awake, the moves queued and the outcome of the last ones,

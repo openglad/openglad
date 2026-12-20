@@ -32,6 +32,10 @@ class SaveData;
 class cfg_store;
 struct LevelDataHooks;
 namespace og::sim { class SimEventLog; }
+namespace og::data {
+enum class MissionLoadMode : std::uint8_t;
+struct MissionLoadReport;
+}
 
 #include <openglad/gameplay/pixie_data.h>
 #include <openglad/gameplay/walker.h>
@@ -224,7 +228,14 @@ public:
                      og::gameplay::ILevelVisuals* visuals);
     ~LevelRuntimeData();
 
+    // Loads level world().id and its mission strictly, as play does: any
+    // broken link fails the load.
     bool load();
+    // The same load with the mission loader's mode, its report written to
+    // `report` (when not null): the level editor opens a mission leniently,
+    // a broken link dropped and named in the report, whose member_metadata
+    // holds every other level's grid name and description.
+    bool load(og::data::MissionLoadMode mode, og::data::MissionLoadReport* report);
     bool save();
     [[nodiscard]] IoError save_with_error();
     [[nodiscard]] IoError load_with_error();
