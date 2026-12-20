@@ -700,7 +700,7 @@ TEST_F(MissionPlay, the_pad_out_opens_only_when_the_last_foe_dies_and_the_win_ke
     {
         kill(foe_of(id));
         s_->step();
-        EXPECT_EQ(0, root().level_done) << "the foe of the sleeping fourth level lives";
+        ASSERT_EQ(0, root().level_done) << "the foe of the sleeping fourth level lives";
     }
     walker* walker_hero = hero(kWalkerId);
     ASSERT_TRUE(og::mission::move_now(*walker_hero, level(kFar), 64, 64));
