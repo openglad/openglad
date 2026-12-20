@@ -537,6 +537,41 @@ TEST(MissionNet, a_record_naming_a_level_out_of_range_is_dropped)
     EXPECT_TRUE(mirror.level(1).oblist.empty());
 }
 
+// A respawn anchor whose level index is not below the mission's level count
+// crosses the wire as it was written, and the apply drops it as it drops such
+// a record: the anchors after it close up, so every anchor the mirror keeps
+// stands in one of its levels (a script asking for one answers that level).
+// Break: apply_mode_state copying every carried anchor (the mirror keeps three
+// anchors, the second naming a level it does not hold).
+TEST(MissionNet, a_respawn_anchor_naming_a_level_out_of_range_is_dropped)
+{
+    MissionSide host({2});
+    og::sim::RespawnState& written = host.root().respawn;
+    const short xs[] = {96, 128, 160};
+    const std::uint8_t levels[] = {0, 2, 1};
+    written.anchor_count[1] = 3;
+    for (int i = 0; i < 3; ++i)
+    {
+        written.anchor_x[1][i] = xs[i];
+        written.anchor_y[1][i] = 64;
+        written.anchor_level[1][i] = levels[i];
+    }
+    const WorldSnapshot keyframe = og::sim::deserialize_snapshot(og::sim::serialize_snapshot(
+        host.run([&] { return og::sim::capture_keyframe_snapshot(host.root()); })));
+    ASSERT_EQ(3, keyframe.respawn.anchor_count[1]);
+    EXPECT_EQ(2, keyframe.respawn.anchor_level[1][1]);
+
+    MissionSide mirror({2});
+    EXPECT_TRUE(og::sim::apply_snapshot(mirror.root(), keyframe));
+    const og::sim::RespawnState& kept = mirror.root().respawn;
+    ASSERT_EQ(2, kept.anchor_count[1]);
+    EXPECT_EQ(96, kept.anchor_x[1][0]);
+    EXPECT_EQ(0, kept.anchor_level[1][0]);
+    EXPECT_EQ(160, kept.anchor_x[1][1]);
+    EXPECT_EQ(64, kept.anchor_y[1][1]);
+    EXPECT_EQ(1, kept.anchor_level[1][1]);
+}
+
 // A keyframe of another mission than the mirror's (here a level of another
 // number) is refused whole: nothing of it is applied, and the client counts
 // it as a strike until the session ends as unrecoverably out of step.
@@ -615,8 +650,8 @@ TEST(MissionNet, a_keyframe_whose_level_has_another_grid_size_strikes)
 // code reads where a walker stands; the settings the mirror holds itself (the
 // completed levels, from its own save) reach every level too, after the
 // level scopes of the apply have handed the mission's state back and forth.
-// Break: apply_snapshot without its hand_settings call (the scopes move the
-// completed set into each level and back out, leaving the level none).
+// Break: the level scope's hand-over not copying the settings (each level of
+// the apply is entered under its scope after the entry level took them).
 TEST(MissionNet, a_snapshot_hands_the_sessions_settings_to_every_level_of_the_mirror)
 {
     MissionSide host({2, 3});

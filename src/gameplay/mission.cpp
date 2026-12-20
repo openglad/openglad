@@ -1250,6 +1250,7 @@ MissionLevelScope::MissionLevelScope(GameWorld& level)
     //   keep them)
     // tests: Mission.a_scope_hands_the_missions_state_to_the_level_and_back
     // tests: Mission.a_scope_copies_the_settings_so_both_levels_keep_them
+    // tests: MissionNet.a_snapshot_hands_the_sessions_settings_to_every_level_of_the_mirror
     if (holder_ != entered_)
         hand_over(*holder_, level);
     // rule: (the same rule: the level entered holds the state until the scope ends)

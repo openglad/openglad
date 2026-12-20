@@ -467,6 +467,44 @@ TEST_F(ConceptCampaignTest, demo_level_entities_stand_on_passable_ground)
     }
 }
 
+// A stair carries whoever stands on it and did not arrive by it, so a living
+// placed on one is carried off as soon as it acts and never stands where its
+// level put it (602's skeleton once stood on the stair under the glass and
+// went up to the glass at once, and the hero who dropped in was nudged off
+// the landing). No mission places a living on a stair cell of its level.
+// Break: build_glasshouse putting the skeleton back on the stair at (10, 8).
+TEST_F(ConceptCampaignTest, no_mission_places_a_living_on_a_stair)
+{
+    int livings = 0;
+    int foes = 0;
+    for (const ShippedDemoLevel& expected : kDemoLevels)
+    {
+        SCOPED_TRACE("scen" + std::to_string(expected.id));
+        foes += expected.team1_livings;
+        LoadedConceptLevel fx(expected.id);
+        ASSERT_TRUE(fx.loaded);
+        for (GameWorld* level : mission_levels(fx.world()))
+        {
+            const PixieData& g = level->grid;
+            for (const auto& uptr : level->oblist)
+            {
+                walker* const ob = uptr.get();
+                if (ob == nullptr || ob->query_order() != Order::Living)
+                    continue;
+                ++livings;
+                const int tx = (ob->xpos() + ob->sizex() / 2) / GRID_SIZE;
+                const int ty = (ob->ypos() + ob->sizey() / 2) / GRID_SIZE;
+                ASSERT_TRUE(tx >= 0 && ty >= 0 && tx < g.w && ty < g.h);
+                const unsigned char tile = g.data[static_cast<std::size_t>(tx + ty * g.w)];
+                EXPECT_TRUE(tile != PIX_ZSTAIR_UP && tile != PIX_ZSTAIR_DOWN)
+                    << "family " << static_cast<int>(ob->family()) << " stands on the stair at ("
+                    << tx << ", " << ty << ") of level " << level->id;
+            }
+        }
+    }
+    EXPECT_GE(livings, foes) << "every seeded foe of every mission was looked at";
+}
+
 // ---------------------------------------------------------------------------
 // The Ninefold Court's embedded level script (the scripting showcase).
 // ---------------------------------------------------------------------------

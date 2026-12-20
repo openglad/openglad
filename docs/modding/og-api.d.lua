@@ -809,7 +809,7 @@
 ---@field rejoin_obmap fun(entity: og.Walker) # og.rejoin_obmap(ent): put a walker that a kit took out of the collision table back in at its current spot (never a dead, dormant, hidden or ignored one).
 ---@field release_possession fun(entity: og.Walker): og.Walker? # og.release_possession(ent) -> the rider, or nil when `ent` (either side) was not in a possession.
 ---@field remaining_foes fun(entity: og.Walker): integer
----@field respawn_anchor fun(team: integer, i: integer): integer, integer # og.respawn_anchor(team, i) — anchor i (0-based) for a team as x, y; errors when i is outside the recorded count.
+---@field respawn_anchor fun(team: integer, i: integer): integer, integer, integer # og.respawn_anchor(team, i) — anchor i (0-based) for a team as x, y and the number of the level of the mission its start marker stands in; errors when i is ou...
 ---@field respawn_anchor_count fun(team: integer): integer # og.respawn_anchor_count(team) — authored start-marker anchors recorded for a team (filled at CTF init / the first scripted tick).
 ---@field respawn_pending fun(entity: og.Walker): boolean # og.respawn_pending(ent) — true while an engine respawn entry (player revive or AI replacement) is queued for this entity id.
 ---@field respawn_pending_count fun(team: integer): integer # og.respawn_pending_count(team) — queued entries for a team (error outside [0, 3]).

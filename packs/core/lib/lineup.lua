@@ -715,6 +715,9 @@ end
 -- fallback, same as the CTF port). When every anchor is blocked — a
 -- camped spawn line must never stall respawns — a bounded ring walk
 -- around each anchor in index order takes the first clear tile instead.
+-- In a mission an anchor may stand in another level than the walker: the
+-- walker is sent there with the moves between levels (in a lone level
+-- every anchor is the walker's own, so the calls are those of old).
 local function place_at_anchor(w, team, cursor_slot, allow_teleport)
   local final_x = -1
   local final_y = 0
@@ -731,11 +734,23 @@ local function place_at_anchor(w, team, cursor_slot, allow_teleport)
     -- tests: SemLineup.a_team_off_the_score_range_gets_no_anchor
     if team < C.SCORE_TEAM_COUNT then
       local count = og.respawn_anchor_count(team)
+      local here = w:level_id()
       -- plumbing: rotation and ring-walk loops; rules above and below
       for _ = 1, count do
         local cursor = og.mode_get(cursor_slot)
         og.mode_set(cursor_slot, cursor + 1)
-        local ax, ay = og.respawn_anchor(team, og.mod(cursor, count))
+        local ax, ay, level = og.respawn_anchor(team, og.mod(cursor, count))
+        -- rule: In a mission an anchor whose start marker stands in another level than the walker
+        --   is taken unprobed: the walker is sent there (w:send_to_level, moved with the other
+        --   moves between levels, whose landing search finds the nearest clear spot), and the
+        --   placement answers what the send answers. A move the landing refuses (nothing clear
+        --   within four rings) leaves the walker where it was: no ring walk and no teleport
+        --   follow. An anchor of the walker's own level is probed as in a lone level.
+        -- tests: MissionScripts.lineup_places_a_walker_at_an_anchor_in_another_level
+        -- tests: MissionScripts.a_refused_move_to_an_anchor_in_another_level_leaves_the_walker_where_it_was
+        if level ~= here then
+          return w:send_to_level(level, ax, ay)
+        end
         -- rule: Respawn/fill placement rotates through the team's anchors from the mode-var cursor
         --   (advancing it for every probe) and takes the first clear one. Here:
         --   `spawn_spot_clear(anchor)`.
@@ -758,7 +773,9 @@ local function place_at_anchor(w, team, cursor_slot, allow_teleport)
         -- Ring fallback, RNG-free and probe-eats-safe like the rotation
         -- above. Rings cap at 3 tiles: past that the caller's own
         -- fallback (engine revive-in-place, or the blocked-fire retry
-        -- cadence) is the honest answer.
+        -- cadence) is the honest answer. Every anchor reached here stands
+        -- in the walker's own level: the rotation visits each anchor once
+        -- and takes one of another level.
         -- plumbing: rotation and ring-walk loops; rules above
         for r = 1, 3 do
           -- plumbing: rotation and ring-walk loops; rules above

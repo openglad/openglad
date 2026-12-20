@@ -641,23 +641,18 @@ void adopt_display_session_settings(screen& server_screen,
 }
 
 // The session the authoritative world of a transport shadow runs in: no
-// display, no legacy globals, the display's view count, and the display
-// session's difficulty. On the display-seed path the authority loads the
-// mission itself (load_saved_game scales the placed walkers of every level to
-// its session's difficulty) and the display keyframe then replaces the entry
-// level's walkers only, so an interior level's foes are scaled as the
-// player's are only if the two sessions agree.
-std::unique_ptr<og::runtime::GameSession> make_authority_session(
-    const og::runtime::GameSession& display,
-    short numviews)
+// display, no legacy globals, the display's view count. On the display-seed
+// path the authority loads the mission itself and the display's keyframe
+// then replaces the walkers, grid and clocks of every level of it (the
+// keyframe carries every level), so each foe the authority runs has the
+// display's hit points and id whatever difficulty its own load scaled to.
+std::unique_ptr<og::runtime::GameSession> make_authority_session(short numviews)
 {
     og::runtime::GameSession::Config server_cfg;
     server_cfg.numviews = numviews;
     server_cfg.create_display = false;
     server_cfg.install_legacy_globals = false;
-    auto authority = std::make_unique<og::runtime::GameSession>(server_cfg);
-    authority->current_difficulty_ = display.current_difficulty_;
-    return authority;
+    return std::make_unique<og::runtime::GameSession>(server_cfg);
 }
 
 void apply_palette_id(screen& gameplay_screen, std::uint8_t palette_id)
@@ -2348,7 +2343,7 @@ void reset_local_transport_shadow(GameSession& session,
     }
 
     runtime->server_session =
-        make_authority_session(session, gameplay_screen.numviews);
+        make_authority_session(gameplay_screen.numviews);
     runtime->server_session->isolated_company_session_ =
         runtime->isolated_company;
     const std::shared_ptr<og::sim::InProcessTransport>
@@ -2671,7 +2666,7 @@ void reset_network_host_transport_shadow(
     runtime->server_transport->accept_connections();
 
     runtime->server_session =
-        make_authority_session(session, gameplay_screen.numviews);
+        make_authority_session(gameplay_screen.numviews);
 
     // This machine's local seats are the lobby bindings on the loopback peer,
     // in local_slot order. Each binding carries the session's explicit

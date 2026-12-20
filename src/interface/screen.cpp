@@ -372,8 +372,15 @@ bool dispatch_game_flow_screen_events(screen& self,
                 self.redrawme = 1;
                 break;
             case og::sim::EventKind::DamageTile:
-                self.damage_tile(static_cast<short>(ev.a),
-                                 static_cast<short>(ev.b));
+                // The tile is damaged in the level of the mission the event
+                // happened in (docs/multi-level-design.md section 10), as the
+                // server damages it; an index the mission lacks is dropped.
+                if (GameWorld* const level =
+                        og::mission::level_at(self.world(), static_cast<int>(ev.level)))
+                {
+                    level->damage_tile(static_cast<short>(ev.a),
+                                       static_cast<short>(ev.b));
+                }
                 break;
             case og::sim::EventKind::None:
             case og::sim::EventKind::PlaySound:

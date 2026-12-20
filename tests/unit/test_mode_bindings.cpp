@@ -753,8 +753,9 @@ TEST(ModeBindings, respawn_anchors_read_back_and_validate)
         "    og.log('counts', og.respawn_anchor_count(0),\n"
         "           og.respawn_anchor_count(1),\n"
         "           og.respawn_anchor_count(2))\n"
-        "    local x, y = og.respawn_anchor(0, 1)\n"
+        "    local x, y, level = og.respawn_anchor(0, 1)\n"
         "    og.log('anchor', x, y)\n"
+        "    og.log('anchor level', level == og.level_id(), level)\n"
         "    local ok1 = pcall(og.respawn_anchor, 0, 2)\n"
         "    local ok2 = pcall(og.respawn_anchor_count, 5)\n"
         // The reader's OWN team guard, which is not the counter's: a team
@@ -768,9 +769,36 @@ TEST(ModeBindings, respawn_anchors_read_back_and_validate)
         "    og.log('lo', e4)\n");
     EXPECT_TRUE(fx.logged("counts\t2\t1\t0"));
     EXPECT_TRUE(fx.logged("anchor\t192\t96"));
+    EXPECT_TRUE(fx.logged("anchor level\ttrue\t" + std::to_string(fx.world().id)))
+        << "a lone level's anchors stand in the level being run";
     EXPECT_TRUE(fx.logged("errs\t0\t0\t0\t0"));
     EXPECT_TRUE(fx.logged("team 5 out of range [0, 3]")) << fx.script_errors();
     EXPECT_TRUE(fx.logged("team -1 out of range [0, 3]")) << fx.script_errors();
+}
+
+// An anchor whose level index names no level of the mission is a script error
+// that says so, and the anchors beside it still read back. The scan and a
+// snapshot's apply keep no such anchor, so the world is written by hand here.
+// Break: og.respawn_anchor answering the level's number unchecked (a read
+// through a null level).
+TEST(ModeBindings, an_anchor_naming_no_level_of_the_mission_is_a_script_error)
+{
+    ModeBindingsWorld fx;
+    fx.spawn_marker(0, 128, 96);
+    fx.spawn_marker(0, 192, 96);
+    og::sim::respawn_scan_anchors(fx.world());
+    fx.world().respawn.anchor_level[0][1] = 7;
+    fx.run_on_load(
+        "    local x, y, level = og.respawn_anchor(0, 0)\n"
+        "    og.log('first', x, y, level == og.level_id())\n"
+        "    local ok, err = pcall(og.respawn_anchor, 0, 1)\n"
+        "    og.log('second', ok and 1 or 0)\n"
+        "    og.log('why', err)\n");
+    EXPECT_TRUE(fx.logged("first\t128\t96\ttrue")) << fx.script_errors();
+    EXPECT_TRUE(fx.logged("second\t0")) << fx.script_errors();
+    EXPECT_TRUE(fx.logged("anchor 1 of team 0 names level index 7, which the mission does "
+                          "not hold"))
+        << fx.script_errors();
 }
 
 TEST(ModeBindings, spawn_spot_clear_probes_without_eating)

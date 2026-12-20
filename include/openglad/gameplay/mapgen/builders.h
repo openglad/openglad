@@ -251,7 +251,9 @@ bool scatter_decor(StackDraft& draft, std::uint32_t seed, int storey, int tx0,
 // Stair alignment + clearance: every floor boundary has >= 1 vertically
 // aligned UP/DOWN pair (when require_every_boundary), and no immobile post
 // (ACT_GUARD, generator, blocking decor) seals a stair cell or its
-// 4-neighborhood arrival cells on either floor of a pair.
+// 4-neighborhood arrival cells on either floor of a pair, and no living is
+// placed on a stair that leads to another floor or level (it would be
+// carried off at once).
 [[nodiscard]] std::vector<std::string> audit_stairs(
     GameWorld& world, bool require_every_boundary = true);
 // Fall lines: any AIR cell a ground walker can step into must land its

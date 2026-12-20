@@ -1256,7 +1256,9 @@ TEST(SemScriptMode, a_negative_respawn_anchor_index_is_refused)
     EXPECT_EQ((std::vector<std::string>{"r", "false"}), fx.logged("r")) << fx.script_errors();
     EXPECT_TRUE(fx.logged_line("og.respawn_anchor: index -1 out of range [0, 1]"))
         << fx.script_errors();
-    EXPECT_EQ((std::vector<std::string>{"a0", "128", "96"}), fx.logged("a0"));
+    EXPECT_EQ((std::vector<std::string>{"a0", "128", "96", std::to_string(fx.world().id)}),
+              fx.logged("a0"))
+        << "x, y and the number of the anchor's level";
 }
 
 // ===========================================================================

@@ -211,7 +211,9 @@ void build_glasshouse()
     og::mapgen::paint_rect(d.grid(1), 6, 4, 15, 11, PIX_GLASS); // see-through floor
     og::mapgen::stair_pair(d, 0, 10, 8);                         // drop in on them
     put(d, Order::Special, FAMILY_RESERVED_TEAM, 0, 1, 3, 3);   // start on the glass
-    put(d, Order::Living, FAMILY_SKELETON, 1, 0, 10, 8); // foe below the glass
+    // The foe below the glass, beside the stair: seen from above, and the
+    // stair's landing free for whoever drops in.
+    put(d, Order::Living, FAMILY_SKELETON, 1, 0, 11, 8);
     put(d, Order::Treasure, FAMILY_EXIT, 0, 0, 18, 12);  // exit below
     save_mission_files(d, 602, "Glasshouse",
                        {"Spot the foe through the glass,", "then drop in to finish it."});
@@ -541,7 +543,8 @@ void self_check_level(const ExpectedLevel& ex)
     }
 
     // Stair audit: each stack link reachable through at least one aligned
-    // UP/DOWN pair, and no stair sealed by an immobile post; footing audit:
+    // UP/DOWN pair, no stair sealed by an immobile post, and no living placed
+    // on a stair (it would be carried off at once); footing audit:
     // every authored entity stands on ground its own footprint can occupy,
     // and no ground troop spawns over air.
     std::vector<std::string> errors =
