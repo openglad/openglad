@@ -46,6 +46,7 @@
 #include <filesystem>
 #include <format>
 #include <initializer_list>
+#include <iterator>
 #include <list>
 #include <memory>
 #include <set>
@@ -246,15 +247,12 @@ private:
 // A team-0 hero of `root` moved into `member` wakes it at the end of the
 // root's next tick, and the member takes its first turn on the tick after:
 // the member is a level of the root's mission and runs with it.
-void expect_member_runs(GameWorld& root, GameWorld& member, walker* hero = nullptr)
+void expect_member_runs(GameWorld& root, GameWorld& member)
 {
-    if (hero == nullptr)
-    {
-        hero = root.add_ob(Order::Living, FAMILY_SOLDIER);
-        ASSERT_NE(nullptr, hero);
-        hero->set_team_num(0);
-        hero->setxy(64, 128);
-    }
+    walker* hero = root.add_ob(Order::Living, FAMILY_SOLDIER);
+    ASSERT_NE(nullptr, hero);
+    hero->set_team_num(0);
+    hero->setxy(64, 128);
     ASSERT_FALSE(og::mission::is_awake(member));
     ASSERT_TRUE(og::mission::move_now(*hero, member, 64, 128));
     root.tick();
@@ -622,7 +620,11 @@ TEST_F(MissionFiles, the_level_lists_leave_interior_levels_out_and_the_full_list
     EXPECT_TRUE(has(all, 9731));
     EXPECT_TRUE(has(all, 9732));
     EXPECT_TRUE(has(all, 9733));
-    EXPECT_EQ(levels_v.size() + 1, all.size()) << "the full list adds only the interior level";
+    // The full list less the interior levels, in the same order.
+    std::vector<int> playable;
+    std::copy_if(all.begin(), all.end(), std::back_inserter(playable),
+                 [](int id) { return !og::data::level_is_interior(id); });
+    EXPECT_EQ(playable, levels_v);
     EXPECT_TRUE(std::is_sorted(levels_v.begin(), levels_v.end()));
     EXPECT_TRUE(std::is_sorted(all.begin(), all.end()));
 }
@@ -1054,14 +1056,7 @@ TEST_F(MissionFiles, adopting_a_staged_mission_carries_it_with_the_staged_settin
     EXPECT_EQ(gameplay_fixes, member->gameplay_fixes);
     EXPECT_EQ(control_policy, member->control_policy);
 
-    walker* host = nullptr;
-    for (const auto& ob : dst.oblist)
-    {
-        if (ob->query_order() == Order::Living && ob->stats()->name == "Host")
-            host = ob.get();
-    }
-    ASSERT_NE(nullptr, host);
-    expect_member_runs(dst, *member, host);
+    expect_member_runs(dst, *member);
 }
 
 // --- The exits of a mission --------------------------------------------------
