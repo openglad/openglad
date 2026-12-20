@@ -47,6 +47,7 @@
 #include <initializer_list>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -611,8 +612,11 @@ TEST(MissionNet, a_keyframe_whose_level_has_another_grid_size_strikes)
 
 // The session's settings ride the snapshot in the entry level's state, and
 // the apply hands them to every other level of the mirror, which drawing
-// code reads where a walker stands.
-// Break: apply_snapshot without its hand_settings call.
+// code reads where a walker stands; the settings the mirror holds itself (the
+// completed levels, from its own save) reach every level too, after the
+// level scopes of the apply have handed the mission's state back and forth.
+// Break: apply_snapshot without its hand_settings call (the scopes move the
+// completed set into each level and back out, leaving the level none).
 TEST(MissionNet, a_snapshot_hands_the_sessions_settings_to_every_level_of_the_mirror)
 {
     MissionSide host({2, 3});
@@ -624,6 +628,8 @@ TEST(MissionNet, a_snapshot_hands_the_sessions_settings_to_every_level_of_the_mi
     host.root().respawn_mode = 1;
     host.root().timer_wait = 7;
     MissionSide mirror({2, 3});
+    mirror.root().completed_levels = {1, 4, 9};
+    ASSERT_TRUE(mirror.level(1).completed_levels.empty()) << "the set the level was loaded with";
     ASSERT_NE(host.root().difficulty, mirror.level(1).difficulty);
     ASSERT_NE(host.root().new_specials, mirror.level(1).new_specials);
     ASSERT_NE(host.root().gameplay_fixes, mirror.level(1).gameplay_fixes);
@@ -644,6 +650,7 @@ TEST(MissionNet, a_snapshot_hands_the_sessions_settings_to_every_level_of_the_mi
         EXPECT_EQ(2, level.generator_rate);
         EXPECT_EQ(1, level.respawn_mode);
         EXPECT_EQ(7, static_cast<int>(level.timer_wait));
+        EXPECT_EQ((std::set<int>{1, 4, 9}), level.completed_levels);
     }
 }
 
