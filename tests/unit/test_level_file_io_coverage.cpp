@@ -494,7 +494,15 @@ TEST_F(LevelFileIoCoverage, tower_skim_rejects_every_torn_record_shape)
     expect_bytes({'B', 'A', 'D', 10}, false); // bad header
     expect_bytes({'F', 'S', 'S'}, false); // missing version
     expect_bytes({'F', 'S', 'S', 1}, false); // too old
-    expect_bytes({'F', 'S', 'S', 12}, false); // too new
+    // A whole one-floor record, refused for its version alone: one past the
+    // newest this build reads (12). The same record at version 10 is read.
+    std::vector<std::uint8_t> too_new = tower_v10_header();
+    append_native(too_new, std::int16_t{0}); // no objects
+    too_new.push_back(0); // no description lines
+    too_new.push_back(1); // one floor
+    expect_bytes(too_new, true);
+    too_new[3] = 13;
+    expect_bytes(too_new, false); // too new
     expect_bytes({'F', 'S', 'S', 9}, true); // pre-v10 means one floor
 
     std::vector<std::uint8_t> bytes = {'F', 'S', 'S', 10};

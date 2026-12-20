@@ -10,8 +10,11 @@
 
 #include <openglad/core/constants.h>
 #include <openglad/core/decordefs.h>
+#include <openglad/core/order.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/core/util.h>
+#include <openglad/gameplay/gameplay_context.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/pixie_data.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/game_world.h>
@@ -24,6 +27,7 @@ bool write_pixie_png(const char* filepath, const PixieData& data);
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstdio>
 #include <cstddef>
 #include <cstdint>
@@ -60,7 +64,16 @@ using og::data::LevelFileMetadata;
 // decor plane is empty, so decor-free levels re-save byte-identical (the
 // parity/round-trip pin), and old engines refuse v11 cleanly instead of
 // silently dropping blocking decor.
-constexpr char kScenarioVersion = 11;
+//
+// v12 adds the level's two stack links of a mission of several levels
+// (docs/multi-level-design.md 3.1): after the v11 tail (a floor count that
+// must be 1 and its one decor flag) six little-endian i16s, below_id,
+// below_dx, below_dy, above_id, above_dx, above_dy. An id of 0 or less is no
+// link (read back as -1 with offset 0). The per-object floor and height bytes
+// are written as 0 and not read. The writer emits v12 only for a level with
+// a stack link and otherwise keeps the v11/v10/v9 cascade, so every level
+// without one saves to the same bytes as before.
+constexpr char kScenarioVersion = 12;
 constexpr short kMaxScenarioObjects = 4096;
 
 bool rw_read_exact_or_log(og::io::OgFile& file, void* dst, size_t size,
@@ -119,6 +132,25 @@ void set_error(LevelFileIoError* out_error, LevelFileIoError err)
 {
     if (out_error != nullptr)
         *out_error = err;
+}
+
+// A stack link as a version-12 file holds it: an id of 0 or less is no link,
+// with no offset.
+GameWorld::StackLink read_stack_link(short level_id, short dx, short dy)
+{
+    if (level_id <= 0)
+        return GameWorld::StackLink{};
+    return GameWorld::StackLink{level_id, dx, dy};
+}
+
+// A stack link as the writer writes it: a link to a number of the reserved
+// import band (no file has one) is written as no link.
+GameWorld::StackLink written_stack_link(const GameWorld::StackLink& link)
+{
+    if (!link.present() || (link.level_id >= kImportedInteriorLevelFirst &&
+                            link.level_id <= kImportedInteriorLevelLast))
+        return GameWorld::StackLink{};
+    return link;
 }
 
 bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
@@ -308,8 +340,9 @@ bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
         // left every upper-story object bucketed on floor 0 — a never-moving
         // treasure there (a tower top-story EXIT) was uneatable from its own
         // floor, and a hold-post guard was a collision ghost. v<10 objects
-        // stay on floor 0 and take the identical code path.
-        if (version >= 10)
+        // stay on floor 0 and take the identical code path. A v12 file is
+        // one level: its objects' floor and height bytes are not read.
+        if (version >= 10 && version < 12)
         {
             new_guy->set_floor(static_cast<short>(
                 static_cast<unsigned char>(reserved[0])));
@@ -427,7 +460,38 @@ bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
     {
         unsigned char fc = 1;
         READ_OR_FAIL(&fc, 1, 1);
+        // A version-12 file is one level of a mission: its floor count is 1.
+        if (version >= 12 && fc != 1)
+        {
+            Log("A version-12 level must hold one floor, not {}\n",
+                static_cast<int>(fc));
+            err = LevelFileIoError::ParseFailed;
+            return false;
+        }
         loaded_floor_count = (fc < 1) ? 1 : static_cast<short>(fc);
+    }
+
+    // v11: uint8 decor_present[floor_count] right after the floor_count byte.
+    // The rest of the file's tail is read here too, before the grid planes
+    // (which come from separate PNGs), so a level whose grid is missing in
+    // the editor's lenient load still keeps its stack links.
+    std::vector<unsigned char> decor_present;
+    if (version >= 11)
+    {
+        decor_present.assign(static_cast<std::size_t>(loaded_floor_count), 0);
+        READ_OR_FAIL(decor_present.data(), 1,
+                     static_cast<std::size_t>(loaded_floor_count));
+    }
+
+    // v12: the stack links. Older files have none.
+    world.below_link = GameWorld::StackLink{};
+    world.above_link = GameWorld::StackLink{};
+    if (version >= 12)
+    {
+        std::array<short, 6> links{};
+        READ_OR_FAIL(links.data(), sizeof(short), links.size());
+        world.below_link = read_stack_link(links[0], links[1], links[2]);
+        world.above_link = read_stack_link(links[3], links[4], links[5]);
     }
 
     // Now read the grid file...
@@ -501,20 +565,15 @@ bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
     }
 
     // v11: decor planes. The file carries uint8 decor_present[floor_count]
-    // immediately after the floor_count byte (nothing else is read from the
-    // .fss stream between there and here — grids come from separate PNGs —
-    // so consuming the flags after the grid block is stream-equivalent), then
-    // each flagged floor loads "{grid}_dN.png". Hostile-file hardening
-    // (mirrors the editor's out-of-range grid clamp / ani_count posture):
-    // planes whose dims mismatch the floor's grid are dropped with a log, and
-    // any byte >= DECOR_MAX clamps to DECOR_NONE. v2..v10 files never reach
-    // this arm, so their decor planes stay invalid — byte-identical behavior.
+    // immediately after the floor_count byte (read above, with the rest of
+    // the tail), then each flagged floor loads "{grid}_dN.png". Hostile-file
+    // hardening (mirrors the editor's out-of-range grid clamp / ani_count
+    // posture): planes whose dims mismatch the floor's grid are dropped with a
+    // log, and any byte >= DECOR_MAX clamps to DECOR_NONE. v2..v10 files never
+    // reach this arm, so their decor planes stay invalid — byte-identical
+    // behavior.
     if (version >= 11)
     {
-        std::vector<unsigned char> decor_present(
-            static_cast<std::size_t>(loaded_floor_count), 0);
-        READ_OR_FAIL(decor_present.data(), 1,
-                     static_cast<std::size_t>(loaded_floor_count));
         for (int f = 0; f < loaded_floor_count; ++f)
         {
             if (decor_present[static_cast<std::size_t>(f)] == 0)
@@ -727,11 +786,23 @@ bool write_scenario_payload(og::io::OgFile& outfile,
     // v10/v9 downgrade above keeps decor-free levels emitting today's exact
     // bytes (protects the parity scenarios and every editor round-trip).
     const bool has_decor = world_has_decor(world);
-    char temp_version = has_decor
-        ? static_cast<char>(11)
-        : ((world.is_multifloor() || has_npc_extras)
-               ? static_cast<char>(10)
-               : static_cast<char>(9));
+    // One more rung on top: v12 for a level with a stack link (a link to the
+    // reserved import band is written as none, so it does not count). A
+    // level that still holds several floors keeps today's format, which has
+    // no room for links: those are not written.
+    const GameWorld::StackLink below_link = written_stack_link(world.below_link);
+    const GameWorld::StackLink above_link = written_stack_link(world.above_link);
+    const bool has_link = below_link.present() || above_link.present();
+    if (has_link && world.is_multifloor())
+        Log("A level with several floors cannot hold stack links: {} is "
+            "saved without them.\n", path_for_log);
+    char temp_version = (has_link && !world.is_multifloor())
+        ? static_cast<char>(12)
+        : (has_decor
+            ? static_cast<char>(11)
+            : ((world.is_multifloor() || has_npc_extras)
+                   ? static_cast<char>(10)
+                   : static_cast<char>(9)));
     std::array<char, 20> temp_grid = {};
     std::array<char, 30> scentitle = {};
     std::array<char, 20> filler = {'M', 'S', 'T', 'R', 'M', 'S', 'T', 'R',
@@ -821,12 +892,16 @@ bool write_scenario_payload(og::io::OgFile& outfile,
             // specials disabled, bit 1 = guard "hold post" policy, bit 2 =
             // SAVE_ALL "protected"), [4..5] uint16 delayed-spawn ticks,
             // [6..9] zero padding reserved for future per-object fields.
+            // v12 writes the floor and height bytes as 0 (one level).
             std::array<char, 10> obj_reserved{};
             if (temp_version >= 10)
             {
-                obj_reserved[0] = static_cast<char>(ob->floor());
-                short zval = static_cast<short>(ob->worldz());
-                std::memcpy(&obj_reserved[1], &zval, sizeof(short));
+                if (temp_version < 12)
+                {
+                    obj_reserved[0] = static_cast<char>(ob->floor());
+                    short zval = static_cast<short>(ob->worldz());
+                    std::memcpy(&obj_reserved[1], &zval, sizeof(short));
+                }
                 const unsigned char npc_flags = static_cast<unsigned char>(
                     (ob->specials_disabled() ? 0x01u : 0x00u) |
                     (ob->guard_hold_post() ? 0x02u : 0x00u) |
@@ -906,6 +981,16 @@ bool write_scenario_payload(og::io::OgFile& outfile,
             if (!write_field(&present, 1, 1))
                 return false;
         }
+    }
+
+    // v12: the two stack links after the v11 tail.
+    if (temp_version >= 12)
+    {
+        const std::array<short, 6> links = {
+            below_link.level_id, below_link.dx, below_link.dy,
+            above_link.level_id, above_link.dx, above_link.dy};
+        if (!write_field(links.data(), sizeof(short), links.size()))
+            return false;
     }
 
     return true;
@@ -1013,15 +1098,17 @@ bool save_level(GameWorld& world,
     return true;
 }
 
+std::string level_grid_name(int level_id)
+{
+    // The 8-byte grid field: "scen" and four digits, then "lv" and five.
+    if (level_id <= 9999)
+        return std::format("scen{:04d}", level_id);
+    return std::format("lv{:05d}", level_id);
+}
+
 // --- Tower Climb user-dir level pipeline (docs/tower-triple-design.md D7). ---
 
 namespace {
-
-// The 8-char grid-field convention for generated tower floors ("scen0701").
-std::string tower_grid_name(int id)
-{
-    return std::format("scen{:04d}", id);
-}
 
 // Skim a .fss for its trailing floor_count byte without building a world.
 // Follows read_level_body's exact stream layout (grid name, versioned
@@ -1116,7 +1203,7 @@ bool save_level_to_user_dir(GameWorld& world,
 
     LevelFileMetadata metadata = metadata_in;
     if (metadata.grid_file.empty())
-        metadata.grid_file = tower_grid_name(id);
+        metadata.grid_file = level_grid_name(id);
 
     const std::string user = get_user_path();
     if (!create_dir(user + "scen") || !create_dir(user + "pix"))
@@ -1177,7 +1264,7 @@ bool tower_floor_files_exist(int id)
     const fs::path fss_path =
         fs::path(user) / "scen" / std::format("scen{}.fss", id);
     const fs::path pix_dir = fs::path(user) / "pix";
-    const std::string grid = tower_grid_name(id);
+    const std::string grid = level_grid_name(id);
     if (!file_present_nonempty(fss_path) ||
         !file_present_nonempty(pix_dir / (grid + ".png")))
         return false;
@@ -1214,7 +1301,7 @@ bool delete_tower_floor_files(int id)
     // The base grid PNG plus every derived plane ("{grid}_fN" floor grids,
     // "{grid}_dN" decor). A directory scan handles any floor count without
     // baking a cap in here.
-    const std::string grid = tower_grid_name(id);
+    const std::string grid = level_grid_name(id);
     const fs::path pix_dir = fs::path(user) / "pix";
     std::error_code iter_ec;
     for (const auto& entry : fs::directory_iterator(pix_dir, iter_ec))
@@ -1284,8 +1371,9 @@ short load_scenario_version(og::io::OgFile& infile, GameWorld* world,
     case 9:
     case 10:
     case 11:
+    case 12:
         // read_level_body branches on the version it is handed, so the v6
-        // bridge covers every later single-pass layout including v10/v11.
+        // bridge covers every later single-pass layout including v10-v12.
         return load_version_6(infile, world, metadata, version);
     default:
         Log("Scenario {} is version-level {}, and cannot be read.\n", world->id,
@@ -1341,6 +1429,265 @@ std::string load_scenario_title(const char* filename)
         LevelFileIoError::None)
         return "none";
     return out_title;
+}
+
+LevelFileIoError load_scenario_type_with_error(const std::string& stem,
+                                               unsigned char& out_type)
+{
+    out_type = 0;
+    if (!is_safe_virtual_basename(stem, 64))
+        return LevelFileIoError::OpenReadFailed;
+    auto infile = og::io::og_open_read("scen/", (stem + ".fss").c_str());
+    if (!infile)
+        return LevelFileIoError::OpenReadFailed;
+
+    // The header as read_level_body reads it: magic, version, grid name (8),
+    // title (30, version 6 and up), type (version 5 and up).
+    std::array<char, 3> magic = {};
+    char version = 0;
+    if (!rw_read_exact_or_log(*infile, magic.data(), 1, magic.size()) ||
+        !rw_read_exact_or_log(*infile, &version, 1, 1))
+        return LevelFileIoError::ParseFailed;
+    if (std::string_view(magic.data(), magic.size()) != "FSS")
+        return LevelFileIoError::InvalidHeader;
+    if (version < 2 || version > kScenarioVersion)
+        return LevelFileIoError::UnsupportedVersion;
+    if (version < 5)
+        return LevelFileIoError::None;
+    std::array<char, 8 + 30> skipped = {};
+    const std::size_t skip = (version >= 6) ? skipped.size() : 8;
+    unsigned char type = 0;
+    if (!rw_read_exact_or_log(*infile, skipped.data(), 1, skip) ||
+        !rw_read_exact_or_log(*infile, &type, 1, 1))
+        return LevelFileIoError::ParseFailed;
+    out_type = type;
+    return LevelFileIoError::None;
+}
+
+bool level_is_interior(int level_id)
+{
+    unsigned char type = 0;
+    return load_scenario_type_with_error(std::format("scen{}", level_id), type) ==
+               LevelFileIoError::None &&
+           (type & static_cast<unsigned char>(SCEN_TYPE_INTERIOR)) != 0;
+}
+
+// --- Loading a mission (docs/multi-level-design.md 3.3) ---------------------
+
+namespace {
+
+// Points the installed gameplay context (if any) at the level being read, as
+// LevelRuntimeData::load does for its scratch world: the walkers a level's
+// file makes register in that level's collision map (setxy) and its spawn
+// hooks resolve that level. Restores the context's world when done.
+class LevelReadBinding
+{
+public:
+    LevelReadBinding()
+        : context_(current_game),
+          original_(context_ != nullptr ? context_->world : nullptr)
+    {
+    }
+    LevelReadBinding(const LevelReadBinding&) = delete;
+    LevelReadBinding& operator=(const LevelReadBinding&) = delete;
+    ~LevelReadBinding() { restore(); }
+
+    void bind(GameWorld& level)
+    {
+        if (context_ != nullptr)
+            context_->world = &level;
+    }
+    void restore()
+    {
+        if (context_ != nullptr)
+            context_->world = original_;
+    }
+
+private:
+    GameplayContext* context_ = nullptr;
+    GameWorld* original_ = nullptr;
+};
+
+// The level numbers the exit pads of `level` lead to, in object order.
+std::vector<int> pad_destinations(const GameWorld& level)
+{
+    std::vector<int> destinations;
+    for (const auto& uptr : level.fxlist)
+    {
+        const walker* ob = uptr.get();
+        if (ob->query_order() == Order::Treasure && ob->family() == FAMILY_EXIT)
+            destinations.push_back(ob->stats()->level());
+    }
+    return destinations;
+}
+
+class MissionLoader
+{
+public:
+    MissionLoader(GameWorld& root, MissionLoadReport& report, MissionLoadMode mode)
+        : root_(root), report_(report), lenient_(mode == MissionLoadMode::Lenient)
+    {
+    }
+
+    bool run(int entry_id, LevelFileMetadata& metadata)
+    {
+        root_.id = entry_id;
+        binding_.bind(root_);
+        LevelFileIoError io_error = LevelFileIoError::None;
+        // Build up the file name (scen#.fss)
+        if (!load_level(std::format("scen{}.fss", entry_id), root_, metadata, &io_error))
+            return fail(MissionLoadError::LevelFile, entry_id, 0, io_error);
+
+        // Breadth first: a level's index is the order it was found in, so the
+        // walk over the indexes is the queue.
+        for (int index = 0; index < og::mission::level_count(root_); ++index)
+        {
+            GameWorld& level = *og::mission::level_at(root_, index);
+            if (!follow_link(level, MissionLinkKind::Below, level.below_link) ||
+                !follow_link(level, MissionLinkKind::Above, level.above_link))
+                return false;
+            for (const int destination : pad_destinations(level))
+            {
+                if (!follow_pad(level, destination))
+                    return false;
+            }
+        }
+
+        for (int index = 0; index < og::mission::level_count(root_); ++index)
+        {
+            GameWorld& level = *og::mission::level_at(root_, index);
+            if (!check_link_ends(level, MissionLinkKind::Below, level.below_link,
+                                 &GameWorld::above_link) ||
+                !check_link_ends(level, MissionLinkKind::Above, level.above_link,
+                                 &GameWorld::below_link))
+                return false;
+        }
+        binding_.restore();
+        return true;
+    }
+
+private:
+    bool fail(MissionLoadError error, int level_id, int target_id, LevelFileIoError file_error)
+    {
+        report_.error = error;
+        report_.level_id = level_id;
+        report_.target_id = target_id;
+        report_.file_error = file_error;
+        report_.member_metadata.clear();
+        binding_.restore();
+        root_.clear();
+        return false;
+    }
+
+    // A lenient load leaves the link or pad out and says so; a strict one fails.
+    bool refuse(const GameWorld& level, MissionLinkKind kind, int target_id,
+                MissionLoadError why, LevelFileIoError file_error)
+    {
+        if (!lenient_)
+            return fail(why, level.id, target_id, file_error);
+        report_.dropped.push_back(DroppedMissionLink{level.id, kind, target_id, why});
+        return true;
+    }
+
+    // A stack link pulls in the level it names, which must be an interior
+    // level with a file (or a level already in the mission).
+    bool follow_link(GameWorld& level, MissionLinkKind kind, GameWorld::StackLink& link)
+    {
+        if (!link.present() || og::mission::level_by_id(root_, link.level_id) != nullptr)
+            return true;
+        const int target_id = link.level_id;
+        unsigned char type = 0;
+        const LevelFileIoError peek =
+            load_scenario_type_with_error(std::format("scen{}", target_id), type);
+        MissionLoadError why = MissionLoadError::None;
+        if (peek != LevelFileIoError::None)
+            why = MissionLoadError::MissingLevel;
+        else if ((type & static_cast<unsigned char>(SCEN_TYPE_INTERIOR)) == 0)
+            why = MissionLoadError::NotInterior;
+        else if (og::mission::level_count(root_) >= og::mission::kMaxLevels)
+            why = MissionLoadError::TooManyLevels;
+        if (why != MissionLoadError::None)
+        {
+            link = GameWorld::StackLink{};
+            return refuse(level, kind, target_id, why, peek);
+        }
+        return add_level(target_id);
+    }
+
+    // A pad pulls in the level it leads to only when that level is interior;
+    // any other pad leads out of the mission.
+    bool follow_pad(const GameWorld& level, int destination)
+    {
+        if (og::mission::level_by_id(root_, destination) != nullptr ||
+            !level_is_interior(destination))
+            return true;
+        if (og::mission::level_count(root_) >= og::mission::kMaxLevels)
+            return refuse(level, MissionLinkKind::Pad, destination,
+                          MissionLoadError::TooManyLevels, LevelFileIoError::None);
+        return add_level(destination);
+    }
+
+    // The level joins the mission empty and its file is read into it after,
+    // so its entities draw their ids from the root's counter; the load
+    // clears its type and settings, which the root hands it again.
+    bool add_level(int level_id)
+    {
+        auto fresh = std::make_unique<GameWorld>(0u);
+        fresh->id = level_id;
+        GameWorld* member = og::mission::make_root(root_).add_level(std::move(fresh));
+        assert(member != nullptr && "an empty level below the limit joins its mission");
+        LevelFileMetadata metadata;
+        LevelFileIoError io_error = LevelFileIoError::None;
+        binding_.bind(*member);
+        const bool loaded =
+            load_level(std::format("scen{}.fss", level_id), *member, metadata, &io_error);
+        binding_.bind(root_);
+        if (!loaded)
+            return fail(MissionLoadError::LevelFile, level_id, 0, io_error);
+        og::mission::hand_settings(root_, *member);
+        report_.member_metadata.push_back(std::move(metadata));
+        return true;
+    }
+
+    // The two ends of a stack link name each other with opposite offsets:
+    // A.above = (B, dx, dy) exactly when B.below = (A, -dx, -dy). A link to
+    // the level itself has no other end.
+    bool check_link_ends(GameWorld& level, MissionLinkKind kind, GameWorld::StackLink& link,
+                         GameWorld::StackLink GameWorld::*other_end)
+    {
+        if (!link.present())
+            return true;
+        // Every link the walk above kept names a level of the mission.
+        const GameWorld* other = og::mission::level_by_id(root_, link.level_id);
+        assert(other != nullptr && "a kept stack link names a level of the mission");
+        const GameWorld::StackLink& back = other->*other_end;
+        if (other != &level && back.level_id == level.id && back.dx == -link.dx &&
+            back.dy == -link.dy)
+            return true;
+        const int target_id = link.level_id;
+        link = GameWorld::StackLink{};
+        return refuse(level, kind, target_id, MissionLoadError::LinkEndsDisagree,
+                      LevelFileIoError::None);
+    }
+
+    GameWorld& root_;
+    MissionLoadReport& report_;
+    bool lenient_ = false;
+    LevelReadBinding binding_;
+};
+
+} // namespace
+
+bool load_mission(int entry_id,
+                  GameWorld& root,
+                  LevelFileMetadata& metadata,
+                  MissionLoadReport* report,
+                  MissionLoadMode mode)
+{
+    MissionLoadReport local_report;
+    MissionLoadReport& out = (report != nullptr) ? *report : local_report;
+    out = MissionLoadReport{};
+    return MissionLoader(root, out, mode).run(entry_id, metadata);
 }
 
 } // namespace og::data

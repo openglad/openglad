@@ -474,10 +474,22 @@ bool adopt_staged_world(LevelRuntimeData& dst_level,
     GameWorld& staged = *stage.world();
     GameWorld& dst = dst_level.world();
 
+    // What the move deliberately leaves to the caller, set before it: the
+    // move hands dst's settings to every other level of a staged mission it
+    // carries, so they must already be the staged ones.
+    dst.control_policy = staged.control_policy;
+    dst.player_machine = staged.player_machine;
+    dst.guy_id_counter = staged.guy_id_counter;
+    dst.keep_fallen_heroes = staged.keep_fallen_heroes;
+    dst.new_specials = staged.new_specials;
+    dst.gameplay_fixes = staged.gameplay_fixes;
+    dst.campaign_vars = staged.campaign_vars;
+
     // Content transfer through the load pipeline's own commit step: entities
     // (with their owned guys), grid/decor/obmap/floors, mode + respawn
-    // latches, level scalars. The world id rides beside it (the load path
-    // sets it before its own load; the latch claim below keys on it).
+    // latches, level scalars, the mission's other levels. The world id rides
+    // beside it (the load path sets it before its own load; the latch claim
+    // below keys on it).
     dst.id = staged.id;
     replace_loaded_world_state(&dst_level, staged);
 
@@ -490,14 +502,6 @@ bool adopt_staged_world(LevelRuntimeData& dst_level,
     // silently never fire on the SDL launch path.
     dst.adopt_scripts_from(staged);
 
-    // What the move deliberately leaves to the caller:
-    dst.control_policy = staged.control_policy;
-    dst.player_machine = staged.player_machine;
-    dst.guy_id_counter = staged.guy_id_counter;
-    dst.keep_fallen_heroes = staged.keep_fallen_heroes;
-    dst.new_specials = staged.new_specials;
-    dst.gameplay_fixes = staged.gameplay_fixes;
-    dst.campaign_vars = staged.campaign_vars;
     // Tick 1 continues the exact RNG stream the staged preview froze at.
     dst.rng_.state_ = staged.rng_.state_;
     // The REAL latch transferred truthfully: the staged world ran on_load

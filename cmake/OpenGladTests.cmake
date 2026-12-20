@@ -1314,6 +1314,7 @@ og_add_unit_group(og_unit_data NO_DEFAULT_TEST FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_builtin_archives.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_decor_format.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_level_file_io_coverage.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_files.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_migrated_campaigns.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_gladiator_levels.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_special_art.cpp

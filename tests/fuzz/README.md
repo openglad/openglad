@@ -43,7 +43,8 @@ nix develop .#ci-fuzz --command build/ci-fuzz/fuzz_scenario --generate-seeds bui
 nix develop .#ci-fuzz --command build/ci-fuzz/fuzz_savefile --generate-seeds build/seeds/savefile
 ```
 
-Scenario seeds cover the writer's v9, v10 multi-floor and v11 decor formats;
+Scenario seeds cover the writer's v9, v10 multi-floor, v11 decor and v12
+stack-link formats;
 save seeds use v21 with empty and populated companies. Generation checks that
 the production reader accepts the generated files and reaches the intended
 roster/entity/floor/decor fields. The committed legacy files under `corpus/`
