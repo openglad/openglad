@@ -490,10 +490,15 @@ void build_bridge_of_shadow(const LevelDataHooks& hooks)
     // BONES den 6 -> 4 — the lvl-6 den held the pursuit at ~30 standing
     // forever against a curve-5 crew; the Shadow eases 10 -> 9, still a
     // head above the Grey Wizard it must fell.)
+    // (Eased when the bridge became a mission of two levels, the cavern
+    // below a level of its own that sleeps until someone comes down into
+    // it: the curve-5 company's forty-seed average fell from 2.73 to 1.20
+    // survivors. The sixteen skeletons of the files shed a level, 2 -> 1:
+    // 2.25.)
     for (int i = 0; i < 8; ++i)
     {
-        place_living(w, FAMILY_SKELETON, 2, 1, 45 + i * 2, 19, 2);
-        place_living(w, FAMILY_SKELETON, 2, 1, 45 + i * 2, 21, 2);
+        place_living(w, FAMILY_SKELETON, 2, 1, 45 + i * 2, 19, 1);
+        place_living(w, FAMILY_SKELETON, 2, 1, 45 + i * 2, 21, 1);
     }
     for (int i = 0; i < 4; ++i)
         place_living(w, FAMILY_SKELETON, 2, 1, 52 + i * 2, 20, 2);

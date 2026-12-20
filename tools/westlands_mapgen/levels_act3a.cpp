@@ -383,15 +383,19 @@ void build_deeping_wall(const LevelDataHooks& hooks)
     stair_pair(w, 0, 60, 17);
 
     // The defense is yours (team-0 start markers in the garrison's posture):
-    // the lead pair over the gate arch, a double rank plugging the gate,
-    // archer posts along the parapet, reserves in the courtyard. Markers are
+    // the pair over the gate arch and the archer posts along the parapet up
+    // on the rampart (the mission's second level), the reserves in the
+    // courtyard and a double rank plugging the gate down here. Markers are
     // 32x32 (2x2 tiles), so anchors keep a tile of shoulder room from walls.
+    // (A company takes the markers of the entry level, this ground, before
+    // any on the rampart, and in the order placed here. While the wall was
+    // one level of two floors the company's first pair stood over the gate
+    // arch; as a mission the gate rank came first, and the curve-7
+    // company's forty-seed average fell from 1.85 to 0.23 survivors. The
+    // courtyard reserves come first now and the gate rank last, and the
+    // siege camp eases 4 -> 3 (below): 1.80.)
     place_start(w, 1, 38, 19);
     place_start(w, 1, 40, 19);
-    place_start(w, 0, 38, 19); // the gate gap, plugged rank on rank
-    place_start(w, 0, 40, 19);
-    place_start(w, 0, 38, 21);
-    place_start(w, 0, 40, 21);
     static constexpr int parapet_posts[8] = {8, 16, 24, 32, 46, 54, 62, 70};
     for (int i = 0; i < 8; ++i)
         place_start(w, 1, parapet_posts[i], 19);
@@ -405,6 +409,10 @@ void build_deeping_wall(const LevelDataHooks& hooks)
     place_start(w, 0, 37, 15);
     place_start(w, 0, 42, 15);
     place_start(w, 0, 45, 16);
+    place_start(w, 0, 38, 19); // the gate gap, plugged rank on rank
+    place_start(w, 0, 40, 19);
+    place_start(w, 0, 38, 21);
+    place_start(w, 0, 40, 21);
     // Allies: the courtyard treehouse musters elves for the wall, and at
     // dawn (delayed spawn 500 ticks) the White Rider — the grey one, come
     // again — arrives at the east edge of the field, behind the horde's
@@ -441,9 +449,10 @@ void build_deeping_wall(const LevelDataHooks& hooks)
     place_living(w, FAMILY_BIG_ORC, 2, 0, 42, 28, 6);
     // (F4: siege camp 7 -> 5 — the E6 lvl-7 bump refilled the field to a
     // standing ~55 against the whole garrison; at 5 the horde still owns
-    // the night but the dawn can actually break it.)
-    place_generator(w, FAMILY_TENT, 2, 0, 30, 46, 4); // the siege camp
-    place_generator(w, FAMILY_TENT, 2, 0, 48, 46, 4);
+    // the night but the dawn can actually break it. 4 -> 3 with the
+    // courtyard-first muster above.)
+    place_generator(w, FAMILY_TENT, 2, 0, 30, 46, 3); // the siege camp
+    place_generator(w, FAMILY_TENT, 2, 0, 48, 46, 3);
 
     // The keep exit leads on to the White City; the backtrack exit at the
     // south end of the war-road withdraws through the horde to the Vale.

@@ -209,10 +209,14 @@ void build_mountain_of_fire(const LevelDataHooks& hooks)
     // and the ghost outriders three (5/6 -> 2/3), which brings it back to
     // 4.50; the Undergate chamber guards and the two caldera ghosts keep
     // their levels. With the setting off it reads 5.58, from 4.75.)
+    // (Raised when the mountain became a mission of three levels, the
+    // terraces and the rim levels of their own that sleep until the company
+    // climbs to them: the forty-seed average rose from 4.50 to 5.30. The
+    // plain ranks' lighter half takes its level back, 2 -> 3: 4.60.)
     for (int row = 0; row < 5; ++row)
         for (int col = 0; col < 6; ++col)
             place_living(w, FAMILY_ORC, 2, 0, 26 + col * 3, 14 + row * 5,
-                         2 + ((row + col) % 2));
+                         3);
     static constexpr int wings[8][2] = {{22, 15}, {22, 33}, {26, 13}, {26, 35},
                                         {34, 13}, {34, 35}, {38, 15}, {38, 33}};
     for (int i = 0; i < 8; ++i)
