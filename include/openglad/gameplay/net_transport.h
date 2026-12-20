@@ -193,13 +193,13 @@ constexpr std::uint8_t net_message_type_value(NetMessageType message_type) noexc
 // in {0, 1}. InitialSetup gains an i16 new_specials after setup_generation.
 // Snapshot format moves to v15: the world state gains a u8 new_specials after
 // the player_machine map, and every entity gains possess_link (u32),
-// kit_state (u8) and possess_ticks (i16) on dirty bits 93-95. Replay format
-// moves to v21. Core weapon ids now run to 21, so auto-assigned pack weapon
-// ids start at 22.
+// kit_state (u8) and possess_ticks (i16) on dirty bits 93-95 (v24 moved them
+// down by two). Replay format moves to v21. Core weapon ids now run to 21, so
+// auto-assigned pack weapon ids start at 22.
 // v20: a special's rest between casts. Every entity gains special_rest_left
-// (i32) and special_rest_slot (i32) on dirty bits 96-97 (field count 98);
-// snapshot format v16, replay format v22. No LobbySettings, InitialSetup or
-// world-state change.
+// (i32) and special_rest_slot (i32) on dirty bits 96-97 (field count 98; v24
+// moved both down by two); snapshot format v16, replay format v22. No
+// LobbySettings, InitialSetup or world-state change.
 // v21: the Gameplay Fixes setting. LobbySettings gains an i16 gameplay_fixes
 // appended LAST (after new_specials) in append/read_lobby_settings;
 // sanitize_settings keeps it in {0, 1}. InitialSetup gains an i16
