@@ -357,11 +357,6 @@ std::vector<walker*> markers(ElementalWorld& w)
     return alive(w.world(), Order::FX, fx_family("core:kit_marker"));
 }
 
-std::vector<walker*> embers(ElementalWorld& w)
-{
-    return alive(w.world(), Order::FX, fx_family("core:ember"));
-}
-
 bool gate(living* bot)
 {
     return og::test::check_special_ai(
@@ -418,16 +413,6 @@ walker* add_stain(TestGameWorld& tw, unsigned char team, short x, short y)
     stain->stats()->set_max_hitpoints(120.0f);
     stain->stats()->set_hitpoints(-5.0f);
     return stain;
-}
-
-// The living standing at (x, y), or nullptr.
-walker* living_at(TestGameWorld& tw, short x, short y)
-{
-    for (const auto& uptr : tw.world().oblist)
-        if (uptr && !uptr->dead() && uptr->query_order() == Order::Living &&
-            uptr->xpos() == x && uptr->ypos() == y)
-            return uptr.get();
-    return nullptr;
 }
 
 struct GlimmerPointBlank {
