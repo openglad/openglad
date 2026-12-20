@@ -43,7 +43,7 @@ end
 
 -- life_gem_on_eat: what the original called "get back some of lost man's
 -- xp" is a dead character's banked hitpoints, claimable only by the gem's
--- own team. The flash pops where the gem sat, on the same floor.
+-- own team. The flash pops where the gem sat.
 local function life_gem_on_eat(self, eater)
   -- rule: A life gem (a fallen character's banked hp) can be claimed only by its own team: it banks
   --   trunc(max(hp,0)) score, flashes and dies; another team walks over it.
@@ -59,7 +59,6 @@ local function life_gem_on_eat(self, eater)
   -- plumbing: add_ob flash nil guard
   if flash then
     flash.ani_type = C.ANI_EXPAND_8
-    flash:set_floor(self:floor())  -- flash where the gem sat
     flash:center_on(self)
   end
   self.dead = 1

@@ -575,42 +575,6 @@ TEST_F(KitSkeleton, dig_in_refuses_without_a_pool_to_stay_down)
     EXPECT_EQ(1u, markers(world(), skel, 1).size());
 }
 
-// A skeleton digging in on floor 1 stays on floor 1, buried and back up;
-// a foe walking over it on floor 0 does not wake it.
-TEST_F(KitSkeleton, dig_in_on_floor_one_stays_on_floor_one)
-{
-    GameWorld& w = world();
-    w.set_floor_count(2);
-    {
-        const int gw = w.grid.w;
-        const int gh = w.grid.h;
-        const std::size_t cells = static_cast<std::size_t>(gw) *
-                                  static_cast<std::size_t>(gh);
-        auto* buf = new unsigned char[cells];
-        std::fill(buf, buf + cells,
-                  static_cast<unsigned char>(PIX_GRASS1));
-        w.grid_for_floor(1) = PixieData(1, static_cast<unsigned char>(gw),
-                                        static_cast<unsigned char>(gh), buf);
-        w.smoother_for_floor(1).set_target(w.grid_for_floor(1));
-    }
-    walker* skel = add_skeleton(0, 96, 96, 40.0f);
-    walker* orc = add_orc(1, 200, 96);
-    ASSERT_NE(nullptr, skel);
-    ASSERT_NE(nullptr, orc);
-    skel->set_floor(1);
-    ASSERT_TRUE(cast(skel, kSlotDigIn, 0).ok);
-    ASSERT_EQ(4, ticks_until_hidden(skel));
-    EXPECT_EQ(1, skel->floor());
-    orc->setxy(108, 96);  // over the burrow, one floor down
-    tick();
-    EXPECT_TRUE(skel->hidden()) << "a foe on another floor walks under it";
-    orc->set_floor(1);
-    orc->setxy(108, 96);
-    tick();
-    EXPECT_FALSE(skel->hidden()) << "the same foe on its floor wakes it";
-    EXPECT_EQ(1, skel->floor());
-}
-
 // Only a foe that walks wakes the burrow: a generator standing on it and a
 // flyer hovering over it (by its flag or by a flight potion) do not.
 TEST_F(KitSkeleton, dig_in_ignores_flyers_and_generators_over_the_burrow)

@@ -28,7 +28,7 @@ function M.register(role, handler)
   M.roles[role] = handler
 end
 
--- A fresh marker on the owner's floor and spot, owned by it, on its team.
+-- A fresh marker on the owner's spot, owned by it, on its team.
 -- lifetime 0 means the role's handler never counts down. The spawn tick is
 -- stamped in lineofsight (unused by a marker) so age() works with or without
 -- a countdown. Returns the marker, or nil when the world is full.

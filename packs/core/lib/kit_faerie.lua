@@ -22,7 +22,6 @@ local function flash_at(at)
   --   and hit spark skipped, WISH refuses COULD NOT RESURRECT.
   if flash then
     flash.ani_type = C.ANI_EXPAND_8
-    flash:set_floor(at:floor())
     flash:center_on(at)
   end
   return flash
@@ -38,18 +37,16 @@ local function hit_on(target)
     hit:set_damage(0)
     hit:set_owner(target)
     hit.team = target.team
-    hit:set_floor(target:floor())
     hit:center_on(target)
   end
 end
 
 -- A walker SWAP may trade places with: another living with a clear line
--- between them (og.line_clear is false across floors, so it is on the
--- faerie's floor too). Hidden, dormant and dead walkers never reach here
--- (the range finder skips them).
+-- between them. Hidden, dormant and dead walkers never reach here (the
+-- range finder skips them).
 local function swappable(self, ob)
   -- rule: SWAP trades places with the nearest living walker, ally or foe, within swap_range (80)
-  --   that has a clear line of sight to the faerie (same floor); never herself or a non-living;
+  --   that has a clear line of sight to the faerie; never herself or a non-living;
   --   ties to list order.
   -- tests: KitFaerie.swap_trades_places_only_in_line_of_sight
   if ob == self then
@@ -68,17 +65,17 @@ local function swap_partner(self, range)
   local best = nil
   local best_dist = range + 1
   -- rule: SWAP trades places with the nearest living walker, ally or foe, within swap_range (80)
-  --   that has a clear line of sight to the faerie (same floor).
+  --   that has a clear line of sight to the faerie.
   -- tests: KitFaerie.swap_trades_places_only_in_line_of_sight
   for i = 1, #near do
     local ob = near[i]
     -- rule: SWAP trades places with the nearest living walker, ally or foe, within swap_range (80)
-    --   that has a clear line of sight to the faerie (same floor).
+    --   that has a clear line of sight to the faerie.
     -- tests: KitFaerie.swap_trades_places_only_in_line_of_sight
     if swappable(self, ob) then
       local dist = self:distance_to_ob(ob)
       -- rule: SWAP trades places with the nearest living walker, ally or foe, within swap_range
-      --   (80) that has a clear line of sight to the faerie (same floor).
+      --   (80) that has a clear line of sight to the faerie.
       -- tests: KitFaerie.swap_trades_places_only_in_line_of_sight
       if dist < best_dist then
         best = ob
@@ -89,85 +86,65 @@ local function swap_partner(self, range)
   return best
 end
 
--- HASTEN's partner: the nearest living ally on the faerie's floor within
+-- HASTEN's partner: the nearest living ally within
 -- `reach` (never the faerie herself), or nil.
 local function hasten_partner(self, reach)
   local friends = og.find_friends_in_range("ob", reach, self)
   local best = nil
   local best_dist = reach + 1
-  -- rule: HASTEN's partner is the nearest living ally on the faerie's floor within hasten_reach
+  -- rule: HASTEN's partner is the nearest living ally within hasten_reach
   --   (40), never herself or a foe.
   -- tests: KitFaerie.hasten_ally_or_self_by_shift
-  -- tests: SemLibsFaerie.hasten_skips_an_ally_on_another_floor
   for i = 1, #friends do
     local ally = friends[i]
-    -- rule: HASTEN's partner is the nearest living ally on the faerie's floor within hasten_reach
+    local dist = self:distance_to_ob(ally)
+    -- rule: HASTEN's partner is the nearest living ally within hasten_reach
     --   (40), never herself or a foe.
     -- tests: KitFaerie.hasten_ally_or_self_by_shift
-    -- tests: SemLibsFaerie.hasten_skips_an_ally_on_another_floor
-    if ally:floor() == self:floor() then
-      local dist = self:distance_to_ob(ally)
-      -- rule: HASTEN's partner is the nearest living ally on the faerie's floor within hasten_reach
-      --   (40), never herself or a foe.
-      -- tests: KitFaerie.hasten_ally_or_self_by_shift
-      -- tests: SemLibsFaerie.hasten_skips_an_ally_on_another_floor
-      if dist < best_dist then
-        best = ally
-        best_dist = dist
-      end
+    if dist < best_dist then
+      best = ally
+      best_dist = dist
     end
   end
   return best
 end
 
--- WISH's corpse: the nearest friendly blood stain on the faerie's floor
+-- WISH's corpse: the nearest friendly blood stain
 -- closer than `range`, or nil. og.find_nearest_blood would answer any
 -- team's stain, so the fx list is scanned here instead.
 local function wish_stain(self, range)
   local fxs = og.fxlist()
   local best = nil
   local best_dist = range
-  -- rule: WISH raises only a friendly blood stain on the faerie's floor strictly closer than
+  -- rule: WISH raises only a friendly blood stain strictly closer than
   --   wish_range (120), the nearest one.
   -- tests: KitFaerie.wish_raises_the_nearest_fallen_ally_at_full_and_heals_the_party_then_pops
   -- tests: KitFaerie.wish_with_no_fallen_ally_refuses_and_spends_nothing
-  -- tests: SemLibsFaerie.wish_never_raises_a_fallen_ally_on_another_floor
   for i = 1, #fxs do
     local ob = fxs[i]
-    -- rule: WISH raises only a friendly blood stain on the faerie's floor strictly closer than
+    -- rule: WISH raises only a friendly blood stain strictly closer than
     --   wish_range (120), the nearest one.
     -- tests: KitFaerie.wish_raises_the_nearest_fallen_ally_at_full_and_heals_the_party_then_pops
     -- tests: KitFaerie.wish_with_no_fallen_ally_refuses_and_spends_nothing
-    -- tests: SemLibsFaerie.wish_never_raises_a_fallen_ally_on_another_floor
     if ob:order() == C.ORDER_TREASURE then
-      -- rule: WISH raises only a friendly blood stain on the faerie's floor strictly closer than
+      -- rule: WISH raises only a friendly blood stain strictly closer than
       --   wish_range (120), the nearest one.
       -- tests: KitFaerie.wish_raises_the_nearest_fallen_ally_at_full_and_heals_the_party_then_pops
       -- tests: KitFaerie.wish_with_no_fallen_ally_refuses_and_spends_nothing
-      -- tests: SemLibsFaerie.wish_never_raises_a_fallen_ally_on_another_floor
       if ob:family() == TREASURE_STAIN then
-        -- rule: WISH raises only a friendly blood stain on the faerie's floor strictly closer than
-        --   wish_range (120), the nearest one.
+        -- rule: WISH raises only a friendly blood stain strictly closer
+        --   than wish_range (120), the nearest one.
         -- tests: KitFaerie.wish_raises_the_nearest_fallen_ally_at_full_and_heals_the_party_then_pops
         -- tests: KitFaerie.wish_with_no_fallen_ally_refuses_and_spends_nothing
-        -- tests: SemLibsFaerie.wish_never_raises_a_fallen_ally_on_another_floor
-        if ob:floor() == self:floor() then
-          -- rule: WISH raises only a friendly blood stain on the faerie's floor strictly closer
+        if self:is_friendly(ob) then
+          local dist = self:distance_to_ob(ob)
+          -- rule: WISH raises only a friendly blood stain strictly closer
           --   than wish_range (120), the nearest one.
           -- tests: KitFaerie.wish_raises_the_nearest_fallen_ally_at_full_and_heals_the_party_then_pops
           -- tests: KitFaerie.wish_with_no_fallen_ally_refuses_and_spends_nothing
-          -- tests: SemLibsFaerie.wish_never_raises_a_fallen_ally_on_another_floor
-          if self:is_friendly(ob) then
-            local dist = self:distance_to_ob(ob)
-            -- rule: WISH raises only a friendly blood stain on the faerie's floor strictly closer
-            --   than wish_range (120), the nearest one.
-            -- tests: KitFaerie.wish_raises_the_nearest_fallen_ally_at_full_and_heals_the_party_then_pops
-            -- tests: KitFaerie.wish_with_no_fallen_ally_refuses_and_spends_nothing
-            -- tests: SemLibsFaerie.wish_never_raises_a_fallen_ally_on_another_floor
-            if dist < best_dist then
-              best = ob
-              best_dist = dist
-            end
+          if dist < best_dist then
+            best = ob
+            best_dist = dist
           end
         end
       end
@@ -187,52 +164,42 @@ local function hasten_target(self, reach)
   return hasten_partner(self, reach)
 end
 
--- Every living ally on the faerie's floor within `radius` back to full
+-- Every living ally within `radius` back to full
 -- health, each with the healer's green number.
 local function heal_party(self, radius)
   local friends = og.find_friends_in_range("ob", radius, self)
-  -- rule: WISH heals every living ally on the faerie's floor within wish_heal_radius (96) to full,
+  -- rule: WISH heals every living ally within wish_heal_radius (96) to full,
   --   with the healer's green number.
   -- tests: KitFaerie.wish_raises_the_nearest_fallen_ally_at_full_and_heals_the_party_then_pops
   -- tests: SemLibsFaerie.wish_shows_no_heal_number_over_an_ally_already_whole
   for i = 1, #friends do
     local ally = friends[i]
-    -- rule: WISH heals every living ally on the faerie's floor within wish_heal_radius (96) to
+    -- rule: WISH heals every living ally within wish_heal_radius (96) to
     --   full, with the healer's green number.
     -- tests: KitFaerie.wish_raises_the_nearest_fallen_ally_at_full_and_heals_the_party_then_pops
     -- tests: SemLibsFaerie.wish_shows_no_heal_number_over_an_ally_already_whole
-    if ally:floor() == self:floor() then
-      -- rule: WISH heals every living ally on the faerie's floor within wish_heal_radius (96) to
-      --   full, with the healer's green number.
-      -- tests: KitFaerie.wish_raises_the_nearest_fallen_ally_at_full_and_heals_the_party_then_pops
-      -- tests: SemLibsFaerie.wish_shows_no_heal_number_over_an_ally_already_whole
-      if ally.hp < ally.max_hp then
-        -- hp is a C++ float: one float subtract, the number shown is its int truncation
-        local amount = og.trunc(og.fsub(ally.max_hp, ally.hp))
-        ally.hp = ally.max_hp
-        self:do_heal_effects(self, ally, og.i16(amount))
-      end
+    if ally.hp < ally.max_hp then
+      -- hp is a C++ float: one float subtract, the number shown is its int truncation
+      local amount = og.trunc(og.fsub(ally.max_hp, ally.hp))
+      ally.hp = ally.max_hp
+      self:do_heal_effects(self, ally, og.i16(amount))
     end
   end
 end
 
--- Living allies on the faerie's floor within `radius` below half health.
+-- Living allies within `radius` below half health.
 local function wounded_allies(self, radius)
   local friends = og.find_friends_in_range("ob", radius, self)
   local count = 0
-  -- rule: The faerie's WISH gate counts living allies on her floor within 96 below half health.
+  -- rule: The faerie's WISH gate counts living allies within 96 below half health.
   -- tests: KitFaerie.ai_wish_fires_with_a_fallen_ally_and_two_wounded
   for i = 1, #friends do
     local ally = friends[i]
-    -- rule: The faerie's WISH gate counts living allies on her floor within 96 below half health.
+    -- max_hp is a C++ float: fdiv is a genuine float half
+    -- rule: The faerie's WISH gate counts living allies within 96 below half health.
     -- tests: KitFaerie.ai_wish_fires_with_a_fallen_ally_and_two_wounded
-    if ally:floor() == self:floor() then
-      -- max_hp is a C++ float: fdiv is a genuine float half
-      -- rule: The faerie's WISH gate counts living allies on her floor within 96 below half health.
-      -- tests: KitFaerie.ai_wish_fires_with_a_fallen_ally_and_two_wounded
-      if ally.hp < og.fdiv(ally.max_hp, 2.0) then
-        count = count + 1
-      end
+    if ally.hp < og.fdiv(ally.max_hp, 2.0) then
+      count = count + 1
     end
   end
   return count
@@ -293,8 +260,8 @@ local function rest(self, t)
   self:set_busy(og.fadd(self:fire_frequency(), t.blink_cooldown))
 end
 
--- BLINK: a short hop of a fixed length in a random direction, on the same
--- floor, then a second's rest.
+-- BLINK: a short hop of a fixed length in a random direction, then a
+-- second's rest.
 local function blink(self)
   -- rule: BLINK and SWAP share a hop's rest: busy beyond her plain attack pause refuses both
   --   SPECIAL BUSY for free; the plain pause after a sprinkle does not, so she can hop between
@@ -342,7 +309,7 @@ local function swap(self)
   end
   -- The faerie flies: a walker that cannot stand where she hovers (water,
   -- a wall's edge) is not dropped there.
-  if not og.query_grid_passable(self:xpos(), self:ypos(), partner, self:floor()) then
+  if not og.query_grid_passable(self:xpos(), self:ypos(), partner) then
     return false, "SWAP BLOCKED"
   end
   if not og.swap_places(self, partner) then
@@ -477,7 +444,6 @@ function M.wish(self)
   blood:transfer_stats(alive)
   alive.hp = alive.max_hp
   alive.team = blood.team
-  alive:set_floor(blood:floor())
   alive:setxy(blood:xpos(), blood:ypos())
   blood:set_dead(1)
   self:do_heal_effects(self, alive, og.i16(og.trunc(alive.max_hp)))
@@ -520,7 +486,6 @@ function M.ai_blink(self)
   -- tests: KitFaerie.bot_faerie_swaps_a_dying_ally_out, KitFaerie.ai_off_answers_the_classic_gate
   -- tests: GameplayFixesBots.faerie_counts_living_foes_only
   -- tests: GameplayFixesBots.a_busy_bot_never_rolls_a_busy_cast_with_the_setting_on
-  -- tests: SemLibsFaerie.a_hurt_bot_faerie_blinks_from_a_foe_within_30_on_another_floor
   if og.match_setting("new_specials") == 0 then
     return true
   end
@@ -537,7 +502,6 @@ function M.ai_blink(self)
     -- tests: KitFaerie.bot_faerie_swaps_a_dying_ally_out, KitFaerie.ai_off_answers_the_classic_gate
     -- tests: GameplayFixesBots.faerie_counts_living_foes_only
     -- tests: GameplayFixesBots.a_busy_bot_never_rolls_a_busy_cast_with_the_setting_on
-    -- tests: SemLibsFaerie.a_hurt_bot_faerie_blinks_from_a_foe_within_30_on_another_floor
     if self:is_friendly(partner) then
       -- max_hp is a C++ float: one float multiply
       -- rule: A bot faerie SWAPs (shift 1) a dying ally out (under 30 %, the walker SWAP would
@@ -547,7 +511,6 @@ function M.ai_blink(self)
       -- tests: KitFaerie.ai_off_answers_the_classic_gate
       -- tests: GameplayFixesBots.faerie_counts_living_foes_only
       -- tests: GameplayFixesBots.a_busy_bot_never_rolls_a_busy_cast_with_the_setting_on
-      -- tests: SemLibsFaerie.a_hurt_bot_faerie_blinks_from_a_foe_within_30_on_another_floor
       if partner.hp < og.fmul(partner.max_hp, 0.3) then
         local attacker = partner:foe()
         -- rule: A bot faerie SWAPs (shift 1) a dying ally out (under 30 %, the walker SWAP would
@@ -557,7 +520,6 @@ function M.ai_blink(self)
         -- tests: KitFaerie.ai_off_answers_the_classic_gate
         -- tests: GameplayFixesBots.faerie_counts_living_foes_only
         -- tests: GameplayFixesBots.a_busy_bot_never_rolls_a_busy_cast_with_the_setting_on
-        -- tests: SemLibsFaerie.a_hurt_bot_faerie_blinks_from_a_foe_within_30_on_another_floor
         if attacker then
           -- rule: A bot faerie SWAPs (shift 1) a dying ally out (under 30 %, the walker SWAP would
           --   take, its attacker alive within 40 of it).
@@ -566,7 +528,6 @@ function M.ai_blink(self)
           -- tests: KitFaerie.ai_off_answers_the_classic_gate
           -- tests: GameplayFixesBots.faerie_counts_living_foes_only
           -- tests: GameplayFixesBots.a_busy_bot_never_rolls_a_busy_cast_with_the_setting_on
-          -- tests: SemLibsFaerie.a_hurt_bot_faerie_blinks_from_a_foe_within_30_on_another_floor
           if attacker:dead() == 0 then
             -- rule: A bot faerie SWAPs (shift 1) a dying ally out (under 30 %, the walker SWAP
             --   would take, its attacker alive within 40 of it).
@@ -575,7 +536,6 @@ function M.ai_blink(self)
             -- tests: KitFaerie.ai_off_answers_the_classic_gate
             -- tests: GameplayFixesBots.faerie_counts_living_foes_only
             -- tests: GameplayFixesBots.a_busy_bot_never_rolls_a_busy_cast_with_the_setting_on
-            -- tests: SemLibsFaerie.a_hurt_bot_faerie_blinks_from_a_foe_within_30_on_another_floor
             if partner:distance_to_ob(attacker) <= 40 then
               self:set_shifter_down(1)
               return true
@@ -586,7 +546,7 @@ function M.ai_blink(self)
     end
   end
   -- Living foes: a tent beside her is no reason to hop.
-  if G.foes_within(self, 1, 30, false) then
+  if G.foes_within(self, 1, 30) then
     -- max_hp is a C++ float: fdiv is a genuine float half
     -- rule: A bot faerie SWAPs (shift 1) a dying ally out (under 30 %, the walker SWAP would take,
     --   its attacker alive within 40 of it).
@@ -594,7 +554,6 @@ function M.ai_blink(self)
     -- tests: KitFaerie.bot_faerie_swaps_a_dying_ally_out, KitFaerie.ai_off_answers_the_classic_gate
     -- tests: GameplayFixesBots.faerie_counts_living_foes_only
     -- tests: GameplayFixesBots.a_busy_bot_never_rolls_a_busy_cast_with_the_setting_on
-    -- tests: SemLibsFaerie.a_hurt_bot_faerie_blinks_from_a_foe_within_30_on_another_floor
     if self.hp < og.fdiv(self.max_hp, 2.0) then
       self:set_shifter_down(0)
       return true
@@ -620,7 +579,7 @@ M.ai_glimmer = lc.gate_with_rest(function(self)
   if lc.is_busy(self) then
     return false
   end
-  return G.foes_within(self, 1, 60, false)
+  return G.foes_within(self, 1, 60)
 end, GLIMMER_SLOT)
 
 -- Slot 3: HASTEN the ally HASTEN would take when it is fighting and not

@@ -207,7 +207,7 @@ TEST(KitThief, mine_is_named_and_priced_only_with_the_setting_on)
 }
 
 // ON: the shifted cast lays one mine under the thief for 70 MP: owned, on the
-// thief's team and floor, carrying the bomb's damage and the thief's level,
+// thief's team, carrying the bomb's damage and the thief's level,
 // shimmering (invisibility 20, which an effect never spends), outside the
 // collision table's reach, with a lifetime of 600 + 30 per level. It then
 // waits: with no foe near it neither blows nor fades, only ages, and its
@@ -217,7 +217,6 @@ TEST(KitThief, mine_is_laid_invisible_and_waits)
     og::test::ScopedHookFailureGuard guard;
     ThiefScene s(1, 4, 500.0f);
     ASSERT_NE(nullptr, s.thief);
-    s.thief->set_floor(1);
     walker* mine = s.lay_mine();
     ASSERT_NE(nullptr, mine);
     EXPECT_FLOAT_EQ(430.0f, s.thief->stats()->magicpoints())
@@ -225,7 +224,6 @@ TEST(KitThief, mine_is_laid_invisible_and_waits)
     EXPECT_EQ(0, s.bombs()) << "a mine, not a bomb";
     EXPECT_EQ(s.thief, mine->owner());
     EXPECT_EQ(kThiefTeam, mine->team_num());
-    EXPECT_EQ(1, mine->floor());
     EXPECT_EQ(4, mine->stats()->level());
     EXPECT_FLOAT_EQ(static_cast<float>(og::combat::bomb_damage(4)),
                     mine->damage());
@@ -256,7 +254,7 @@ TEST(KitThief, mine_is_laid_invisible_and_waits)
 }
 
 // A foe stepping on the mine sets it off: the bomb's own blast, owned by the
-// thief, on the mine's floor and centre, at the mine's damage. An ally
+// thief, on the mine's centre, at the mine's damage. An ally
 // standing on it sets nothing off, and a foe beside it (not overlapping)
 // neither.
 TEST(KitThief, mine_detonates_under_a_foe_not_an_ally)
@@ -288,7 +286,6 @@ TEST(KitThief, mine_detonates_under_a_foe_not_an_ally)
     walker* blast = blasts.front();
     EXPECT_EQ(s.thief, blast->owner());
     EXPECT_FLOAT_EQ(mine->damage(), blast->damage());
-    EXPECT_EQ(mine->floor(), blast->floor());
     EXPECT_EQ(mine->xpos() + mine->sizex() / 2,
               blast->xpos() + blast->sizex() / 2);
 
@@ -450,10 +447,6 @@ TEST(KitThief, flying_foe_does_not_trip_a_mine)
     EXPECT_TRUE(mine->act());
     EXPECT_FALSE(mine->dead()) << "flight from a potion floats over too";
     foe->set_flight_left(0);
-    foe->set_floor(1);
-    EXPECT_TRUE(mine->act());
-    EXPECT_FALSE(mine->dead()) << "a foe on another floor is not on it";
-    foe->set_floor(0);
     EXPECT_TRUE(mine->act());
     EXPECT_TRUE(mine->dead()) << "on its feet, it sets the mine off";
     EXPECT_EQ(0u, guard.count()) << guard.message();
@@ -565,7 +558,7 @@ TEST(KitThief, fourth_mine_is_refused)
 }
 
 // From thief level 7 a blowing mine also leaves a poison puff: a cloud of
-// 20 ticks at the mine, on its team and floor, doing half the level per
+// 20 ticks at the mine, on its team, doing half the level per
 // touch, starting faint. Below level 7 there is no puff.
 TEST(KitThief, high_level_mine_leaves_a_puff)
 {
@@ -573,14 +566,12 @@ TEST(KitThief, high_level_mine_leaves_a_puff)
     for (const short level : {short{6}, short{7}}) {
         ThiefScene s(1, level, 500.0f);
         ASSERT_NE(nullptr, s.thief);
-        s.thief->set_floor(1);
         walker* mine = s.lay_mine();
         ASSERT_NE(nullptr, mine);
         s.thief->setxy(40, 40);
         walker* foe = add_living(s.tw, FAMILY_SOLDIER, kFoeTeam,
                                  mine->xpos(), mine->ypos());
         ASSERT_NE(nullptr, foe);
-        foe->set_floor(1);
         EXPECT_TRUE(mine->act());
         ASSERT_TRUE(mine->dead()) << "level " << level;
         const auto clouds = live_of(s.tw, Order::FX, FAMILY_CLOUD);
@@ -593,7 +584,6 @@ TEST(KitThief, high_level_mine_leaves_a_puff)
         EXPECT_EQ(20, puff->lifetime());
         EXPECT_FLOAT_EQ(3.0f, puff->damage()) << "7 / 2";
         EXPECT_EQ(kThiefTeam, puff->team_num());
-        EXPECT_EQ(1, puff->floor());
         EXPECT_EQ(s.thief, puff->owner());
         EXPECT_EQ(10, puff->invisibility_left());
         EXPECT_EQ(ANI_SPIN, puff->ani_type());

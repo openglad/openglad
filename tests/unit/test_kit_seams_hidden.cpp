@@ -88,8 +88,8 @@ int count_alive(const TestGameWorld& tw, Order order, int family)
 
 // A hidden orc beside a soldier: no finder returns it, it is out of the
 // obmap, it does not act (its per-tick drawcycle stands still), a foe that
-// had locked onto it lets go, and setxy / change_floor / the obmap
-// re-registration helper leave it out. Revealed, every answer flips.
+// had locked onto it lets go, and setxy and the obmap re-registration
+// helper leave it out. Revealed, every answer flips.
 TEST(KitSeams, hidden_walker_is_inert_and_skipped_by_every_finder)
 {
     TestGameWorld tw;
@@ -121,14 +121,11 @@ TEST(KitSeams, hidden_walker_is_inert_and_skipped_by_every_finder)
     orc->set_hidden(true);
     check(true);
 
-    // Moving a hidden walker, or changing its floor, keeps it out.
+    // Moving a hidden walker keeps it out.
     orc->setxy(88, 64);
     EXPECT_FALSE(in_obmap(tw, orc)) << "setxy leaves a hidden walker out";
     orc->setworldxy(86.0f, 64.0f);
     EXPECT_FALSE(in_obmap(tw, orc)) << "setworldxy leaves it out";
-    orc->change_floor(1);
-    orc->change_floor(0);
-    EXPECT_FALSE(in_obmap(tw, orc)) << "change_floor leaves it out";
     og::sim::ensure_obmap_registration(world, orc);
     EXPECT_FALSE(in_obmap(tw, orc))
         << "the re-registration helper never registers a hidden walker";

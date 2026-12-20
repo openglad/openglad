@@ -31,7 +31,7 @@ local function on_act(self)
   end
   -- Are we at our leader? If so, attack him :)
   -- rule: A chain bolt strikes when its box touches its target's box: it leaves an explosion with
-  --   its own damage, team and level on its floor, gives the struck foe 3 rounds of immunity from
+  --   its own damage, team and level, gives the struck foe 3 rounds of immunity from
   --   further bolts (skip_exit +3), plays the explode sound and dies.
   -- tests: EffectChainAndDoor.effect_chain_hits_leader_spawns_explosion_and_secondary_chains_and_door_open_spawns_fx
   -- tests: EffectMorePaths.effect_chain_lightning_hits_leader_and_spawns_explosion
@@ -53,7 +53,6 @@ local function on_act(self)
     blast.level = self.level
     blast.damage = self:damage()
     blast.ani_type = C.ANI_EXPLODE
-    blast:set_floor(self:floor())  -- strike on the bolt's floor
     blast:center_on(self)
     -- can't hit us for 3 rounds ..
     leader:set_skip_exit(leader:skip_exit() + 3)
@@ -92,52 +91,42 @@ local function on_act(self)
       -- plumbing: iterates the fork scan; rules below
       for i = 1, #foes do
         local w = foes[i]
-        -- rule: The fork budget (1..owner level) is spent per same-floor foe considered in list
+        -- rule: The fork budget (1..owner level) is spent per foe considered in list
         --   order, INCLUDING the struck leader and any immune foe: those use up a fork without
         --   receiving a bolt.
         -- tests: EffectChainAndDoor.effect_chain_hits_leader_spawns_explosion_and_secondary_chains_and_door_open_spawns_fx
         if forks_left <= 0 then
           break
         end
-        -- Chain lightning must not arc through solid floors: skip foes on
-        -- other floors (all-floor-0 on legacy levels, so single-floor
-        -- behavior is byte-identical).
-        -- rule: Chain lightning never forks to a foe on another floor, and such foes do not use up
-        --   the fork budget.
+        -- rule: A fork never re-targets the foe just struck nor a foe struck in the last three
+        --   rounds (skip_exit immunity).
+        -- tests: EffectMorePaths.effect_batch4_chain_guard_ownerless_and_non_myguy_foe_scan
         -- tests: EffectChainAndDoor.effect_chain_hits_leader_spawns_explosion_and_secondary_chains_and_door_open_spawns_fx
-        -- tests: SemLibsChain.chain_lightning_never_forks_to_another_floor_nor_spends_a_fork_there
-        if w:floor() == self:floor() then
-          -- rule: A fork never re-targets the foe just struck nor a foe struck in the last three
-          --   rounds (skip_exit immunity).
+        -- tests: EffectMorePaths.effect_chain_lightning_hits_leader_and_spawns_explosion
+        -- tests: SemLibsChain.a_fork_skips_the_struck_and_the_immune_but_they_spend_the_budget
+        if w ~= self:leader() and w:skip_exit() < 1 then
+          local bolt = og.add_ob("fx", FX_CHAIN)
+          -- rule: A fork that cannot be created (world full) abandons the rest of the forks; the
+          --   bolt itself returns WITHOUT dying this tick.
           -- tests: EffectMorePaths.effect_batch4_chain_guard_ownerless_and_non_myguy_foe_scan
-          -- tests: EffectChainAndDoor.effect_chain_hits_leader_spawns_explosion_and_secondary_chains_and_door_open_spawns_fx
-          -- tests: EffectMorePaths.effect_chain_lightning_hits_leader_and_spawns_explosion
-          -- tests: SemLibsChain.a_fork_skips_the_struck_and_the_immune_but_they_spend_the_budget
-          if w ~= self:leader() and w:skip_exit() < 1 then
-            local bolt = og.add_ob("fx", FX_CHAIN)
-            -- rule: A fork that cannot be created (world full) abandons the rest of the forks; the
-            --   bolt itself returns WITHOUT dying this tick.
-            -- tests: EffectMorePaths.effect_batch4_chain_guard_ownerless_and_non_myguy_foe_scan
-            -- unreachable: GameWorld::add_ob returns nullptr only when the entity factory fails,
-            --   never in play (triage); a test could reach it only by swapping the factory as
-            --   test_kit_ghost does, and the arm it would pin (the bolt left alive, Lua true vs the
-            --   old game's return 0) is the triaged suspect | triage: Unreachable in play:
-            --   GameWorld::add_ob returns nullptr only when the entity factory fails (no factory or
-            --   unknown family), and the world has no object cap.
-            if not bolt then
-              return true
-            end
-            bolt:set_owner(self:owner())
-            bolt:set_leader(w)
-            bolt.level = self.level
-            bolt:s_set_bit_flags(C.BIT_MAGICAL, 1)
-            bolt.damage = fork_damage
-            bolt.team = self.team
-            bolt:set_floor(self:floor())  -- seek on our floor
-            bolt:center_on(self)
+          -- unreachable: GameWorld::add_ob returns nullptr only when the entity factory fails,
+          --   never in play (triage); a test could reach it only by swapping the factory as
+          --   test_kit_ghost does, and the arm it would pin (the bolt left alive, Lua true vs the
+          --   old game's return 0) is the triaged suspect | triage: Unreachable in play:
+          --   GameWorld::add_ob returns nullptr only when the entity factory fails (no factory or
+          --   unknown family), and the world has no object cap.
+          if not bolt then
+            return true
           end
-          forks_left = forks_left - 1
+          bolt:set_owner(self:owner())
+          bolt:set_leader(w)
+          bolt.level = self.level
+          bolt:s_set_bit_flags(C.BIT_MAGICAL, 1)
+          bolt.damage = fork_damage
+          bolt.team = self.team
+          bolt:center_on(self)
         end
+        forks_left = forks_left - 1
       end
     end
 

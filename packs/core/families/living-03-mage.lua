@@ -105,7 +105,7 @@ local function fixed_gate(self, foe_count)
   -- tests: GameplayFixesBots.mage_energy_wave_refuses_a_pad_on_a_wall
   -- tests: parity:mage_bot_wave_pad_body_fixes_scen99
   if slot == 4 then
-    local foe = G.nearest_living_foe(self, 110, false)
+    local foe = G.nearest_living_foe(self, 110)
     -- rule: Gameplay Fixes bot ENERGY WAVE wants its nearest living foe within 110 px faced along
     --   the fire heading, and the fireball's pad clear (the wave rides a fired bolt).
     -- tests: GameplayFixesBots.mage_energy_wave_wants_a_faced_foe_within_110
@@ -300,7 +300,6 @@ local function teleport(self)
     return false, "COULD NOT CREATE MARKER"
   end
   marker:set_owner(self)
-  marker:set_floor(self:floor())  -- marker stays on the caster's floor
   marker:center_on(self)
   -- rule: A marker's number of uses is INT/33 for a hero, level/4 + 1 for a bot.
   -- tests: WalkerSpecials.mage_marker_recast_replaces_the_owned_marker
@@ -470,7 +469,6 @@ local function energy_wave(self)
   if not wave then
     return false, "COULD NOT CREATE WAVE"
   end
-  wave:set_floor(bolt:floor())  -- wave rides the caster's floor
   wave:center_on(bolt)
   gf.made_by(wave, self)  -- with the setting on it keeps the mage's colour through WAVE2 and WAVE3 (Gameplay Fixes AZ)
   wave.level = self.level
@@ -505,8 +503,8 @@ local function heartburst(self)
   end
   -- shim kept: busy is a C++ float: per-op float rounding.
   self:set_busy(og.fadd(self:busy(), 5.0))
-  -- rule: HEARTBURST detonates one magical explosion on each foe in reach (on the foe's floor),
-  --   each dealing an equal share of half the spare pool (trunc(min(spare/2,cap)/foe_count)); the
+  -- rule: HEARTBURST detonates one magical explosion on each foe in reach, each
+  --   dealing an equal share of half the spare pool (trunc(min(spare/2,cap)/foe_count)); the
   --   mage pays each share from its MP, takes 5 busy, and its own blast marker skip_exit=100 spares
   --   the caster.
   -- tests: WalkerSpecials.mage_heartburst_drives_simulation
@@ -520,10 +518,6 @@ local function heartburst(self)
       return false, "COULD NOT MAKE EXPLOSION"
     end
     burst.damage = damage
-    -- Heartburst bursts materialize ON each acquired foe, so they take
-    -- that target's floor; the blast itself only damages same-floor
-    -- walkers (explosion_on_death floor filter).
-    burst:set_floor(foe:floor())
     burst:center_on(foe)
     og.emit_positional_sound(self, C.SOUND_EXPLODE)
     burst.ani_type = C.ANI_EXPLODE

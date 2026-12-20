@@ -83,8 +83,8 @@ int m_hidden(lua_State* L)
     // tests: ScriptBindingPropsTest.kit_last_attacker_id_and_init_fire
     // tests: ScriptBindingPropsTest.kit_fearless_answers_the_kit_mark
     // tests: ScriptBindingPropsTest.kit_alternate_cost_and_blocks_placement_read_the_family
-    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
-    // tests: ScriptBindingPropsTest.kit_swap_places_trades_spots_and_floors_and_eats_nothing
+    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
+    // tests: ScriptBindingPropsTest.kit_swap_places_trades_spots_and_eats_nothing
     lua_pushboolean(L, kit_self_arg(L)->hidden() ? 1 : 0);
     return 1;
 }
@@ -151,8 +151,8 @@ int m_init_fire(lua_State* L)
     // tests: ScriptBindingPropsTest.kit_last_attacker_id_and_init_fire
     // tests: ScriptBindingPropsTest.kit_fearless_answers_the_kit_mark
     // tests: ScriptBindingPropsTest.kit_alternate_cost_and_blocks_placement_read_the_family
-    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
-    // tests: ScriptBindingPropsTest.kit_swap_places_trades_spots_and_floors_and_eats_nothing
+    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
+    // tests: ScriptBindingPropsTest.kit_swap_places_trades_spots_and_eats_nothing
     lua_pushboolean(L, kit_self_arg(L)->init_fire() ? 1 : 0);
     return 1;
 }
@@ -169,8 +169,8 @@ int m_blocks_placement(lua_State* L)
     // tests: ScriptBindingPropsTest.kit_last_attacker_id_and_init_fire
     // tests: ScriptBindingPropsTest.kit_fearless_answers_the_kit_mark
     // tests: ScriptBindingPropsTest.kit_alternate_cost_and_blocks_placement_read_the_family
-    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
-    // tests: ScriptBindingPropsTest.kit_swap_places_trades_spots_and_floors_and_eats_nothing
+    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
+    // tests: ScriptBindingPropsTest.kit_swap_places_trades_spots_and_eats_nothing
     lua_pushboolean(
         L, og::sim::declares_blocks_placement(*kit_self_arg(L)) ? 1 : 0);
     return 1;
@@ -224,7 +224,7 @@ GameWorld* kit_world(lua_State* L)
     // rule: The kit world verbs (og.possess, og.fearless, og.map_size ...) refuse to run with no
     //   active world (e.g. while a chunk is loading or between levels): script error 'no active
     //   world'.
-    // tests: ScriptBindingPropsTest.kit_map_size_answers_pixel_bounds_and_floors
+    // tests: ScriptBindingPropsTest.kit_map_size_answers_pixel_bounds
     // tests: SemKitBindings.kit_world_verbs_refuse_to_run_with_no_active_world
     if (current_game == nullptr || current_game->world == nullptr)
         script_raise(L, "no active world");
@@ -279,25 +279,23 @@ int og_fearless(lua_State* L)
     // tests: ScriptBindingPropsTest.kit_last_attacker_id_and_init_fire
     // tests: ScriptBindingPropsTest.kit_fearless_answers_the_kit_mark
     // tests: ScriptBindingPropsTest.kit_alternate_cost_and_blocks_placement_read_the_family
-    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
-    // tests: ScriptBindingPropsTest.kit_swap_places_trades_spots_and_floors_and_eats_nothing
+    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
+    // tests: ScriptBindingPropsTest.kit_swap_places_trades_spots_and_eats_nothing
     lua_pushboolean(L, og::sim::fearless(*w) ? 1 : 0);
     return 1;
 }
 
-// og.map_size() -> pixmaxx, pixmaxy, floor_count (every floor shares the
-// pixel footprint)
+// og.map_size() -> pixmaxx, pixmaxy of the level being run
 int og_map_size(lua_State* L)
 {
     GameWorld* world = kit_world(L);
     lua_pushinteger(L, static_cast<lua_Integer>(world->pixmaxx));
     lua_pushinteger(L, static_cast<lua_Integer>(world->pixmaxy));
-    lua_pushinteger(L, static_cast<lua_Integer>(world->floor_count()));
-    return 3;
+    return 2;
 }
 
 // og.line_clear(a, b) -> boolean: no wall cell between the two walkers'
-// centres (false across floors). Reads the grid only; no RNG.
+// centres. Reads the grid only; no RNG.
 int og_line_clear(lua_State* L)
 {
     GameWorld* world = kit_world(L);
@@ -310,15 +308,15 @@ int og_line_clear(lua_State* L)
     // tests: ScriptBindingPropsTest.kit_last_attacker_id_and_init_fire
     // tests: ScriptBindingPropsTest.kit_fearless_answers_the_kit_mark
     // tests: ScriptBindingPropsTest.kit_alternate_cost_and_blocks_placement_read_the_family
-    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
-    // tests: ScriptBindingPropsTest.kit_swap_places_trades_spots_and_floors_and_eats_nothing
+    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
+    // tests: ScriptBindingPropsTest.kit_swap_places_trades_spots_and_eats_nothing
     lua_pushboolean(L, world->clear_sight_line(first, second) ? 1 : 0);
     return 1;
 }
 
-// og.swap_places(a, b) -> boolean: the two walkers trade positions and
-// floors (false, nothing moved, for a dead, dormant or hidden walker or the
-// same walker twice). Probes nothing, so nothing underfoot is eaten.
+// og.swap_places(a, b) -> boolean: the two walkers trade positions (false,
+// nothing moved, for a dead, dormant or hidden walker or the same walker
+// twice). Probes nothing, so nothing underfoot is eaten.
 int og_swap_places(lua_State* L)
 {
     GameWorld* world = kit_world(L);
@@ -331,8 +329,8 @@ int og_swap_places(lua_State* L)
     // tests: ScriptBindingPropsTest.kit_last_attacker_id_and_init_fire
     // tests: ScriptBindingPropsTest.kit_fearless_answers_the_kit_mark
     // tests: ScriptBindingPropsTest.kit_alternate_cost_and_blocks_placement_read_the_family
-    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
-    // tests: ScriptBindingPropsTest.kit_swap_places_trades_spots_and_floors_and_eats_nothing
+    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
+    // tests: ScriptBindingPropsTest.kit_swap_places_trades_spots_and_eats_nothing
     lua_pushboolean(L, og::sim::swap_places(*world, *first, *second) ? 1 : 0);
     return 1;
 }

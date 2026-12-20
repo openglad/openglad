@@ -24,7 +24,7 @@ function M.launch(owner, from, foe, hops)
   --   is refused.
   -- tests: KitGhost.a_full_world_refuses_the_casts_that_need_an_entity
   -- tests: KitGhost.wail_hops_foe_to_foe_and_frights_each_once
-  -- tests: SemWail.a_wail_bolt_carries_its_ghosts_team_level_and_floor_and_no_damage
+  -- tests: SemWail.a_wail_bolt_carries_its_ghosts_team_and_level_and_no_damage
   if not bolt then
     return nil
   end
@@ -34,7 +34,6 @@ function M.launch(owner, from, foe, hops)
   gf.take_team(bolt, from)  -- with the setting on a fork wears the bolt it forks from (Gameplay Fixes AZ)
   bolt.level = owner.level
   bolt.damage = 0
-  bolt:set_floor(from:floor())
   bolt:center_on(from)
   bolt:set_leader(foe)
   bolt:set_lineofsight(t.wail_bolt_life)
@@ -49,12 +48,11 @@ local function die(self)
   return true
 end
 
--- A foe the wail may hop to: a living on the struck bolt's floor within
--- wail_fork_px of the one it just frightened, not that one, and not wailed
--- at in the last three rounds.
+-- A foe the wail may hop to: a living within wail_fork_px of the one it just
+-- frightened, not that one, and not wailed at in the last three rounds.
 local function is_fork_target(self, leader, foe)
-  -- rule: A wail hops only to another living foe on the struck bolt's floor within 120 px of the
-  --   foe it just frightened and not wailed at in the last three rounds.
+  -- rule: A wail hops only to another living foe within 120 px of the foe it just frightened and
+  --   not wailed at in the last three rounds.
   -- tests: KitGhost.wail_bolt_homes_forks_only_where_it_may_and_fades
   -- tests: KitGhost.wail_forks_within_reach_of_the_struck_foe
   -- tests: KitGhost.wail_hops_foe_to_foe_and_frights_each_once
@@ -62,9 +60,6 @@ local function is_fork_target(self, leader, foe)
     return false
   end
   if foe:order() ~= C.ORDER_LIVING then
-    return false
-  end
-  if foe:floor() ~= self:floor() then
     return false
   end
   if leader:distance_to_ob(foe) > og.tuning(self).wail_fork_px then

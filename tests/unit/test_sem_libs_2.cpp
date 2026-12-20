@@ -448,7 +448,7 @@ TEST(SemKnifeBack, a_returning_knife_steps_at_most_its_stepsize_per_axis_and_nev
 }
 
 // effect_knife_back.lua:32. Each step home is probed by a throwaway knife:
-// with room in the world the probe is made (on the blade's team, floor and
+// with room in the world the probe is made (on the blade's team and
 // damage, owned by the thrower, its own death already spent) and put down
 // at once; in a full world the blade drops out of the air, refunding
 // nothing.
@@ -460,9 +460,6 @@ TEST(SemKnifeBack, a_returning_knife_that_cannot_make_its_probe_drops_without_a_
     {
         KnifeScene s(100, 100, 200, 100);
         ASSERT_NE(nullptr, s.blade);
-        s.tw.world().set_floor_count(2);
-        s.thrower->set_floor(1);
-        s.blade->set_floor(1);
         const int before = s.knives();
         ASSERT_TRUE(s.act());
         EXPECT_EQ(0, s.blade->dead()) << "probe spawned: the blade flies on";
@@ -474,7 +471,6 @@ TEST(SemKnifeBack, a_returning_knife_that_cannot_make_its_probe_drops_without_a_
         EXPECT_EQ(1, probe->death_called()) << "it never spawns a knife_back";
         EXPECT_EQ(s.thrower, probe->owner());
         EXPECT_EQ(s.blade->team_num(), probe->team_num());
-        EXPECT_EQ(1, probe->floor()) << "on the blade's floor";
         EXPECT_FLOAT_EQ(40.0f, probe->damage()) << "at the blade's damage";
         EXPECT_FLOAT_EQ(s.blade->worldx(), probe->worldx());
     }
@@ -1141,7 +1137,6 @@ walker* add_stain(TestGameWorld& tw, walker* under)
         return nullptr;
     stain->set_team_num(kThem);
     stain->set_dead(0);
-    stain->set_floor(under->floor());
     stain->center_on(under);
     stain->stats()->set_old_family(FAMILY_SOLDIER);
     stain->stats()->set_level(3);
@@ -1219,15 +1214,13 @@ struct CaptainScene {
 
 }  // namespace
 
-// effect_hook_blade.lua:50,51. The blade snags living foes on its own floor
-// only. An enemy tent where the reeled soldier of the reel test is touched
-// (tick 28), and an enemy soldier there on another floor, are each passed by
-// for the whole 48-tick spiral: never the blade's leader, never on the hook,
-// never cut or frozen. Off, there is no blade.
-// Breaks: `local living = w:order() == C.ORDER_LIVING` -> `local living =
-// true` (generator arm red); `local same_floor = w:floor() == self:floor()`
-// -> `local same_floor = true` (other-floor arm red).
-TEST(SemHookBlade, the_blade_snags_living_foes_on_its_floor_never_a_generator_or_another_floor)
+// effect_hook_blade.lua:50,51. The blade snags living foes only. An enemy
+// tent where the reeled soldier of the reel test is touched (tick 28) is
+// passed by for the whole 48-tick spiral: never the blade's leader, never on
+// the hook, never cut. Off, there is no blade.
+// Break: `local living = w:order() == C.ORDER_LIVING` -> `local living =
+// true` (red).
+TEST(SemHookBlade, the_blade_snags_living_foes_never_a_generator)
 {
     og::test::ScopedHookFailureGuard guard;
     {
@@ -1246,24 +1239,6 @@ TEST(SemHookBlade, the_blade_snags_living_foes_on_its_floor_never_a_generator_or
         EXPECT_FLOAT_EQ(200.0f, tent->stats()->hitpoints()) << "generator: not cut";
         EXPECT_EQ(256, tent->xpos()) << "generator: not reeled";
         EXPECT_EQ(0, count_sound(s.tw, SOUND_CLANG));
-    }
-    {
-        CaptainScene s;
-        ASSERT_NE(nullptr, s.captain);
-        s.tw.world().set_floor_count(2);
-        walker* upstairs = add_living(s.tw, FAMILY_SOLDIER, kThem, 256, 200);
-        ASSERT_NE(nullptr, upstairs);
-        upstairs->set_floor(1);
-        walker* blade = s.throw_blade();
-        ASSERT_NE(nullptr, blade);
-        for (int tick = 1; tick <= kHookTicks; ++tick) {
-            blade->act();
-            ASSERT_EQ(0, blade->dead()) << "tick " << tick;
-            EXPECT_EQ(0, blade->lineofsight()) << "other floor: never on the hook, tick " << tick;
-            EXPECT_EQ(0, frozen(upstairs)) << "other floor: not frozen, tick " << tick;
-        }
-        EXPECT_EQ(256, upstairs->xpos()) << "other floor: not reeled";
-        EXPECT_FLOAT_EQ(200.0f, upstairs->stats()->hitpoints()) << "other floor: not cut";
     }
     EXPECT_EQ(0u, guard.count()) << guard.message();
     expect_captain_off_twin();
@@ -1764,26 +1739,22 @@ struct WailScene {
 
 }  // namespace
 
-// effect_wail.lua:20-33. The cast's bolt carries the ghost's team and level,
-// does no damage, and flies on the floor it leaves from: a team-2 ghost on
-// floor 1 at level 10 makes a team-2, level-10, damage-0, floor-1 bolt.
+// effect_wail.lua:20-33. The cast's bolt carries the ghost's team and level
+// and does no damage: a team-2 ghost at level 10 makes a team-2, level-10,
+// damage-0 bolt.
 // Breaks: `bolt.team = owner.team` deleted; `bolt.level = owner.level`
-// deleted; `bolt.damage = 0` -> `bolt.damage = 1`; `bolt:set_floor(
-// from:floor())` -> `bolt:set_floor(0)` (each red on its own line).
-TEST(SemWail, a_wail_bolt_carries_its_ghosts_team_level_and_floor_and_no_damage)
+// deleted; `bolt.damage = 0` -> `bolt.damage = 1` (each red on its own line).
+TEST(SemWail, a_wail_bolt_carries_its_ghosts_team_and_level_and_no_damage)
 {
     og::test::ScopedHookFailureGuard guard;
     og::test::mount_core_pack();
     TestGameWorld tw;
     open_field(tw);
     tw.world().new_specials = 1;
-    tw.world().set_floor_count(2);
     walker* ghost = add_ghost(tw, 2, 100, 100);
     walker* orc = add_orc(tw, 140, 100);
     ASSERT_NE(nullptr, ghost);
     ASSERT_NE(nullptr, orc);
-    ghost->set_floor(1);
-    orc->set_floor(1);
     const Cast c = cast(ghost, 1, true);
     ASSERT_TRUE(c.ok) << c.reason;
     const auto bolts = live_of(tw.world().oblist, Order::FX, wail_family());
@@ -1792,7 +1763,6 @@ TEST(SemWail, a_wail_bolt_carries_its_ghosts_team_level_and_floor_and_no_damage)
     EXPECT_EQ(2, bolt->team_num()) << "spawned: the ghost's team";
     EXPECT_EQ(10, bolt->stats()->level()) << "spawned: the ghost's level";
     EXPECT_FLOAT_EQ(0.0f, bolt->damage()) << "spawned: damage 0";
-    EXPECT_EQ(1, bolt->floor()) << "spawned: the ghost's floor";
     EXPECT_EQ(ghost, bolt->owner());
     EXPECT_EQ(orc, bolt->leader());
     EXPECT_EQ(0u, guard.count()) << guard.message();

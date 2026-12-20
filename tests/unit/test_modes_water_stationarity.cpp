@@ -745,7 +745,7 @@ TEST_F(ModesWaterRealCampaign,
     constexpr int kBallX = 13 * GRID_SIZE + GRID_SIZE / 2;
     constexpr int kBallY = 4 * GRID_SIZE + GRID_SIZE / 2;
     ASSERT_EQ(TYPE_WATER,
-              fx.world().smoother_for_floor(0).query_genre_x_y(13, 4));
+              fx.world().mysmoother.query_genre_x_y(13, 4));
     walker* ball = stage_causeway_water_ball(fx.world(), kBallX, kBallY);
     ASSERT_NE(nullptr, ball);
     EXPECT_FALSE(knife->can_approach_weapon_range(ball));
@@ -798,8 +798,7 @@ TEST_F(ModesWaterRealCampaign,
     const int archer_ty =
         (archer->ypos() + archer->sizey() / 2) / GRID_SIZE;
     EXPECT_NE(TYPE_WATER,
-              fx.world().smoother_for_floor(archer->floor())
-                  .query_genre_x_y(archer_tx, archer_ty));
+              fx.world().mysmoother.query_genre_x_y(archer_tx, archer_ty));
     EXPECT_EQ(static_cast<std::int32_t>(archer->entity_id()),
               fx.world().mode.vars[static_cast<std::size_t>(
                   kBasketballLastToucherSlot)]);
@@ -1032,7 +1031,7 @@ TEST_F(ModesWaterRealCampaign,
     constexpr int kBallX = 13 * GRID_SIZE + GRID_SIZE / 2;
     constexpr int kBallY = 4 * GRID_SIZE + GRID_SIZE / 2;
     ASSERT_EQ(TYPE_WATER,
-              fx.world().smoother_for_floor(0).query_genre_x_y(13, 4));
+              fx.world().mysmoother.query_genre_x_y(13, 4));
     walker* ball = stage_causeway_water_ball(fx.world(), kBallX, kBallY);
     ASSERT_NE(nullptr, ball);
     ASSERT_FALSE(knife->can_approach_weapon_range(ball))
@@ -1071,14 +1070,6 @@ TEST_F(ModesWaterRealCampaign,
         << "a dead objective is not something to approach";
     ball->set_dead(0);
     ASSERT_TRUE(knife->can_approach_weapon_range(ball));
-
-    const short ball_floor = ball->floor();
-    ball->set_floor(static_cast<short>(ball_floor + 1));
-    EXPECT_FALSE(knife->can_approach_weapon_range(ball))
-        << "weapon range is a same-floor question; a storey up is a stair "
-           "problem, not an approach";
-    ball->set_floor(ball_floor);
-    EXPECT_TRUE(knife->can_approach_weapon_range(ball));
 
     knife->set_flight_left(0);
     expect_no_script_errors(fx.world(), kCauseway);

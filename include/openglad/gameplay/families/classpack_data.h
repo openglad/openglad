@@ -248,8 +248,6 @@ struct ClasspackWeaponEntry {
     std::optional<std::int32_t> init_ani_type;
     std::optional<float> vz;               // WeaponFamilyDescriptor.init_vz
     std::optional<float> gravity;
-    std::optional<std::int32_t> sizez;     // WeaponFamilyDescriptor.init_sizez
-    std::optional<bool> can_drop_floors;
     std::optional<float> hp;          // base hitpoints (0/absent = keep the core row)
     std::optional<std::int32_t> rally_radius;  // New Specials banner aura (px)
     std::optional<bool> blocks_placement;      // New Specials solid scenery

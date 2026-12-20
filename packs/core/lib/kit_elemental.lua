@@ -58,28 +58,27 @@ local function hit_flash(self)
   if flash then
     flash:set_owner(self)
     flash.team = self.team
-    flash:set_floor(self:floor())
     flash:center_on(self)
     flash.ani_type = C.ANI_ATTACK
   end
 end
 
--- Living foes on the owner's floor whose box touches the owner's box grown
+-- Living foes whose box touches the owner's box grown
 -- by 4 px burn. The one that last struck the elemental, standing in the
 -- fire, is a melee attacker and burns double (hit_response cannot do this:
 -- it never fires for a player-driven victim).
 local function burn_contacts(marker, owner, t)
   local foes = foes_touching(owner, 4)
   local striker = owner:last_attacker_id()
-  -- rule: IMMOLATE burns every living foe on the elemental's floor touching its box grown by 4 px
-  --   for immolate_contact + level each tick; the foe that last struck it burns double.
+  -- rule: IMMOLATE burns every living foe touching its box grown by 4 px for immolate_contact +
+  --   level each tick; the foe that last struck it burns double.
   -- tests: KitElemental.immolate_drains_two_per_tick_burns_contact_melee_most_and_lays_embers
   for i = 1, #foes do
     local foe = foes[i]
     local burn = t.immolate_contact + owner.level
-    -- rule: IMMOLATE burns every living foe on the elemental's floor touching its box grown by 4 px
-    --   for immolate_contact + level each tick; the foe that last struck it burns double. Here:
-    --   `entity_id(foe) == striker`.
+    -- rule: IMMOLATE burns every living foe touching its box grown by 4 px for immolate_contact +
+    --   level each tick; the foe that last struck it burns double. Here: `entity_id(foe) ==
+    --   striker`.
     -- tests: KitElemental.immolate_drains_two_per_tick_burns_contact_melee_most_and_lays_embers
     if og.entity_id(foe) == striker then
       burn = burn * 2
@@ -99,7 +98,6 @@ local function ember_underfoot(owner)
   -- tests: KitElemental.standing_burner_keeps_one_ember_underfoot
   -- tests: KitElemental.embers_burn_crossers_then_die
   -- tests: KitElemental.immolate_drains_two_per_tick_burns_contact_melee_most_and_lays_embers
-  -- tests: SemLibsElemental.a_burning_elementals_own_ember_on_another_floor_does_not_count_as_underfoot
   for i = 1, #obs do
     local ob = obs[i]
     -- rule: A burning elemental drops an ember at its feet (bottom centre) every ember_step ticks,
@@ -107,7 +105,6 @@ local function ember_underfoot(owner)
     -- tests: KitElemental.standing_burner_keeps_one_ember_underfoot
     -- tests: KitElemental.embers_burn_crossers_then_die
     -- tests: KitElemental.immolate_drains_two_per_tick_burns_contact_melee_most_and_lays_embers
-    -- tests: SemLibsElemental.a_burning_elementals_own_ember_on_another_floor_does_not_count_as_underfoot
     if ob:family() == FX_EMBER
         and ob:order() == C.ORDER_FX
         and ob:dead() == 0
@@ -119,15 +116,13 @@ local function ember_underfoot(owner)
       -- tests: KitElemental.standing_burner_keeps_one_ember_underfoot
       -- tests: KitElemental.embers_burn_crossers_then_die
       -- tests: KitElemental.immolate_drains_two_per_tick_burns_contact_melee_most_and_lays_embers
-      -- tests: SemLibsElemental.a_burning_elementals_own_ember_on_another_floor_does_not_count_as_underfoot
       local on_spot = ob:xpos() == x and ob:ypos() == y
       -- rule: A burning elemental drops an ember at its feet (bottom centre) every ember_step
       --   ticks, but never a second one on a spot where one of its own still burns.
       -- tests: KitElemental.standing_burner_keeps_one_ember_underfoot
       -- tests: KitElemental.embers_burn_crossers_then_die
       -- tests: KitElemental.immolate_drains_two_per_tick_burns_contact_melee_most_and_lays_embers
-      -- tests: SemLibsElemental.a_burning_elementals_own_ember_on_another_floor_does_not_count_as_underfoot
-      if on_spot and ob:floor() == owner:floor() then
+      if on_spot then
         return true
       end
     end
@@ -147,7 +142,6 @@ local function drop_ember(owner, t)
   -- tests: KitElemental.standing_burner_keeps_one_ember_underfoot
   -- tests: KitElemental.embers_burn_crossers_then_die
   -- tests: KitElemental.immolate_drains_two_per_tick_burns_contact_melee_most_and_lays_embers
-  -- tests: SemLibsElemental.a_burning_elementals_own_ember_on_another_floor_does_not_count_as_underfoot
   if ember_underfoot(owner) then
     return
   end
@@ -158,7 +152,6 @@ local function drop_ember(owner, t)
   if ember then
     ember:set_owner(owner)
     ember.team = owner.team
-    ember:set_floor(owner:floor())
     ember.lifetime = t.ember_ticks
     ember.damage = t.ember_damage + og.div(owner.level, 2)
     ember:set_frame(0)
@@ -224,7 +217,6 @@ local function strike(marker, owner, t)
     gf.take_team(blast, marker)  -- with the setting on a meteor wears its rain's colour (Gameplay Fixes AZ)
     blast.level = marker.level
     blast.damage = marker:damage()
-    blast:set_floor(marker:floor())
     blast:center_on(marker)
     blast:setxy(blast:xpos() + dx, blast:ypos() + dy)
     blast.ani_type = C.ANI_EXPLODE
@@ -323,19 +315,15 @@ function M.immolate(self)
   return true
 end
 
--- The foe METEOR RAIN falls on: alive, on our floor and within rain_range.
+-- The foe METEOR RAIN falls on: alive and within rain_range.
 local function rain_target(self, foe, t)
-  -- rule: METEOR RAIN falls only on a foe that is alive, on the caster's floor and within
-  --   rain_range (160).
+  -- rule: METEOR RAIN falls only on a foe that is alive and within rain_range (160).
   -- tests: KitElemental.meteor_rain_passes_over_a_dead_foe
   -- tests: KitElemental.meteor_rain_strikes_the_target_area_every_six_ticks
   if not foe then
     return nil
   end
   if foe:dead() ~= 0 then
-    return nil
-  end
-  if foe:floor() ~= self:floor() then
     return nil
   end
   if self:distance_to_ob(foe) > t.rain_range then
@@ -374,7 +362,6 @@ function M.meteor_rain(self)
   if not marker then
     return false, "COULD NOT CALL METEORS"
   end
-  marker:set_floor(target:floor())
   marker:center_on(target)
   marker.level = self.level
   marker.damage = t.rain_damage_base + self.level * 2
@@ -407,7 +394,6 @@ local function nova_blast(self, at, dx, dy)
     -- The caster is gone when the blast goes off: the nova mark makes the
     -- blast spare its own team half by team colour (effect_bomb.lua).
     blast:set_kit_state(blast:kit_state() | C.KIT_NOVA)
-    blast:set_floor(self:floor())
     blast:center_on(at)
     blast:setxy(blast:xpos() + dx, blast:ypos() + dy)
     blast.ani_type = C.ANI_EXPLODE
@@ -496,7 +482,7 @@ end
 function M.ai_immolate(self)
   -- rule: A bot elemental lights IMMOLATE with a living foe at blows and more than 60 MP (its
   --   classic-style foe search within 40 runs for the draw and the foe); while burning it casts
-  --   again (quench) only once no living foe is within 40 on its floor.
+  --   again (quench) only once no living foe is within 40.
   -- tests: KitElemental.ai_immolate_fires_when_a_foe_is_close_and_mana_is_high
   -- tests: GameplayFixesBots.elemental_immolate_lights_at_blows_and_quenches_alone
   -- tests: KitElemental.ai_off_answers_the_classic_gate
@@ -504,7 +490,7 @@ function M.ai_immolate(self)
     return true
   end
   if burning(self) then
-    return not G.foes_within(self, 1, IMMOLATE_GATE_RANGE, true)
+    return not G.foes_within(self, 1, IMMOLATE_GATE_RANGE)
   end
   if self.magicpoints <= IMMOLATE_GATE_MANA then
     return false
@@ -513,13 +499,12 @@ function M.ai_immolate(self)
   return #G.foes_at_blows(self) >= 1
 end
 
--- Our foe within 160 on our floor with at least one more living foe on
--- that floor within 60 of it, and none of ours under the rain.
+-- Our foe within 160 with at least one more living foe within 60 of it,
+-- and none of ours under the rain.
 function M.ai_meteor(self)
-  -- rule: A bot elemental calls METEOR RAIN on its foe within 160 on its floor when at least one more
-  --   LIVING foe on that floor stands within 60 of it, never when one of its allies on that floor stands
-  --   inside the strike box (71 px each axis of the target), and never while IMMOLATE burns (the cast
-  --   refuses QUENCH IMMOLATE FIRST).
+  -- rule: A bot elemental calls METEOR RAIN on its foe within 160 when at least one more LIVING foe
+  --   stands within 60 of it, never when one of its allies stands inside the strike box (71 px each
+  --   axis of the target), and never while IMMOLATE burns (the cast refuses QUENCH IMMOLATE FIRST).
   -- tests: KitElemental.ai_meteor_fires_on_a_cluster_in_range
   -- tests: KitElemental.ai_meteor_holds_fire_over_an_ally
   -- tests: KitElemental.ai_meteor_holds_fire_over_a_far_corner_ally
@@ -527,8 +512,6 @@ function M.ai_meteor(self)
   -- tests: KitElemental.ai_off_answers_the_classic_gate
   -- tests: SemLibsElemental.a_friendly_tent_in_the_strike_box_does_not_hold_a_bot_meteor_rain
   -- tests: KitElemental.a_burning_bots_rules_say_no_to_every_cast_but_the_quench
-  -- tests: SemLibsElemental.a_bot_meteor_rain_is_not_held_by_an_ally_on_another_floor
-  -- tests: SemLibsElemental.a_bot_meteor_rain_counts_no_foe_on_another_floor_in_its_cluster
   -- tests: SemLibsElemental.a_bot_meteor_rain_counts_no_enemy_tent_in_its_cluster
   if og.match_setting("new_specials") == 0 then
     return true
@@ -540,27 +523,18 @@ function M.ai_meteor(self)
     return false
   end
   local target = self:foe()
-  -- rule: METEOR RAIN falls only on a foe on the caster's floor (rain_target), so a held foe on another
-  --   floor is no rain target: the bot holds.
-  -- tests: SemLibsElemental.a_bot_meteor_rain_holds_for_a_foe_on_another_floor
-  if target:floor() ~= self:floor() then
-    return false
-  end
-  local foes = G.living_foes(self, RAIN_GATE_RANGE + RAIN_GATE_CLUSTER, true)
+  local foes = G.living_foes(self, RAIN_GATE_RANGE + RAIN_GATE_CLUSTER)
   local clustered = 0
   for i = 1, #foes do
-    -- rule: A bot elemental calls METEOR RAIN on its foe within 160 on its floor when at least one more
-    --   LIVING foe on that floor stands within 60 of it, never when one of its allies on that floor stands
-    --   inside the strike box (71 px each axis of the target), and never while IMMOLATE burns (the cast
-    --   refuses QUENCH IMMOLATE FIRST).
+    -- rule: A bot elemental calls METEOR RAIN on its foe within 160 when at least one more LIVING foe
+    --   stands within 60 of it, never when one of its allies stands inside the strike box (71 px each
+    --   axis of the target), and never while IMMOLATE burns (the cast refuses QUENCH IMMOLATE FIRST).
     -- tests: KitElemental.ai_meteor_fires_on_a_cluster_in_range
     -- tests: KitElemental.ai_meteor_holds_fire_over_an_ally
     -- tests: KitElemental.ai_meteor_holds_fire_over_a_far_corner_ally
     -- tests: KitElemental.ai_meteor_fires_with_the_ally_clear
     -- tests: KitElemental.ai_off_answers_the_classic_gate
     -- tests: SemLibsElemental.a_friendly_tent_in_the_strike_box_does_not_hold_a_bot_meteor_rain
-    -- tests: SemLibsElemental.a_bot_meteor_rain_is_not_held_by_an_ally_on_another_floor
-    -- tests: SemLibsElemental.a_bot_meteor_rain_counts_no_foe_on_another_floor_in_its_cluster
     -- tests: SemLibsElemental.a_bot_meteor_rain_counts_no_enemy_tent_in_its_cluster
     if foes[i]:distance_to_ob(target) <= RAIN_GATE_CLUSTER then
       clustered = clustered + 1
@@ -569,25 +543,20 @@ function M.ai_meteor(self)
   -- An ally standing in the rain (the strike lands within rain_spread of
   -- the target on each axis and the blast reaches 31 px) holds the fire.
   -- The scan must reach the whole box: the target is under 160 away and
-  -- a box corner is 71 + 71 Manhattan beyond it. The rain strikes only its
-  -- own floor, so only an ally on that floor is under it.
-  local friends = G.on_floor(og.find_friends_in_range("ob", RAIN_GATE_RANGE + 2 * RAIN_ALLY_ZONE, self),
-    self:floor())
+  -- a box corner is 71 + 71 Manhattan beyond it.
+  local friends = og.find_friends_in_range("ob", RAIN_GATE_RANGE + 2 * RAIN_ALLY_ZONE, self)
   for i = 1, #friends do
     local dx = math.abs(friends[i]:xpos() - target:xpos())
     local dy = math.abs(friends[i]:ypos() - target:ypos())
-    -- rule: A bot elemental calls METEOR RAIN on its foe within 160 on its floor when at least one more
-    --   LIVING foe on that floor stands within 60 of it, never when one of its allies on that floor stands
-    --   inside the strike box (71 px each axis of the target), and never while IMMOLATE burns (the cast
-    --   refuses QUENCH IMMOLATE FIRST).
+    -- rule: A bot elemental calls METEOR RAIN on its foe within 160 when at least one more LIVING foe
+    --   stands within 60 of it, never when one of its allies stands inside the strike box (71 px each
+    --   axis of the target), and never while IMMOLATE burns (the cast refuses QUENCH IMMOLATE FIRST).
     -- tests: KitElemental.ai_meteor_fires_on_a_cluster_in_range
     -- tests: KitElemental.ai_meteor_holds_fire_over_an_ally
     -- tests: KitElemental.ai_meteor_holds_fire_over_a_far_corner_ally
     -- tests: KitElemental.ai_meteor_fires_with_the_ally_clear
     -- tests: KitElemental.ai_off_answers_the_classic_gate
     -- tests: SemLibsElemental.a_friendly_tent_in_the_strike_box_does_not_hold_a_bot_meteor_rain
-    -- tests: SemLibsElemental.a_bot_meteor_rain_is_not_held_by_an_ally_on_another_floor
-    -- tests: SemLibsElemental.a_bot_meteor_rain_counts_no_foe_on_another_floor_in_its_cluster
     -- tests: SemLibsElemental.a_bot_meteor_rain_counts_no_enemy_tent_in_its_cluster
     if dx <= RAIN_ALLY_ZONE and dy <= RAIN_ALLY_ZONE then
       return false

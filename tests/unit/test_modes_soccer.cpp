@@ -1334,17 +1334,6 @@ TEST_F(ModesSoccer, fire_check_targets_only_live_hostile_ignored_foes)
         EXPECT_EQ(walker::FireCheckDenial::RayMiss, denial);
     }
 
-    // An ignored objective on another floor is outside this projectile ray.
-    {
-        SoccerWorld fx;
-        walker* shooter = prepare_ignored_ball_ray(fx);
-        ASSERT_NE(nullptr, shooter);
-        fx.ball()->set_floor(1);
-        walker::FireCheckDenial denial = walker::FireCheckDenial::None;
-        EXPECT_FALSE(shooter->fire_check(1, 0, &denial));
-        EXPECT_EQ(walker::FireCheckDenial::RayMiss, denial);
-    }
-
     // Terrain remains authoritative and is checked before ignored-foe
     // contact. This wall column covers every possible knife waver.
     {

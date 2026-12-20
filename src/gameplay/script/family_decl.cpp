@@ -1578,10 +1578,10 @@ bool harvest_living(Harvest& h, int tbl, const std::string& where,
     //   has_returning_weapon, is_undead, promotes_to, promotion_level_req, death_message,
     //   ai_line_of_sight, description, names, playable, playable_order; weapon adds fire_sound,
     //   skip_sit_notify, is_auto_attackable, flags, init_lifetime, init_ani_type, vz, gravity,
-    //   sizez, can_drop_floors, hp, rally_radius, blocks_placement; effect adds loops_animation,
-    //   creates_hit_effect, flags, radar_landmark, hp; treasure adds init_ignore, init_frame,
-    //   radar_landmark, hp; generator adds default_weapon, has_lifetime, spawn_ani_type,
-    //   clear_owner, editor_label, hp. So radar_landmark is effect/treasure only,
+    //   hp, rally_radius, blocks_placement (and accepts and ignores sizez and can_drop_floors);
+    //   effect adds loops_animation, creates_hit_effect, flags, radar_landmark, hp; treasure adds
+    //   init_ignore, init_frame, radar_landmark, hp; generator adds default_weapon, has_lifetime,
+    //   spawn_ani_type, clear_owner, editor_label, hp. So radar_landmark is effect/treasure only,
     //   rally_radius/blocks_placement weapon only, playable/stats/combat/costs/specials living
     //   only, init_ignore/init_frame treasure only, editor_label/spawn_ani_type/clear_owner
     //   generator only, and hp is NOT a living key (living hp lives in the combat block, with
@@ -1619,8 +1619,6 @@ bool harvest_weapon(Harvest& h, int tbl, const std::string& where,
         !opt_int(h, tbl, where, "init_ani_type", e.init_ani_type) ||
         !opt_number(h, tbl, where, "vz", e.vz) ||
         !opt_number(h, tbl, where, "gravity", e.gravity) ||
-        !opt_int(h, tbl, where, "sizez", e.sizez) ||
-        !opt_bool(h, tbl, where, "can_drop_floors", e.can_drop_floors) ||
         !opt_number(h, tbl, where, "hp", e.hp) ||
         !opt_int(h, tbl, where, "rally_radius", e.rally_radius) ||
         !opt_bool(h, tbl, where, "blocks_placement", e.blocks_placement) ||
@@ -1640,7 +1638,8 @@ bool harvest_weapon(Harvest& h, int tbl, const std::string& where,
     append_common_keys(keys);
     // rule: Each order accepts its OWN key vocabulary on top of the common keys (id, wire_id, name,
     //   sprite, animation, tuning, glyph*, radar_color, radar_jitter, radar_ping) and its own hook
-    //   names.
+    //   names. A weapon still accepts sizez and can_drop_floors, which a pack written while levels
+    //   had stacked floors may declare, and nothing reads them.
     // tests: ModeBindings.radar_landmark_declares_on_treasure_and_fx_only
     // tests: SpecialsView.declaration_keys_reject_junk, LuaFamilyDeclTest.every_order_declares
     // tests: SemFamilyDecl.a_living_refuses_keys_of_the_other_orders
@@ -1648,6 +1647,7 @@ bool harvest_weapon(Harvest& h, int tbl, const std::string& where,
     // tests: SemFamilyDecl.an_effect_refuses_keys_of_the_other_orders
     // tests: SemFamilyDecl.a_treasure_refuses_keys_of_the_other_orders
     // tests: SemFamilyDecl.a_generator_refuses_keys_of_the_other_orders
+    // tests: ScriptHooksTest.a_weapon_declaring_the_retired_height_keys_loads_and_they_change_nothing
     for (const char* k :
          {"fire_sound", "skip_sit_notify", "is_auto_attackable", "flags",
           "init_lifetime", "init_ani_type", "vz", "gravity", "sizez",

@@ -67,7 +67,6 @@ local function mine(self)
   laid.team = self.team
   laid.level = self.level
   laid.damage = og.combat.bomb_damage(self.level)
-  laid:set_floor(self:floor())
   laid:center_on(self)
   laid.lifetime = t.mine_lifetime_base + t.mine_lifetime_per_level * self.level
   laid:set_invisibility_left(t.mine_shimmer)

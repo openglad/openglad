@@ -196,7 +196,6 @@ local function teleporter_on_eat(self, eater)
   -- plumbing: add_ob flash nil guard
   if flash then
     flash.ani_type = C.ANI_EXPAND_8
-    flash:set_floor(self:floor())  -- flash at the departure pad
     flash:center_on(self)
   end
   return true

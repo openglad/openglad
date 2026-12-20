@@ -139,7 +139,7 @@ end
 -- hooks call this for permanent bodies to keep cleric resurrects and score
 -- farming away from them.
 local function scrub_corpse(corpse)
-  og.scrub_corpse_stain(corpse:xpos(), corpse:ypos(), corpse:floor())
+  og.scrub_corpse_stain(corpse:xpos(), corpse:ypos())
 end
 
 -- One HUD score row per team: "RED 2/3" (max "YELLOW 999/999" = 14 chars,

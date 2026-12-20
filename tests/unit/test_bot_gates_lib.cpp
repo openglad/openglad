@@ -161,9 +161,8 @@ int engine_reach(int step, int los, int level, bool straight, int strength = 0,
 }  // namespace
 
 // The finder counts living bodies and generators alike; the library's
-// living_foes keeps the living ones, and on request only those on the
-// caster's floor. The range is the finder's: Manhattan between top-left
-// corners, inclusive.
+// living_foes keeps the living ones. The range is the finder's: Manhattan
+// between top-left corners, inclusive.
 //
 // RED (living_foes without the order test): n80 is 3, not 2.
 TEST_F(BotGatesLib, living_foes_skips_generators)
@@ -171,22 +170,18 @@ TEST_F(BotGatesLib, living_foes_skips_generators)
     living* self = caster();
     ASSERT_NE(nullptr, fighter(0, 240, 200));        // 40 px
     ASSERT_NE(nullptr, tent(0, 200, 240));           // 40 px, a generator
-    living* upstairs = fighter(0, 260, 200);         // 60 px, floor 1
-    ASSERT_NE(nullptr, upstairs);
-    upstairs->set_floor(1);
+    ASSERT_NE(nullptr, fighter(0, 260, 200));        // 60 px
     ASSERT_NE(nullptr, fighter(0, 300, 200));        // 100 px
     const Answers a = probe(self,
         "    local _, finder = og.find_foes_in_range('ob', 80, self)\n"
         "    og.log('finder80', finder)\n"
-        "    og.log('n80', #G.living_foes(self, 80, false))\n"
-        "    og.log('n80floor', #G.living_foes(self, 80, true))\n"
-        "    og.log('n100', #G.living_foes(self, 100, false))\n"
-        "    og.log('n99', #G.living_foes(self, 99, false))\n"
+        "    og.log('n80', #G.living_foes(self, 80))\n"
+        "    og.log('n100', #G.living_foes(self, 100))\n"
+        "    og.log('n99', #G.living_foes(self, 99))\n"
         "    og.log('living_fighter', G.living(at(240, 200)))\n"
         "    og.log('living_tent', G.living(at(200, 240)))\n");
     EXPECT_EQ("3", a.at("finder80")) << "the finder counts the tent";
     EXPECT_EQ("2", a.at("n80")) << "the tent is never a living foe";
-    EXPECT_EQ("1", a.at("n80floor")) << "the foe upstairs is on floor 1";
     EXPECT_EQ("3", a.at("n100")) << "100 px is within 100 (inclusive)";
     EXPECT_EQ("2", a.at("n99"));
     EXPECT_EQ("true", a.at("living_fighter"));
@@ -206,8 +201,8 @@ TEST_F(BotGatesLib, targets_within_counts_a_generator)
         "    og.log('t2_40', G.targets_within(self, 2, 40))\n"
         "    og.log('t3_40', G.targets_within(self, 3, 40))\n"
         "    og.log('t2_39', G.targets_within(self, 2, 39))\n"
-        "    og.log('f1_40', G.foes_within(self, 1, 40, false))\n"
-        "    og.log('f2_40', G.foes_within(self, 2, 40, false))\n");
+        "    og.log('f1_40', G.foes_within(self, 1, 40))\n"
+        "    og.log('f2_40', G.foes_within(self, 2, 40))\n");
     EXPECT_EQ("true", a.at("t2_40"));
     EXPECT_EQ("false", a.at("t3_40"));
     EXPECT_EQ("false", a.at("t2_39"));
@@ -228,8 +223,8 @@ TEST_F(BotGatesLib, nearest_living_foe_ties_to_list_order)
     ASSERT_NE(nullptr, tent(0, 210, 200));     // 10 px, a generator
     ASSERT_NE(nullptr, fighter(0, 260, 200));  // 60 px
     const Answers a = probe(self,
-        "    og.log('nearest', where(G.nearest_living_foe(self, 100, false)))\n"
-        "    og.log('none', where(G.nearest_living_foe(self, 39, false)))\n"
+        "    og.log('nearest', where(G.nearest_living_foe(self, 100)))\n"
+        "    og.log('none', where(G.nearest_living_foe(self, 39)))\n"
         "    og.log('foe', where(self:foe()))\n");
     EXPECT_EQ("240,200", a.at("nearest"));
     EXPECT_EQ("nil", a.at("none"));
@@ -744,11 +739,6 @@ TEST_F(BotGatesLib, corpse_underfoot_is_capped_by_the_finder)
     EXPECT_EQ("210,200", a.at("under10000"));
     EXPECT_EQ("210,200", a.at("under100")) << "the meal's compare is inclusive";
     EXPECT_EQ("nil", a.at("under99"));
-
-    close->set_floor(1);
-    a = probe(self, lua);
-    EXPECT_EQ("nil", a.at("under10000")) << "a stain upstairs";
-    EXPECT_EQ("nil", a.at("under100"));
 }
 
 // ahead_blocked_by_foe: the caster's 16 x 16 box at (200, 200) moved 1 px
@@ -806,9 +796,6 @@ TEST_F(BotGatesLib, ahead_blocked_by_foe_mirrors_collide)
     ASSERT_NE(nullptr, foe);
     self->set_curdir(-1);  // FIRE ARROWS and WHIRLWIND leave curdir at -1
     EXPECT_EQ("nil", probe(self, lua).at("ahead"));
-    self->set_curdir(FACE_UP);
-    foe->set_floor(1);
-    EXPECT_EQ("nil", probe(self, lua).at("ahead")) << "a foe upstairs";
 }
 
 // rush_strikes: CHARGE's rush is three acts of three walksteps along
@@ -864,12 +851,6 @@ TEST_F(BotGatesLib, rush_strikes_walks_the_charge_path)
     living* near = fighter(0, 225, 200);
     ASSERT_NE(nullptr, near);
     EXPECT_EQ("225,200", probe(self, lua).at("rush"));
-    near->set_floor(1);
-    // A body that changes floors is filed again under its new floor (the
-    // rush's path is probed through the obmap): a move does it.
-    near->setxy(226, 200);
-    near->setxy(225, 200);
-    EXPECT_EQ("245,200", probe(self, lua).at("rush")) << "the nearer one is upstairs";
 }
 
 // rush_strikes asks the cast's own question first, quietly: the one-pixel
@@ -1444,45 +1425,4 @@ TEST_F(BotGatesLib, with_classic_calls_classic_first_on_both_values)
         }
     }
     EXPECT_EQ(after[0], after[1]) << "the same draws on both values";
-}
-
-// on_floor keeps, of the list it is handed, the walkers on the floor asked,
-// in the list's own order, as a new array (the list itself is left as it
-// was); an empty list gives an empty array; nothing is drawn (the probe
-// checks the stream). Four foes in the finder's list order: floor 0, 1, 0, 1.
-//
-// RED (`list[i]:floor() == floor` -> `list[i]:floor() >= floor` in
-// gates.lua M.on_floor): Expected equality of these values:
-// "220,200;260,200;" a.at("floor0") Which is: "220,200;240,200;260,200;280,200;".
-TEST_F(BotGatesLib, on_floor_keeps_only_the_floor_asked_in_list_order)
-{
-    living* self = caster();
-    const short xs[] = {220, 240, 260, 280};
-    for (int i = 0; i < 4; ++i) {
-        living* f = fighter(0, xs[i], 200);
-        ASSERT_NE(nullptr, f);
-        f->set_floor(static_cast<short>(i % 2));
-    }
-    const Answers a = probe(self,
-        "    local found = og.find_foes_in_range('ob', 100, self)\n"
-        "    local function names(list)\n"
-        "      local s = ''\n"
-        "      for i = 1, #list do\n"
-        "        s = s .. where(list[i]) .. ';'\n"
-        "      end\n"
-        "      return s\n"
-        "    end\n"
-        "    og.log('found', names(found))\n"
-        "    og.log('floor0', names(G.on_floor(found, 0)))\n"
-        "    og.log('floor1', names(G.on_floor(found, 1)))\n"
-        "    og.log('floor2', #G.on_floor(found, 2))\n"
-        "    og.log('found_after', #found)\n"
-        "    og.log('empty', #G.on_floor({}, 0))\n");
-    ASSERT_EQ("220,200;240,200;260,200;280,200;", a.at("found"))
-        << "staging: the finder's order";
-    EXPECT_EQ("220,200;260,200;", a.at("floor0"));
-    EXPECT_EQ("240,200;280,200;", a.at("floor1"));
-    EXPECT_EQ("0", a.at("floor2"));
-    EXPECT_EQ("4", a.at("found_after")) << "the list handed in is unchanged";
-    EXPECT_EQ("0", a.at("empty"));
 }

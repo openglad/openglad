@@ -42,7 +42,6 @@ local function do_special(self)
   if not boulder then
     return false, "COULD NOT CREATE BOULDER"
   end
-  boulder:set_floor(shot:floor())  -- boulder rolls on the thrower's floor
   boulder:center_on(shot)
   gf.made_by(boulder, self)  -- the barbarian's boulder, wearing his colour with the setting on (Gameplay Fixes AZ)
   boulder.level = self.level
@@ -123,14 +122,14 @@ local function boulder_reach(self)
   return (BOULDER_LOS - 1) * og.clamp(step, 1, 15)
 end
 
--- The barbarian's nearest living foe on its floor, when the barbarian faces
+-- The barbarian's nearest living foe, when the barbarian faces
 -- it (the boulder leaves along its heading) and it is inside the
 -- boulder's flight; else nil.
 local function boulder_target(self)
   local reach = boulder_reach(self)
-  local f = G.nearest_living_foe(self, 2 * reach + 64, true)
-  -- rule: A boulder target is the nearest living foe on the barbarian's floor that it faces and
-  --   whose larger edge gap is within the boulder's flight.
+  local f = G.nearest_living_foe(self, 2 * reach + 64)
+  -- rule: A boulder target is the nearest living foe that it faces and whose
+  --   larger edge gap is within the boulder's flight.
   -- tests: GameplayFixesBots.barbarian_boulder_wants_a_faced_foe_inside_its_short_flight
   -- tests: FamilyBehaviors.check_special_default_families_with_new_specials_on
   if not f or not G.faces(self, f) then
@@ -185,7 +184,7 @@ local function check_special_ai(self)
       return false
     end
     local reach = G.blast_reach(self.level)
-    local foes = G.living_foes(self, G.RING_SCAN, true)
+    local foes = G.living_foes(self, G.RING_SCAN)
     local near = 0
     -- plumbing: counts living foes near the boulder target; rule row above
     for i = 1, #foes do

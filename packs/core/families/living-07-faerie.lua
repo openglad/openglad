@@ -53,8 +53,8 @@ og.family("living", {
   radar_jitter = 0,
 
   tuning = {
-    -- Blink: hop length = base + per_level * level (px, same floor; shorter
-    -- only when a wall is in the way); the rest after a blink or a swap
+    -- Blink: hop length = base + per_level * level (px; shorter only when
+    -- a wall is in the way); the rest after a blink or a swap
     -- (ticks before she may hop again, on top of her attack pause)
     blink_base = 24,
     blink_per_level = 2,
