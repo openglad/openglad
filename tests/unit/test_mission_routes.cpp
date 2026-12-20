@@ -20,6 +20,7 @@
 #include <openglad/core/order.h>
 #include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/input_state.h>
 #include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mission_routes.h>
@@ -593,6 +594,7 @@ TEST_F(MissionRoutes, releasing_men_forgets_the_followers_in_other_levels)
     GameWorld& other = add_level(2);
     walker* hero = spawn(root(), 0, 300, 300, ACT_CONTROL);
     hero->set_user(0);
+    hero->set_owned_myguy(std::make_unique<guy>(FAMILY_SOLDIER));
     walker* stranger = spawn(root(), 0, 400, 300);
     walker* follower = bot(other, 0, 64, 64);
     walker* not_mine = bot(other, 0, 128, 64);
@@ -752,14 +754,15 @@ TEST_F(MissionRoutes, a_pad_with_no_pad_back_lands_on_the_arrival_spot_else_at_t
     ASSERT_TRUE(in_list(marked.dead_list, first)) << "the level bootstrap's consumed marker";
     dead_back->set_dead(1);
 
-    EXPECT_EQ(centred_on(*first), og::mission::pad_arrival(root(), marked, *hero))
+    const auto spot = [](std::pair<std::int16_t, std::int16_t> p) {
+        return std::make_pair(static_cast<int>(p.first), static_cast<int>(p.second));
+    };
+    EXPECT_EQ(centred_on(*first), spot(og::mission::pad_arrival(root(), marked, *hero)))
         << "the first team-0 start marker, consumed or not";
-    EXPECT_EQ(std::make_pair(std::int16_t{20 * GRID_SIZE}, std::int16_t{30 * GRID_SIZE}),
-              og::mission::pad_arrival(root(), bare, *hero))
+    EXPECT_EQ(std::make_pair(20 * GRID_SIZE, 30 * GRID_SIZE),
+              spot(og::mission::pad_arrival(root(), bare, *hero)))
         << "with neither, the level's centre";
-    const auto [bx, by] = centred_on(*live_back);
-    EXPECT_EQ(std::make_pair(static_cast<std::int16_t>(bx), static_cast<std::int16_t>(by)),
-              og::mission::pad_arrival(root(), with_back, *hero))
+    EXPECT_EQ(centred_on(*live_back), spot(og::mission::pad_arrival(root(), with_back, *hero)))
         << "a dead pad leads nowhere";
 
     walker* door = pad(root(), 120, 120, 3);
