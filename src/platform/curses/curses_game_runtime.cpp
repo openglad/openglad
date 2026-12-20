@@ -26,6 +26,7 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/net_transport_inprocess.h>
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/walker.h>
@@ -585,7 +586,7 @@ void paused_menu_abilities(CursesGameSession& session, ITerminal& term,
     }
     const std::uint32_t driven = session.driven_entity_id();
     const walker* const body =
-        driven != 0 ? session.mirror_world().find_by_id(driven) : nullptr;
+        driven != 0 ? og::mission::find_by_id(session.mirror_world(), driven) : nullptr;
     if (body == nullptr || body->dead() || body->stats() == nullptr) {
         renderer.log_message("No character to show abilities for.");
         return;
@@ -759,7 +760,7 @@ GameRunResult run_level_loop(CursesGameSession& session, ITerminal& term, IClock
                     is_mode_rematch_end(world, result.ending, result.next_level);
                 const std::uint32_t followed = session.followed_entity_id();
                 const walker* avatar =
-                    followed != 0 ? world.find_by_id(followed) : nullptr;
+                    followed != 0 ? og::mission::find_by_id(world, followed) : nullptr;
                 if (avatar != nullptr)
                     result.local_team = avatar->team_num();
             }

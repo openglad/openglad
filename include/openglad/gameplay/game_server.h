@@ -54,6 +54,9 @@ struct PerClientState {
     bool pending_grid_full_resend = false;
     std::vector<std::uint8_t> pending_full_grid_data;
     std::vector<GridTileSnapshot> pending_grid_dirty_tiles;
+    // The same for every level of the mission but the entry level, by index
+    // (entry i is level i + 1); only the grid fields of each are used.
+    std::vector<MemberSnapshot> pending_member_grids;
 };
 
 void reset_client_snapshot_state(PerClientState& client_state) noexcept;

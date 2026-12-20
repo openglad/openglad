@@ -108,6 +108,9 @@ public:
     // A level sleeps until someone from the players' side stands in it; the
     // root is awake from the start.
     [[nodiscard]] bool awake(int index) const noexcept;
+    // Sets level `index`'s awake flag (1..level_count()-1): a mirror writes
+    // what the server's snapshot says. The sim wakes levels itself.
+    void set_awake(int index, bool awake) noexcept;
 
     // The moves queued this tick, in queue order.
     [[nodiscard]] const std::vector<TransferRequest>& transfers() const noexcept;

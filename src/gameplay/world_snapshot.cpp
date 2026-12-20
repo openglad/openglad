@@ -5,6 +5,7 @@
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/lobby_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/net_constants.h>
 #include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/sim_event_log.h>
@@ -46,6 +47,9 @@ constexpr std::uint32_t kMaxGridDirtyTileCount = kMaxGridCellCount;
 constexpr std::uint32_t kMaxGuySnapshotCount = 4096;
 constexpr std::uint32_t kMaxEntitySnapshotCount = 16384;
 constexpr std::uint32_t kMaxRemovedEntityCount = 16384;
+// The tail holds every level of a mission but the entry level.
+constexpr std::size_t kMaxMemberSnapshotCount =
+    static_cast<std::size_t>(og::mission::kMaxLevels - 1);
 constexpr std::uint8_t kDeltaPayloadSupportedFlags =
     og::sim::kDeltaPayloadUncompressedFlag;
 constexpr std::uint8_t kDeltaEntityHasDirtyWord1Flag = 0x01;
@@ -216,7 +220,10 @@ std::size_t grid_cell_count(std::uint8_t width, std::uint8_t height) noexcept
     return static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
 }
 
-bool has_materialized_grid(const og::sim::WorldSnapshot& snapshot) noexcept
+// The grid helpers below serve the entry level's grid (WorldSnapshot) and
+// every other level's (MemberSnapshot, the tail) alike: one rule for both.
+template <typename GridSnapshot>
+bool has_materialized_grid(const GridSnapshot& snapshot) noexcept
 {
     if (snapshot.grid_width == 0 || snapshot.grid_height == 0)
         return false;
@@ -227,7 +234,8 @@ bool has_materialized_grid(const og::sim::WorldSnapshot& snapshot) noexcept
 
 // Only called on a baseline that has a materialized grid (apply_delta
 // returns before it otherwise, and only writes elements in between).
-void normalize_materialized_grid(og::sim::WorldSnapshot& snapshot)
+template <typename GridSnapshot>
+void normalize_materialized_grid(GridSnapshot& snapshot)
 {
     snapshot.grid_dirty = true;
     snapshot.grid_full_resend = true;
@@ -1051,8 +1059,9 @@ void deserialize_world_state(ByteReader& reader, og::sim::WorldSnapshot& snapsho
     snapshot.gameplay_fixes = reader.read_u8("world.gameplay_fixes");
 }
 
+template <typename GridSnapshot>
 void serialize_grid_state(std::vector<std::uint8_t>& buffer,
-                          const og::sim::WorldSnapshot& snapshot)
+                          const GridSnapshot& snapshot)
 {
     const std::size_t expected_grid_size =
         grid_cell_count(snapshot.grid_width, snapshot.grid_height);
@@ -1117,7 +1126,8 @@ void serialize_grid_state(std::vector<std::uint8_t>& buffer,
     }
 }
 
-void deserialize_grid_state(ByteReader& reader, og::sim::WorldSnapshot& snapshot)
+template <typename GridSnapshot>
+void deserialize_grid_state(ByteReader& reader, GridSnapshot& snapshot)
 {
     snapshot.grid_width = reader.read_u8("grid.grid_width");
     snapshot.grid_height = reader.read_u8("grid.grid_height");
@@ -1180,6 +1190,50 @@ void deserialize_grid_state(ByteReader& reader, og::sim::WorldSnapshot& snapshot
                 "grid dirty tile is outside snapshot dimensions");
         }
         snapshot.grid_dirty_tiles.push_back(tile);
+    }
+}
+
+// The tail (snapshot v19) every keyframe and delta ends with: the member
+// count, then each member's number, awake flag, random state, tick count,
+// living count and grid block, in index order.
+void serialize_member_tail(std::vector<std::uint8_t>& buffer,
+                           const std::vector<og::sim::MemberSnapshot>& members)
+{
+    if (members.size() > kMaxMemberSnapshotCount)
+    {
+        throw std::runtime_error(
+            "snapshot serialization: more mission levels than a mission holds");
+    }
+    append_u8(buffer, static_cast<std::uint8_t>(members.size()));
+    for (const og::sim::MemberSnapshot& member : members)
+    {
+        append_i16(buffer, member.level_id);
+        append_bool(buffer, member.awake);
+        append_u32(buffer, member.rng_state);
+        append_u32(buffer, member.level_tick_count);
+        append_i32(buffer, member.living_count);
+        serialize_grid_state(buffer, member);
+    }
+}
+
+void deserialize_member_tail(ByteReader& reader,
+                             std::vector<og::sim::MemberSnapshot>& members)
+{
+    const std::uint8_t count = reader.read_u8("tail.member_count");
+    if (count > kMaxMemberSnapshotCount)
+    {
+        throw std::runtime_error(
+            "tail member count exceeds the levels a mission holds");
+    }
+    members.assign(count, og::sim::MemberSnapshot{});
+    for (og::sim::MemberSnapshot& member : members)
+    {
+        member.level_id = reader.read_i16("tail.level_id");
+        member.awake = reader.read_bool("tail.awake");
+        member.rng_state = reader.read_u32("tail.rng_state");
+        member.level_tick_count = reader.read_u32("tail.level_tick_count");
+        member.living_count = reader.read_i32("tail.living_count");
+        deserialize_grid_state(reader, member);
     }
 }
 
@@ -1460,6 +1514,7 @@ std::vector<std::uint8_t> serialize_snapshot_payload(const og::sim::WorldSnapsho
     append_u32(payload, static_cast<std::uint32_t>(snapshot.removed_entity_ids.size()));
     for (std::uint32_t entity_id : snapshot.removed_entity_ids)
         append_u32(payload, entity_id);
+    serialize_member_tail(payload, snapshot.members);
 
     return payload;
 }
@@ -1486,37 +1541,73 @@ void serialize_hash_grid_block(std::vector<std::uint8_t>& buffer,
     append_u32(buffer, 0U);
 }
 
+// A level's grid as the hash sees it: the snapshot's own when it carries the
+// whole grid, else the level's live grid when there is a level to read it
+// from, else whatever the snapshot has (an incremental update hashes as no
+// grid).
+struct HashGridView
+{
+    std::uint8_t width = 0;
+    std::uint8_t height = 0;
+    const std::uint8_t* data = nullptr;
+    std::size_t size = 0;
+};
+
+template <typename GridSnapshot>
+HashGridView hash_grid_view(const GridSnapshot& snapshot, const GameWorld* level)
+{
+    if (!has_materialized_grid(snapshot) && level != nullptr && level->grid.valid())
+    {
+        return {level->grid.w, level->grid.h, level->grid.data.get(),
+                static_cast<std::size_t>(level->grid.w) * level->grid.h};
+    }
+    return {snapshot.grid_width, snapshot.grid_height, snapshot.full_grid_data.data(),
+            snapshot.full_grid_data.size()};
+}
+
+void serialize_hash_grid_block(std::vector<std::uint8_t>& buffer, const HashGridView& grid)
+{
+    serialize_hash_grid_block(buffer, grid.width, grid.height, grid.data, grid.size);
+}
+
 // The hash payload is the keyframe payload with the volatile parts
 // normalized away: hash field zeroed, removed ids dropped, grid materialized
-// from the world when the snapshot carries only an incremental update.
-// Emitted directly rather than through a normalized COPY of the snapshot --
-// the copy duplicated every entity vector on the per-tick capture path.
+// from the world when the snapshot carries only an incremental update --
+// the entry level's and, in the tail, every other level's from its own
+// world. Emitted directly rather than through a normalized COPY of the
+// snapshot -- the copy duplicated every entity vector on the per-tick
+// capture path.
 std::vector<std::uint8_t> serialize_snapshot_payload_for_hash(
     const og::sim::WorldSnapshot& snapshot,
     const GameWorld* world = nullptr)
 {
-    std::uint8_t grid_width = snapshot.grid_width;
-    std::uint8_t grid_height = snapshot.grid_height;
-    const std::uint8_t* grid_data = snapshot.full_grid_data.data();
-    std::size_t grid_size = snapshot.full_grid_data.size();
-    if (!has_materialized_grid(snapshot) && world != nullptr && world->grid.valid())
-    {
-        grid_width = world->grid.w;
-        grid_height = world->grid.h;
-        grid_data = world->grid.data.get();
-        grid_size = static_cast<std::size_t>(world->grid.w) * world->grid.h;
-    }
+    const HashGridView root_grid = hash_grid_view(snapshot, world);
+    const std::vector<const GameWorld*> levels =
+        (world != nullptr) ? og::mission::levels(*world)
+                           : std::vector<const GameWorld*>{};
 
     std::vector<std::uint8_t> payload;
-    payload.reserve(snapshot_payload_reserve_hint(snapshot, grid_size));
+    payload.reserve(snapshot_payload_reserve_hint(snapshot, root_grid.size));
     append_u8(payload, og::sim::kSnapshotFormatVersion);
     serialize_world_state(payload, snapshot, 0U);
-    serialize_hash_grid_block(payload, grid_width, grid_height, grid_data, grid_size);
+    serialize_hash_grid_block(payload, root_grid);
     serialize_guy_snapshots(payload, snapshot.guy_snapshots);
     serialize_keyframe_entity_list(payload, snapshot.oblist);
     serialize_keyframe_entity_list(payload, snapshot.fxlist);
     serialize_keyframe_entity_list(payload, snapshot.weaplist);
     append_u32(payload, 0U);
+    append_u8(payload, static_cast<std::uint8_t>(snapshot.members.size()));
+    for (std::size_t i = 0; i < snapshot.members.size(); ++i)
+    {
+        const og::sim::MemberSnapshot& member = snapshot.members[i];
+        append_i16(payload, member.level_id);
+        append_bool(payload, member.awake);
+        append_u32(payload, member.rng_state);
+        append_u32(payload, member.level_tick_count);
+        append_i32(payload, member.living_count);
+        serialize_hash_grid_block(
+            payload, hash_grid_view(member, (i + 1 < levels.size()) ? levels[i + 1] : nullptr));
+    }
     return payload;
 }
 
@@ -1564,6 +1655,7 @@ og::sim::WorldSnapshot deserialize_snapshot_payload(const std::vector<std::uint8
     snapshot.removed_entity_ids.reserve(removed_count);
     for (std::uint32_t i = 0; i < removed_count; ++i)
         snapshot.removed_entity_ids.push_back(reader.read_u32("snapshot.removed_entity_id"));
+    deserialize_member_tail(reader, snapshot.members);
 
     reader.finish("snapshot payload");
     return snapshot;
@@ -1583,6 +1675,7 @@ std::vector<std::uint8_t> serialize_delta_payload(const og::sim::WorldSnapshot& 
     serialize_delta_entity_list(payload, delta.oblist);
     serialize_delta_entity_list(payload, delta.fxlist);
     serialize_delta_entity_list(payload, delta.weaplist);
+    serialize_member_tail(payload, delta.members);
     return payload;
 }
 
@@ -1607,6 +1700,7 @@ og::sim::WorldSnapshot deserialize_delta_payload(const std::vector<std::uint8_t>
     deserialize_delta_entity_list(reader, delta.oblist, &delta.removed_entity_ids);
     deserialize_delta_entity_list(reader, delta.fxlist, &delta.removed_entity_ids);
     deserialize_delta_entity_list(reader, delta.weaplist, &delta.removed_entity_ids);
+    deserialize_member_tail(reader, delta.members);
     reader.finish("delta payload");
     return delta;
 }
@@ -1801,14 +1895,36 @@ void apply_guy_snapshot(guy& target, const og::sim::GuySnapshot& snapshot)
     target.belt = snapshot.belt;
 }
 
-void build_entity_snapshot_lookup(
-    const std::vector<og::sim::EntitySnapshot>& snapshots,
-    EntitySnapshotLookup& lookup)
+// One level's records of a snapshot, one list per kind, in record order.
+struct LevelRecords
+{
+    std::vector<const og::sim::EntitySnapshot*> ob;
+    std::vector<const og::sim::EntitySnapshot*> fx;
+    std::vector<const og::sim::EntitySnapshot*> weap;
+};
+
+// Sorts the records of one kind into the levels they name and indexes them by
+// id. A record that names a level the mission does not have is dropped: it is
+// in neither, so the entity is in no level of the mirror.
+void partition_entity_records(const std::vector<og::sim::EntitySnapshot>& snapshots,
+                              std::vector<const og::sim::EntitySnapshot*> LevelRecords::*kind,
+                              std::vector<LevelRecords>& levels,
+                              EntitySnapshotLookup& lookup)
 {
     lookup.clear();
     lookup.reserve(snapshots.size());
     for (const auto& snapshot : snapshots)
+    {
+        if (snapshot.level_index >= levels.size())
+        {
+            LogError("apply_snapshot: entity {} names level {} of a mission of {}\n",
+                     snapshot.entity_id, static_cast<int>(snapshot.level_index),
+                     levels.size());
+            continue;
+        }
+        (levels[snapshot.level_index].*kind).push_back(&snapshot);
         lookup[snapshot.entity_id] = &snapshot;
+    }
 }
 
 template <typename EntityList>
@@ -1821,10 +1937,13 @@ void clear_entity_guy_links(EntityList& entities)
     }
 }
 
+// Removes from one list of a level every entity with no record of that kind
+// naming that level.
 template <typename EntityList>
 void remove_missing_entities(GameWorld& world,
                              EntityList& entities,
-                             const EntitySnapshotLookup& snapshots)
+                             const EntitySnapshotLookup& snapshots,
+                             std::uint8_t level_index)
 {
     for (auto it = entities.begin(); it != entities.end();)
     {
@@ -1835,7 +1954,8 @@ void remove_missing_entities(GameWorld& world,
             continue;
         }
 
-        if (snapshots.find(entity->entity_id()) != snapshots.end())
+        if (const auto found = snapshots.find(entity->entity_id());
+            found != snapshots.end() && found->second->level_index == level_index)
         {
             ++it;
             continue;
@@ -2086,14 +2206,17 @@ void update_existing_entities(GameWorld& world,
     }
 }
 
+// Creates in `world` (one level of the mission, run under its scope) every
+// entity of its records that no level of the mission holds.
 template <typename EntityList>
 void create_missing_entities(GameWorld& world,
                              EntityList& preferred_list,
-                             const std::vector<og::sim::EntitySnapshot>& snapshots)
+                             const std::vector<const og::sim::EntitySnapshot*>& records)
 {
-    for (const auto& snapshot : snapshots)
+    for (const og::sim::EntitySnapshot* record : records)
     {
-        if (world.find_by_id(snapshot.entity_id) != nullptr)
+        const og::sim::EntitySnapshot& snapshot = *record;
+        if (og::mission::find_by_id(world, snapshot.entity_id) != nullptr)
             continue;
 
         if (!world.entity_factory)
@@ -2164,6 +2287,8 @@ void resolve_cross_references(GameWorld& world,
             resolve_entity(*entry);
 }
 
+// Binds the guys of the snapshot to the entities of every level of the
+// mission; a guy shared by several entities is owned by the first.
 void rebind_guys(GameWorld& world,
                  const EntitySnapshotLookup& ob_snapshots,
                  const EntitySnapshotLookup& fx_snapshots,
@@ -2210,9 +2335,13 @@ void rebind_guys(GameWorld& world,
         }
     };
 
-    bind_list(world.oblist, ob_snapshots);
-    bind_list(world.fxlist, fx_snapshots);
-    bind_list(world.weaplist, weap_snapshots);
+    for (int index = 0; index < og::mission::level_count(world); ++index)
+    {
+        GameWorld& level = *og::mission::level_at(world, index);
+        bind_list(level.oblist, ob_snapshots);
+        bind_list(level.fxlist, fx_snapshots);
+        bind_list(level.weaplist, weap_snapshots);
+    }
 }
 
 void rebuild_obmap(GameWorld& world)
@@ -2248,7 +2377,8 @@ void rebuild_obmap(GameWorld& world)
 // the target world is running a different map than the snapshot's sender —
 // the unrecoverable desync shape. Callers use the signal to bound retries
 // instead of rubber-banding forever.
-bool apply_grid_snapshot(GameWorld& world, const og::sim::WorldSnapshot& snapshot)
+template <typename GridSnapshot>
+bool apply_grid_snapshot(GameWorld& world, const GridSnapshot& snapshot)
 {
     if (!world.grid.valid())
         return true;
@@ -2288,8 +2418,8 @@ bool apply_grid_snapshot(GameWorld& world, const og::sim::WorldSnapshot& snapsho
     return grid_applied;
 }
 
-void apply_delta_grid(og::sim::WorldSnapshot& baseline,
-                      const og::sim::WorldSnapshot& delta)
+template <typename GridSnapshot>
+void apply_delta_grid(GridSnapshot& baseline, const GridSnapshot& delta)
 {
     baseline.grid_width = delta.grid_width;
     baseline.grid_height = delta.grid_height;
@@ -2333,7 +2463,7 @@ void apply_delta_grid(og::sim::WorldSnapshot& baseline,
 
 template <typename EntityList>
 void reorder_entity_list(EntityList& entities,
-                         const std::vector<og::sim::EntitySnapshot>& snapshots)
+                         const std::vector<const og::sim::EntitySnapshot*>& records)
 {
     EntityStorage detached;
     entities.splice_into(detached);
@@ -2350,9 +2480,9 @@ void reorder_entity_list(EntityList& entities,
     }
 
     EntityStorage ordered;
-    for (const auto& snapshot : snapshots)
+    for (const og::sim::EntitySnapshot* record : records)
     {
-        const auto found = by_id.find(snapshot.entity_id);
+        const auto found = by_id.find(record->entity_id);
         if (found == by_id.end())
             continue;
         ordered.splice(ordered.end(), detached, found->second);
@@ -2377,13 +2507,69 @@ void clear_entity_dirty_masks(GameWorld& world)
     clear_list(world.weaplist);
 }
 
+// A level's tick count from a snapshot. A MID-level snapshot claims the
+// level-change latch so the restored counter survives the next tick
+// (set_level_tick_count's contract). A level-START seed (tick 0 — the
+// transport-shadow installs seed the authoritative world this way) must
+// instead leave the latch armed: the world's first tick still owes the level
+// on_load dispatch, and a tick-0 counter has nothing to protect from the
+// latch's zeroing.
+void apply_level_tick_count(GameWorld& level, std::uint32_t level_tick_count)
+{
+    if (level_tick_count > 0)
+        level.set_level_tick_count(level_tick_count);
+    else
+        level.reset_level_progress();
+}
+
+// Does the snapshot describe the mirror's mission: the same number of levels,
+// each other level with the same number and grid size, in the same order?
+bool snapshot_fits_mission(GameWorld& world, const og::sim::WorldSnapshot& snapshot)
+{
+    if (snapshot.members.size() + 1 !=
+        static_cast<std::size_t>(og::mission::level_count(world)))
+        return false;
+    for (std::size_t i = 0; i < snapshot.members.size(); ++i)
+    {
+        const og::sim::MemberSnapshot& member = snapshot.members[i];
+        const GameWorld& level = *og::mission::level_at(world, static_cast<int>(i + 1));
+        if (member.level_id != level.id || member.grid_width != level.grid.w ||
+            member.grid_height != level.grid.h)
+            return false;
+    }
+    return true;
+}
+
+// A walker whose record names another level of the mission than the one that
+// holds it moves there first, to the record's spot exactly: the same object
+// with the same id, no landing search, no removal logged
+// (og::mission::move_now). Its fields are written after, by the update.
+void move_walkers_to_their_levels(GameWorld& world, const EntitySnapshotLookup& ob_snapshots)
+{
+    std::vector<std::pair<walker*, const og::sim::EntitySnapshot*>> moves;
+    og::mission::for_each_object(world, [&](walker& entity) {
+        const auto found = ob_snapshots.find(entity.entity_id());
+        const GameWorld* const level = og::mission::level_of(entity);
+        if (found != ob_snapshots.end() && level != nullptr &&
+            found->second->level_index != og::mission::index_of(*level))
+            moves.emplace_back(&entity, found->second);
+    });
+    for (const auto& [entity, record] : moves)
+    {
+        (void)og::mission::move_now(*entity,
+                                    *og::mission::level_at(world, record->level_index),
+                                    record->xpos, record->ypos);
+    }
+}
+
 std::uint8_t capture_bool_byte(const bool& value)
 {
     return value ? 1U : 0U;
 }
 
+template <typename GridSnapshot>
 void capture_world_grid(const GameWorld& world,
-                        og::sim::WorldSnapshot& snapshot,
+                        GridSnapshot& snapshot,
                         std::vector<std::pair<short, short>> dirty_tiles,
                         bool keyframe)
 {
@@ -2570,9 +2756,10 @@ void capture_entity_list(EntityList& entities,
                          std::vector<og::sim::GuySnapshot>& guy_snapshots,
                          std::unordered_set<int>& seen_guy_ids,
                          bool keyframe,
-                         bool consume_dirty_state)
+                         bool consume_dirty_state,
+                         std::uint8_t level_index)
 {
-    entity_snapshots.reserve(entities.size());
+    entity_snapshots.reserve(entity_snapshots.size() + entities.size());
     for (const auto& entry : entities)
     {
         walker* const entity = entry.get();
@@ -2594,6 +2781,7 @@ void capture_entity_list(EntityList& entities,
 
         entity_snapshots.push_back(
             capture_entity_snapshot(*entity, keyframe, consume_dirty_state));
+        entity_snapshots.back().level_index = level_index;
     }
 }
 
@@ -2756,23 +2944,51 @@ og::sim::WorldSnapshot capture_snapshot_impl(GameWorld& world,
     snapshot.new_specials = world.new_specials != 0 ? 1 : 0;
     snapshot.gameplay_fixes = world.gameplay_fixes != 0 ? 1 : 0;
 
+    // Every level of the mission (the world alone when it is none), in
+    // index order: its entities join the one flat list of their kind, each
+    // record stamped with the level's index, its removed ids join the one
+    // list, and every level but the entry level adds its member to the tail.
+    // A consuming capture takes each level's removed ids, dirty tiles and
+    // entity dirty masks; a peek leaves them.
     std::unordered_set<int> seen_guy_ids;
-    capture_entity_list(world.oblist, snapshot.oblist, snapshot.guy_snapshots,
-                        seen_guy_ids, keyframe, consume_transients);
-    capture_entity_list(world.fxlist, snapshot.fxlist, snapshot.guy_snapshots,
-                        seen_guy_ids, keyframe, consume_transients);
-    capture_entity_list(world.weaplist, snapshot.weaplist, snapshot.guy_snapshots,
-                        seen_guy_ids, keyframe, consume_transients);
+    for (int index = 0; index < og::mission::level_count(world); ++index)
+    {
+        GameWorld& level = *og::mission::level_at(world, index);
+        const auto level_index = static_cast<std::uint8_t>(index);
+        capture_entity_list(level.oblist, snapshot.oblist, snapshot.guy_snapshots,
+                            seen_guy_ids, keyframe, consume_transients, level_index);
+        capture_entity_list(level.fxlist, snapshot.fxlist, snapshot.guy_snapshots,
+                            seen_guy_ids, keyframe, consume_transients, level_index);
+        capture_entity_list(level.weaplist, snapshot.weaplist, snapshot.guy_snapshots,
+                            seen_guy_ids, keyframe, consume_transients, level_index);
 
-    snapshot.removed_entity_ids = consume_transients
-        ? world.take_removed_entity_ids()
-        : std::vector<std::uint32_t>(
-              world.removed_entity_ids().begin(), world.removed_entity_ids().end());
-    capture_world_grid(world,
-                       snapshot,
-                       consume_transients ? world.take_grid_dirty_tiles()
-                                          : copy_grid_dirty_tiles(world),
-                       keyframe);
+        const std::vector<std::uint32_t> removed = consume_transients
+            ? level.take_removed_entity_ids()
+            : std::vector<std::uint32_t>(
+                  level.removed_entity_ids().begin(), level.removed_entity_ids().end());
+        snapshot.removed_entity_ids.insert(
+            snapshot.removed_entity_ids.end(), removed.begin(), removed.end());
+
+        std::vector<std::pair<short, short>> dirty_tiles =
+            consume_transients ? level.take_grid_dirty_tiles() : copy_grid_dirty_tiles(level);
+        if (index == 0)
+        {
+            capture_world_grid(level, snapshot, std::move(dirty_tiles), keyframe);
+            continue;
+        }
+        og::sim::MemberSnapshot& member = snapshot.members.emplace_back();
+        member.level_id = static_cast<std::int16_t>(level.id);
+        member.awake = og::mission::is_awake(level);
+        member.rng_state = level.rng_.state_;
+        member.level_tick_count = level.level_tick_count();
+        member.living_count = level.living_count;
+        capture_world_grid(level, member, std::move(dirty_tiles), keyframe);
+    }
+    // An id present in any level at capture time is never a removed id (a
+    // walker that changed level logs no removal, and none may be sent).
+    std::erase_if(snapshot.removed_entity_ids, [&world](std::uint32_t entity_id) {
+        return og::mission::find_by_id(world, entity_id) != nullptr;
+    });
     snapshot.snapshot_hash = compute_snapshot_hash_impl(snapshot, &world);
 
     return snapshot;
@@ -2816,6 +3032,9 @@ void serialize_event_payload(std::vector<std::uint8_t>& buffer,
     // The third scalar rides AFTER the string so every field that predates it
     // (including the #230 target_player position) keeps its byte offset.
     append_u32(buffer, event.c);
+    // Protocol v24: the index of the mission level the event happened in,
+    // last, for the same reason.
+    append_u8(buffer, event.level);
 }
 
 og::sim::Event deserialize_event_payload(ByteReader& reader,
@@ -2835,6 +3054,7 @@ og::sim::Event deserialize_event_payload(ByteReader& reader,
         reader.read_u32((prefix + ".target_player").c_str()));
     event.text = reader.read_string((prefix + ".text").c_str());
     event.c = reader.read_u32((prefix + ".c").c_str());
+    event.level = reader.read_u8((prefix + ".level").c_str());
     return event;
 }
 
@@ -3175,17 +3395,19 @@ bool apply_snapshot(GameWorld& world, const WorldSnapshot& snapshot)
 
     SimEventLogSuppressGuard event_guard(*gameplay_context.sim_events);
 
+    // A snapshot of another mission is refused whole, before anything is
+    // written: it fails the way a full grid of the wrong size does (the
+    // client counts it as a strike).
+    if (!snapshot_fits_mission(world, snapshot))
+    {
+        LogError("apply_snapshot: the snapshot's mission ({} other levels) is not "
+                 "this world's ({} levels)\n",
+                 snapshot.members.size(), og::mission::level_count(world));
+        return false;
+    }
+
     world.tick_count_ = snapshot.tick_count;
-    // A MID-level snapshot claims the level-change latch so the restored
-    // counter survives the next tick (set_level_tick_count's contract). A
-    // level-START seed (tick 0 — the transport-shadow installs seed the
-    // authoritative world this way) must instead leave the latch armed:
-    // the world's first tick still owes the level on_load dispatch, and a
-    // tick-0 counter has nothing to protect from the latch's zeroing.
-    if (snapshot.level_tick_count > 0)
-        world.set_level_tick_count(snapshot.level_tick_count);
-    else
-        world.reset_level_progress();
+    apply_level_tick_count(world, snapshot.level_tick_count);
 
     world.level_done = snapshot.level_done;
     world.game_ended = snapshot.game_ended;
@@ -3195,7 +3417,6 @@ bool apply_snapshot(GameWorld& world, const WorldSnapshot& snapshot)
     world.ending = snapshot.ending;
     world.enemy_freeze = snapshot.enemy_freeze;
     world.timer_wait = snapshot.timer_wait;
-    world.living_count = snapshot.living_count;
     world.control_hp = snapshot.control_hp;
     world.my_team = snapshot.my_team;
     world.allied_mode = snapshot.allied_mode;
@@ -3237,51 +3458,88 @@ bool apply_snapshot(GameWorld& world, const WorldSnapshot& snapshot)
     }
     world.guy_id_counter = snapshot.guy_id_counter;
 
-    clear_entity_guy_links(world.oblist);
-    clear_entity_guy_links(world.fxlist);
-    clear_entity_guy_links(world.weaplist);
-
+    const int level_count = og::mission::level_count(world);
+    std::vector<LevelRecords> records(static_cast<std::size_t>(level_count));
     EntitySnapshotLookup ob_snapshots;
     EntitySnapshotLookup fx_snapshots;
     EntitySnapshotLookup weap_snapshots;
-    build_entity_snapshot_lookup(snapshot.oblist, ob_snapshots);
-    build_entity_snapshot_lookup(snapshot.fxlist, fx_snapshots);
-    build_entity_snapshot_lookup(snapshot.weaplist, weap_snapshots);
+    partition_entity_records(snapshot.oblist, &LevelRecords::ob, records, ob_snapshots);
+    partition_entity_records(snapshot.fxlist, &LevelRecords::fx, records, fx_snapshots);
+    partition_entity_records(snapshot.weaplist, &LevelRecords::weap, records, weap_snapshots);
 
-    remove_missing_entities(world, world.oblist, ob_snapshots);
-    remove_missing_entities(world, world.fxlist, fx_snapshots);
-    remove_missing_entities(world, world.weaplist, weap_snapshots);
+    og::mission::for_each_level(world, [](GameWorld& level) {
+        clear_entity_guy_links(level.oblist);
+        clear_entity_guy_links(level.fxlist);
+        clear_entity_guy_links(level.weaplist);
+    });
 
-    update_existing_entities(world, world.oblist, ob_snapshots);
-    update_existing_entities(world, world.fxlist, fx_snapshots);
-    update_existing_entities(world, world.weaplist, weap_snapshots);
+    move_walkers_to_their_levels(world, ob_snapshots);
 
-    create_missing_entities(world, world.oblist, snapshot.oblist);
-    create_missing_entities(world, world.fxlist, snapshot.fxlist);
-    create_missing_entities(world, world.weaplist, snapshot.weaplist);
+    // Each level under its scope: an entity created there draws from the
+    // level's stream and is made by the level's factory.
+    og::mission::for_each_level(world, [&](GameWorld& level) {
+        const auto level_index = static_cast<std::uint8_t>(og::mission::index_of(level));
+        const LevelRecords& own = records[level_index];
+        remove_missing_entities(level, level.oblist, ob_snapshots, level_index);
+        remove_missing_entities(level, level.fxlist, fx_snapshots, level_index);
+        remove_missing_entities(level, level.weaplist, weap_snapshots, level_index);
 
-    std::unordered_map<std::uint32_t, walker*> live_entities;
-    live_entities.reserve(
-        world.oblist.size() + world.fxlist.size() + world.weaplist.size());
-    append_entities_to_index(world.oblist, live_entities);
-    append_entities_to_index(world.fxlist, live_entities);
-    append_entities_to_index(world.weaplist, live_entities);
+        update_existing_entities(level, level.oblist, ob_snapshots);
+        update_existing_entities(level, level.fxlist, fx_snapshots);
+        update_existing_entities(level, level.weaplist, weap_snapshots);
 
-    resolve_cross_references(world, live_entities);
+        create_missing_entities(level, level.oblist, own.ob);
+        create_missing_entities(level, level.fxlist, own.fx);
+        create_missing_entities(level, level.weaplist, own.weap);
+    });
+
+    // Cross-references resolve inside each entity's own level.
+    og::mission::for_each_level(world, [](GameWorld& level) {
+        std::unordered_map<std::uint32_t, walker*> live_entities;
+        live_entities.reserve(
+            level.oblist.size() + level.fxlist.size() + level.weaplist.size());
+        append_entities_to_index(level.oblist, live_entities);
+        append_entities_to_index(level.fxlist, live_entities);
+        append_entities_to_index(level.weaplist, live_entities);
+        resolve_cross_references(level, live_entities);
+    });
     rebind_guys(world, ob_snapshots, fx_snapshots, weap_snapshots,
                 guy_storage, guy_lookup);
-    rebuild_obmap(world);
-    const bool grid_applied = apply_grid_snapshot(world, snapshot);
-    reorder_entity_list(world.oblist, snapshot.oblist);
-    reorder_entity_list(world.fxlist, snapshot.fxlist);
-    reorder_entity_list(world.weaplist, snapshot.weaplist);
-    world.dead_list.clear();
-    world.clear_removed_entity_ids();
-    world.clear_grid_dirty_tiles();
-    clear_entity_dirty_masks(world);
+    bool grid_applied = apply_grid_snapshot(world, snapshot);
+    for (std::size_t i = 0; i < snapshot.members.size(); ++i)
+    {
+        GameWorld& level = *og::mission::level_at(world, static_cast<int>(i + 1));
+        grid_applied = apply_grid_snapshot(level, snapshot.members[i]) && grid_applied;
+    }
+    og::mission::for_each_level(world, [&records](GameWorld& level) {
+        const LevelRecords& own =
+            records[static_cast<std::size_t>(og::mission::index_of(level))];
+        rebuild_obmap(level);
+        reorder_entity_list(level.oblist, own.ob);
+        reorder_entity_list(level.fxlist, own.fx);
+        reorder_entity_list(level.weaplist, own.weap);
+        level.dead_list.clear();
+        level.clear_removed_entity_ids();
+        level.clear_grid_dirty_tiles();
+        clear_entity_dirty_masks(level);
+    });
 
-    // walker construction rolls path_check_counter from the world RNG, so
-    // restore the authoritative snapshot state after all apply-side effects.
+    // The levels' own scalars last: a move between levels changed the living
+    // counts, and walker construction rolls path_check_counter from the
+    // level's RNG, so each random state is restored after all apply-side
+    // effects (the entry level's very last).
+    for (std::size_t i = 0; i < snapshot.members.size(); ++i)
+    {
+        const MemberSnapshot& member = snapshot.members[i];
+        const int index = static_cast<int>(i + 1);
+        GameWorld& level = *og::mission::level_at(world, index);
+        level.living_count = member.living_count;
+        apply_level_tick_count(level, member.level_tick_count);
+        world.mission()->set_awake(index, member.awake);
+        level.rng_.state_ = member.rng_state;
+        og::mission::hand_settings(world, level);
+    }
+    world.living_count = snapshot.living_count;
     world.rng_.state_ = snapshot.rng_state;
     return grid_applied;
 }
@@ -3348,6 +3606,22 @@ void apply_delta(WorldSnapshot& baseline, const WorldSnapshot& delta)
     reorder_entity_snapshots(baseline.fxlist, delta.fxlist);
     reorder_entity_snapshots(baseline.weaplist, delta.weaplist);
     baseline.removed_entity_ids.clear();
+
+    // The tail: each member's scalars are copied and its grid merged like
+    // the entry level's. A delta of another member count (another mission)
+    // starts the members it adds from nothing.
+    baseline.members.resize(delta.members.size());
+    for (std::size_t i = 0; i < delta.members.size(); ++i)
+    {
+        MemberSnapshot& member = baseline.members[i];
+        const MemberSnapshot& update = delta.members[i];
+        member.level_id = update.level_id;
+        member.awake = update.awake;
+        member.rng_state = update.rng_state;
+        member.level_tick_count = update.level_tick_count;
+        member.living_count = update.living_count;
+        apply_delta_grid(member, update);
+    }
 }
 
 SimEventBatch drain_sim_events(SimEventLog& log)

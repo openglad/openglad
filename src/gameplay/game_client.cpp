@@ -619,12 +619,18 @@ void GameClient::update_render_interpolation(const WorldSnapshot& snapshot,
 
                 EntityInterpolationState state;
                 state.curr = capture_position(entity_snapshot);
+                state.level_index = entity_snapshot.level_index;
 
                 if (!reset_history)
                 {
+                    // An entity that changed level starts its smoothing
+                    // afresh at its new position: it never glides across
+                    // from a spot in the level it left.
                     const auto existing =
                         render_interpolation_.find(entity_snapshot.entity_id);
-                    state.prev = existing != render_interpolation_.end()
+                    state.prev = (existing != render_interpolation_.end() &&
+                                  existing->second.level_index ==
+                                      entity_snapshot.level_index)
                         ? interpolate_position(existing->second, prior_alpha)
                         : state.curr;
                 }

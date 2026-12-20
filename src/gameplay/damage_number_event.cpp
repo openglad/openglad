@@ -2,6 +2,7 @@
 
 #include <openglad/core/test_trace.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/world_snapshot.h>
 
 #include <algorithm>
@@ -112,55 +113,40 @@ void lift_damage_number_events(
 
     // Pass 1: the seats. A player's own pane must never lose its numbers to a
     // bystander's when the budget bites, so bound owners spend it first.
-    // rule: Each tick at most kMaxLiftedDamageNumbersPerTick damage numbers are sent to mirrors.
+    // Both passes walk every level of the mission, in index order.
+    // rule: Each tick at most kMaxLiftedDamageNumbersPerTick damage numbers are sent to mirrors,
+    //   from every level of the mission.
     // tests: DamageNumberEvent.lift_budget_caps_the_tick_and_seat_bound_owners_are_lifted_first
     // tests: SemDamageNumber.a_walker_without_an_entity_id_is_never_lifted_but_is_drained
-    for (auto& uptr : world.oblist)
-    {
-        walker* const entity = uptr.get();
-        // rule: Each tick at most kMaxLiftedDamageNumbersPerTick damage numbers are sent to
-        //   mirrors.
-        // tests: DamageNumberEvent.lift_budget_caps_the_tick_and_seat_bound_owners_are_lifted_first
-        // tests: SemDamageNumber.a_walker_without_an_entity_id_is_never_lifted_but_is_drained
-        if (entity == nullptr || entity->damage_numbers.empty())
-            continue;
-        // rule: Each tick at most kMaxLiftedDamageNumbersPerTick damage numbers are sent to
-        //   mirrors.
-        // tests: DamageNumberEvent.lift_budget_caps_the_tick_and_seat_bound_owners_are_lifted_first
-        // tests: SemDamageNumber.a_walker_without_an_entity_id_is_never_lifted_but_is_drained
-        if (entity->entity_id() == 0u || !bound_to_a_seat(entity))
-            continue;
-        lift(entity);
-    }
+    // tests: MissionNet.damage_numbers_and_hit_flashes_of_an_interior_level_reach_the_mirror
+    og::mission::for_each_object(world, [&](walker& entity) {
+        if (entity.damage_numbers.empty())
+            return;
+        if (entity.entity_id() == 0u || !bound_to_a_seat(&entity))
+            return;
+        lift(&entity);
+    });
 
     // Pass 2: everyone else. Spectator and follow panes watch walkers no seat
     // owns, and the render already gates the paint per pane
     // (walker_draw.cpp, "only seen by the people they affect"), so delivery is
     // the only half that was missing.
-    // rule: Each tick at most kMaxLiftedDamageNumbersPerTick damage numbers are sent to mirrors.
+    // rule: Each tick at most kMaxLiftedDamageNumbersPerTick damage numbers are sent to mirrors,
+    //   from every level of the mission; every walker's pending list is emptied every tick.
     // tests: DamageNumberEvent.lift_budget_caps_the_tick_and_seat_bound_owners_are_lifted_first
     // tests: SemDamageNumber.a_walker_without_an_entity_id_is_never_lifted_but_is_drained
-    for (auto& uptr : world.oblist)
-    {
-        walker* const entity = uptr.get();
-        // rule: Each tick at most kMaxLiftedDamageNumbersPerTick damage numbers are sent to
-        //   mirrors.
-        // tests: DamageNumberEvent.lift_budget_caps_the_tick_and_seat_bound_owners_are_lifted_first
-        // tests: SemDamageNumber.a_walker_without_an_entity_id_is_never_lifted_but_is_drained
-        if (entity == nullptr || entity->damage_numbers.empty())
-            continue;
-        // rule: Each tick at most kMaxLiftedDamageNumbersPerTick damage numbers are sent to
-        //   mirrors.
-        // tests: DamageNumberEvent.lift_budget_caps_the_tick_and_seat_bound_owners_are_lifted_first
-        // tests: SemDamageNumber.a_walker_without_an_entity_id_is_never_lifted_but_is_drained
-        if (entity->entity_id() != 0u && !bound_to_a_seat(entity))
-            lift(entity);
+    // tests: MissionNet.damage_numbers_and_hit_flashes_of_an_interior_level_reach_the_mirror
+    og::mission::for_each_object(world, [&](walker& entity) {
+        if (entity.damage_numbers.empty())
+            return;
+        if (entity.entity_id() != 0u && !bound_to_a_seat(&entity))
+            lift(&entity);
 
         // Unconditional: render is the only eraser in the classic code, so a
         // headless authority (every server, including the local shadow) would
         // otherwise grow these lists for the life of the level.
-        entity->damage_numbers.clear();
-    }
+        entity.damage_numbers.clear();
+    });
 }
 
 std::size_t apply_damage_number_events(GameWorld& world,
@@ -186,13 +172,14 @@ std::size_t apply_damage_number_events(GameWorld& world,
         if (!decoded.has_value())
             continue;
 
-        walker* const owner = world.find_by_id(decoded->owner_entity_id);
-        // rule: A mirror attaches each received damage number to its owner by id, drops (with trace
-        //   'damage_numbers'/'drop unknown owner') a number whose owner it does not know, ignores
-        //   non-damage events, and keeps at most kMaxMirrorDamageNumbers per walker, oldest dropped
-        //   first.
+        walker* const owner = og::mission::find_by_id(world, decoded->owner_entity_id);
+        // rule: A mirror attaches each received damage number to its owner by id, in whichever
+        //   level of the mission holds it, drops (with trace 'damage_numbers'/'drop unknown
+        //   owner') a number whose owner it does not know, ignores non-damage events, and keeps at
+        //   most kMaxMirrorDamageNumbers per walker, oldest dropped first.
         // tests: DamageNumberEvent.apply_drops_unknown_owner_and_caps_list
         // tests: SemDamageNumber.a_mirror_ignores_events_of_any_other_kind
+        // tests: MissionNet.damage_numbers_and_hit_flashes_of_an_interior_level_reach_the_mirror
         if (owner == nullptr)
         {
             TRACE("damage_numbers", "drop unknown owner=%u",

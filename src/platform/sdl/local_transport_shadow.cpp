@@ -188,7 +188,7 @@ walker* respawn_retained_control(viewscreen* view,
     if ((og::sim::mode_scripted_active(*world) ||
          og::sim::classic_respawn_active(*world)) &&
         view->control != nullptr &&
-        world->find_by_id(view->control->entity_id()) == view->control)
+        og::mission::find_by_id(*world, view->control->entity_id()) == view->control)
     {
         walker* const previous = view->control;
         if (!previous->dead() && player_index.has_value() &&
@@ -665,15 +665,14 @@ void poll_local_transport_client(screen& gameplay_screen,
 
 void release_world_control_claims(GameWorld& world)
 {
-    for (auto& uptr : world.oblist)
-    {
-        walker* const entity = uptr.get();
-        if (entity == nullptr || entity->user() == -1)
-            continue;
+    // Every level of the mission: a claimed body may stand in any of them.
+    og::mission::for_each_object(world, [](walker& entity) {
+        if (entity.user() == -1)
+            return;
 
-        entity->set_user(-1);
-        entity->restore_act_type();
-    }
+        entity.set_user(-1);
+        entity.restore_act_type();
+    });
 
     world.control_hp = 0.0f;
 }
@@ -938,9 +937,11 @@ bool prepare_display_level_with_heal(
     return false;
 }
 
+// By id across every level of the mission: a seat's, a camera's or a follow
+// target's walker may stand in any of them.
 walker* resolve_control_from_entity_id(GameWorld& world, std::uint32_t entity_id)
 {
-    return entity_id != 0u ? world.find_by_id(entity_id) : nullptr;
+    return entity_id != 0u ? og::mission::find_by_id(world, entity_id) : nullptr;
 }
 
 void dispatch_display_event_batch(screen& gameplay_screen,
@@ -1571,19 +1572,17 @@ int average_team_level(GameWorld& world, short team)
 {
     int level_sum = 0;
     int level_count = 0;
-    for (const auto& uptr : world.oblist)
-    {
-        walker* const entity = uptr.get();
-        if (entity == nullptr || entity->dead() ||
-            entity->query_order() != Order::Living ||
-            static_cast<short>(entity->team_num()) != team ||
-            entity->stats() == nullptr)
+    // Every level of the mission: the team's walkers in all of them.
+    og::mission::for_each_object(world, [&](walker& entity) {
+        if (entity.dead() || entity.query_order() != Order::Living ||
+            static_cast<short>(entity.team_num()) != team ||
+            entity.stats() == nullptr)
         {
-            continue;
+            return;
         }
-        level_sum += static_cast<int>(entity->stats()->level());
+        level_sum += static_cast<int>(entity.stats()->level());
         ++level_count;
-    }
+    });
     return level_count > 0 ? std::max(level_sum / level_count, 1) : 1;
 }
 

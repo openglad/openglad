@@ -302,6 +302,16 @@ bool Mission::awake(int index) const noexcept
     return index >= 0 && index < level_count() && ((awake_ >> index) & 1u) != 0;
 }
 
+void Mission::set_awake(int index, bool awake) noexcept
+{
+    assert(index > 0 && index < level_count() && "only a level other than the root sleeps");
+    const std::uint32_t bit = 1u << static_cast<unsigned>(index);
+    // rule: A mirror's level is awake exactly when the server's snapshot says it is, asleep
+    //   included.
+    // tests: MissionNet.a_level_waking_on_the_server_wakes_in_the_mirror_by_delta
+    awake_ = awake ? (awake_ | bit) : (awake_ & ~bit);
+}
+
 const std::vector<TransferRequest>& Mission::transfers() const noexcept
 {
     return transfers_;

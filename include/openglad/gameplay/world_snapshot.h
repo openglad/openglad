@@ -168,6 +168,12 @@ struct EntitySnapshot {
     // left and the 1-based rested slot (0 = none).
     std::int32_t special_rest_left = 0;
     std::int32_t special_rest_slot = 0;
+
+    // The level of the mission the entity is in (dirty bit 98, snapshot
+    // v19): the level's index in its mission (og::mission), 0 for the entry
+    // level and for a world that is no mission. A record whose index is not
+    // below the mirror's level count is dropped on apply.
+    std::uint8_t level_index = 0;
 };
 
 struct GuySnapshot {
@@ -208,6 +214,27 @@ struct GridTileSnapshot {
     std::int16_t x = 0;
     std::int16_t y = 0;
     std::uint8_t value = 0;
+};
+
+// One level of a mission other than its entry level (snapshot v19), in the
+// tail every keyframe and delta ends with, asleep or awake: its number,
+// whether it is awake, its own random stream, the ticks it has run, its
+// living count and its grid. The grid block has the layout and the rules of
+// the entry level's (WorldSnapshot below): a keyframe carries the full grid,
+// a delta the level's dirty tiles or a full resend.
+struct MemberSnapshot {
+    std::int16_t level_id = 0;
+    bool awake = false;
+    std::uint32_t rng_state = 0;
+    std::uint32_t level_tick_count = 0;
+    std::int32_t living_count = 0;
+
+    std::uint8_t grid_width = 0;
+    std::uint8_t grid_height = 0;
+    bool grid_dirty = false;
+    bool grid_full_resend = false;
+    std::vector<std::uint8_t> full_grid_data;
+    std::vector<GridTileSnapshot> grid_dirty_tiles;
 };
 
 struct SimEventBatch {
@@ -311,6 +338,12 @@ struct WorldSnapshot {
 
     // Present for delta serialization even though keyframes can ignore it.
     std::vector<std::uint32_t> removed_entity_ids;
+
+    // Snapshot v19: every level of the mission but the entry level, in
+    // index order (index 1 first). Empty for a world that is no mission, so
+    // a lone world's payload ends with a zero member count. Everything above
+    // is the entry level's (the root's), which holds the mission's state.
+    std::vector<MemberSnapshot> members;
 };
 
 struct EntitySnapshotFieldDesc {
@@ -527,6 +560,8 @@ inline constexpr EntitySnapshotFieldDesc kEntitySnapshotFields[] = {
      static_cast<std::uint16_t>(offsetof(EntitySnapshot, special_rest_left))},
     {og::dirty::BIT_SPECIAL_REST_SLOT, sizeof(std::int32_t),
      static_cast<std::uint16_t>(offsetof(EntitySnapshot, special_rest_slot))},
+    {og::dirty::BIT_LEVEL_INDEX, sizeof(std::uint8_t),
+     static_cast<std::uint16_t>(offsetof(EntitySnapshot, level_index))},
 };
 
 inline constexpr std::size_t kEntitySnapshotTableFieldCount =
