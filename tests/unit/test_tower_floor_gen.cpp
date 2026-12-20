@@ -450,7 +450,9 @@ TEST_F(TowerFloorGenTest, a_floor_of_several_stories_is_written_and_loaded_as_a_
             SCOPED_TRACE("level " + std::to_string(level->id));
             EXPECT_NE(0, level->type & GameWorld::TYPE_TOWER);
             if (level != &first)
+            {
                 EXPECT_NE(0, level->type & GameWorld::TYPE_INTERIOR);
+            }
         }
 
         const auto expect_link = [](const GameWorld::StackLink& link, int level_id) {
