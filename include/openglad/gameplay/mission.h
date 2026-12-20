@@ -185,6 +185,9 @@ void hand_settings(const GameWorld& root, GameWorld& member);
 // MissionLevelScope; on a world with no mission, on the world itself.
 void for_each_level(GameWorld& world, const std::function<void(GameWorld&)>& fn);
 
+// Every level of the mission `world` belongs to, in index order (a lone
+// world alone). Opens no scope.
+[[nodiscard]] std::vector<const GameWorld*> levels(const GameWorld& world);
 // Every walker in the object list of every level of `world`'s mission (the
 // world alone when it has none): levels in index order, each list in its
 // order. Opens no scope: for scans that read, and for writes that do not need

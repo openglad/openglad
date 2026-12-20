@@ -89,7 +89,9 @@ SimInputResult sim_process_player_input(
 
 // Find the next available control walker for a player.
 // Searches level_data.oblist for unclaimed player chars on my_team, then any
-// unclaimed team member; never another team (returns nullptr instead).
+// unclaimed team member; never another team (returns nullptr instead). In a
+// mission (og::mission) `level` is the level the seat's input runs in: it is
+// searched first, then every other level in index order.
 walker* sim_find_next_control(GameWorld& level, short my_team);
 
 // Advance a walker's current special by one and wrap to special 1 when the slot
@@ -123,8 +125,10 @@ bool sim_arm_belt_entry(const GameWorld& level, walker& control,
 // `reverse`), wrapping, that is alive, not dormant, Living, friendly to
 // `anchor`, on `my_team`, real_team 255, unclaimed (user -1) and
 // control_claim_allowed for `player_num`; nullptr when nobody qualifies or
-// `anchor` is not in the oblist. The result is NOT claimed here: the caller
-// claims it with sim_claim_control in the same call.
+// `anchor` is not in the oblist. In a mission, with nobody in `level`, the
+// other levels offer theirs (sim_cycle_next_character_in_mission). The result
+// is NOT claimed here: the caller claims it with sim_claim_control in the same
+// call.
 walker* sim_switch_control(GameWorld& level, walker& control, walker* anchor,
                            short my_team, short player_num, bool reverse);
 
@@ -142,6 +146,16 @@ bool sim_claim_control(GameWorld& level, walker& control, short player_num);
 // If `reverse` is true, iterates backward.  Returns nullptr if none found.
 walker* sim_cycle_next_character(
     const std::list<std::unique_ptr<walker>>& oblist,
+    walker* current,
+    bool reverse,
+    const std::function<bool(const walker*)>& pred);
+
+// The cycle over a mission (og::mission): the walker sim_cycle_next_character
+// finds after `current` in `level`'s list, else the first walker satisfying
+// `pred`, in list order whatever `reverse` says, of the other levels of the
+// mission in index order. A lone world is the plain cycle.
+walker* sim_cycle_next_character_in_mission(
+    GameWorld& level,
     walker* current,
     bool reverse,
     const std::function<bool(const walker*)>& pred);

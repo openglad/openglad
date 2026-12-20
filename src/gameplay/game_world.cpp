@@ -2669,23 +2669,17 @@ short GameWorld::remaining_foes(walker* myguy) const
         return 0;
 
     short myfoes = 0;
-    // plumbing: oblist scan; see below
-    for (auto& uptr : oblist)
-    {
-        walker* w = uptr.get();
-        // rule: The HUD foe count is the number of live Livings in the object list not friendly to
-        //   the given walker; generators, weapons and the dead do not count, and dormant/hidden
-        //   foes DO count (no filter).
-        // tests: LevelDataCoverage.level_data_round16_remaining_foes_and_object_passable_collision_paths
-        // tests: LevelDataCoverage.level_data_batch2_misc_uncovered_paths_smoke
-        // tests: SemWorld.the_foe_count_skips_generators_and_counts_dormant_and_hidden_foes
-        if (w && !w->dead() &&
-            (w->query_order() == Order::Living) &&
-            !myguy->is_friendly(w))
-        {
+    // rule: The HUD foe count is the number of live Livings in the object list not friendly to the
+    //   given walker, in every level of the mission; generators, weapons and the dead do not count,
+    //   and dormant/hidden foes DO count (no filter).
+    // tests: LevelDataCoverage.level_data_round16_remaining_foes_and_object_passable_collision_paths
+    // tests: LevelDataCoverage.level_data_batch2_misc_uncovered_paths_smoke
+    // tests: SemWorld.the_foe_count_skips_generators_and_counts_dormant_and_hidden_foes
+    // tests: MissionTeam.the_foe_count_covers_every_level_of_the_mission
+    og::mission::for_each_object(*this, [&myfoes, myguy](walker& w) {
+        if (!w.dead() && (w.query_order() == Order::Living) && !myguy->is_friendly(&w))
             myfoes++;
-        }
-    }
+    });
     return myfoes;
 }
 
@@ -3831,6 +3825,22 @@ bool GameWorld::relocate_to_nearest_wake_spot(walker* ob)
 // flag is only ever set by the level loader (npc_flags bit 2), never at
 // runtime, so summons/generator output can never widen the watched set.
 bool GameWorld::has_save_all_protected() const
+{
+    // plumbing: every level of the mission (a lone world is its own only level); each scans its
+    //   oblist then its dead_list, see below
+    for (const GameWorld* level : og::mission::levels(*this))
+    {
+        // rule: The search for a loader-flagged protected NPC looks through every level of the
+        //   mission.
+        // tests: MissionTeam.a_protected_character_dying_in_an_interior_level_loses_the_mission
+        // tests: MissionTeam.a_named_ally_death_in_the_entry_level_never_loses_when_a_protected_one_waits_inside
+        if (level->holds_save_all_protected())
+            return true;
+    }
+    return false;
+}
+
+bool GameWorld::holds_save_all_protected() const
 {
     // plumbing: scans oblist then dead_list; see below
     for (const auto& uptr : oblist)

@@ -286,8 +286,11 @@ public:
     // SCEN_TYPE_SAVE_ALL death check: with any protected walker present,
     // ONLY flagged walkers are mission-critical; with none, the legacy
     // any-named-team-0 rule applies. Scans oblist + dead_list (a corpse
-    // keeps its flag), so the answer is stable across the fatal tick.
+    // keeps its flag), so the answer is stable across the fatal tick. In a
+    // mission (og::mission) every level is searched.
     [[nodiscard]] bool has_save_all_protected() const;
+    // The same probe over this level's own lists only.
+    [[nodiscard]] bool holds_save_all_protected() const;
 
     // Per-floor accessors. An out-of-range floor falls back to floor 0; this
     // doubles as the untrusted-floor clamp for snapshot/save-supplied indices.
@@ -641,6 +644,7 @@ public:
     void delete_grid();
     void delete_objects();
     void clear();
+    // Live Livings not friendly to myguy, in every level of the mission.
     short remaining_foes(walker* myguy) const;
 
     // Reset per-level run counters when starting a fresh mission attempt.

@@ -724,29 +724,23 @@ void for_each_level(GameWorld& world, const std::function<void(GameWorld&)>& fn)
     }
 }
 
-namespace {
-
-// The levels of `world`'s mission in index order; the world alone when it has
-// none.
-std::vector<const GameWorld*> levels_of(const GameWorld& world)
+std::vector<const GameWorld*> levels(const GameWorld& world)
 {
     const Mission* mission = mission_of(world);
     // plumbing: a lone world is its own only level
     if (mission == nullptr)
         return {&world};
-    std::vector<const GameWorld*> levels;
+    std::vector<const GameWorld*> list;
     // plumbing: every level in index order
     for (int index = 0; index < mission->level_count(); ++index)
-        levels.push_back(mission->level_at(index));
-    return levels;
+        list.push_back(mission->level_at(index));
+    return list;
 }
-
-}  // namespace
 
 void for_each_object(const GameWorld& world, const std::function<void(walker&)>& fn)
 {
     // plumbing: every level in index order
-    for (const GameWorld* level : levels_of(world))
+    for (const GameWorld* level : levels(world))
     {
         // plumbing: each object list in its order; an empty slot is skipped
         for (const auto& uptr : level->oblist)
@@ -761,7 +755,7 @@ void for_each_object(const GameWorld& world, const std::function<void(walker&)>&
 walker* find_object(const GameWorld& world, const std::function<bool(const walker&)>& pred)
 {
     // plumbing: every level in index order
-    for (const GameWorld* level : levels_of(world))
+    for (const GameWorld* level : levels(world))
     {
         // plumbing: each object list in its order; the first walker pred accepts answers
         for (const auto& uptr : level->oblist)
