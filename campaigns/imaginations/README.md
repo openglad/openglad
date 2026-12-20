@@ -76,7 +76,14 @@ The Asteroid Castle's beats live in
   one of the crew stands in it. So the asteroid's `on_load` and `on_tick`
   carry every beat, the Big One's included, and reach the rock through
   `og.in_level`, which works on a sleeping level without waking it; the
-  rock registers only `on_entity_death`, for a death up there.
+  rock registers only `on_entity_death`, for a death up there. Anyone
+  whose centre crosses the asteroid's up-stair (tiles 48 to 50 of row 7)
+  is carried up to the rock, a raider as well as one of the crew. A
+  raider carried up while the rock sleeps sleeps there with it. It still
+  counts as a bad guy, so the rainbow and the end wait until one of the
+  crew climbs up and beats it. (When the rock was a second floor of the
+  same level, such a raider kept fighting up there.) The crew has to
+  climb for the key anyway.
 - Spikes: jagged ground is impassable to walkers AND flyers, so the band
   around the walls is a barrier the raiders pile up against. Every ten
   ticks the script bites (12 hp, a flash and a clang) every awake hostile
@@ -97,9 +104,14 @@ The Asteroid Castle's beats live in
   because the stair sets him down at its foot under open sky, where
   nothing tells the two ways apart. On a sleeping rock the script's step
   off the deck or onto the stair sends him down itself
-  (`send_to_level`). The engine resets a walker's step to its family's
-  every act, so the slow pace is a speed bonus the script re-arms every
-  tick. The name carries the state.
+  (`send_to_level`). The script moves him there by setting his position,
+  which touches nothing: he passes over the key and the speed potion
+  without taking them, and through bodies. On an awake rock the engine
+  walks him, and if he steps over the key he takes it without a word, as
+  any foe does. (When the rock was a second floor, the engine always
+  walked him.) The engine resets a walker's step to its family's every
+  act, so the slow pace is a speed bonus the script re-arms every tick.
+  The name carries the state.
 - Stand-down: the shared loop posts every hostile hunter in either level
   every 50 ticks, except the Big One while he is on the rock.
 - Narration at ticks 80, 260, 301 (first gust), 801 (falling stars), 1401
