@@ -1314,11 +1314,11 @@ TEST(ModeUi, beacon_edge_arrows_point_at_offscreen_beacons)
     v->control = old_control;
 }
 
-// Two radar rules the edge arrows share: on a multi-floor map a beacon whose
-// target stands on another floor draws nothing (it would project at a
-// meaningless spot), and a beacon with no scoring team (255) borrows the
-// target's own team colour.
-TEST(ModeUi, beacon_edge_arrows_follow_the_floor_and_borrow_the_target_colour)
+// Two radar rules the edge arrows share: in a mission of several levels a
+// beacon whose target stands in another level than the pane shows draws
+// nothing (it would project at a meaningless spot), and a beacon with no
+// scoring team (255) borrows the target's own team colour.
+TEST(ModeUi, beacon_edge_arrows_follow_the_level_and_borrow_the_target_colour)
 {
     ClassicModeHudCanvasGuard classic_canvas;
     ModeScreenWorld mode;
@@ -1332,12 +1332,12 @@ TEST(ModeUi, beacon_edge_arrows_follow_the_floor_and_borrow_the_target_colour)
     silence_hud_prefs(v);
 
     GameWorld& world = s->world();
-    struct FloorCountRestore {
-        GameWorld& world; int saved;
-        ~FloorCountRestore() { world.set_floor_count(saved); }
-    } floor_restore{world, world.floor_count()};
-    world.set_floor_count(2);
-    control->set_floor(0);
+    auto made = std::make_unique<GameWorld>(9u);
+    made->clear();
+    made->create_new_grid();
+    made->id = 2;
+    GameWorld* const cellar = og::mission::make_root(world).add_level(std::move(made));
+    ASSERT_NE(nullptr, cellar);
 
     walker* east = mode.spawn_living(2000, 96, 2);
     ASSERT_NE(nullptr, east);
@@ -1353,31 +1353,30 @@ TEST(ModeUi, beacon_edge_arrows_follow_the_floor_and_borrow_the_target_colour)
     const int rm = v->endx;
     const int cy = 96 + east->sizey() / 2;
 
-    // Same floor: the arrow draws, in the TARGET's team colour.
-    east->set_floor(0);
+    // Same level: the arrow draws, in the TARGET's team colour.
     trace_clear();
     s->clearbuffer();
     ASSERT_EQ(1, static_cast<int>(new_score_panel(s, 1)));
-    const auto same_floor = capture_rendered_frame(*s);
+    const auto same_level = capture_rendered_frame(*s);
     EXPECT_TRUE(trace_contains("mode_hud", "beacon_edge slot=1 dx=1 dy=0"));
-    EXPECT_TRUE(box_pixels_all_colored(same_floor, rm - 8, cy - 3,
+    EXPECT_TRUE(box_pixels_all_colored(same_level, rm - 8, cy - 3,
                                        rm - 4, cy + 4, target_color))
         << "an unteamed beacon's arrow takes the target's team colour";
 
-    // Target on the other floor: no arrow at all.
-    east->set_floor(1);
+    // Target in the other level: no arrow at all.
+    ASSERT_TRUE(og::mission::move_now(*east, *cellar, 2000, 96));
     trace_clear();
     s->clearbuffer();
     ASSERT_EQ(1, static_cast<int>(new_score_panel(s, 1)));
-    const auto other_floor = capture_rendered_frame(*s);
+    const auto other_level = capture_rendered_frame(*s);
     EXPECT_FALSE(trace_contains("mode_hud", "beacon_edge"))
-        << "a beacon on another floor draws no edge arrow";
-    EXPECT_FALSE(box_has_pixels(other_floor, rm - 8, cy - 3, rm - 4, cy + 4))
+        << "a beacon in another level draws no edge arrow";
+    EXPECT_FALSE(box_has_pixels(other_level, rm - 8, cy - 3, rm - 4, cy + 4))
         << "and paints nothing at the edge";
 
-    east->set_floor(0);
     world.mode.beacons[1] = og::sim::ModeBeacon{};
     v->control = old_control;
+    world.delete_objects();
 }
 
 TEST(ModeUi, respawn_countdown_draws_on_scripted_worlds)

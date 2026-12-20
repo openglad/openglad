@@ -136,7 +136,7 @@ void prepare_world()
 }
 
 // The session world's own id while a test stack stands (stack_stories).
-std::optional<short> g_story_saved_id;
+std::optional<int> g_story_saved_id;
 
 void restore_world(viewscreen* vs)
 {
@@ -328,8 +328,8 @@ void stack_stories(int count, unsigned char tile)
         const std::size_t cells = static_cast<std::size_t>(added->grid.w) * added->grid.h;
         std::fill(added->grid.data.get(), added->grid.data.get() + cells, tile);
         added->mysmoother.set_target(added->grid);
-        added->below_link = GameWorld::StackLink{below->id, 0, 0};
-        below->above_link = GameWorld::StackLink{added->id, 0, 0};
+        added->below_link = GameWorld::StackLink{static_cast<short>(below->id), 0, 0};
+        below->above_link = GameWorld::StackLink{static_cast<short>(added->id), 0, 0};
         below = added;
     }
 }
@@ -8293,7 +8293,7 @@ constexpr unsigned char tile(int pix)
 
 } // namespace
 
-// Mirrors lower_level_fades_and_tints_without_look_up,
+// Beside lower_level_fades_and_tints_without_look_up,
 // depth_fx_tint_cools_the_pixels_of_the_level_below,
 // depth_fx_fog_animates_while_the_other_modes_hold_still and
 // depth_fx_mist_scene_has_no_blended_in_between_colors: the levels below the
@@ -8333,7 +8333,7 @@ TEST_F(RenderEffects, stack_lower_levels_fade_through_air_in_every_depth_mode)
     }
 }
 
-// Mirrors look_up_hold_swaps_shadow_frame_for_ghost_frame and
+// Beside look_up_hold_swaps_shadow_frame_for_ghost_frame and
 // depth_fx_leaves_ghost_levels_above_untinted: released, the level above
 // casts its shadow; held, it is drawn as a ghost; released again, the
 // shadow frame comes back.
@@ -8368,7 +8368,7 @@ TEST_F(RenderEffects, stack_look_up_hold_ghosts_the_level_above)
     EXPECT_TRUE(rects_equal(stack[0].pixels, stack[3].pixels));
 }
 
-// Mirrors overhang_shadow_darkens_the_camera_level_under_solid_tiles_above,
+// Beside overhang_shadow_darkens_the_camera_level_under_solid_tiles_above,
 // overhang_coverage_mask_is_pixel_identical_to_legacy_queries and
 // blob_shadow_marks_a_walker_above_on_the_camera_level: the solid tiles of
 // every level above shadow the camera's, and their walkers cast blobs,
@@ -8406,7 +8406,7 @@ TEST_F(RenderEffects, stack_levels_above_cast_overhang_and_blob_shadows)
     EXPECT_TRUE(any_trace(stack, "blob_shadow floor=2 n=2"));
 }
 
-// Mirrors reflection_draws_on_the_camera_level_s_glass,
+// Beside reflection_draws_on_the_camera_level_s_glass,
 // water_reflection_draws_on_camera_floor_water,
 // ripples_absent_on_the_levels_under_the_camera,
 // trails_absent_without_motion_and_off_the_camera_level and
@@ -8455,7 +8455,7 @@ TEST_F(RenderEffects, stack_camera_level_effects_stay_on_the_camera_level)
     EXPECT_TRUE(any_trace(stack, "fire_glow floor=1"));
 }
 
-// Mirrors clouds_draw_on_top_floor_and_gate_off_byte_identically,
+// Beside clouds_draw_on_top_floor_and_gate_off_byte_identically,
 // clouds_absent_below_the_top_level, rain_absent_below_top_floor_and_on_single_floor
 // and snow_absent_below_top_floor: the mission's weather falls on the top
 // level of the stack only.
@@ -8496,7 +8496,7 @@ TEST_F(RenderEffects, stack_weather_falls_on_the_top_level_only)
         }
 }
 
-// Mirrors dust_specks_fall_under_movers_on_the_level_above,
+// Beside dust_specks_fall_under_movers_on_the_level_above,
 // dust_absent_when_still_on_the_top_level_or_a_lone_level and
 // dust_tracks_only_living_movers_on_the_level_above: the living who move on
 // the level above shake dust down onto the camera's.
@@ -8528,7 +8528,7 @@ TEST_F(RenderEffects, stack_movers_on_the_level_above_shake_dust_down)
     }
 }
 
-// Mirrors fall_cue_plays_smear_then_puff_after_an_air_fall,
+// Beside fall_cue_plays_smear_then_puff_after_an_air_fall,
 // fall_cue_draws_only_in_the_view_of_its_landing_level,
 // glide_multistory_fall_sweeps_through_and_overshoots and
 // glide_endpoint_frame_matches_snapped_steady_state: a fall through
@@ -8585,7 +8585,7 @@ TEST_F(RenderEffects, stack_a_fall_through_air_glides_and_plays_its_cue)
     EXPECT_EQ(0.0f, stack[13].camera_z) << "settled on the bottom level";
 }
 
-// Mirrors glide_cause_and_duration_matrix and
+// Beside glide_cause_and_duration_matrix and
 // fall_cue_absent_for_stair_descents_teleports_and_dust_off: a stair step
 // to the next level glides as Stairs, a fall through air as a Fall of its
 // height and plays a cue; a rise without a stair, a drop beyond the landing
@@ -8651,7 +8651,7 @@ TEST_F(RenderEffects, stack_glide_cause_and_duration_matrix)
     }
 }
 
-// Mirrors deep_levels_stop_shrinking_at_half_scale_when_steady and
+// Beside deep_levels_stop_shrinking_at_half_scale_when_steady and
 // deep_levels_stop_shrinking_at_half_scale_mid_glide: six levels under the
 // camera's, seen down a shaft of air, steady and mid-fall.
 TEST_F(RenderEffects, stack_deep_levels_stop_shrinking_at_half_scale)
@@ -8687,7 +8687,7 @@ TEST_F(RenderEffects, stack_deep_levels_stop_shrinking_at_half_scale)
     EXPECT_EQ(3, stack.back().camera_floor);
 }
 
-// Mirrors StairOverlay.overlay_follows_the_camera_level
+// Beside StairOverlay.overlay_follows_the_camera_level
 // (test_stair_overlay.cpp) and
 // stair_chevrons_never_paint_past_the_viewport_edge: the stairs of the
 // camera's level pulse, those of the levels below do not.
@@ -8718,7 +8718,7 @@ TEST_F(RenderEffects, stack_stair_chevrons_follow_the_camera_level)
     EXPECT_TRUE(any_trace({stack[3]}, "stair_overlay floor=1"));
 }
 
-// Mirrors screen_shake_gates_editor_other_levels_and_off_screen: a
+// Beside screen_shake_gates_editor_other_levels_and_off_screen: a
 // detonation shakes the camera only on the camera's own level.
 TEST_F(RenderEffects, stack_a_detonation_on_another_level_does_not_shake)
 {
@@ -8753,7 +8753,7 @@ namespace
 {
 
 // The frames of a stair step from story 0 up to story 1 (a Z-stair under the
-// walker), the floor tests' setup_glide_world + settle_glide_baseline: two
+// walker), the single-scene tests' setup_glide_world + settle_glide_baseline: two
 // settled frames, the frame clock left one tick fresh for the step.
 walker* settle_on_a_stair(Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames,
                           int story, unsigned char stair)
@@ -8799,10 +8799,8 @@ std::size_t differing_pixels(const std::vector<RGB>& a, const std::vector<RGB>& 
 
 } // namespace
 
-// Mirrors glide_suppression_ladder_snaps: every rung snaps, the control
-// row glides. The editor's floor override is not mirrored: in a mission the
-// level editor draws only the level it edits (DrawPlanes with whole_stack
-// false), so its frames are not the floors' frames.
+// Beside glide_suppression_ladder_snaps: every rung snaps, the control
+// row glides.
 TEST_F(RenderEffects, stack_glide_suppression_ladder_snaps)
 {
     EffectsCfgGuard guard;
@@ -8904,7 +8902,7 @@ TEST_F(RenderEffects, stack_glide_suppression_ladder_snaps)
     }
 }
 
-// Mirrors glide_retarget_switches_cause_and_stays_continuous: a fall
+// Beside glide_retarget_switches_cause_and_stays_continuous: a fall
 // back down in the middle of a stair glide switches to a fall's glide from
 // the camera's height of the moment.
 TEST_F(RenderEffects, stack_glide_retarget_switches_cause_and_stays_continuous)
@@ -8941,7 +8939,7 @@ TEST_F(RenderEffects, stack_glide_retarget_switches_cause_and_stays_continuous)
     EXPECT_LT(stack[7].camera_z, 1.0f);
 }
 
-// Mirrors glide_departing_pass_is_terrain_only: going down a stair,
+// Beside glide_departing_pass_is_terrain_only: going down a stair,
 // the level left behind is drawn without its walkers while the camera
 // glides.
 TEST_F(RenderEffects, stack_glide_departing_level_is_drawn_terrain_only)
@@ -8975,7 +8973,7 @@ TEST_F(RenderEffects, stack_glide_departing_level_is_drawn_terrain_only)
     }
 }
 
-// Mirrors glide_ghost_hold_keeps_the_alpha_of_the_level_above: under the look-up
+// Beside glide_ghost_hold_keeps_the_alpha_of_the_level_above: under the look-up
 // hold the level above keeps at least the ghost's alpha through the glide,
 // and the glide ends on the steady held frame.
 TEST_F(RenderEffects, stack_glide_under_the_look_up_hold_keeps_the_ghost)
@@ -9018,7 +9016,7 @@ TEST_F(RenderEffects, stack_glide_under_the_look_up_hold_keeps_the_ghost)
         << "the glide ends on the steady held frame";
 }
 
-// Mirrors glide_adds_zero_render_rng_draws: an invisible walker left on
+// Beside glide_adds_zero_render_rng_draws: an invisible walker left on
 // the level the camera glides away from draws no random numbers, glide or
 // not; on the camera's level it does.
 TEST_F(RenderEffects, stack_glide_adds_no_render_rng_draws)
@@ -9074,7 +9072,7 @@ TEST_F(RenderEffects, stack_glide_adds_no_render_rng_draws)
     }
 }
 
-// Mirrors glide_off_is_byte_identical_and_on_diverges: with the glide
+// Beside glide_off_is_byte_identical_and_on_diverges: with the glide
 // off a stair step snaps, the same way twice; with it on the frames differ.
 TEST_F(RenderEffects, stack_glide_off_snaps_and_on_glides)
 {
@@ -9120,7 +9118,7 @@ TEST_F(RenderEffects, stack_glide_off_snaps_and_on_glides)
     EXPECT_TRUE(diverged) << "on differs from off on some frame of the glide";
 }
 
-// Mirrors plane_layer_failure_fades_tiles_and_walkers_in_direct_fallback:
+// Beside plane_layer_failure_fades_tiles_and_walkers_in_direct_fallback:
 // when the layer for the level below cannot be made, the level is drawn
 // straight onto the pane, faded, with its walkers.
 TEST_F(RenderEffects, stack_a_failed_level_layer_draws_the_level_faded_directly)
@@ -9153,7 +9151,7 @@ TEST_F(RenderEffects, stack_a_failed_level_layer_draws_the_level_faded_directly)
         << "the walker below is drawn in the fallback";
 }
 
-// Mirrors upper_floor_decor_ghosts_under_look_up_hold
+// Beside DecorRender.the_decor_of_the_level_above_ghosts_under_look_up_hold
 // (test_decor_render.cpp): held, the decor of the level above is drawn in
 // its ghost; released, the level above is not drawn at all.
 TEST_F(RenderEffects, stack_the_decor_of_the_level_above_ghosts_under_look_up)
@@ -9188,7 +9186,7 @@ TEST_F(RenderEffects, stack_the_decor_of_the_level_above_ghosts_under_look_up)
         << "released, the level above is not drawn";
 }
 
-// Mirrors an_upstairs_forestwalker_is_hidden_only_by_its_own_floors_trees
+// Beside DecorRender.a_forestwalker_upstairs_is_hidden_only_by_its_own_level_s_trees
 // (test_decor_render.cpp): a forest walker on the upper level is hidden by
 // the trees and shrubs of its own level only, in the pane's draw and in the
 // editor's tile draw.
@@ -9749,10 +9747,9 @@ TEST_F(RenderEffects, the_counter_label_counts_the_levels_of_the_pane_s_stack)
                 });
 }
 
-// The planes a pane draws: a lone level is one; a world's own floors are its
-// floors; a mission's stack is its levels, each at its offset; the editor
-// (whole_stack false) and a stack of one take the level's own floors.
-TEST_F(RenderEffects, draw_planes_are_the_floors_of_a_world_or_the_levels_of_a_stack)
+// The planes a pane draws: a lone level is one; a mission's stack is its
+// levels, each at its offset; a level of a stack of one is one.
+TEST_F(RenderEffects, draw_planes_are_the_levels_of_a_stack)
 {
     prepare_world();
     RenderSceneGuard scene(view0());
@@ -9765,18 +9762,6 @@ TEST_F(RenderEffects, draw_planes_are_the_floors_of_a_world_or_the_levels_of_a_s
         EXPECT_EQ(0, lone.own());
         EXPECT_EQ(&world, &lone.level());
     }
-    world.set_floor_count(3);
-    {
-        const DrawPlanes floors(world);
-        EXPECT_EQ(3, floors.count());
-        EXPECT_FALSE(floors.is_stack());
-        const DrawPlane top = floors.at(2);
-        EXPECT_EQ(&world, top.world);
-        EXPECT_EQ(2, top.floor);
-        EXPECT_EQ(0, top.dx);
-        EXPECT_EQ(0, top.dy);
-    }
-    world.set_floor_count(1);
     const int saved_id = world.id;
     world.id = kStoryLevelId;
     GameWorld* const middle = add_member_level(kStoryLevelId + 1, tile(PIX_GRASS1));
@@ -9797,17 +9782,12 @@ TEST_F(RenderEffects, draw_planes_are_the_floors_of_a_world_or_the_levels_of_a_s
         EXPECT_EQ(middle, &stack.level());
         const DrawPlane bottom = stack.at(0);
         EXPECT_EQ(&world, bottom.world);
-        EXPECT_EQ(0, bottom.floor);
         EXPECT_EQ(1, bottom.dx);
         EXPECT_EQ(0, bottom.dy);
         const DrawPlane upper = stack.at(2);
         EXPECT_EQ(top, upper.world);
         EXPECT_EQ(0, upper.dx);
         EXPECT_EQ(-2, upper.dy);
-        const DrawPlanes editor(*middle, false);
-        EXPECT_EQ(1, editor.count());
-        EXPECT_FALSE(editor.is_stack());
-        EXPECT_EQ(middle, editor.at(0).world);
         const DrawPlanes single(*apart);
         EXPECT_EQ(1, single.count());
         EXPECT_FALSE(single.is_stack());

@@ -74,7 +74,7 @@ public:
             world_->grid.data[static_cast<std::size_t>(tx + ty * w_)] = pix;
     }
 
-    // Set a decor id at a tile, allocating the floor-0 decor plane lazily
+    // Set a decor id at a tile, allocating the level's decor plane lazily
     // (same lazy-allocation shape as the editor brush).
     void paint_decor(int tx, int ty, unsigned char decor_id)
     {
@@ -1115,53 +1115,26 @@ TEST(CursesRenderer, renders_real_level_one_without_crashing)
 }
 
 // Feature B: the status line (row 1) appends the shared floor_hud_label after
-// the Lv field — empty on single-floor levels (no "FLR" anywhere), "FLR: f/n"
-// on multifloor. Tower relabeling flows through the same shared helper, so
-// this surface needs no tower-specific test.
-TEST(CursesRenderer, hud_line1_shows_floor_on_multifloor)
+// the Lv field — empty on a lone level (no "FLR" anywhere); in a mission's
+// stack it counts the stack's levels
+// (draws_the_level_of_the_followed_character_in_a_mission). Tower relabeling
+// flows through the same shared helper, so this surface needs no
+// tower-specific test.
+TEST(CursesRenderer, hud_line1_has_no_floor_field_on_a_lone_level)
 {
     HandWorld hw(20, 20);
     walker* hero = hw.add_creature(10, 10, FAMILY_SOLDIER, 0);
     ASSERT_NE(nullptr, hero);
     hero->set_user(0);
 
-    // Single-floor: no floor field on the status line.
-    {
-        HeadlessTerminal term(24, 60);
-        CursesRenderer renderer;
-        renderer.draw(term, hw.world(), hero->entity_id());
-        EXPECT_EQ(term.text_row(1).find("FLR"), std::string::npos)
-            << "single-floor row1 must not carry a floor field; got: "
-            << term.text_row(1);
-    }
-
-    // Three stacked stories, hero on the middle one: "FLR: 2/3".
-    GameWorld& w = hw.world();
-    w.set_floor_count(3);
-    {
-        // Give the hero's floor a real grid + smoother target so the tile
-        // pass renders (the HUD is what we assert on).
-        const int gw = w.grid.w;
-        const int gh = w.grid.h;
-        auto* cells = new unsigned char[static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh)];
-        for (int i = 0; i < gw * gh; ++i)
-            cells[i] = PIX_GRASS1;
-        w.grid_for_floor(1) = PixieData(1, static_cast<unsigned char>(gw),
-                                        static_cast<unsigned char>(gh), cells);
-        w.smoother_for_floor(1).set_target(w.grid_for_floor(1));
-    }
-    hero->set_floor(1);
-    walker* other_floor = hw.add_creature(10, 10, FAMILY_ORC, 1);
-    ASSERT_NE(nullptr, other_floor);
-    other_floor->set_floor(0);
-
     HeadlessTerminal term(24, 60);
     CursesRenderer renderer;
     renderer.draw(term, hw.world(), hero->entity_id());
-    EXPECT_NE(term.text_row(1).find("FLR: 2/3"), std::string::npos)
-        << "row 1 shows the shared floor label; got: " << term.text_row(1);
-    EXPECT_EQ(0, count_in_viewport(term, U'o'))
-        << "entities on a different floor stay out of the viewport";
+    EXPECT_NE(term.text_row(1).find("Lv"), std::string::npos)
+        << "row 1 is the status line; got: " << term.text_row(1);
+    EXPECT_EQ(term.text_row(1).find("FLR"), std::string::npos)
+        << "a lone level's row1 must not carry a floor field; got: "
+        << term.text_row(1);
 }
 
 // --- Scripted-mode (TYPE_SCRIPTED) HUD + beacons -------------------------
