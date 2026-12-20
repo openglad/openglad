@@ -476,6 +476,48 @@ TEST_F(ImaginationsCampaignTest, asteroid_big_one_down_the_stairs_is_the_stomper
     }
 }
 
+// The name carries the state: a Big One who has come down once and climbs
+// back up to the rock (a foe whose level holds none of the crew heads for
+// the stair toward them) takes the stair down as he is. The stair does not
+// make a Fallen One the Stomper, or heal him.
+TEST_F(ImaginationsCampaignTest, asteroid_big_one_back_on_the_rock_takes_the_stair_as_he_is)
+{
+    LoadedImaginationsLevel fx(kAsteroidLevel);
+    ASSERT_TRUE(fx.loaded);
+    GameWorld& world = fx.world();
+    world.tick();
+    GameWorld* rock = rock_of(world);
+    ASSERT_NE(nullptr, rock);
+    walker* golem = find_big_one(world);
+    ASSERT_NE(nullptr, golem);
+    // He fell once, is hurt, and is back up on the rock, awake.
+    golem->stats()->name = "Fallen One";
+    golem->stats()->set_hitpoints(30.0f);
+    golem->set_act_type(ACT_RANDOM);
+    // A faerie of ours in the sky north of the rock draws him over the stair.
+    walker* faerie = park_living(world, 0, 49, 3, 30000.0f, FAMILY_FAERIE);
+    ASSERT_NE(nullptr, faerie);
+    ASSERT_TRUE(og::mission::move_now(
+        *faerie, *rock, static_cast<std::int16_t>(49 * GRID_SIZE),
+        static_cast<std::int16_t>(3 * GRID_SIZE)));
+    (void)fx.events.drain();
+    int ticks = 0;
+    while (og::mission::level_of(*golem) == rock && ticks < 60)
+    {
+        world.tick();
+        ++ticks;
+    }
+    ASSERT_EQ(&world, og::mission::level_of(*golem))
+        << "down the stair within " << ticks << " ticks";
+    EXPECT_GT(golem->xpos(), 46 * GRID_SIZE) << "by the stair, not off the deck";
+    EXPECT_EQ("Fallen One", golem->stats()->name);
+    EXPECT_LE(golem->stats()->hitpoints(), 30.0f) << "the stair does not heal";
+    EXPECT_FALSE(saw_notification(fx.events, "The Big One stomps down!"));
+    world.tick();
+    EXPECT_FLOAT_EQ(4.0f, golem->stepsize()) << "still the Fallen One's pace";
+    expect_no_script_errors(world);
+}
+
 // The stand-down beat posts every hostile hunter in either level but the
 // Big One on the rock (posted up there with sight 0, nothing could ever
 // re-wake him): a hunter that went up the stair stands down up there too.
