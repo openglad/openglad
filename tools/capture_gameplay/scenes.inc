@@ -1076,8 +1076,8 @@ TEST(GameLoop, zz_capture_imaginations_overview)
 // ---------------------------------------------------------------------------
 // The Concept missions of several levels played as a player plays them: the
 // hero walks onto a stair or into a hole holding the seat's own direction key
-// (and, on a stair, walks off the arrival cell and back on to come down
-// again), and every frame is written whole, the HUD and its FLR: k/n label
+// (and, on a stair, onto the nearest stair of the level it arrived in, to
+// come back), and every frame is written whole, the HUD and its FLR: k/n label
 // included. Each frame's line on stdout names the level the hero is in, the
 // level the pane draws, the glide and the label's place, so a reviewer picks
 // the frames before, during and after each move. OG_FX_CAPTURE_ONLY=<scene>
@@ -1095,17 +1095,16 @@ struct Approach
     int x = 0;
     int y = 0;
     int key = KEY_RIGHT;
-    int back = KEY_LEFT;
 };
 
-// The cell beside exit cell (tx, ty) of `level` the hero can stand on, the
-// direction key that walks it from there onto the exit, and the key back.
+// The cell beside exit cell (tx, ty) of `level` the hero can stand on, and the
+// direction key that walks it from there onto the exit.
 std::optional<Approach> approach(GameWorld& level, walker& hero, int tx, int ty)
 {
-    const Approach sides[] = {{tx - 1, ty, KEY_RIGHT, KEY_LEFT},
-                              {tx + 1, ty, KEY_LEFT, KEY_RIGHT},
-                              {tx, ty - 1, KEY_DOWN, KEY_UP},
-                              {tx, ty + 1, KEY_UP, KEY_DOWN}};
+    const Approach sides[] = {{tx - 1, ty, KEY_RIGHT},
+                              {tx + 1, ty, KEY_LEFT},
+                              {tx, ty - 1, KEY_DOWN},
+                              {tx, ty + 1, KEY_UP}};
     for (const Approach& side : sides)
     {
         if (side.x < 0 || side.y < 0 || side.x >= level.grid.w || side.y >= level.grid.h ||
@@ -1200,21 +1199,41 @@ struct Walk
             play(moved ? "after" : "stuck");
         return moved;
     }
-
-    // Holds `key` for `count` frames.
-    void hold(int key, int count, const char* note)
-    {
-        SessionKeyStateGuard keys;
-        keys.set(static_cast<SDL_Keycode>(og::runtime::current_session->player_keys_[0][key]),
-                 true);
-        for (int i = 0; i < count && !::testing::Test::HasFatalFailure(); ++i)
-            play(note);
-    }
 };
 
+// Puts the hero beside the nearest exit of `kind` in the level that holds it
+// and walks it on, holding the seat's direction key; true when it changed
+// level.
+bool walk_onto_nearest(Walk& walk, og::mission::TransferKind kind)
+{
+    walker* const hero = walk.hero;
+    GameWorld& level = og::mission::level_holding(walk.server->world(), hero);
+    const auto target = nearest_exit(level, *hero, kind);
+    EXPECT_TRUE(target.has_value()) << walk.scene << ": no exit of that kind in level " << level.id;
+    if (!target)
+        return false;
+    const auto side = approach(level, *hero, target->first, target->second);
+    EXPECT_TRUE(side.has_value()) << walk.scene << ": no open cell beside " << target->first
+                                  << "," << target->second;
+    if (!side)
+        return false;
+    std::printf("%s level %d (%d levels): exit at %d,%d, approached from %d,%d\n", walk.scene,
+                level.id, og::mission::level_count(walk.server->world()), target->first,
+                target->second, side->x, side->y);
+    {
+        ScopedServerWorldContext in_server(*walk.server);
+        og::mission::MissionLevelScope in_level(level);
+        hero->setxy(static_cast<short>(side->x * GRID_SIZE + GRID_SIZE / 2 - hero->sizex() / 2),
+                    static_cast<short>(side->y * GRID_SIZE + GRID_SIZE / 2 - hero->sizey() / 2));
+    }
+    for (int i = 0; i < 4 && !::testing::Test::HasFatalFailure(); ++i)
+        walk.play("before");
+    return walk.hold_until_moved(side->key, 40, 24, "walk");
+}
+
 // Plays Concept level `scen` from its start: the hero walks onto the nearest
-// exit of `kind` in its level; on a stair, `round_trip` walks it off the
-// arrival cell and back onto the paired stair.
+// exit of `kind` in its level; on a stair, `round_trip` then walks it onto the
+// nearest stair of the level it arrived in, to come back.
 void record(const char* scene, int scen, og::mission::TransferKind kind, bool round_trip)
 {
     screen* const s = og::runtime::current_session->myscreen_;
@@ -1234,31 +1253,9 @@ void record(const char* scene, int scen, og::mission::TransferKind kind, bool ro
     Walk walk{s, server, hero, scene, {}, 0};
     for (int i = 0; i < 3; ++i)
         ASSERT_NO_FATAL_FAILURE(walk.play("start"));
-
-    GameWorld& level = og::mission::level_holding(server->world(), hero);
-    const auto target = nearest_exit(level, *hero, kind);
-    ASSERT_TRUE(target.has_value()) << scene << ": no exit of that kind in level " << level.id;
-    const auto side = approach(level, *hero, target->first, target->second);
-    ASSERT_TRUE(side.has_value()) << scene << ": no open cell beside " << target->first << ","
-                                  << target->second;
-    std::printf("%s level %d (%d levels): exit at %d,%d, approached from %d,%d\n", scene,
-                level.id, og::mission::level_count(server->world()), target->first,
-                target->second, side->x, side->y);
-    {
-        ScopedServerWorldContext in_server(*server);
-        og::mission::MissionLevelScope in_level(level);
-        hero->setxy(static_cast<short>(side->x * GRID_SIZE + GRID_SIZE / 2 - hero->sizex() / 2),
-                    static_cast<short>(side->y * GRID_SIZE + GRID_SIZE / 2 - hero->sizey() / 2));
-    }
-    for (int i = 0; i < 4; ++i)
-        ASSERT_NO_FATAL_FAILURE(walk.play("before"));
-    EXPECT_TRUE(walk.hold_until_moved(side->key, 40, 24, "walk")) << scene;
+    EXPECT_TRUE(walk_onto_nearest(walk, kind)) << scene;
     if (round_trip && !::testing::Test::HasFatalFailure())
-    {
-        // Off the arrival cell, then back onto the paired stair.
-        walk.hold(side->key, 6, "off");
-        EXPECT_TRUE(walk.hold_until_moved(side->back, 40, 24, "back")) << scene;
-    }
+        EXPECT_TRUE(walk_onto_nearest(walk, kind)) << scene << ", back";
     s->world().end = 0;
     og::runtime::clear_local_transport_shadow(*og::runtime::current_game_session);
 }

@@ -1236,6 +1236,25 @@ std::optional<LevelMove> level_move(GameWorld& level, const FloorTrack& prev, sh
 	                 &it->level->smoother_for_floor(prev.floor)};
 }
 
+// Did a walker that stood on cell (cx, cy) of the level it left, and now
+// stands over (or under) cell (ax, ay) of it, take a stair? Between two levels
+// of a mission the stair is taken at the start of the walker's act, and a
+// player's hero steps onto it in the same tick (its input walks it first), so
+// no frame shows it on the stair: the stair is a cell next to the one it was
+// last seen on, and the landing search put it no further than its rings from
+// that stair. (A faller left beside air, not a stair.)
+bool took_stair_between_levels(smoother& left, std::int32_t cx, std::int32_t cy,
+                               std::int32_t ax, std::int32_t ay)
+{
+	for (std::int32_t sy = cy - 1; sy <= cy + 1; ++sy)
+		for (std::int32_t sx = cx - 1; sx <= cx + 1; ++sx)
+			if (std::abs(sx - ax) <= GameWorld::kStairLandingRings &&
+			    std::abs(sy - ay) <= GameWorld::kStairLandingRings &&
+			    left.query_genre_x_y(sx, sy) == TYPE_ZSTAIRS)
+				return true;
+	return false;
+}
+
 void track_level_falls(GameWorld& level)
 {
 	for (auto& uptr : level.oblist)
@@ -1286,24 +1305,18 @@ void track_level_falls(GameWorld& level)
 			const std::int32_t cy =
 			    (static_cast<std::int32_t>(prev.y) + w->sizey() / 2) /
 			    GRID_SIZE;
-			// Between two levels of a mission the stair is taken at the start
-			// of the walker's act, and a player's hero steps onto it in the
-			// same tick (its input walks it first), so no frame shows it on
-			// the stair it left. It arrives over (or under) that stair: the
-			// cell of the level it left at its arrival spot is the stair it
-			// took. (A faller arrives under air; a landing search that had to
-			// nudge a climber off the paired stair leaves the move unread as
-			// a stair step.)
+			// (Between two levels, the cell of the level left that the walker
+			// arrived over or under.)
 			const std::int32_t ax =
 			    (static_cast<std::int32_t>(wx + prev.x - move->prev_x) + w->sizex() / 2) /
 			    GRID_SIZE;
 			const std::int32_t ay =
 			    (static_cast<std::int32_t>(wy + prev.y - move->prev_y) + w->sizey() / 2) /
 			    GRID_SIZE;
-			const bool onto_stair =
-			    &level != prev.level && move->left->query_genre_x_y(ax, ay) == TYPE_ZSTAIRS;
 			const bool from_stair =
-			    move->left->query_genre_x_y(cx, cy) == TYPE_ZSTAIRS || onto_stair;
+			    move->left->query_genre_x_y(cx, cy) == TYPE_ZSTAIRS ||
+			    (&level != prev.level &&
+			     took_stair_between_levels(*move->left, cx, cy, ax, ay));
 			const bool near_hole =
 			    wx - move->prev_x <= kFallCueMaxNudgePx &&
 			    move->prev_x - wx <= kFallCueMaxNudgePx &&

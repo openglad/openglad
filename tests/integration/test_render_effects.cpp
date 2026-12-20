@@ -9504,6 +9504,62 @@ TEST_F(RenderEffects, a_stair_step_in_the_stack_glides_and_a_pad_to_another_stac
     EXPECT_FALSE(any_trace({frames[4], frames[5]}, "floor_glide start"));
 }
 
+// A player's hero steps onto a stair and takes it in the same tick, so no
+// frame shows it on the stair: last seen beside the stair, it arrives on the
+// paired stair, or by it when the landing search nudged it, and the pane
+// glides as up or down a stair. Arriving further from the stair than the
+// landing search reaches is a jump, and cuts.
+TEST_F(RenderEffects, a_hero_last_seen_beside_a_stair_glides_when_it_lands_on_or_by_the_paired_stair)
+{
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "floor_glide", "on");
+    struct Case
+    {
+        const char* name;
+        int from;
+        unsigned char stair;
+        int land_dx; // the landing cell, from the cell the hero was seen on
+        int land_dy;
+        int cause;   // the glide's cause; 0: a cut
+    };
+    const Case cases[] = {
+        {"up onto the paired stair", 0, tile(PIX_ZSTAIR_UP), 1, 0, 1},
+        {"down, nudged off the paired stair", 1, tile(PIX_ZSTAIR_DOWN), 0, -1, 1},
+        {"up, beyond the landing search", 0, tile(PIX_ZSTAIR_UP), 5, 0, 0},
+    };
+    for (const Case& c : cases)
+    {
+        SCOPED_TRACE(c.name);
+        const std::vector<StoryFrame> frames = run_stories(
+            StoryBuild{StoryShape::Stack, 2, 1}, 2, tile(PIX_GRASS1),
+            [&c](Stories& s, viewscreen* vs, std::vector<StoryFrame>& out) {
+                walker* const w = s.add(c.from, Order::Living, FAMILY_SOLDIER, 160, 120);
+                ASSERT_NE(nullptr, w);
+                // The stair is the next cell to the east; the hero is not on it.
+                s.set_tile(c.from, (160 + w->sizex() / 2) / GRID_SIZE + 1,
+                           (120 + w->sizey() / 2) / GRID_SIZE, c.stair);
+                vs->control = w;
+                out.push_back(story_frame(vs));
+                effects_advance_frame();
+                out.push_back(story_frame(vs));
+                effects_advance_frame();
+                s.move(w, 1 - c.from, 160 + c.land_dx * GRID_SIZE, 120 + c.land_dy * GRID_SIZE);
+                out.push_back(story_frame(vs));
+            });
+        ASSERT_EQ(3u, frames.size());
+        EXPECT_EQ(c.from, frames[1].camera_floor);
+        EXPECT_EQ(1 - c.from, frames[2].camera_floor);
+        EXPECT_EQ(c.cause, frames[2].glide_cause);
+        EXPECT_EQ(c.cause == 1 ? 15 : 0, frames[2].glide_left);
+        const std::string start = "floor_glide start cause=1 from=" + std::to_string(c.from) +
+                                  " to=" + std::to_string(1 - c.from);
+        EXPECT_EQ(c.cause == 1, any_trace({frames[2]}, start));
+        if (c.cause == 0)
+            EXPECT_FALSE(any_trace({frames[2]}, "floor_glide start"));
+    }
+}
+
 // The look-up key is read and its hold traced for every pane, on a level
 // that is a stack of one in a mission too; with nothing above it, the held
 // frame is the released one.
