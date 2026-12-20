@@ -1004,7 +1004,8 @@ TEST_F(MissionScripts, a_level_woken_by_the_entry_levels_on_load_sends_its_foes_
     tick();
     EXPECT_TRUE(contains(vm_log(), "siege\ttrue")) << join(vm_log());
     ASSERT_TRUE(og::mission::is_awake(below)) << "woken on the mission's first tick";
-    EXPECT_EQ(64, orc->xpos()) << "the orc's first turn is the next tick";
+    EXPECT_EQ(0u, below.level_tick_count()) << "its first turn is the next tick";
+    EXPECT_EQ(64, orc->xpos());
     EXPECT_EQ(64, orc->ypos());
 
     int ticks = 0;
