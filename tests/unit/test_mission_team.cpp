@@ -269,6 +269,7 @@ TEST_F(MissionTeam, switch_character_crosses_to_another_level_when_the_own_level
     walker* a = hero(root(), 0, 320, 320, 41);
     walker* b = living(inner, 0, 400, 400);
     b->set_act_type(ACT_RANDOM);
+    b->set_curdir(static_cast<signed char>(FACE_RIGHT)); // a step right would move it at once
 
     for (const bool reverse : {false, true})
     {
@@ -339,6 +340,7 @@ TEST_F(MissionTeam, a_dead_heros_seat_takes_a_teammate_in_another_level)
     a->set_user(0);
     kill(a);
     walker* b = hero(inner, 0, 400, 400, 42);
+    b->set_curdir(static_cast<signed char>(FACE_RIGHT)); // a step right would move it at once
 
     walker* control = a;
     SimInputDebounce debounce{};
