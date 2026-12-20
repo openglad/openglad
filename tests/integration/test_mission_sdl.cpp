@@ -101,7 +101,7 @@ protected:
 // settings and scales the foe of every level to the difficulty once, before
 // the first tick: an interior foe has the hit points of the entry level's
 // identical foe.
-// Break: load_saved_game_with_error scaling the entry level's walkers only.
+// Break: the load scaling the entry level's walkers only.
 TEST_F(SdlMission, the_saved_games_load_scales_the_foes_of_every_level_once)
 {
     write_company(scr());

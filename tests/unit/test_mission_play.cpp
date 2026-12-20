@@ -560,10 +560,11 @@ TEST_F(MissionPlay, a_completed_mission_loads_with_the_foes_of_every_level_purge
 
 // A seat walks its hero onto the up stair and the hero is in the level above
 // on the next tick, latched on the paired stair; the seat's input still walks
-// it there. Its follower, with no foe left in the entry level, comes after it
-// up the same stair and takes it up again as its leader.
-// Break: apply_polled_inputs running a seat in the entry level only (the
-// hero stops answering in the level above).
+// it there, and the shot it fires there is made in that level. Its follower,
+// with no foe left in the entry level, comes after it up the same stair and
+// takes it up again as its leader.
+// Break: the server running a seat's input in the entry level only (the shot
+// the hero fires in the level above is made in the entry level).
 TEST_F(MissionPlay, a_seat_walks_its_hero_up_the_stair_and_its_follower_comes_after_it)
 {
     load();
@@ -597,6 +598,19 @@ TEST_F(MissionPlay, a_seat_walks_its_hero_up_the_stair_and_its_follower_comes_af
     EXPECT_GT(walker_hero->xpos(), x) << "the seat's input walks it in the level above";
     EXPECT_EQ(&level(kAbove), og::mission::level_of(*walker_hero));
 
+    const auto shot_of = [walker_hero](const GameWorld& l) {
+        return std::any_of(l.weaplist.begin(), l.weaplist.end(), [walker_hero](const auto& uptr) {
+            return uptr != nullptr && !uptr->dead() &&
+                   (uptr->owner() == walker_hero ||
+                    uptr->remembered_owner_id() == walker_hero->entity_id());
+        });
+    };
+    ASSERT_TRUE(hold_until(
+        0, InputAction::Fire, [&] { return shot_of(level(kAbove)) || shot_of(root()); }, 20))
+        << "the seat fires";
+    EXPECT_TRUE(shot_of(level(kAbove))) << "the shot is made in the level the hero stands in";
+    EXPECT_FALSE(shot_of(root()));
+
     ASSERT_TRUE(step_until([&] { return follower->leader() == walker_hero; }, 1500))
         << "the follower stands at " << follower->xpos() << "," << follower->ypos() << " in "
         << og::mission::level_of(*follower)->id;
@@ -608,8 +622,8 @@ TEST_F(MissionPlay, a_seat_walks_its_hero_up_the_stair_and_its_follower_comes_af
 // level below, unhurt (the first level of a fall is free), and wakes that
 // level. There it walks onto the exit pad to the fourth level and arrives on
 // that level's pad back, latched on it.
-// Break: an exit pad into the mission asking the exit prompt (the hero stays
-// in the level below).
+// Break: a pad into the mission carrying nobody (the hero stays in the level
+// below).
 TEST_F(MissionPlay, a_hero_falls_through_the_hole_and_takes_the_pad_to_the_fourth_level)
 {
     load();
@@ -792,7 +806,8 @@ TEST_F(MissionPlay, a_hero_who_died_in_an_interior_level_respawns_at_home)
 // A hero in the fourth level steps on the pad out of the mission while foes
 // remain, to a level already won: the server asks to withdraw there, and the
 // withdraw, accepted, ends the mission (the server loads the destination).
-// Break: the withdraw prompt reading the entry level's census only.
+// Break: the completed set not handed to the level being run (the pad in the
+// interior level sees no won destination and says "Foes remain").
 TEST_F(MissionPlay, a_withdraw_from_an_interior_level_ends_the_mission)
 {
     load(1, {}, [](SaveData& save) { save.add_level_completed("gladiator", kNext); });
@@ -860,8 +875,8 @@ TEST_F(MissionPlay, the_same_seed_and_inputs_give_the_same_events_and_levels)
 // on_load on its first turn, its on_tick on every turn after; og.in_level
 // reads another level from it, and a handle of a walker of another level is
 // stale there.
-// Break: running a sleeping level's on_load at the load (it logs before the
-// hero falls in).
+// Break: a sleeping level taking its turn (its on_load logs before the hero
+// falls in).
 TEST_F(MissionPlay, an_interior_levels_hooks_run_when_it_wakes_and_not_before)
 {
     og::script::register_pack_script(
