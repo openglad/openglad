@@ -962,9 +962,6 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 			// offset (planes of a world's own floors sit at offset 0).
 			topx += plane.dx * GRID_SIZE;
 			topy += plane.dy * GRID_SIZE;
-			// A window an offset moved reads its own sign.
-			const bool moved_x = frame_x != 0 || plane.dx != 0;
-			const bool moved_y = frame_y != 0 || plane.dy != 0;
 			// A faded/ghosted non-camera floor (alpha<255) renders 1:1 onto an
 			// off-screen layer, then composites back smoothly scaled about the
 			// viewport centre + faded (seam-free). The camera floor and opaque
@@ -1000,8 +997,8 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 			// The pad shift can push topx/topy newly negative mid-pass; the
 			// parallax shift alone preserves sign, so unpadded passes keep the
 			// camera's xneg/yneg (byte-identical).
-			const Sint32 pass_xneg = (topx < 0) ? 1 : (moved_x ? 0 : xneg);
-			const Sint32 pass_yneg = (topy < 0) ? 1 : (moved_y ? 0 : yneg);
+			const Sint32 pass_xneg = (topx < 0) ? 1 : xneg;
+			const Sint32 pass_yneg = (topy < 0) ? 1 : yneg;
 			PixieData& gridp = plane.world->grid_for_floor(plane.floor);
 			// Decor plane (BASE+DECOR layering): gated on validity + matching
 			// dims, so a level without decor renders through exactly the
