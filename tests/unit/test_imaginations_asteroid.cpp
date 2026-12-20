@@ -324,7 +324,7 @@ TEST_F(ImaginationsCampaignTest, asteroid_big_one_holds_fire_until_the_crew_come
     EXPECT_EQ(0, golem->lineofsight()) << "he never throws from the rock";
     EXPECT_EQ(ACT_GUARD, golem->act_type());
     const std::vector<walker*> hostiles = hostiles_in_the_mission(world);
-    EXPECT_EQ(22u, hostiles.size()) << "the mist reaches both levels";
+    EXPECT_EQ(22u, hostiles.size()) << "every bad guy, the Big One included";
     for (walker* ob : hostiles)
         EXPECT_LE(ob->lineofsight(), 7) << "the mist caps sight at 7";
 
@@ -476,8 +476,9 @@ TEST_F(ImaginationsCampaignTest, asteroid_big_one_down_the_stairs_is_the_stomper
     }
 }
 
-// The stand-down beat posts every hostile hunter but the Big One on the
-// rock (posted up there with sight 0, nothing could ever re-wake him).
+// The stand-down beat posts every hostile hunter in either level but the
+// Big One on the rock (posted up there with sight 0, nothing could ever
+// re-wake him): a hunter that went up the stair stands down up there too.
 TEST_F(ImaginationsCampaignTest, asteroid_stand_down_spares_the_big_one_on_the_rock)
 {
     LoadedImaginationsLevel fx(kAsteroidLevel);
@@ -495,13 +496,23 @@ TEST_F(ImaginationsCampaignTest, asteroid_stand_down_spares_the_big_one_on_the_r
             uptr->family() == FAMILY_ORC && !uptr->dormant())
             orc = uptr.get();
     ASSERT_NE(nullptr, orc);
+    // A raider that hunted its way up onto the deck.
+    walker* climber = park_living(world, 1, 50, 12, 500.0f, FAMILY_ORC);
+    ASSERT_NE(nullptr, climber);
+    ASSERT_TRUE(og::mission::move_now(
+        *climber, *rock, static_cast<std::int16_t>(50 * GRID_SIZE),
+        static_cast<std::int16_t>(12 * GRID_SIZE)));
     golem->set_act_type(ACT_RANDOM);
     orc->set_act_type(ACT_RANDOM);
+    climber->set_act_type(ACT_RANDOM);
     while (world.level_tick_count() < 52)
         world.tick();
     EXPECT_EQ(rock, og::mission::level_of(*golem));
     EXPECT_EQ(ACT_RANDOM, golem->act_type()) << "the rock is the script's";
     EXPECT_EQ(ACT_GUARD, orc->act_type()) << "a yard hunter stands down";
+    EXPECT_EQ(rock, og::mission::level_of(*climber));
+    EXPECT_EQ(ACT_GUARD, climber->act_type())
+        << "a hunter up on the rock stands down too";
     expect_no_script_errors(world);
 }
 

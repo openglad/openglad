@@ -358,8 +358,9 @@ local function hostiles_left()
   return counted.n
 end
 
--- The isle's mist: every hostile of the level being run, dormant waves
--- included, sees 7 tiles.
+-- The isle's mist: every hostile on the asteroid, dormant waves included,
+-- sees 7 tiles. The rock's one hostile, the Big One, is held at sight 0 up
+-- there and given the cap when he comes down.
 local function mist_cap_sight()
   local obs = og.oblist()
   for i = 1, #obs do
@@ -575,7 +576,7 @@ local function narrate(tick)
 end
 
 local function on_load(level)
-  in_every_level(mist_cap_sight)
+  mist_cap_sight()
   og.emit_notification("The spikes know their own.", 120)
   og.emit_notification("Bad guys who come close get caught.", 120)
 end
