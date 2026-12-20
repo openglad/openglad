@@ -1189,7 +1189,7 @@ inline constexpr Mutation kMut_smoke_inputs_no_move = {
 };
 
 inline constexpr Mutation kMut_smoke_tick_freeze = {
-    "src/gameplay/game_world.cpp", 2678,
+    "src/gameplay/game_world.cpp", 2676,
     "tick_count_++;",
     "tick_count_ += 0;",
     "Stops the per-tick world counter from advancing, freezing the schema-v1 tick field at 0. smoke_empty_scen99 flips TickReached(1) through --evaluate-facts because its Invariant gtest checks capture determinism; smoke_nonempty_scen99 flips TickReached(60) and its SemanticParity result.",
@@ -1228,7 +1228,7 @@ inline constexpr Mutation kMut_snapshot_dirty = {
 // EventKindAtLeast predicates these flip on canary run.
 
 inline constexpr Mutation kMut_special_archmage_do_special = {
-    "packs/core/families/living-17-archmage.lua", 450,
+    "packs/core/families/living-17-archmage.lua", 448,
     "if lc.mid_teleport(self) then",
     "if true then",
     "Makes the archmage's slot-1 TELEPORT believe it is already mid-teleport, so the body returns false without the SOUND_TELEPORT cue and without the ANI_TELE_OUT that hands off to handle_teleport. The caster never leaves its start tile: WalkerPositionMoved(FAMILY_ARCHMAGE, 240, 880) fails."
@@ -1320,7 +1320,7 @@ inline constexpr Mutation kMut_family_archer_init = {
 };
 
 inline constexpr Mutation kMut_family_mage_init = {
-    "packs/core/families/living-03-mage.lua", 549,
+    "packs/core/families/living-03-mage.lua", 543,
     "hp = 90",
     "hp = 9000",
     "Cranks MAGE descriptor HP x100 "
@@ -1344,7 +1344,7 @@ inline constexpr Mutation kMut_family_skeleton_init = {
 };
 
 inline constexpr Mutation kMut_family_cleric_init = {
-    "packs/core/families/living-05-cleric.lua", 674,
+    "packs/core/families/living-05-cleric.lua", 671,
     "hp = 120",
     "hp = 12000",
     "Cranks CLERIC descriptor HP x100 "
@@ -1381,7 +1381,7 @@ inline constexpr Mutation kMut_family_faerie_init = {
 };
 
 inline constexpr Mutation kMut_family_slime_init = {
-    "packs/core/families/living-08-slime.lua", 215,
+    "packs/core/families/living-08-slime.lua", 213,
     "hp = 150",
     "hp = 1",
     "Drops SLIME descriptor HP to 1 "
@@ -1393,7 +1393,7 @@ inline constexpr Mutation kMut_family_slime_init = {
 };
 
 inline constexpr Mutation kMut_family_small_slime_init = {
-    "packs/core/families/living-08-slime.lua", 263,
+    "packs/core/families/living-08-slime.lua", 261,
     "hp = 80",
     "hp = 8000",
     "Cranks SMALL_SLIME descriptor HP x100 "
@@ -1406,7 +1406,7 @@ inline constexpr Mutation kMut_family_small_slime_init = {
 };
 
 inline constexpr Mutation kMut_family_medium_slime_init = {
-    "packs/core/families/living-08-slime.lua", 307,
+    "packs/core/families/living-08-slime.lua", 305,
     "hp = 110",
     "hp = 11000",
     "Cranks MEDIUM_SLIME descriptor HP x100 "
@@ -1419,7 +1419,7 @@ inline constexpr Mutation kMut_family_medium_slime_init = {
 };
 
 inline constexpr Mutation kMut_family_thief_init = {
-    "packs/core/families/living-11-thief.lua", 445,
+    "packs/core/families/living-11-thief.lua", 444,
     "hp = 75",
     "hp = 7500",
     "Cranks THIEF descriptor HP x100 "
@@ -1431,7 +1431,7 @@ inline constexpr Mutation kMut_family_thief_init = {
 };
 
 inline constexpr Mutation kMut_family_druid_init = {
-    "packs/core/families/living-13-druid.lua", 341,
+    "packs/core/families/living-13-druid.lua", 340,
     "hp = 110",
     "hp = 11000",
     "Cranks DRUID descriptor HP x100 "
@@ -1467,7 +1467,7 @@ inline constexpr Mutation kMut_family_big_orc_init = {
 };
 
 inline constexpr Mutation kMut_family_barbarian_init = {
-    "packs/core/families/living-16-barbarian.lua", 222,
+    "packs/core/families/living-16-barbarian.lua", 221,
     "hp = 150",
     "hp = 1",
     "Drops BARBARIAN descriptor HP to 1 "
@@ -1479,7 +1479,7 @@ inline constexpr Mutation kMut_family_barbarian_init = {
 };
 
 inline constexpr Mutation kMut_family_archmage_init = {
-    "packs/core/families/living-17-archmage.lua", 1064,
+    "packs/core/families/living-17-archmage.lua", 1043,
     "hp = 150",
     "hp = 1",
     "Drops ARCHMAGE descriptor HP to 1 "
@@ -2550,7 +2550,7 @@ inline constexpr FactPredicate kFacts_weapon_wave_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_wave_emission = {
-    "packs/core/families/living-03-mage.lua", 477,
+    "packs/core/families/living-03-mage.lua", 475,
     "  wave:set_lastx(bolt:lastx())",
     "  wave:set_lastx(og.fdiv(bolt:lastx(), 2))",
     "Halves the MAGE ENERGY WAVE projectile's horizontal velocity (lastx 8->4) at the cast site; the FAMILY_WAVE entity still enters world.weaplist (WeaponFamilyEmitted stays true) but its seq-0 consecutive-tick step drops from 806 to 412 centi-px/tick and net travel from 1612 to 825 centi, so WeaponSpeed(FAMILY_WAVE,700,900) flips pass->fail and WeaponNetTravel(FAMILY_WAVE,STRAIGHT,1000) also flips (net 825 < 1000)."
@@ -3516,7 +3516,7 @@ inline constexpr FactPredicate kFacts_event_set_end_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_event_set_end_emission = {
-    "src/gameplay/game_world.cpp", 2967,
+    "src/gameplay/game_world.cpp", 2965,
     "level_done = 0; // an awake foe",
     "level_done = 2; // an awake foe",
     "Neuters the enemy-alive guard in GameWorld::tick's normal living-act loop (the branch that runs for awake enemies; the sibling guards cover dormant, frozen, and weapon walkers): instead of resetting level_done to 0 when a live non-friendly Living enemy acts, it forces level_done to stay 2. With enemies still alive the level_done==2 completion check latches game_ended and the server layer pushes EventKind::SetEnd, so the arena's set_end suppression is broken and the event sneaks through. (`level_done = 0;` has textual twins in this function -- the dormant guard above and the frozen guard below, byte-identical including indentation -- so the pin names the awake one by its trailing comment, which only that line carries.)"
@@ -3766,7 +3766,7 @@ inline constexpr FactPredicate kFacts_special_mage_2_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_mage_2_scen99 = {
-    "packs/core/families/living-03-mage.lua", 367,
+    "packs/core/families/living-03-mage.lua", 366,
     "if i ~= 0 or j ~= 0 then",
     "if false then",
     "Empties STARBURST's 3x3 direction sweep so not one of the eight fireballs is fired, while the MP refund and the aim save/restore still run. EventKindAtLeast(play_sound, 22) and WalkerHpRangeAtFinalTick(FAMILY_MAGE, 3100, 3100) both fail."
@@ -3796,7 +3796,7 @@ inline constexpr FactPredicate kFacts_special_mage_3_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_mage_3_scen99 = {
-    "packs/core/families/living-03-mage.lua", 419,
+    "packs/core/families/living-03-mage.lua", 418,
     "if fixed_stop or classic_stop then",
     "if false and (fixed_stop or classic_stop) then",
     "Reroutes FREEZE TIME's player-team branch into the foreign-team branch: no world enemy_freeze bank and no palette tint, but a 'TIME IS FROZEN' notification instead. EventKindExactly(notification, 0) flips to one notification and WalkerHpRangeAtFinalTick(FAMILY_MAGE, 7600, 7800) fails."
@@ -3816,7 +3816,7 @@ inline constexpr FactPredicate kFacts_special_mage_4_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_mage_4_scen99 = {
-    "packs/core/families/living-03-mage.lua", 458,
+    "packs/core/families/living-03-mage.lua", 457,
     "local bolt = self:fire()",
     "local bolt = nil",
     "Suppresses the seed bolt ENERGY WAVE rides on, so energy_wave takes its 'if not bolt' exit and no FAMILY_WAVE weapon is ever placed. WalkerHpRangeAtFinalTick(FAMILY_MAGE, 3400, 3400) flips.",
@@ -3837,7 +3837,7 @@ inline constexpr FactPredicate kFacts_special_mage_5_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_mage_5_scen99 = {
-    "packs/core/families/living-03-mage.lua", 493,
+    "packs/core/families/living-03-mage.lua", 491,
     "if foe_count == 0 then",
     "if true then",
     "Makes HEARTBURST report 'no foes in range' unconditionally, so mage slot 5 returns false before draining the MP pool or summoning one explosion per foe. EventKindAtLeast(score_change, 1) and WalkerHpRangeAtFinalTick(FAMILY_MAGE, 8600, 8700) both fail."
@@ -3889,7 +3889,7 @@ inline constexpr FactPredicate kFacts_special_cleric_2_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_cleric_2_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 674,
+    "packs/core/families/living-05-cleric.lua", 671,
     "hp = 120",
     "hp = 12000",
     "Cranks the FAMILY_CLERIC init HP; the caster no longer dies during the per-slot cycle/fire dance, flipping any predicate that depends on the caster's post-special HP / position / death state."
@@ -3908,7 +3908,7 @@ inline constexpr FactPredicate kFacts_special_cleric_3_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_cleric_3_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 674,
+    "packs/core/families/living-05-cleric.lua", 671,
     "hp = 120",
     "hp = 12000",
     "Cranks the FAMILY_CLERIC init HP; the caster no longer dies during the per-slot cycle/fire dance, flipping any predicate that depends on the caster's post-special HP / position / death state."
@@ -3927,7 +3927,7 @@ inline constexpr FactPredicate kFacts_special_cleric_4_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_cleric_4_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 674,
+    "packs/core/families/living-05-cleric.lua", 671,
     "hp = 120",
     "hp = 12000",
     "Cranks the FAMILY_CLERIC init HP; the caster no longer dies during the per-slot cycle/fire dance, flipping any predicate that depends on the caster's post-special HP / position / death state."
@@ -3990,7 +3990,7 @@ inline constexpr FactPredicate kFacts_special_small_slime_1_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_small_slime_1_scen99 = {
-    "packs/core/families/living-08-slime.lua", 181,
+    "packs/core/families/living-08-slime.lua", 179,
     "  if self:spaces_clear() > 7 then",
     "  if false then",
     "Blocks small_slime_do_special's grow gate so the caster never transforms into FAMILY_MEDIUM_SLIME. The small slime survives and no medium exists, flipping both family-count predicates and WalkerDiedByFinal(SMALL_SLIME)."
@@ -4011,7 +4011,7 @@ inline constexpr FactPredicate kFacts_special_medium_slime_1_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_medium_slime_1_scen99 = {
-    "packs/core/families/living-08-slime.lua", 181,
+    "packs/core/families/living-08-slime.lua", 179,
     "  if self:spaces_clear() > 7 then",
     "  if false then",
     "Blocks medium_slime_do_special's grow gate so the caster never transforms into FAMILY_SLIME. The medium slime survives, flipping its zero-count assertion and dropping grow/act sounds below the play_sound floor."
@@ -4030,7 +4030,7 @@ inline constexpr FactPredicate kFacts_special_thief_2_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_thief_2_scen99 = {
-    "packs/core/families/living-11-thief.lua", 237,
+    "packs/core/families/living-11-thief.lua", 236,
     "self:set_invisibility_left(og.combat.cloak_total(cur, gain))",
     "self:set_invisibility_left(0)",
     "Discards CLOAK's invisibility grant at the cast site (the cloak roll is still drawn, only the total is thrown away), so the level-4 thief never gains cover and the team-1 soldier keeps engaging it. WalkerHpRangeAtFinalTick(FAMILY_THIEF, 2800, 2800) flips: the uncovered thief ends at 700."
@@ -4052,7 +4052,7 @@ inline constexpr FactPredicate kFacts_special_thief_3_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_thief_3_scen99 = {
-    "packs/core/families/living-11-thief.lua", 253,
+    "packs/core/families/living-11-thief.lua", 252,
     "if lc.is_busy(self) then",
     "if true then",
     "Closes the busy gate on the TAUNT branch of taunt_or_charm, so thief slot 3 returns false before rolling any foe and before the 'Nyah Nyah!' line. EventKindAtLeast(notification, 1) and WalkerHpRangeAtFinalTick(FAMILY_THIEF, 3800, 3800) both fail.",
@@ -4075,7 +4075,7 @@ inline constexpr FactPredicate kFacts_special_thief_4_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_thief_4_scen99 = {
-    "packs/core/families/living-11-thief.lua", 418,
+    "packs/core/families/living-11-thief.lua", 417,
     "if lc.is_busy(self) then",
     "if true then",
     "Closes POISON CLOUD's busy gate permanently, so thief slot 4 returns false before FX_CLOUD is summoned and no cloud is ever placed. WalkerHpRangeAtFinalTick(FAMILY_THIEF, 1600, 1600) flips.",
@@ -4160,7 +4160,7 @@ inline constexpr FactPredicate kFacts_special_druid_3_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_druid_3_scen99 = {
-    "packs/core/families/living-13-druid.lua", 341,
+    "packs/core/families/living-13-druid.lua", 340,
     "hp = 110",
     "hp = 11000",
     "Cranks the FAMILY_DRUID init HP; the caster no longer dies during the per-slot cycle/fire dance, flipping any predicate that depends on the caster's post-special HP / position / death state."
@@ -4179,7 +4179,7 @@ inline constexpr FactPredicate kFacts_special_druid_4_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_druid_4_scen99 = {
-    "packs/core/families/living-13-druid.lua", 341,
+    "packs/core/families/living-13-druid.lua", 340,
     "hp = 110",
     "hp = 11000",
     "Cranks the FAMILY_DRUID init HP; the caster no longer dies during the per-slot cycle/fire dance, flipping any predicate that depends on the caster's post-special HP / position / death state."
@@ -4276,7 +4276,7 @@ inline constexpr FactPredicate kFacts_special_barbarian_2_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_barbarian_2_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 98,
+    "packs/core/families/living-16-barbarian.lua", 97,
     "if self:current_special() == 2 then",
     "if false then",
     "Drops the slot-2 sentinel that marks the thrown boulder as EXPLODING (skip_exit 5000 -> 0), so slot 2 throws a plain boulder. The boulder's flight and impact diverge from the master golden and the exact weapon_tracks comparison fails; this row's HP band (5000, 12000) is too wide to see the difference, so the trajectory check carries the teeth."
@@ -4297,7 +4297,7 @@ inline constexpr FactPredicate kFacts_special_archmage_2_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_archmage_2_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 573,
+    "packs/core/families/living-17-archmage.lua", 570,
     "if foe_count == 0 then",
     "if true then",
     "Makes burst_or_chain report 'no foes in range' unconditionally, so HEARTBURST returns false before the MP pool is drained and before a single FX_EXPLOSION is summoned. The caster keeps the HP and MP the burst would have spent and leaves the (10000, 15000) cent band of WalkerHpRangeAtFinalTick(FAMILY_ARCHMAGE)."
@@ -4316,7 +4316,7 @@ inline constexpr FactPredicate kFacts_special_archmage_3_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_archmage_3_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 875,
+    "packs/core/families/living-17-archmage.lua", 855,
     "local phantom = og.add_ob(\"living\", person)",
     "local phantom = nil",
     "Suppresses the illusion body SUMMON IMAGE conjures after its tier roll, so archmage slot 3 takes its 'if not phantom' exit and no Phantom joins the caster's team. WalkerHpRangeAtFinalTick(FAMILY_ARCHMAGE, 9200, 9200) flips."
@@ -4343,7 +4343,7 @@ inline constexpr FactPredicate kFacts_special_archmage_4_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_archmage_4_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 956,
+    "packs/core/families/living-17-archmage.lua", 935,
     "if foe_count < 1 then",
     "if true then",
     "Makes MIND CONTROL report 'no foes in range' unconditionally, so archmage slot 4 returns false before any foe is charmed and before the 'has controlled N men' notice. EventKindAtLeast(notification, 1) and WalkerHpRangeAtFinalTick(FAMILY_ARCHMAGE, 10000, 15000) both fail."
@@ -4391,7 +4391,7 @@ inline constexpr FactPredicate kFacts_enemy_freeze_mage_scen99[] = {
 };
 
 inline constexpr Mutation kMut_enemy_freeze_mage_scen99 = {
-    "packs/core/families/living-03-mage.lua", 596,
+    "packs/core/families/living-03-mage.lua", 590,
     "freeze_per_level = 11",
     "freeze_per_level = 0",
     "Cuts the freeze grant from 20+11*level to a flat 20 ticks in the mage's tuning block, which the mage declaration reads through og.tuning(self).freeze_per_level each cast. At mage level 5 the banked enemy_freeze drops 75 -> 20, enemies act normally for most of the 150-tick window, the level-5 archer steps west toward the mage and its xpos drops below 200, flipping WalkerPositionMoved(FAMILY_ARCHER, 200, 120) on the x floor."
@@ -4414,7 +4414,7 @@ inline constexpr FactPredicate kFacts_invisibility_thief_scen99[] = {
 };
 
 inline constexpr Mutation kMut_invisibility_thief_scen99 = {
-    "packs/core/families/living-11-thief.lua", 237,
+    "packs/core/families/living-11-thief.lua", 236,
     "  self:set_invisibility_left(og.combat.cloak_total(cur, gain))",
     "  self:set_invisibility_left(0)",
     "Forces invisibility_left to 0 so the slot-2 CLOAK cast never grants cover (zeroing the whole cloak_total gain; the runaway-specials 350-tick accumulator cap never binds at L4, where the max single cast is 96); the team-1 soldier keeps engaging the level-4 thief for the full 150-tick window, killing the thief and dropping its HP outside the (1300, 2500) cent band — flipping WalkerHpRangeAtFinalTick."
@@ -4498,7 +4498,7 @@ inline constexpr FactPredicate kFacts_summon_lifetime_faerie_scen99[] = {
 };
 
 inline constexpr Mutation kMut_summon_lifetime_faerie_scen99 = {
-    "packs/core/families/living-13-druid.lua", 110,
+    "packs/core/families/living-13-druid.lua", 109,
     "  faerie.lifetime = og.combat.druid_faerie_lifetime(self.level)",
     "  faerie.lifetime = 99999",
     "Replaces the spawn-time lifetime initialisation (druid_faerie_lifetime — legacy 50+40*L bit-exact below the 570-tick knee, so 210 at this L4 caster) with an effectively-infinite value; the faerie is still alive at tick 650 so WalkerDiedByFinal(FAMILY_FAERIE) fails because an alive FAMILY_FAERIE remains."
@@ -4697,7 +4697,7 @@ inline constexpr FactPredicate kFacts_weapon_exploding_boulder_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_exploding_boulder_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 64,
+    "packs/core/families/living-16-barbarian.lua", 63,
     "    boulder:set_stepsize(self.level * 2)",
     "    boulder:set_stepsize(self.level * 0.5)",
     "Quarters the EXPLODING BOULDER's per-tick stepsize for AI casters (level*2 -> level*0.5 = 2.5 px/tick), dropping the boulder's per-tick displacement from 1000-1414 centi-px/tick to 250-354 centi-px/tick. WeaponSpeed(FAMILY_BOULDER,900,1500) fails because max consecutive-tick step falls below 900."
@@ -4758,7 +4758,7 @@ inline constexpr FactPredicate kFacts_effect_heartburst_multitarget_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_heartburst_multitarget_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 598,
+    "packs/core/families/living-17-archmage.lua", 595,
     "      local burst = og.summon(self, \"fx\", FX_EXPLOSION)",
     "      do return false, 'MUTATION REFUSAL' end",
     "Replaces the HEARTBURST per-foe explosion summon with `do return false, 'MUTATION REFUSAL' end`, so burst_or_chain declines on its first loop iteration before any FAMILY_EXPLOSION is created: no explosion lands on any in-range soldier (all stay at full 12000-cent HP) and no SOUND_EXPLODE is emitted, so the soldier-HP window and EventKindAtLeast(play_sound, 4) both fail. The `do ... end` wrapper is load-bearing — Lua only allows `return` as the last statement of a block, so a bare mid-block `return false` here is a SYNTAX ERROR that fails the whole archmage.lua load and takes every archmage special down with it; the row would then flip on collateral damage rather than on the heartburst. With the wrapper, chain lightning (slot 1 teleport, slot 3 summon image, slot 4 mind control) still load and run: only the burst branch is neutered."
@@ -4782,7 +4782,7 @@ inline constexpr FactPredicate kFacts_effect_poison_cloud_emit_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_poison_cloud_emit_scen99 = {
-    "packs/core/families/living-11-thief.lua", 422,
+    "packs/core/families/living-11-thief.lua", 421,
     "  local cloud = og.summon(self, \"fx\", FX_CLOUD)",
     "  do return false, 'MUTATION REFUSAL' end",
     "Replaces the POISON CLOUD FX summon with `do return false, 'MUTATION REFUSAL' end`, so poison_cloud declines before the FAMILY_CLOUD walker is created; the cloud never enters oblist, so WalkerOfOrderFamilyAlive(FAMILY_CLOUD, kOrderFX, 1, 1) reads 0 and fails its lower bound. The `do ... end` wrapper is load-bearing — Lua only allows `return` as the last statement of a block, so a bare mid-block `return false` here is a SYNTAX ERROR that fails the whole thief.lua load; the row would then flip because every thief special died, not because the cloud did. With the wrapper, drop bomb / cloak / taunt-charm keep working and only the cloud branch is neutered."
@@ -4816,7 +4816,7 @@ inline constexpr FactPredicate kFacts_effect_protection_emit_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_protection_emit_scen99 = {
-    "packs/core/families/living-13-druid.lua", 195,
+    "packs/core/families/living-13-druid.lua", 194,
     "      local circle = gf.rides(og.summon(friend, \"weapon\", WEAP_CIRCLE_PROTECTION))",
     "        do return false, 'MUTATION REFUSAL' end",
     "Replaces the PROTECTION circle summon with `do return false, 'MUTATION REFUSAL' end`, so protection_circle declines on the first uncircled friend before the FAMILY_CIRCLE_PROTECTION weapon is created; weaplist never holds the circle so WeaponFamilyEmitted(FAMILY_CIRCLE_PROTECTION) fails — the emit never fires. The `do ... end` wrapper is load-bearing — Lua only allows `return` as the last statement of a block, so a bare mid-block `return false` here is a SYNTAX ERROR that fails the whole druid.lua load and takes plant-tree, the bolt, and summon faerie down with it; the row would then flip on collateral damage rather than on the circle. With the wrapper this is the only row in the corpus that moves."
@@ -5033,7 +5033,7 @@ inline constexpr FactPredicate kFacts_input_special_switch_wrap_scen99[] = {
 };
 
 inline constexpr Mutation kMut_input_special_switch_wrap_scen99 = {
-    "packs/core/families/living-03-mage.lua", 419,
+    "packs/core/families/living-03-mage.lua", 418,
     "  if fixed_stop or classic_stop then",
     "  if false and (fixed_stop or classic_stop) then",
     "Reroutes the player-team FREEZE TIME cast into the foreign-team branch. The cast still fires, but emits notifications and RequestRedraw instead of tinting the palette, so EventKindAtLeast(set_palette,1) flips."
@@ -5245,7 +5245,7 @@ inline constexpr FactPredicate kFacts_special_cleric_heal_ally_scen99[] = {
         "consequence: the successful heal adds one SOUND_HEAL on top of the 13 combat sounds; a refused heal emits nothing and the floor collapses to 13"),
 };
 inline constexpr Mutation kMut_special_cleric_heal_ally_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 716,
+    "packs/core/families/living-05-cleric.lua", 713,
     "heal_range = 60",
     "heal_range = 1",
     "Collapses the cleric HEAL friend-acquisition radius so find_friends_in_range yields friend_count==0 and heal_or_mace returns false before charging or healing. The team-0 big orc keeps its wounded 172 HP (17200 cents), below WalkerHpRangeAtFinalTick's 25000 floor, and the SOUND_HEAL that lifted play_sound to 14 disappears."
@@ -5285,7 +5285,7 @@ inline constexpr FactPredicate kFacts_cleric_raise_skeleton_scen99[] = {
         "invariant: the caster is never engaged (the ally does the killing), so it finishes at 117/120 (11700 cents) -- proof the skeleton came from the raise and not from a melee-driven code path"),
 };
 inline constexpr Mutation kMut_cleric_raise_skeleton_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 724,
+    "packs/core/families/living-05-cleric.lua", 721,
     "raise_skeleton_range = 60",
     "raise_skeleton_range = 1",
     "Collapses the RAISE UNDEAD corpse reach so nearby_corpse's `distance < range` test fails on the Manhattan-23 bloodstain and raise_skeleton returns false. No LIVING_SKELETON is summoned: WalkerFamilyCount(FAMILY_SKELETON, 1, 1) sees 0, WalkerAliveAtFinal fails, and team-0 alive drops from 3 to 2."
@@ -5321,7 +5321,7 @@ inline constexpr FactPredicate kFacts_cleric_raise_ghost_scen99[] = {
         "invariant: the caster never fights, so it finishes at 117/120 (11700 cents) at the dump"),
 };
 inline constexpr Mutation kMut_cleric_raise_ghost_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 725,
+    "packs/core/families/living-05-cleric.lua", 722,
     "raise_ghost_range = 30",
     "raise_ghost_range = 1",
     "Collapses the RAISE GHOST corpse reach below the Manhattan-23 bloodstain, so nearby_corpse returns nil and raise_ghost returns false before do_summon. No LIVING_GHOST enters oblist: WalkerFamilyCount(FAMILY_GHOST, 1, 1) sees 0, WalkerAliveAtFinal fails, and team-0 alive drops from 3 to 2."
@@ -5404,7 +5404,7 @@ inline constexpr FactPredicate kFacts_cleric_resurrect_friendly_scen99[] = {
         "invariant: the executioner stalls 12 px clear of the caster, so the cleric finishes at 84/120 (8400 cents) -- proof the cast landed while the caster was un-shoved. The 200-cent window is the one-regen-tick spread between the branch dump (8400) and a companion recapture (8300)."),
 };
 inline constexpr Mutation kMut_cleric_resurrect_friendly_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 405,
+    "packs/core/families/living-05-cleric.lua", 403,
     "    alive.hp = og.fdiv(alive.max_hp, 2.0)",
     "    alive.hp = og.fdiv(alive.max_hp, 4.0)",
     "Quarters the friendly-RESURRECT revival health instead of halving it. The rebuilt soldier returns at 31 of 120 HP (3100 cents) rather than 61 (6100), dropping out of WalkerHpRangeAtFinalTick's [5000, 6500] window while every other predicate still holds -- an isolated hit on the branch-specific half-health rule."
@@ -5797,7 +5797,7 @@ inline constexpr FactPredicate kFacts_treasure_key_team1_silent_scen99[] = {
 };
 
 inline constexpr Mutation kMut_treasure_key_team1_silent = {
-    "packs/core/lib/treasure_valuables.lua", 96,
+    "packs/core/lib/treasure_valuables.lua", 95,
     "if eater.team == 0 then",
     "if true then",
     "Forces key_on_eat's player-only announcement gate open. Unmutated, the team-1 orc that walks onto the key sets its key bit silently -- no notification, no SOUND_MONEY -- and the parked player never touches a treasure, so the event stream contains zero notifications and zero play_sounds. Mutated, the orc's pickup announces itself: EventKindExactly(notification,0) flips 0 -> 1 and EventKindExactly(play_sound,0) flips 0 -> 1. The key itself is never consumed on either arm (the hook has no set_dead), so the key's live count stays a passing anchor."
@@ -5897,7 +5897,7 @@ inline constexpr FactPredicate kFacts_thief_charm_opponent_scen99[] = {
 };
 
 inline constexpr Mutation kMut_thief_charm_opponent_scen99 = {
-    "packs/core/families/living-11-thief.lua", 371,
+    "packs/core/families/living-11-thief.lua", 370,
     "        target.team = self.team",
     "        target.team = target.team",
     "Keeps the charm bookkeeping (real_team_num latch, charm_left, the notification, busy += 10) but never moves the victim onto the caster's team, so both WalkerOfTeamAlive predicates flip (team-0 alive 2 -> 1, team-1 alive 0 -> 1)."
@@ -5933,7 +5933,7 @@ inline constexpr FactPredicate kFacts_archmage_summon_elemental_scen99[] = {
 };
 
 inline constexpr Mutation kMut_archmage_summon_elemental_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 705,
+    "packs/core/families/living-17-archmage.lua", 688,
     "    local elemental = og.add_ob(\"living\", LIVING_ELEMENTAL)",
     "    local elemental = nil",
     "Makes the TRUE SUMMON branch's add_ob yield nothing, so the `if not elemental then return false end` failsafe aborts the cast: no FAMILY_FIREELEMENTAL ever enters oblist, WalkerFamilyCount(FAMILY_FIREELEMENTAL,1,1) collapses to 0, WalkerAliveAtFinal fails, and team-0 alive drops below 2."
@@ -5981,7 +5981,7 @@ inline constexpr FactPredicate kFacts_mage_teleport_marker_scen99[] = {
 };
 
 inline constexpr Mutation kMut_mage_teleport_marker_scen99 = {
-    "packs/core/families/living-03-mage.lua", 311,
+    "packs/core/families/living-03-mage.lua", 310,
     "    marker.lifetime = self.level // 4 + 1",
     "    marker.lifetime = 1",
     "Gives the placed marker a single use instead of level//4+1 = 3. walker::teleport decrements the use counter on a successful jump and calls death() when it reaches 0, so the marker is reaped and WalkerOfOrderFamilyAlive(FAMILY_MARKER, kOrderFX, 1, 1) falls to 0 -- proving both that the marker persisted and that the return teleport actually consumed it."
@@ -6038,7 +6038,7 @@ inline constexpr FactPredicate kFacts_archmage_teleport_marker_scen99[] = {
 };
 
 inline constexpr Mutation kMut_archmage_teleport_marker_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 505,
+    "packs/core/families/living-17-archmage.lua", 503,
     "  local marker = og.add_ob(\"fx\", FX_MARKER)",
     "  local marker = nil",
     "Makes the marker arm's add_ob yield nothing, so the body takes its own `if not marker then return false end` exit before set_owner / center_on / the use count and before either notification. Both casts go silent: EventKindAtLeast(notification, 4) collapses to 0. mage.lua carries the identical text at line 114, but that is a different file, so the pin stays unambiguous."
@@ -6073,7 +6073,7 @@ inline constexpr FactPredicate kFacts_archmage_mind_control_team_flip_scen99[] =
 };
 
 inline constexpr Mutation kMut_archmage_mind_control_team_flip_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 1022,
+    "packs/core/families/living-17-archmage.lua", 1001,
     "        foe.team = self.team",
     "        foe.team = foe.team",
     "Keeps the real_team_num latch, charm_left and the 'has controlled N men' notification but never moves the victim onto the caster's team: WalkerOfTeamAlive(0,2,2) falls to 1, WalkerOfTeamAlive(1,0,0) rises to 1, and the still-hostile soldier melees the archmage."
@@ -6106,7 +6106,7 @@ inline constexpr FactPredicate kFacts_archmage_summon_image_phantom_scen99[] = {
 };
 
 inline constexpr Mutation kMut_archmage_summon_image_phantom_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 912,
+    "packs/core/families/living-17-archmage.lua", 891,
     "          phantom.team = self.team",
     "          phantom.team = 3",
     "Conjures the illusion onto an unrelated team instead of the caster's, so the phantom stops counting as an allied oblist entry and WalkerOfTeamAlive(0,2,2) falls to 1 while the family and HP-signature predicates still hold -- isolating the team binding."
@@ -6154,7 +6154,7 @@ inline constexpr FactPredicate kFacts_mage_starburst_ring_scen99[] = {
 };
 
 inline constexpr Mutation kMut_mage_starburst_ring_scen99 = {
-    "packs/core/families/living-03-mage.lua", 367,
+    "packs/core/families/living-03-mage.lua", 366,
     "      if i ~= 0 or j ~= 0 then",
     "      if false then",
     "Suppresses every bolt of the WARP SPACE fan while leaving the aim save/restore, the damage-bonus MP spend and the 8*weapon_cost refund intact. No FIREBALL is emitted and all three foes end at their full spawn HP, failing WeaponFamilyEmitted and all three per-heading HP windows."
@@ -6555,7 +6555,7 @@ inline constexpr FactPredicate kFacts_barbarian_boulder_impact_scen99[] = {
 };
 
 inline constexpr Mutation kMut_barbarian_boulder_impact_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 101,
+    "packs/core/families/living-16-barbarian.lua", 100,
     "    boulder:set_skip_exit(0)",
     "    boulder:set_skip_exit(5000)",
     "Gives the slot-1 boulder the legacy 5000 explode-on-death sentinel, i.e. makes HURL BOULDER behave as EXPLODING BOULDER. weap::death then spawns a FAMILY_EXPLOSION with damage*2 = 60 at the boulder's death point, killing the already-plowed elf standing there: the elf alive-count drops below 3 and the blast's damage pushes score_per_team[0] past the ScoreDelta ceiling."
@@ -6614,7 +6614,7 @@ inline constexpr FactPredicate kFacts_magic_damage_slime_scen99[] = {
 };
 
 inline constexpr Mutation kMut_magic_damage_slime_scen99 = {
-    "packs/core/families/living-08-slime.lua", 229,
+    "packs/core/families/living-08-slime.lua", 227,
     "magic_damage_modifier = 2",
     "magic_damage_modifier = 1",
     "Removes the slime's magic susceptibility at its live source. walker_combat.cpp:291 then multiplies the MAGICAL meteor damage by 1.0 instead of 2.0, so the slime keeps roughly twice the hitpoints and falls outside WalkerHpRangeAtFinalTick(FAMILY_SLIME, ...) while the FAMILY_SOLDIER control band is unchanged.",
@@ -6651,7 +6651,7 @@ inline constexpr FactPredicate kFacts_slime_death_split_scen99[] = {
 };
 
 inline constexpr Mutation kMut_slime_death_split_scen99 = {
-    "packs/core/families/living-08-slime.lua", 98,
+    "packs/core/families/living-08-slime.lua", 97,
     "  return split_on_death(self, LIVING_MEDIUM_SLIME)",
     "  return split_on_death(self, LIVING_SMALL_SLIME)",
     "Repoints core:#8's on_death offspring one size too far down. The dying big slime yields a SMALL_SLIME instead of a MEDIUM_SLIME, so WalkerFamilyCount(FAMILY_MEDIUM_SLIME,1,1) collapses to 0 and the FAMILY_SMALL_SLIME negative assertion rises to 1."
@@ -6759,7 +6759,7 @@ inline constexpr FactPredicate kFacts_slime_grow_blocked_scen99[] = {
 };
 
 inline constexpr Mutation kMut_slime_grow_blocked_scen99 = {
-    "packs/core/families/living-08-slime.lua", 181,
+    "packs/core/families/living-08-slime.lua", 179,
     "  if self:spaces_clear() > 7 then",
     "  if true then",
     "Removes grow_into's room-to-grow gate. The cornered caster transforms anyway: FAMILY_SMALL_SLIME drops to 0, the FAMILY_MEDIUM_SLIME negative assertion rises to 1, and the forced random walk (and its two og.rand(3) draws) never happens so the position predicate loses its walker too."
@@ -6963,7 +6963,7 @@ inline constexpr FactPredicate kFacts_effect_bomb_bystander_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_bomb_bystander_scen99 = {
-    "packs/core/lib/effect_bomb.lua", 60,
+    "packs/core/lib/effect_bomb.lua", 59,
     "  blast.damage = self:damage()",
     "  blast.damage = 0",
     "Severs the bomb -> explosion damage inheritance. The FAMILY_EXPLOSION still spawns, still emits SOUND_EXPLODE and still shoves, but carries no damage, so get_base_damage(0) leaves the bystander at its full 13000 cents and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 0, ...) fails."
@@ -7362,7 +7362,7 @@ inline constexpr FactPredicate kFacts_effect_knife_back_catch_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_knife_back_catch_scen99 = {
-    "packs/core/lib/effect_knife_back.lua", 70,
+    "packs/core/lib/effect_knife_back.lua", 69,
     "    owner:set_weapons_left(owner:weapons_left() + 1)",
     "    owner:set_weapons_left(owner:weapons_left() + 0)",
     "Removes the returning blade's arrival credit. The blade still flies home and still probes for collisions, but the thrower never re-arms: soldier.lua's on_fire_weapon refuses every release after the first, the target takes one knife instead of ~8, and both the HP band and the play_sound floor fail."
@@ -7468,7 +7468,7 @@ inline constexpr FactPredicate kFacts_weapon_boulder_explode_damage_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_boulder_explode_damage_scen99 = {
-    "packs/core/lib/weapon_projectiles.lua", 37,
+    "packs/core/lib/weapon_projectiles.lua", 36,
     "  explosion.damage = og.fmul(self:damage(), 2.0)",
     "  explosion.damage = og.fmul(self:damage(), 0.0)",
     "Zeroes the doubled blast damage explode_on_death hands the FAMILY_EXPLOSION (openglad-master/src/weap.cpp:206, `newob->damage = damage*2`). The explosion still spawns, still plays SOUND_EXPLODE and still shoves, so WeaponFamilyEmitted and the play_sound floor stay green; the laterally offset ORC's only damage source vanishes and it finishes at a full 14000 cents, outside WalkerHpRangeAtFinalTick's ceiling -- that predicate alone flips."
@@ -7895,7 +7895,7 @@ inline constexpr FactPredicate kFacts_mage_freeze_time_offteam_scen99[] = {
 };
 
 inline constexpr Mutation kMut_mage_freeze_time_offteam_scen99 = {
-    "packs/core/families/living-03-mage.lua", 599,
+    "packs/core/families/living-03-mage.lua", 593,
     "bonus_rounds_per_level = 2",
     "bonus_rounds_per_level = 0",
     "Collapses the off-team freeze grant from min(5 + 2*15, 50) = 35 rounds to the base 5. The allies get seven times fewer extra act() passes, so neither orc reaches the WalkerPositionMoved bound (the orcs stop at (493,427) and (521,533) instead of one reaching (623,362))."
@@ -7972,7 +7972,7 @@ inline constexpr FactPredicate kFacts_thief_taunt_matched_levels_scen99[] = {
 };
 
 inline constexpr Mutation kMut_thief_taunt_matched_levels_scen99 = {
-    "packs/core/families/living-11-thief.lua", 280,
+    "packs/core/families/living-11-thief.lua", 279,
     "      if my_roll >= foe_roll then",
     "      if foe_roll >= my_roll then",
     "Inverts the taunt adjudication. With matched levels both draws share the bound rand(7), so this is exactly the observable of the RIGHT-first draw order the parity port rejected: the same two draws are consumed but the opposite foe is taunted, which moves the FOLLOW-duration draw within the stream and shifts every later combat roll (medium slime 72 -> 61 hp, orc 140 -> 131 hp at (192,177), team-0 score 22 -> 70)."
@@ -8071,7 +8071,7 @@ inline constexpr FactPredicate kFacts_mage_heartburst_multitarget_scen99[] = {
 };
 
 inline constexpr Mutation kMut_mage_heartburst_multitarget_scen99 = {
-    "packs/core/families/living-03-mage.lua", 602,
+    "packs/core/families/living-03-mage.lua", 596,
     "heartburst_range_base = 80",
     "heartburst_range_base = 0",
     "Drops the mage's heartburst acquisition radius from 80 + 2*13 = 106px to 26px, short of every orc at cast time. Only the one foe that walks inside 26px is ever detonated: FAMILY_EXPLOSION tracks fall 9 -> 3, play_sound 6 -> 5, and the surviving orc finishes on 14000 cents instead of 6100."
@@ -8170,7 +8170,7 @@ inline constexpr FactPredicate kFacts_thief_ai_bomb_flee_scen99[] = {
 };
 
 inline constexpr Mutation kMut_thief_ai_bomb_flee_scen99 = {
-    "packs/core/families/living-11-thief.lua", 221,
+    "packs/core/families/living-11-thief.lua", 220,
     "    local flee_dy = og.rand(3) - 1",
     "    local flee_dy = flee_dx; flee_dx = og.rand(3) - 1",
     "Transposes the two flee draws so the FIRST value lands on dy and the SECOND on dx - exactly the RIGHT-first adjudication the parity port rejected. Stream consumption is unchanged (both bounds are 3), so the only effect is the flee vector: the bomber survives to the dump tick, the level never completes and no soldier reaches (146,166)."
@@ -8237,7 +8237,7 @@ inline constexpr FactPredicate kFacts_effect_explosion_ally_tier_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_explosion_ally_tier_scen99 = {
-    "packs/core/lib/effect_bomb.lua", 142,
+    "packs/core/lib/effect_bomb.lua", 135,
     "        self.damage = og.fdiv(full_damage, 2.0)",
     "        self.damage = og.fdiv(full_damage, 8.0)",
     "Widens the ally divisor from the half tier to an eighth. The blast still fires, still emits SOUND_EXPLODE, still shoves and still lands the quarter tier on its owner (the caster stays on 5200 cents), so only the allied victim moves: the team-0 TOWER1 finishes on 12000 cents instead of 8500 and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 8500, 8500) has no walker left in its window."
@@ -8318,7 +8318,7 @@ inline constexpr FactPredicate kFacts_druid_protection_refresh_scen99[] = {
 };
 
 inline constexpr Mutation kMut_druid_protection_refresh_scen99 = {
-    "packs/core/families/living-13-druid.lua", 172,
+    "packs/core/families/living-13-druid.lua", 171,
     "    local circles = og.find_in_range(\"weap\", 100, friend)",
     "    local circles = og.find_in_range(\"ob\", 100, friend)",
     "Points the existing-circle scan back at oblist, resurrecting the bug this row exists to pin. oblist holds livings, generators and FX; a summoned circle lives in weaplist, so the scan finds nothing, `existing` stays nil and the recast takes the mint arm instead of the top-up arm. The friendly ends the run wearing TWO rings and WeaponFamilyCount(FAMILY_CIRCLE_PROTECTION, 1, 1) reads 2. Everything else holds: both casts still succeed, both still charge 200 magicpoints and emit SOUND_HEAL, so the play_sound floor and WeaponFamilyEmitted stay green and the flip is isolated to the stacking."
@@ -8860,7 +8860,7 @@ inline constexpr FactPredicate kFacts_mage_bot_freeze_no_foe_fixes_scen99[] = {
         "consequence: with the setting on WARP SPACE and ENERGY WAVE want a foe within 110 px and FREEZE TIME waits for allies at blows, so the alone mage casts nothing"),
 };
 inline constexpr Mutation kMut_mage_bot_freeze_no_foe_fixes_scen99 = {
-    "packs/core/lib/gates.lua", 457,
+    "packs/core/lib/gates.lua", 448,
     "in_ring >= 2",
     "in_ring >= 0",
     "Lets WARP SPACE's ring cast with nobody inside it, so the alone mage casts at nobody: the pinned sound count reads higher."
@@ -9050,7 +9050,7 @@ inline constexpr FactPredicate kFacts_cleric_turn_undead_reach_scen99[] = {
         "consequence: the classic reach is 4*5 = 20 px and both skeletons are 50 px away at tick 3, so the cast finds no foe (NO FOE IN RANGE) and both skeletons live"),
 };
 inline constexpr Mutation kMut_cleric_turn_undead_reach_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 718,
+    "packs/core/families/living-05-cleric.lua", 715,
     "turn_undead_range_per_level = 4",
     "turn_undead_range_per_level = 20",
     "Widens the classic reach to 20 px per level (100 px at level 5), so the tick-3 cast reaches both skeletons and destroys them: WalkerAliveAtFinal(FAMILY_SKELETON, 2) fails."
@@ -9064,7 +9064,7 @@ inline constexpr FactPredicate kFacts_cleric_turn_undead_reach_fixes_scen99[] = 
     pred::LevelDoneEquals(2),
 };
 inline constexpr Mutation kMut_cleric_turn_undead_reach_fixes_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 730,
+    "packs/core/families/living-05-cleric.lua", 727,
     "turn_undead_range_min = 60",
     "turn_undead_range_min = 0",
     "Drops the 60 px floor, so the reach is the classic 4*5 = 20 px: the cast finds no foe and both skeletons live. WalkerDiedByFinal(FAMILY_SKELETON) and WalkerOfTeamAlive(1, 0, 0) fail."
@@ -9086,7 +9086,7 @@ inline constexpr FactPredicate kFacts_cleric_turn_no_undead_scen99[] = {
         "consequence: the classic cast with only a living soldier in reach turns nothing yet plays SOUND_HEAL at tick 20 on top of the five combat sounds"),
 };
 inline constexpr Mutation kMut_cleric_turn_no_undead_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 718,
+    "packs/core/families/living-05-cleric.lua", 715,
     "turn_undead_range_per_level = 4",
     "turn_undead_range_per_level = 1",
     "Shrinks the classic reach to 1 px per level (10 px), so the soldier 28 px away is out of reach: the cast is refused NO FOE IN RANGE and plays nothing. EventKindExactly(play_sound, 6) reads 5."
@@ -9140,7 +9140,7 @@ inline constexpr FactPredicate kFacts_cleric_bot_raise_or_turn_fixes_scen99[] = 
     // rng_drift: each arrow is compute_base_damage's roll on the arrow's 5, 3.88 + rng(2) against no armour, so the rule allows exactly 4 or 5 an arrow; with the three sprinkles of 1 and the one regenerated point the band is 180 - 3 - 15 + 1 to 180 - 3 - 12 + 1; commit d758bcb17
 };
 inline constexpr Mutation kMut_cleric_bot_raise_or_turn_fixes_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 620,
+    "packs/core/families/living-05-cleric.lua", 617,
     "if corpses.raise_spot(self, range, body) == nil then",
     "if false then",
     "Drops the gate's raise_spot test, so a slot-2 roll with no corpse in reach gets a yes that reaches a raise refused for free (NO CORPSE NEARBY). On the act path both answers take the ordinary act (fix W), so what parts the streams is the hit path: a struck bot draws rng(3) after a yes and not after a no (stats.cpp, check_special() && !rng(3)). On the parted stream the big orc takes more blows after tick 40 and the cleric bot's HEAL at tick 127 puts it back at its full 180 hp, so WalkerHpRangeAtFinalTick(FAMILY_BIG_ORC, 16300, 16600) fails (until the line check the fact read the tower's hit points: 34 unmutated and 5 mutated)."
@@ -9246,7 +9246,7 @@ inline constexpr FactPredicate kFacts_thief_taunt_no_foe_fixes_scen99[] = {
         "consequence: with the setting on a taunt with nobody in reach is refused (NO FOE IN RANGE) for free: no shout"),
 };
 inline constexpr Mutation kMut_thief_taunt_no_foe_fixes_scen99 = {
-    "packs/core/families/living-11-thief.lua", 263,
+    "packs/core/families/living-11-thief.lua", 262,
     "if gf.on() and #foes == 0 then",
     "if false then",
     "Removes the refusal, so the taunt shouts at nobody again and EventKindExactly(notification, 0) reads 1."
@@ -9298,7 +9298,7 @@ inline constexpr FactPredicate kFacts_thief_bot_charm_or_taunt_scen99[] = {
     // negative_assertion: nobody of the thief's team is alive at tick 20; the mutation flips it by dropping the free hit, so the orc lives (0 -> 1).
 };
 inline constexpr Mutation kMut_thief_bot_charm_or_taunt_scen99 = {
-    "packs/core/families/living-11-thief.lua", 367,
+    "packs/core/families/living-11-thief.lua", 366,
     "        target:attack(self)",
     "        target:set_foe(self)",
     "Drops the free hit a resisted charm gives the foe, so the classic fight changes and the thief's orc is still alive at tick 20: WalkerOfTeamAlive(1, 0, 0) fails."
@@ -9447,7 +9447,7 @@ inline constexpr FactPredicate kFacts_archmage_summon_no_room_scen99[] = {
         "consequence: the classic refused summon still took its half-MP surcharge, so the tick-40 HEARTBURST pool is smaller and the surviving hostile tower ends at 39 hp (the allied towers sit at 101 and above)"),
 };
 inline constexpr Mutation kMut_archmage_summon_no_room_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 701,
+    "packs/core/families/living-17-archmage.lua", 684,
     "if not gf.on() then",
     "if false then",
     "Skips the classic surcharge before the placement, so the refused summon costs nothing and the HEARTBURST at tick 40 spends the larger pool: the surviving hostile tower ends at 23 hp and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 3900, 3900) fails.",
@@ -9499,7 +9499,7 @@ inline constexpr FactPredicate kFacts_archmage_summon_no_room_fixes_scen99[] = {
     pred::LevelDoneEquals(2),
 };
 inline constexpr Mutation kMut_archmage_summon_no_room_fixes_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 701,
+    "packs/core/families/living-17-archmage.lua", 684,
     "if not gf.on() then",
     "if true then",
     "Takes the surcharge before the placement again, so the refused summon keeps half the spare, (900 - 500) / 2 = 200 (700 MP left), and the HEARTBURST pool shrinks to (700 - 80) / 2 = 310, 38 an explosion: each blow is 34.92 + rng(6), 35 to 40, three take at most 120 of a tower's 130, all eight stand and the level goes on, so WalkerOfTeamAlive(1, 0, 0) and LevelDoneEquals(2) fail.",
@@ -9539,7 +9539,7 @@ inline constexpr FactPredicate kFacts_archmage_mind_control_berserk_scen99[] = {
     pred::LevelDoneEquals(2),
 };
 inline constexpr Mutation kMut_archmage_mind_control_berserk_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 1006,
+    "packs/core/families/living-17-archmage.lua", 985,
     "local colour = og.rand(8)",
     "local colour = og.rand(8) + 1",
     "Shifts the berserk colour roll up by one, so the failed control sends the orc to team 1, its own: it stays a foe and WalkerOfTeamAlive(0, 2, 2) and LevelDoneEquals(2) fail."
@@ -9553,7 +9553,7 @@ inline constexpr FactPredicate kFacts_archmage_mind_control_berserk_fixes_scen99
     pred::LevelDoneEquals(0),
 };
 inline constexpr Mutation kMut_archmage_mind_control_berserk_fixes_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 1016,
+    "packs/core/families/living-17-archmage.lua", 995,
     "colour = og.mod(colour + 1, 8)",
     "colour = colour",
     "Keeps the rolled colour, so the berserk roll of 0 puts the orc on the caster's team and the level ends: WalkerOfTeamAlive(1, 1, 1) and LevelDoneEquals(0) fail."
@@ -9607,7 +9607,7 @@ inline constexpr FactPredicate kFacts_archmage_bot_summon_no_foe_fixes_scen99[] 
     pred::EventKindExactly(/*play_sound*/1, 0),
 };
 inline constexpr Mutation kMut_archmage_bot_summon_no_foe_fixes_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 413,
+    "packs/core/families/living-17-archmage.lua", 411,
     "#G.hunters(self, SUMMON_GATE_RANGE) >= 2",
     "#G.hunters(self, SUMMON_GATE_RANGE) >= 0",
     "Lets SUMMON IMAGE's decoy rule pass with nobody hunting the archmage, so the alone bot summons a phantom (a soldier, on this seed) beside it on its tick-1 slot-3 roll; the twin stands the archmage where the phantom has room, which the classic twin's walled corner does not give: WalkerOfTeamAlive(1, 1, 1), WalkerOfTeamAlive(0, 1, 1) and EventKindExactly(play_sound, 0) fail."
@@ -9976,7 +9976,7 @@ inline constexpr FactPredicate kFacts_archer_bot_ring_one_foe_fixes_scen99[] = {
     // negative_assertion: no ring with the setting on; the mutation flips it by letting one faced foe pay for the ring (0 -> 7).
 };
 inline constexpr Mutation kMut_archer_bot_ring_one_foe_fixes_scen99 = {
-    "packs/core/lib/gates.lua", 457,
+    "packs/core/lib/gates.lua", 448,
     "in_ring >= 2",
     "in_ring >= 1",
     "Lets one foe in the ring's flight pay for it, faced or not, so the archer casts the ring at the tower: WeaponFamilyCount(FAMILY_FIRE_ARROW, 0, 0) fails."
@@ -10102,7 +10102,7 @@ inline constexpr FactPredicate kFacts_mage_bot_warp_two_at_blows_fixes_scen99[] 
     // negative_assertion: one tower is dead with the setting on; the mutation flips it by refusing the ring (1 -> 2).
 };
 inline constexpr Mutation kMut_mage_bot_warp_two_at_blows_fixes_scen99 = {
-    "packs/core/lib/gates.lua", 457,
+    "packs/core/lib/gates.lua", 448,
     "in_ring >= 2",
     "in_ring >= 20",
     "Asks for twenty foes in the ring where two stand (both unfaced, so the one-foe arm does not answer either), so WARP SPACE is refused: WeaponFamilyCount(FAMILY_FIREBALL, 3, 3) and WalkerFamilyCount(FAMILY_TOWER1, 1, 1) fail."
@@ -10125,7 +10125,7 @@ inline constexpr FactPredicate kFacts_archmage_bot_image_one_foe_scen99[] = {
         "consequence: the classic bot casts SUMMON IMAGE on its slot-3 roll with one foe 150 px off; its pool buys an elf phantom"),
 };
 inline constexpr Mutation kMut_archmage_bot_image_one_foe_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 385,
+    "packs/core/families/living-17-archmage.lua", 383,
     "return true",
     "return false",
     "Makes the setting-off summon gate answer no, so the classic bot summons nothing: WalkerFamilyCount(FAMILY_ELF, 1, 1) fails.",
@@ -10138,7 +10138,7 @@ inline constexpr FactPredicate kFacts_archmage_bot_image_one_foe_fixes_scen99[] 
     // negative_assertion: no phantom with the setting on; the mutation flips it by letting the decoy rule pass with no hunter (0 -> 1).
 };
 inline constexpr Mutation kMut_archmage_bot_image_one_foe_fixes_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 413,
+    "packs/core/families/living-17-archmage.lua", 411,
     "#G.hunters(self, SUMMON_GATE_RANGE) >= 2",
     "#G.hunters(self, SUMMON_GATE_RANGE) >= 0",
     "Lets SUMMON IMAGE's decoy rule pass with nobody hunting the archmage, so the bot summons a phantom: WalkerFamilyCount(FAMILY_ELF, 0, 0) fails."
@@ -10160,7 +10160,7 @@ inline constexpr FactPredicate kFacts_cleric_bot_mace_alone_scen99[] = {
         "consequence: the classic gate summons the mystic mace with no foe near the cleric"),
 };
 inline constexpr Mutation kMut_cleric_bot_mace_alone_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 543,
+    "packs/core/families/living-05-cleric.lua", 540,
     "self:set_shifter_down(1) -- do mace",
     "self:set_shifter_down(0) -- do mace",
     "Turns the classic mace choice into a HEAL, which is refused with no ally hurt, so no mace appears: WalkerOfOrderFamilyCount(FAMILY_MAGIC_SHIELD, kOrderFX, 1, 1) fails."
@@ -10172,9 +10172,9 @@ inline constexpr FactPredicate kFacts_cleric_bot_mace_alone_fixes_scen99[] = {
     // negative_assertion: no mace with the setting on; the mutation flips it by letting the mace through with no foe in reach (0 -> 1).
 };
 inline constexpr Mutation kMut_cleric_bot_mace_alone_fixes_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 507,
-    "G.foes_within(self, 1, 48, true)",
-    "G.foes_within(self, 0, 48, true)",
+    "packs/core/families/living-05-cleric.lua", 504,
+    "G.foes_within(self, 1, 48)",
+    "G.foes_within(self, 0, 48)",
     "Lets the mace through with no foe within 48 px, so the alone cleric summons it: WalkerOfOrderFamilyCount(FAMILY_MAGIC_SHIELD, kOrderFX, 0, 0) fails."
 };
 
@@ -10216,7 +10216,7 @@ inline constexpr FactPredicate kFacts_cleric_bot_resurrect_foe_stain_scen99[] = 
         "consequence: the classic gate casts RESURRECT on the faerie's stain, and a foe's stain rises as a ghost of the cleric's team"),
 };
 inline constexpr Mutation kMut_cleric_bot_resurrect_foe_stain_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 454,
+    "packs/core/families/living-05-cleric.lua", 452,
     "alive = self:do_summon(LIVING_GHOST, t.resurrect_ghost_lifetime)",
     "alive = nil",
     "Makes the cast's raise of a foe's stain fail (COULD NOT CREATE GHOST), so no ghost rises: WalkerFamilyCount(FAMILY_GHOST, 1, 1) fails."
@@ -10228,7 +10228,7 @@ inline constexpr FactPredicate kFacts_cleric_bot_resurrect_foe_stain_fixes_scen9
     // negative_assertion: no ghost with the setting on; the mutation flips it by letting RESURRECT take a foe's stain (0 -> 1).
 };
 inline constexpr Mutation kMut_cleric_bot_resurrect_foe_stain_fixes_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 638,
+    "packs/core/families/living-05-cleric.lua", 635,
     "return b ~= nil and self:is_friendly(b)",
     "return b ~= nil and not self:is_friendly(b)",
     "Turns the friendly test around, so RESURRECT takes the faerie's stain and raises a ghost: WalkerFamilyCount(FAMILY_GHOST, 0, 0) fails."
@@ -10264,8 +10264,8 @@ inline constexpr FactPredicate kFacts_thief_bot_bomb_far_fixes_scen99[] = {
 };
 inline constexpr Mutation kMut_thief_bot_bomb_far_fixes_scen99 = {
     "packs/core/families/living-11-thief.lua", 66,
-    "G.foes_within(self, 1, reach, true)",
-    "G.foes_within(self, 0, reach, true)",
+    "G.foes_within(self, 1, reach)",
+    "G.foes_within(self, 0, reach)",
     "Lets the bomb go with no foe inside the blast, so the thief drops it: WalkerOfOrderFamilyCount(FAMILY_BOMB, kOrderFX, 0, 0) fails."
 };
 
@@ -10309,8 +10309,8 @@ inline constexpr FactPredicate kFacts_thief_bot_bomb_ally_fixes_scen99[] = {
 };
 inline constexpr Mutation kMut_thief_bot_bomb_ally_fixes_scen99 = {
     "packs/core/families/living-11-thief.lua", 66,
-    "return G.foes_within(self, 1, reach, true) and clear",
-    "return G.foes_within(self, 1, reach, true) and true",
+    "return G.foes_within(self, 1, reach) and clear",
+    "return G.foes_within(self, 1, reach) and true",
     "Drops the ally test, so the thief bombs the tower with the orc in the blast, at ticks 3 and 8: the two bombs go off at ticks 53 and 58, and the first one's blast, the only one that strikes inside the run, hurts the orc (103 hp), so WalkerOfOrderFamilyCount(FAMILY_BOMB, kOrderFX, 1, 1) reads 0 and WalkerHpRangeAtFinalTick(FAMILY_ORC, 14000, 14000) fails."
 };
 
@@ -10364,7 +10364,7 @@ inline constexpr FactPredicate kFacts_druid_bot_tree_behind_scen99[] = {
         "consequence: the classic druid has no gate and grows a tree along its heading, away from the tower behind it"),
 };
 inline constexpr Mutation kMut_druid_bot_tree_behind_scen99 = {
-    "packs/core/families/living-13-druid.lua", 255,
+    "packs/core/families/living-13-druid.lua", 254,
     "return true -- the classic druid casts every roll",
     "return false -- the classic druid casts every roll",
     "Makes the setting-off druid gate answer no, so no tree grows: WeaponFamilyCount(FAMILY_TREE, 1, 1) fails."
@@ -10376,7 +10376,7 @@ inline constexpr FactPredicate kFacts_druid_bot_tree_behind_fixes_scen99[] = {
     // negative_assertion: no tree with the setting on; the mutation flips it by dropping the facing test (0 -> 1).
 };
 inline constexpr Mutation kMut_druid_bot_tree_behind_fixes_scen99 = {
-    "packs/core/families/living-13-druid.lua", 285,
+    "packs/core/families/living-13-druid.lua", 284,
     "G.faces(self, f)",
     "true",
     "Drops the facing test, so the druid grows a tree with the tower behind it: WeaponFamilyCount(FAMILY_TREE, 0, 0) fails."
@@ -10398,7 +10398,7 @@ inline constexpr FactPredicate kFacts_druid_bot_faerie_alone_scen99[] = {
         "consequence: the classic druid summons a faerie with no foe near"),
 };
 inline constexpr Mutation kMut_druid_bot_faerie_alone_scen99 = {
-    "packs/core/families/living-13-druid.lua", 255,
+    "packs/core/families/living-13-druid.lua", 254,
     "return true -- the classic druid casts every roll",
     "return false -- the classic druid casts every roll",
     "Makes the setting-off druid gate answer no, so no faerie is summoned: WalkerFamilyCount(FAMILY_FAERIE, 1, 1) fails."
@@ -10410,9 +10410,9 @@ inline constexpr FactPredicate kFacts_druid_bot_faerie_alone_fixes_scen99[] = {
     // negative_assertion: no faerie with the setting on; the mutation flips it by letting the summon through with no foe near (0 -> 1).
 };
 inline constexpr Mutation kMut_druid_bot_faerie_alone_fixes_scen99 = {
-    "packs/core/families/living-13-druid.lua", 305,
-    "G.foes_within(self, 1, 130, false)",
-    "G.foes_within(self, 0, 130, false)",
+    "packs/core/families/living-13-druid.lua", 304,
+    "G.foes_within(self, 1, 130)",
+    "G.foes_within(self, 0, 130)",
     "Lets the summon through with no foe within 130 px, so the alone druid summons a faerie: WalkerFamilyCount(FAMILY_FAERIE, 0, 0) fails."
 };
 
@@ -10433,7 +10433,7 @@ inline constexpr FactPredicate kFacts_druid_bot_protection_idle_scen99[] = {
         "consequence: the classic druid casts PROTECTION on an ally nobody is fighting"),
 };
 inline constexpr Mutation kMut_druid_bot_protection_idle_scen99 = {
-    "packs/core/families/living-13-druid.lua", 255,
+    "packs/core/families/living-13-druid.lua", 254,
     "return true -- the classic druid casts every roll",
     "return false -- the classic druid casts every roll",
     "Makes the setting-off druid gate answer no, so no circle is cast: WeaponFamilyCount(FAMILY_CIRCLE_PROTECTION, 1, 1) fails."
@@ -10445,7 +10445,7 @@ inline constexpr FactPredicate kFacts_druid_bot_protection_idle_fixes_scen99[] =
     // negative_assertion: no circle with the setting on; the mutation flips it by letting any ally in reach qualify (0 -> 1).
 };
 inline constexpr Mutation kMut_druid_bot_protection_idle_fixes_scen99 = {
-    "packs/core/families/living-13-druid.lua", 314,
+    "packs/core/families/living-13-druid.lua", 313,
     "G.ally_at_blows(self, 60)",
     "G.allies(self, 60)[1]",
     "Lets any ally within 60 px qualify, at blows or not, so the idle orc gets a circle: WeaponFamilyCount(FAMILY_CIRCLE_PROTECTION, 0, 0) fails."
@@ -10468,7 +10468,7 @@ inline constexpr FactPredicate kFacts_barbarian_bot_boulder_far_scen99[] = {
         "consequence: the classic barbarian has no gate and hurls a boulder on tick 0 at a foe it cannot reach"),
 };
 inline constexpr Mutation kMut_barbarian_bot_boulder_far_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 158,
+    "packs/core/families/living-16-barbarian.lua", 157,
     "    return true",
     "    return false",
     "Makes the setting-off barbarian gate answer no, so no boulder is hurled: WeaponFamilyCount(FAMILY_BOULDER, 1, 1) fails.",
@@ -10481,7 +10481,7 @@ inline constexpr FactPredicate kFacts_barbarian_bot_boulder_far_fixes_scen99[] =
     // negative_assertion: no boulder with the setting on; the mutation flips it by stretching the flight the gate measures (0 -> 1).
 };
 inline constexpr Mutation kMut_barbarian_bot_boulder_far_fixes_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 123,
+    "packs/core/families/living-16-barbarian.lua", 122,
     "(BOULDER_LOS - 1) * og.clamp(step, 1, 15)",
     "(BOULDER_LOS - 1) * og.clamp(step, 1, 15) * 10",
     "Stretches the flight the gate measures ten times, so the tower counts and the barbarian hurls: WeaponFamilyCount(FAMILY_BOULDER, 0, 0) fails."
@@ -10505,7 +10505,7 @@ inline constexpr FactPredicate kFacts_barbarian_bot_explode_lone_scen99[] = {
         "consequence: the classic barbarian hurls an exploding boulder at a lone foe; it goes off at tick 9"),
 };
 inline constexpr Mutation kMut_barbarian_bot_explode_lone_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 158,
+    "packs/core/families/living-16-barbarian.lua", 157,
     "    return true",
     "    return false",
     "Makes the setting-off barbarian gate answer no, so nothing is hurled and nothing goes off: WalkerOfOrderFamilyCount(FAMILY_EXPLOSION, kOrderFX, 1, 1) fails.",
@@ -10518,7 +10518,7 @@ inline constexpr FactPredicate kFacts_barbarian_bot_explode_lone_fixes_scen99[] 
     // negative_assertion: no explosion with the setting on; the mutation flips it by letting one foe make a cluster (0 -> 1).
 };
 inline constexpr Mutation kMut_barbarian_bot_explode_lone_fixes_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 206,
+    "packs/core/families/living-16-barbarian.lua", 205,
     "return near >= 2 and",
     "return near >= 1 and",
     "Lets one foe make a cluster, so the barbarian hurls the exploding boulder at the lone tower: WalkerOfOrderFamilyCount(FAMILY_EXPLOSION, kOrderFX, 0, 0) fails."
@@ -10554,7 +10554,7 @@ inline constexpr FactPredicate kFacts_elemental_bot_starburst_one_foe_fixes_scen
     // negative_assertion: no starburst with the setting on; the mutation flips it by letting one faced foe pay for the ring (0 -> 8).
 };
 inline constexpr Mutation kMut_elemental_bot_starburst_one_foe_fixes_scen99 = {
-    "packs/core/lib/gates.lua", 457,
+    "packs/core/lib/gates.lua", 448,
     "in_ring >= 2",
     "in_ring >= 1",
     "Lets one foe in the ring's flight pay for it, faced or not, so the elemental casts STARBURST at the tower: WeaponFamilyCount(FAMILY_METEOR, 0, 0) fails."
@@ -10665,7 +10665,7 @@ inline constexpr FactPredicate kFacts_soldier_charge_front_foe_fixes_scen99[] = 
     // rng_drift: the bump is compute_base_damage's roll on the soldier's 20, 17.76 + rng(4) against no armour, so the rule allows exactly 18 to 21 and the band is those values; commit 2b36b5d09
 };
 inline constexpr Mutation kMut_soldier_charge_front_foe_fixes_scen99 = {
-    "src/gameplay/script/bindings_entity.cpp", 966,
+    "src/gameplay/script/bindings_entity.cpp", 963,
     "forward_blocked(!lua_isnoneornil(L, 2) && lua_toboolean(L, 2) != 0)",
     "forward_blocked(false)",
     "Makes s_forward_blocked ignore its quiet flag, so CHARGE's probe is the loud one again and swings at the tower: EventKindExactly(play_sound, 7) reads 8 and the tower ends at 90 hp, so WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 10900, 11200) fails too."
@@ -10733,7 +10733,7 @@ inline constexpr FactPredicate kFacts_soldier_bot_charge_door_fixes_scen99[] = {
         "consequence: with the setting on the gate walks the rush's path, meets the door before the tower and refuses the charge: no charge sound in the budget, only the tower's two shots and the soldier's knife"),
 };
 inline constexpr Mutation kMut_soldier_bot_charge_door_fixes_scen99 = {
-    "packs/core/lib/gates.lua", 680,
+    "packs/core/lib/gates.lua", 670,
     "if not og.quiet_passable(ax - 1, ay - 1, self) then",
     "if false then",
     "Drops the path test, so the rush's steps run past the door's top row to the tower and the bot charges at tick 4, when its coin falls on CHARGE: EventKindExactly(play_sound, 3) reads 4."
@@ -11158,9 +11158,9 @@ inline constexpr FactPredicate kFacts_druid_bot_faerie_pad_body_fixes_scen99[] =
     // negative_assertion: no weapon flies on either value: the pad is the tower.
 };
 inline constexpr Mutation kMut_druid_bot_faerie_pad_body_fixes_scen99 = {
-    "packs/core/families/living-13-druid.lua", 305,
-    "return G.foes_within(self, 1, 130, false) and G.summon_pad_clear(self, \"living\", LIVING_FAERIE)",
-    "return G.foes_within(self, 1, 130, false)",
+    "packs/core/families/living-13-druid.lua", 304,
+    "return G.foes_within(self, 1, 130) and G.summon_pad_clear(self, \"living\", LIVING_FAERIE)",
+    "return G.foes_within(self, 1, 130)",
     "Drops the pad test and the faerie's room with it, so the gate says yes to the touching tower and the cast's fire() lands a blow on it before refusing COULD NOT FIRE: EventKindExactly(play_sound, 0) reads 1 and the tower ends at 122 hp."
 };
 
@@ -11195,7 +11195,7 @@ inline constexpr FactPredicate kFacts_druid_bot_faerie_room_scen99[] = {
     // negative_assertion: no bolt is left in the air on either value: the cast kills it when it stands the faerie.
 };
 inline constexpr Mutation kMut_druid_bot_faerie_room_scen99 = {
-    "packs/core/families/living-13-druid.lua", 116,
+    "packs/core/families/living-13-druid.lua", 115,
     "if not og.query_passable(faerie:xpos(), faerie:ypos(), faerie) then",
     "if false then",
     "The cast stops asking whether the faerie has room, so the faerie stands on the tower's spot: WalkerFamilyCount(FAMILY_FAERIE, 0, 0) reads 1."
@@ -11211,7 +11211,7 @@ inline constexpr FactPredicate kFacts_druid_bot_faerie_room_fixes_scen99[] = {
     // negative_assertion: no bolt on either value.
 };
 inline constexpr Mutation kMut_druid_bot_faerie_room_fixes_scen99 = {
-    "packs/core/families/living-13-druid.lua", 305,
+    "packs/core/families/living-13-druid.lua", 304,
     "G.summon_pad_clear(self, \"living\", LIVING_FAERIE)",
     "G.pad_clear(self)",
     "The rule asks the bolt's pad alone (the bolt passes the druid's own tower), so it says yes and the cast fires its bolt before refusing NO ROOM TO SUMMON: EventKindExactly(play_sound, 0) reads 1."
@@ -11305,7 +11305,7 @@ inline constexpr FactPredicate kFacts_barbarian_bot_boulder_pad_body_fixes_scen9
     // negative_assertion: no weapon flies on either value: the pad is the tower.
 };
 inline constexpr Mutation kMut_barbarian_bot_boulder_pad_body_fixes_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 166,
+    "packs/core/families/living-16-barbarian.lua", 165,
     "if lc.is_busy(self) or not G.pad_clear_of_weapons(self) then",
     "if lc.is_busy(self) then",
     "Drops the pad test, so the gate says yes to the touching tower and the throw's fire() lands a blow on it before refusing COULD NOT FIRE: EventKindExactly(play_sound, 0) reads 1 and the tower ends at 104 hp."
@@ -11340,7 +11340,7 @@ inline constexpr FactPredicate kFacts_mage_bot_wave_pad_body_scen99[] = {
     // negative_assertion: no weapon flies on either value: the pad is the tower.
 };
 inline constexpr Mutation kMut_mage_bot_wave_pad_body_scen99 = {
-    "packs/core/families/living-03-mage.lua", 458,
+    "packs/core/families/living-03-mage.lua", 457,
     "local bolt = self:fire()",
     "local bolt = nil",
     "ENERGY WAVE never fires its fireball, so no blow lands on the tower: EventKindExactly(play_sound, 1) reads 0 and the tower stays at 130 hp.",
@@ -11406,7 +11406,7 @@ inline constexpr FactPredicate kFacts_druid_bot_tree_pad_body_fixes_scen99[] = {
     // negative_assertion: no weapon flies on either value: the pad is the tower.
 };
 inline constexpr Mutation kMut_druid_bot_tree_pad_body_fixes_scen99 = {
-    "packs/core/families/living-13-druid.lua", 278,
+    "packs/core/families/living-13-druid.lua", 277,
     "if f == nil or not G.pad_clear_of_weapons(self) then",
     "if f == nil then",
     "Drops the pad test, so the gate says yes to the tower 6 px above and the cast's fire() lands a blow on it before refusing COULD NOT FIRE: EventKindExactly(play_sound, 0) reads 1 and the tower ends at 122 hp."
@@ -11570,7 +11570,7 @@ inline constexpr FactPredicate kFacts_thief_charm_tent_troop_scen99[] = {
     pred::LevelDoneEquals(0),
 };
 inline constexpr Mutation kMut_thief_charm_tent_troop_scen99 = {
-    "packs/core/families/living-11-thief.lua", 371,
+    "packs/core/families/living-11-thief.lua", 370,
     "        target.team = self.team",
     "        target.team = target.team",
     "The charm never moves the skeleton onto the thief's team, so no team-0 skeleton stands at the end: WalkerOfTeamAlive(0, 1, 1) fails."
@@ -11587,7 +11587,7 @@ inline constexpr FactPredicate kFacts_thief_charm_tent_troop_fixes_scen99[] = {
         "consequence: the charmed skeleton brings the tent down and the level is won"),
 };
 inline constexpr Mutation kMut_thief_charm_tent_troop_fixes_scen99 = {
-    "packs/core/families/living-11-thief.lua", 371,
+    "packs/core/families/living-11-thief.lua", 370,
     "        target.team = self.team",
     "        target.team = target.team",
     "The charm never moves the skeleton onto the thief's team, so it keeps fighting the thief, which dies, and the tent stands: WalkerHpRangeAtFinalTick(FAMILY_THIEF, 7500, 7500) and LevelDoneEquals(2) fail."
@@ -11889,7 +11889,7 @@ inline constexpr FactPredicate kFacts_mage_wave_edge_pad_fixes_scen99[] = {
     // rng_drift: each strike is compute_base_damage's roll on 12, 11, 10 and 9 against no armour, so the rule allows exactly 35 to 43 in all and the band is those values; commit 2b36b5d09
 };
 inline constexpr Mutation kMut_mage_wave_edge_pad_fixes_scen99 = {
-    "packs/core/families/living-03-mage.lua", 455,
+    "packs/core/families/living-03-mage.lua", 454,
     "if gf.pad_blocked_by_terrain(self) then",
     "if false and gf.pad_blocked_by_terrain(self) then",
     "The press at the map's edge goes to fire() again, which charges its 5 MP shot, so the second press cannot pay the 70 and no wave flies: WeaponFamilyEmitted(FAMILY_WAVE) and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 8700, 9500) fail (the tower ends whole; the tower's arrows on the parted stream leave the mage at 44 hp, where the run leaves it at 46)."
@@ -12157,7 +12157,7 @@ inline constexpr FactPredicate kFacts_archer_charmed_arrow_in_flight_scen99[] = 
         "consequence: classic, the fire arrow in the air when the charm lands fights for the charmed archer's side and passes the thief, who ends whole"),
 };
 inline constexpr Mutation kMut_archer_charmed_arrow_in_flight_scen99 = {
-    "packs/core/families/living-11-thief.lua", 371,
+    "packs/core/families/living-11-thief.lua", 370,
     "        target.team = self.team",
     "        target.team = target.team",
     "The charm never moves the archer onto the thief's team, so its fire arrow and its later arrows strike the thief: WalkerOfTeamAlive(0, 2, 2) and WalkerHpRangeAtFinalTick(FAMILY_THIEF, 7500, 7500) fail."
@@ -12234,7 +12234,7 @@ inline constexpr FactPredicate kFacts_thief_bomb_charmed_thrower_scen99[] = {
     // rng_drift: the blow is compute_base_damage's roll on half the bomb's 60, 27.26 + rng(5) against no armour, so the rule allows exactly 27 to 31 hp and the band is those values; commit 497a97652
 };
 inline constexpr Mutation kMut_thief_bomb_charmed_thrower_scen99 = {
-    "packs/core/families/living-11-thief.lua", 371,
+    "packs/core/families/living-11-thief.lua", 370,
     "        target.team = self.team",
     "        target.team = target.team",
     "The charm never moves the bot onto the player's team, so its blast strikes the player in full and its knives follow: WalkerOfTeamAlive(0, 2, 2) and WalkerHpRangeAtFinalTick(FAMILY_THIEF, 4400, 4800) fail."
@@ -12250,7 +12250,7 @@ inline constexpr FactPredicate kFacts_thief_bomb_charmed_thrower_fixes_scen99[] 
     // rng_drift: the blow is compute_base_damage's roll on the bomb's 60, 56.13 + rng(7) against no armour, so the rule allows exactly 56 to 62 hp and the band is those values; commit 497a97652
 };
 inline constexpr Mutation kMut_thief_bomb_charmed_thrower_fixes_scen99 = {
-    "packs/core/families/living-11-thief.lua", 213,
+    "packs/core/families/living-11-thief.lua", 212,
     "gf.made_by(bomb, self)",
     "bomb:set_owner(self)",
     "The bomb keeps the team it was made with, red, and so does its blast: the player wears the blast's colour and takes the half tier, so WalkerHpRangeAtFinalTick(FAMILY_THIEF, 1300, 1900) reads 44 to 48 hp."
@@ -12339,7 +12339,7 @@ inline constexpr FactPredicate kFacts_thief_bomb_dead_thrower_fixes_scen99[] = {
     // rng_drift: the blast's blow is compute_base_damage's roll on the bomb's 30, 27.26 + rng(5) against no armour, so the rule allows exactly 27 to 31 hp lost and the tower's band is 99 to 103; commit ed456f217
 };
 inline constexpr Mutation kMut_thief_bomb_dead_thrower_fixes_scen99 = {
-    "packs/core/families/living-11-thief.lua", 213,
+    "packs/core/families/living-11-thief.lua", 212,
     "gf.made_by(bomb, self)",
     "bomb:set_owner(self)",
     "The bomb keeps the team it was made with, red, and so does its blast: the dead thrower's blast pays the player's team its blow on the tower again, so EventKindExactly(score_change, 1) reads 2 and ScoreDelta(0, 177, 193) reads 205 to 225."
@@ -12930,7 +12930,7 @@ inline constexpr FactPredicate kFacts_druid_bot_grow_tree_tree_pad_scen99[] = {
     // negative_assertion: no bolt is left on either value: the classic cast kills its bolt when the tree grows, and with the setting on none is fired.
 };
 inline constexpr Mutation kMut_druid_bot_grow_tree_tree_pad_scen99 = {
-    "packs/core/families/living-13-druid.lua", 254,
+    "packs/core/families/living-13-druid.lua", 253,
     "if not gf.on() then",
     "if false then",
     "The druid's fixed rule answers with the setting off too, as Gameplay Fixes BH has it with the setting on: its strict pad question finds the enemy tree and holds GROW TREE, so EventKindExactly(play_sound, 1) reads 0 and WeaponFamilyCount(FAMILY_TREE, 2, 2) reads 1."
@@ -12947,7 +12947,7 @@ inline constexpr FactPredicate kFacts_druid_bot_grow_tree_tree_pad_fixes_scen99[
     // negative_assertion: no bolt on either value.
 };
 inline constexpr Mutation kMut_druid_bot_grow_tree_tree_pad_fixes_scen99 = {
-    "packs/core/families/living-13-druid.lua", 278,
+    "packs/core/families/living-13-druid.lua", 277,
     "G.pad_clear_of_weapons(self)",
     "G.pad_clear(self)",
     "The rule asks the plain pad question again, as before Gameplay Fixes BH, and it passes the enemy tree: the rule says yes and the druid casts as the classic one does, its bolt sounding as it leaves and a second tree growing, so EventKindExactly(play_sound, 0) reads 1 and WeaponFamilyCount(FAMILY_TREE, 1, 1) reads 2."
@@ -12992,7 +12992,7 @@ inline constexpr FactPredicate kFacts_barbarian_bot_boulder_tree_pad_scen99[] = 
     // negative_assertion: no hammer is left on either value: the classic throw kills its hammer once the boulder is made, and with the setting on none is fired.
 };
 inline constexpr Mutation kMut_barbarian_bot_boulder_tree_pad_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 157,
+    "packs/core/families/living-16-barbarian.lua", 156,
     "if not gf.on() then",
     "if false then",
     "The barbarian's fixed rule answers with the setting off too, as Gameplay Fixes BH has it with the setting on: its strict pad question finds the enemy tree and holds the throw, so EventKindExactly(play_sound, 1) reads 0 and WeaponFamilyCount(FAMILY_BOULDER, 1, 1) reads 0."
@@ -13009,7 +13009,7 @@ inline constexpr FactPredicate kFacts_barbarian_bot_boulder_tree_pad_fixes_scen9
     // negative_assertion: no hammer on either value.
 };
 inline constexpr Mutation kMut_barbarian_bot_boulder_tree_pad_fixes_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 166,
+    "packs/core/families/living-16-barbarian.lua", 165,
     "G.pad_clear_of_weapons(self)",
     "G.pad_clear(self)",
     "The rule asks the plain pad question again, as before Gameplay Fixes BH, and it passes the enemy tree: the rule says yes and the barbarian throws as the classic one does, its hammer leaving through the tree, so EventKindExactly(play_sound, 0) reads 1 (the boulder made on it strikes the tree on tick 2 and is gone by the last tick)."
@@ -13132,7 +13132,7 @@ inline constexpr FactPredicate kFacts_archer_bot_bolt_door_pad_scen99[] = {
     // negative_assertion: no fire arrow flies on either value: the classic one never leaves the pad, and with the setting on none is fired.
 };
 inline constexpr Mutation kMut_archer_bot_bolt_door_pad_scen99 = {
-    "packs/core/lib/gates.lua", 786,
+    "packs/core/lib/gates.lua", 776,
     "    if not gf.on() then",
     "    if false then",
     "Every fixed rule behind a classic gate answers with the setting off too: the archer's, as Gameplay Fixes BH has it with the setting on, finds the enemy door with its strict pad question and holds EXPLODING BOLT, so EventKindExactly(play_sound, 1) reads 0."
@@ -13837,7 +13837,7 @@ inline constexpr FactPredicate kFacts_archer_bot_ring_no_cast_fixes_scen99[] = {
     // negative_assertion: no fire arrow with the setting on; the pin lets the ringed orc count for the ring rule and the ring is cast (0 -> 7).
 };
 inline constexpr Mutation kMut_archer_bot_ring_no_cast_fixes_scen99 = {
-    "src/gameplay/game_world.cpp", 4105,
+    "src/gameplay/game_world.cpp", 4103,
     "return asker->door_shut(w);",
     "return asker->door_shut(w) && false;",
     "The cast rules' door filter is dropped: the ringed orc, behind the archer, counts as a foe it does not face, and the ring is cast, so WeaponFamilyCount(FAMILY_FIRE_ARROW, 0, 0) reads 7."
