@@ -349,7 +349,9 @@ void build_cold_seams(const LevelDataHooks& hooks)
     // crew of eight at curve 5 (scripts/longseason_playtest.sh, 6,000
     // ticks) cleared the mission on none with them at level 2 and on
     // twelve at level 1; the level as it shipped before, its two storeys
-    // one map, cleared on thirteen.)
+    // one map, cleared on thirteen. With a generator's roll and a slime's
+    // split counting the livings of both levels (2026-12-20), it clears on
+    // two with them at level 2 and on nine at level 1, so they stay at 1.)
     place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 37, 15, 2);
     place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 43, 21, 2);
     place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 26, 38, 1, false, false, 1100);

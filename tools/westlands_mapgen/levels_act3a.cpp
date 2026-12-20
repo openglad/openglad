@@ -293,9 +293,10 @@ void build_wizards_vale(const LevelDataHooks& hooks)
     // (westlands.fire, lib/sieges.lua), so the tower musters from the
     // first tick and sends its mages down to the ring while the company
     // breaks it. Each generator's roll and its stop at MAXOBS count the
-    // livings of its own storey, not of the whole tower, so the woken
-    // storeys muster faster than the tower of four floors did: the fire
-    // pack's README, Sieges, has the counts.)
+    // livings of every level of the mission, as the tower of four floors
+    // did: played on to tick 6,000 the tower holds 80.1 foes on average,
+    // against 50.7 as one map and 127.5 while each storey counted its own.
+    // The fire pack's README, Sieges, has the counts.)
     place_generator(w, FAMILY_TOWER, 2, 1, 28, 26, 3);
     place_generator(w, FAMILY_TOWER, 2, 2, 28, 30, 3);
 

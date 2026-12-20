@@ -454,6 +454,16 @@ their figures mostly measure the entry level. In the crew of eight the
 elf, archer, cleric and barbarian have no seat, take the stairs, and
 wake the levels above; that crew stays the gate.
 
+Since 2026-12-20 a generator's roll, its stop at 150 livings and a big
+slime's split count the livings of every level of the mission, asleep or
+awake, as the one map's head-count did. Measured again, the crew of eight
+at tick 600 over forty seeds: Saltmere Bell 7.80 (0.07), seeds 8 / 8 / 7;
+Cold Seams 6.90 (0.18), seeds 7 / 6 / 7; The Ledger Debt and The Warm Mint
+as above. Over twenty seeds Saltmere Bell clears 20 of 20, The Ledger Debt
+9 of 20 and Cold Seams 9 of 20 (1 of 3 pinned); The Warm Mint's crew is
+wiped by tick 600, as before. With its four late fire elementals back at
+level 2 Cold Seams clears 2 of 20, so they stay at 1.
+
 ### F4 CALIBRATION TABLE (measured 2026-07-09 — the contract as shipped)
 
 Method: scripts/longseason_playtest.sh (openglad_text --protocol; since

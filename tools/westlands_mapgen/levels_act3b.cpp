@@ -629,9 +629,11 @@ void build_tower_of_the_moon(const LevelDataHooks& hooks)
     // them. The campaign pack wakes both from the court's on_load
     // (westlands.fire, lib/sieges.lua), so they muster from the first tick
     // and send their mages down to the court. Each alarm's roll and its
-    // stop at MAXOBS count the livings of its own storey, not of the whole
-    // tower, so the woken alarms muster faster than they did in the tower
-    // of four floors: the fire pack's README, Sieges, has the counts.)
+    // stop at MAXOBS count the livings of every level of the mission, as
+    // in the tower of four floors: played on to tick 6,000 the tower holds
+    // 67.7 foes on average, against 51.8 as one map and 113.2 while each
+    // storey counted its own. The fire pack's README, Sieges, has the
+    // counts.)
     place_generator(w, FAMILY_TOWER, 2, 1, 29, 23, 3);
     place_generator(w, FAMILY_TOWER, 2, 2, 29, 23, 4);
 

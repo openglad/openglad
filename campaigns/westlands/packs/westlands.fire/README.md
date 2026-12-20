@@ -117,97 +117,99 @@ backtrack exits can re-farm score, but never re-open a source or a sink.
 ## Sieges
 
 A level of a mission sleeps until someone of the company stands in it
-(docs/multi-level-design.md). A mission whose foes come to the company, or
-whose generators pace it, wakes the levels that hold them from the entry
-level's `on_load` (`og.wake_level`), so they act and muster from the first
-tick, as they did while each mission was one map of several floors. Their
-foes reach the company only through awake levels, and the generators count
-the livings of their own level (both below, mission by mission).
-`lib/sieges.lua` holds the table of those levels and the wake;
-`scripts/sieges.lua` registers it for 6 and 7, and `scripts/consequences.lua`
-for 14 and 22, whose `on_load` already carries the provisions drop (a level
-holds one `on_load`). The wake reads no var and draws no randomness, and it
-runs on every save, so on these missions a run with the pack is not a run
-without it.
+(docs/multi-level-design.md). A foe travels through awake levels only, so a
+mission whose foes come to the company, or whose generators pace it, wakes
+the levels that hold the attackers or the pacing generators, and every level
+between them and the entry level, where the company enters. The entry
+level's `on_load` wakes them (`og.wake_level`), so they act and muster from
+the first tick, as they did while each mission was one map of several
+floors. A generator's roll, and its stop once the mission holds 150 livings,
+count the livings of every level of the mission, asleep or awake, as the one
+map's head-count did. `lib/sieges.lua` holds the table of those levels and
+the wake; `scripts/sieges.lua` registers it for 6 and 7, and
+`scripts/consequences.lua` for 14 and 22, whose `on_load` already carries
+the provisions drop (a level holds one `on_load`). The wake reads no var and
+draws no randomness, and it runs on every save, so on these missions a run
+with the pack is not a run without it.
 
 | Mission | Levels woken | Why |
 |---|---|---|
-| 6 Under the Mountain | 1061 (the vault and its deep den) | The den's generator paces the descent. A foe goes only through awake levels, and the gallery (1062) between the hall and the vault wakes when the company comes down into it: until then the den's skeletons gather in the vault, and a company that holds the hall meets none of them; from then on they climb through the gallery. The gallery is not woken with the vault (measured below). |
-| 7 The Frozen Wall | 1071 (the wall's foot), 1072 (the galleries) | "Hold the Wall through the night": the Wild climbs from the foot to the Watch on the top, where the company enters. A foe goes only through awake levels, so the galleries wake with the foot. |
-| 14 The Wizard's Vale | 1141, 1142 (the two storeys of the tower that hold its generators) | The tower sends its mages down to the ring while the company breaks it. The observatory (1143) waits for the company. |
-| 22 The Tower of the Moon | 1221, 1222 (the two storeys that hold the alarms) | The alarms thicken the answer behind the slow squad from the first tick. The moon-court (1223) waits for the company. |
+| 6 Under the Mountain | 1061 (the vault and its deep den), 1062 (the gallery) | The den's generator paces the descent, and its skeletons climb to the company in the hall through the gallery between. |
+| 7 The Frozen Wall | 1071 (the wall's foot), 1072 (the galleries) | "Hold the Wall through the night": the Wild and its two generators stand at the foot, and the Wild climbs through the galleries to the Watch on the top, where the company enters. |
+| 14 The Wizard's Vale | 1141, 1142 (the two storeys of the tower that hold its generators) | The tower sends its mages down to the ring while the company breaks it; the first storey lies between the second and the ring. The observatory (1143) waits for the company. |
+| 22 The Tower of the Moon | 1221, 1222 (the two storeys that hold the alarms) | The alarms thicken the answer behind the slow squad from the first tick; the first storey lies between the second and the court. The moon-court (1223) waits for the company. |
 
-Only the levels that hold the attackers or the pacing generators wake, and
-the galleries of The Frozen Wall, which its attackers climb through. Every
-other mission of stacked levels is one the company walks into, or one whose
-attackers stand in the entry level already. The generators of 4, 8, 15, 16
-and 17 stand in the entry level; 9 has none, and 10's stand in the entry
-level while its canopy holds elves of the company's side. The basin of The Falls
-(12) holds both of its generators and wakes on the first tick without the
-pack, as the Ranger-King and his men stand in it. The tower on the terrace
-of The Mountain of Fire (24) serves the host's camps, not the company's
-pace, and waits for the company.
+Every other mission of stacked levels is one the company walks into, or one
+whose attackers stand in the entry level already. The generators of 4, 8,
+15, 16 and 17 stand in the entry level; 9 has none, and 10's stand in the
+entry level while its canopy holds elves of the company's side. The basin
+of The Falls (12) holds both of its generators and wakes on the first tick
+without the pack, as the Ranger-King and his men stand in it. The tower on
+the terrace of The Mountain of Fire (24) serves the host's camps, not the
+company's pace, and waits for the company.
 
 Measured on the stand-in crew of eight (crew levels 4, 7 and 8 for 6, 14 and
 22), Gameplay Fixes and New Specials on, forty seeds, survivors at tick 600
-and the crew's damage taken by then, as one map / asleep / woken:
+and the crew's damage taken by then. "Own level" is the wake of the den
+alone, each generator counting the livings of its own level; "now" is the
+wake above, each generator counting the mission's:
 
-| Mission | Survivors | Damage taken |
-|---|---|---|
-| 6 Under the Mountain | 6.45 (0.23) / 6.78 (0.19) / 7.03 (0.14) | 1,046 / 563 / 569 |
-| 14 The Wizard's Vale | 0.12 (0.12) / 0.00 / 0.10 (0.10) | 2,826 / 2,925 / 2,889 |
-| 22 The Tower of the Moon | 0.15 (0.08) / 0.07 (0.06) / 0.10 (0.05) | 3,028 / 2,868 / 2,929 |
+| Mission | As one map | Asleep | Own level | Now |
+|---|---|---|---|---|
+| 6 Under the Mountain | 6.45 (0.23), 1,046 | 6.78 (0.19), 563 | 7.03 (0.14), 569 | 7.53 (0.12), 810 |
+| 14 The Wizard's Vale | 0.12 (0.12), 2,826 | 0.00, 2,925 | 0.10 (0.10), 2,889 | 0.10 (0.08), 2,903 |
+| 22 The Tower of the Moon | 0.15 (0.08), 3,028 | 0.07 (0.06), 2,868 | 0.10 (0.05), 2,929 | 0.07 (0.04), 2,913 |
 
-The gallery watch of Under the Mountain was eased (2/3 -> 1/2) while its den
-slept; woken without that easing the mission reads 3.48 (0.33) survivors,
-damage taken 1,456, so the easing stays. With the den woken its skeletons
-reach the company only through the gallery, and by tick 600 they change
-little: the woken mission takes about half the damage the one map did, as
-it did asleep. Waking the gallery with the vault does not bring it back:
-the gallery's watch then climbs to the hall from the first tick, and the
-mission reads 7.65 (0.08) survivors, damage taken 812, with the watch at
-2/3, and 7.92 (0.04), 299, eased. Both are farther from the one map's 6.45
-than the den alone, so only the vault wakes, and the easing stays.
+The gallery watch of Under the Mountain was eased (2/3 -> 1/2) while the
+gallery slept until the company came down into it, and the asleep and own
+level columns were measured eased. Now the gallery wakes with the vault, as
+the den's way up to the hall, and the watch is back at 2/3 (2026-12-20):
+eased, the mission read 7.95 (0.03) survivors and damage taken 267, farther
+from the one map than the authored watch. The descent still reads easier
+than the one map, by 1.07 survivors at an error of 0.26.
 
 The Wizard's Vale and The Tower of the Moon sit on the floor of the
 survivors, so they are played on to tick 6,000 (`scripts/westlands_playtest.sh`,
 the same crew, ten seeds). The crew is gone by tick 600 on most runs of
-every measure (as one map 10 and 8 of 10, asleep 10 and 9, woken 9 and 7, the
-rest by tick 900). Asleep, the generators never start, and the towers' foes
-stay at 23.0 and about 20. Woken, the towers muster faster than the one map from
-the first tick, and the gap grows with time:
+every measure (as one map 10 and 8 of 10, own level 9 and 7, now 9 and 10,
+the rest by tick 900). Asleep, the generators never start, and the towers'
+foes stay at 23.0 and about 20. Woken, the foes on average:
 
 | Foes at tick | 600 | 1,200 | 3,000 | 6,000 |
 |---|---|---|---|---|
 | 14 as one map | 29.8 | 35.4 | 44.2 | 50.7 |
-| 14 woken | 32.7 | 41.8 | 74.0 | 127.5 |
+| 14 own level | 32.7 | 41.8 | 74.0 | 127.5 |
+| 14 now | 30.7 | 36.2 | 54.0 | 80.1 |
 | 22 as one map | 26.3 | 31.3 | 41.6 | 51.8 |
-| 22 woken | 30.9 | 36.5 | 62.9 | 113.2 |
+| 22 own level | 30.9 | 36.5 | 62.9 | 113.2 |
+| 22 now | 27.1 | 29.4 | 45.6 | 67.7 |
 
-A generator's roll, and its stop once its level holds 150 livings, count
-the livings of its own level. A tower's storey holds few once its mages
-have gone down, so its generator neither slows nor stops, where the one
-map's head-count slowed both towers' muster to a trickle. On seed 42 The
-Tower of the Moon holds 165 foes at tick 6,000, past the one map's stop. A
-company that fights for long meets a thicker tide than the one map sent.
-This rule is being corrected: the head-count that throttles a generator is
-being made the mission's.
+Counting the livings of its own storey, a tower's generator neither slowed
+nor stopped once its mages had gone down, and on seed 42 The Tower of the
+Moon held 165 foes at tick 6,000, past the one map's stop. Counting the
+mission's, the towers muster nearer the one map: at tick 6,000 the head-count
+closes 62% of the gap on 14 and 74% on 22. The rest stays: between ticks
+3,000 and 6,000 the one map's towers added 6.5 and 10.2 foes, and now they
+add 26.1 and 22.1. A company that fights for long still meets a thicker tide
+than the one map sent.
 
 Measured on The Frozen Wall with the stand-in crew of eight at crew level 4,
 Gameplay Fixes and New Specials on, forty seeds: survivors at tick 600 read
 0.10 (0.05) when the wall was one map of three floors, 0.15 (0.08) with the
-foot asleep and 0.17 (0.11) with it woken; the crew's damage taken by then
-2,049, 1,916 and 1,917. The crew is wiped out by then on almost every seed
-of every measure, so the survivors sit on their floor and cannot judge the
-level. Played on to tick 6,000 (`scripts/westlands_playtest.sh`, the same
-crew, ten seeds), the crew is gone by tick 600 on nine runs of ten as one
-map (the last at tick 1,500) and on eight woken (the other two at tick
-900), and the Wild ends the run 34.0 strong on average as one map and 38.1
-woken. The stand-in crew does not hold the posts: in the run traced (seed
-42, four soldiers) it walked off the ribbon and fell into the foot within
-its first 45 ticks, which wakes the foot without the pack, so these
-measures see the wake only in those ticks. A player who holds the wall
-meets the Wild only because the foot is woken.
+foot asleep, 0.17 (0.11) woken with each generator counting its own level,
+and 0.12 (0.05) now; the crew's damage taken by then 2,049, 1,916, 1,917 and
+1,922. The crew is wiped out by then on almost every seed of every measure,
+so the survivors sit on their floor and cannot judge the level. Played on to
+tick 6,000 (`scripts/westlands_playtest.sh`, the same crew, ten seeds), the
+crew is gone by tick 600 on nine runs of ten as one map (the last at tick
+1,500), on eight with each generator counting its own level (the other two
+at tick 900) and on eight now (the other two at tick 900), and the Wild ends
+the run 34.0 strong on average as one map, 38.1 with each generator counting
+its own level and 41.5 now. The stand-in crew does not hold the posts: in
+the run traced (seed 42, four soldiers) it walked off the ribbon and fell
+into the foot within its first 45 ticks, which wakes the foot without the
+pack, so these measures see the wake only in those ticks. A player who holds
+the wall meets the Wild only because the foot is woken.
 
 ## Networked play
 
