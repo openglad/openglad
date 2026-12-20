@@ -10,17 +10,12 @@
 
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/mission.h>
-#include <openglad/gameplay/walker.h>
 
-DrawPlanes::DrawPlanes(GameWorld& level, bool whole_stack)
+DrawPlanes::DrawPlanes(GameWorld& level)
     : level_(&level)
 {
-    // A world with stacked floors draws its own floors, and so does a
-    // camera fixed on a floor.
-    if (level.floor_count() > 1 || !whole_stack)
-        return;
     const std::vector<og::mission::StackPlane> stack = og::mission::stack_of(level);
-    // A stack of one is a world of one floor.
+    // A stack of one is one plane.
     if (stack.size() <= 1)
         return;
     stack_.reserve(stack.size());
@@ -28,29 +23,23 @@ DrawPlanes::DrawPlanes(GameWorld& level, bool whole_stack)
     {
         if (plane.level == &level)
             own_ = static_cast<int>(stack_.size());
-        stack_.push_back(Level{plane.level, plane.dx, plane.dy});
+        stack_.push_back(DrawPlane{plane.level, plane.dx, plane.dy});
     }
 }
 
 int DrawPlanes::count() const noexcept
 {
-    return stack_.empty() ? level_->floor_count() : static_cast<int>(stack_.size());
+    return stack_.empty() ? 1 : static_cast<int>(stack_.size());
 }
 
 DrawPlane DrawPlanes::at(int f) const noexcept
 {
     if (stack_.empty())
-        return DrawPlane{level_, f, 0, 0};
-    const Level& plane = stack_[static_cast<std::size_t>(f)];
-    return DrawPlane{plane.world, 0, plane.dx, plane.dy};
+        return DrawPlane{level_, 0, 0};
+    return stack_[static_cast<std::size_t>(f)];
 }
 
 bool DrawPlanes::is_stack() const noexcept
 {
     return !stack_.empty();
-}
-
-bool on_plane(const walker& w, const DrawPlane& p) noexcept
-{
-    return p.world->floor_count() <= 1 || static_cast<int>(w.floor()) == p.floor;
 }

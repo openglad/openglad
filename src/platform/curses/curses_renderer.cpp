@@ -239,9 +239,6 @@ void CursesRenderer::draw_viewport(ITerminal& term, const GameWorld& world,
         world_to_tile(world.pixmaxx / 2, world.pixmaxy / 2, center_tx, center_ty);
     }
 
-    // Multi-floor: render the followed walker's floor (terrain + entities).
-    const int cam_floor = followed ? static_cast<int>(followed->floor()) : 0;
-
     // Top-left tile of the viewport, so the camera tile lands in the middle.
     const int cam_x = center_tx - width / 2;
     const int cam_y = center_ty - height / 2;
@@ -250,15 +247,15 @@ void CursesRenderer::draw_viewport(ITerminal& term, const GameWorld& world,
     // query_genre_x_y() is total: out-of-range tiles report grass, which would
     // hide the arena edge. So when the grid size is known, tiles outside
     // [0,grid.w) x [0,grid.h) are drawn as a distinct border instead.
-    smoother& sm = const_cast<GameWorld&>(level).smoother_for_floor(cam_floor);
-    const PixieData& cam_grid = level.grid_for_floor(cam_floor);
+    smoother& sm = const_cast<GameWorld&>(level).mysmoother;
+    const PixieData& cam_grid = level.grid;
     const int grid_w = cam_grid.w;
     const int grid_h = cam_grid.h;
     const bool have_bounds = grid_w > 0 && grid_h > 0;
     // Decor plane (tile layering): decor wins over the base tile when it
     // defines a glyph. Gated on validity + matching dims, so no-decor levels
     // render exactly as before.
-    const PixieData& cam_decor = level.decor_for_floor(cam_floor);
+    const PixieData& cam_decor = level.decor;
     const bool have_decor = cam_decor.valid() && cam_decor.w == grid_w &&
                             cam_decor.h == grid_h;
     for (int row = 0; row < height; ++row) {
@@ -334,11 +331,6 @@ void CursesRenderer::draw_viewport(ITerminal& term, const GameWorld& world,
             // invisible creature, ours or not, stays hidden as before.
             if (w->invisibility_left() > 0 && !is_followed &&
                 !(w->query_order() != Order::Living && my_team))
-                continue;
-
-            // Multi-floor: only entities on the followed walker's floor show.
-            if (level.floor_count() > 1 && !is_followed &&
-                static_cast<int>(w->floor()) != cam_floor)
                 continue;
 
             int tx = 0;
@@ -442,13 +434,12 @@ void CursesRenderer::draw_hud(ITerminal& term, const GameWorld& world,
                          std::to_string(static_cast<int>(st->max_magicpoints()));
             }
             line1 += "  Lv " + std::to_string(static_cast<int>(st->level()));
-            // Floor field (feature B): the shared HUD label — empty on
-            // single-floor levels, "FLR: f/n" on multifloor, tower relabeling
-            // flows automatically (D5). Placed before the CTF group so an
-            // 80-column clip() eats Score/Sp first: floor is
+            // Floor field (feature B): the shared HUD label — empty on a
+            // level with no stack, "FLR: k/n" in a stack of n levels, tower
+            // relabeling flows automatically (D5). Placed before the CTF
+            // group so an 80-column clip() eats Score/Sp first: the floor is
             // navigation-critical.
-            const std::string flr = floor_hud_label(
-                level, static_cast<int>(followed->floor()));
+            const std::string flr = floor_hud_label(level, 0);
             if (!flr.empty())
                 line1 += "  " + flr;
         }

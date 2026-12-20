@@ -1525,12 +1525,10 @@ void screen::sync_camera_views()
 	// Retarget every frame — the demo-Boss re-aim shape with the standard
 	// triple guard. Target loss keeps the pane AND keeps drawing with
 	// control = nullptr: viewscreen::redraw falls back to the LevelVisuals
-	// free camera (a wide static shot, never a stale/black quadrant). With a
-	// live target, the camera adopts its floor through the normal control->
-	// floor() path in update_floor_glide (the bare set-floor snap is the
-	// accepted multi-floor behavior for a camera pane).
+	// free camera (a wide static shot, never a stale/black quadrant).
 	// The target may stand in any level of the mission: the pane then shows
-	// that level.
+	// that level, its place in its stack taken by update_floor_glide like
+	// any pane's.
 	walker* target = og::mission::find_by_id(
 	    world_, static_cast<std::uint32_t>(camera_entity_id_));
 	if (target != nullptr &&

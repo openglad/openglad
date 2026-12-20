@@ -162,13 +162,12 @@ struct ClassicRespawnCameraFocus
 {
     float x = 0.0f;
     float y = 0.0f;
-    Sint32 floor = 0;
     // The level the spot lies in: the world itself on a lone world.
     GameWorld* level = nullptr;
 };
 
 // Classic respawns carry their exact eventual destination in the pending
-// entry, including cross-floor spawns. CTF entries intentionally do not use
+// entry, including spawns in another level. CTF entries intentionally do not use
 // x/y when firing (anchor rotation decides), so they must never enter this
 // camera path. Scripted-mode (TYPE_SCRIPTED) respawns fire through the same
 // classic in-place paths, so their entries carry honest x/y too and the
@@ -208,17 +207,12 @@ std::optional<ClassicRespawnCameraFocus> classic_respawn_camera_focus(
             return ClassicRespawnCameraFocus{
                 .x = static_cast<float>(entry.x),
                 .y = static_cast<float>(entry.y),
-                .floor = 0,
                 .level = level,
             };
         }
-        const Sint32 max_floor =
-            std::max<Sint32>(0, static_cast<Sint32>(world.floor_count()) - 1);
         return ClassicRespawnCameraFocus{
             .x = static_cast<float>(entry.x),
             .y = static_cast<float>(entry.y),
-            .floor = std::clamp<Sint32>(
-                static_cast<Sint32>(entry.floor), 0, max_floor),
             .level = &world,
         };
     }
@@ -275,22 +269,18 @@ void publish_primary_render_sample(const viewscreen& view,
     og::runtime::emit_runtime_trace(std::move(trace));
 }
 
-// Screen shake: count the alive detonation FX (FAMILY_EXPLOSION only) on
-// the camera floor inside this viewport, then jolt topx/topy by a
+// Screen shake: count the alive detonation FX (FAMILY_EXPLOSION only) in
+// the level the pane shows, inside this viewport, then jolt topx/topy by a
 // deterministic hash-of-tick jitter of strength min(2, count). An ARMED
 // thief bomb (FAMILY_BOMB) is inert while its fuse burns — it must not
 // shake; its detonation spawns a FAMILY_EXPLOSION child (bomb_on_death)
 // which does. Render-only, gated on cfg "effects" screen_shake, and never
-// in the level editor's draw or a floor-override camera. The caller saves
-// topx/topy first and restores them after the shaken draw.
-void apply_screen_shake(viewscreen& view, GameWorld& world,
-                        const walker* controlob)
+// in the level editor's draw. The caller saves topx/topy first and restores
+// them after the shaken draw.
+void apply_screen_shake(viewscreen& view, GameWorld& world)
 {
-	if (view.editor_floor_override_ >= 0 || view.editor_authoring_view_ ||
-	    !cfg.is_on("effects", "screen_shake"))
+	if (view.editor_authoring_view_ || !cfg.is_on("effects", "screen_shake"))
 		return;
-	const Sint32 camera_floor =
-	    controlob ? static_cast<Sint32>(controlob->floor()) : 0;
 	int booms = 0;
 	// Detonations spawn via add_ob (-> oblist); scan fxlist too for FX
 	// added through the dedicated fx path.
@@ -301,8 +291,6 @@ void apply_screen_shake(viewscreen& view, GameWorld& world,
 			walker* fx = uptr.get();
 			if (!fx || fx->dead() || fx->query_order() != Order::FX ||
 			    fx->family() != FAMILY_EXPLOSION)
-				continue;
-			if (static_cast<Sint32>(fx->floor()) != camera_floor)
 				continue;
 			if (fx->xpos() + fx->sizex() <= view.topx ||
 			    fx->xpos() >= view.topx + view.xview ||
@@ -328,12 +316,11 @@ void apply_screen_shake(viewscreen& view, GameWorld& world,
 // Look-up hold: true while THIS viewport's player physically holds their
 // KEY_LOOKUP binding. Read at render time only (KEY_LOOKUP is client-side —
 // it never enters InputState or the wire), and never in the editor's
-// draw or a floor-override camera (the editor owns its own level
-// navigation). keystates_ can be null in headless/early-boot paths — treat
-// as released.
+// draw (the editor owns its own level navigation). keystates_ can be null
+// in headless/early-boot paths — treat as released.
 bool look_up_key_held(const viewscreen& view)
 {
-	if (view.editor_floor_override_ >= 0 || view.editor_authoring_view_)
+	if (view.editor_authoring_view_)
 		return false;
 	if (og::runtime::current_session == nullptr ||
 	    og::runtime::current_session->keystates_ == nullptr)
@@ -529,30 +516,22 @@ GameWorld& viewscreen::shown_level(GameWorld& world) const
 	return (held != nullptr) ? *held : world;
 }
 
-// The ONE floor trigger for both redraw overloads: assigns current_floor_
-// exactly as the old inline expression did, and starts / retargets /
-// advances the render-only floor-glide dolly around it. Every suppression
-// rung and every unclassified (Teleport/Unknown) change snaps — i.e. is
-// byte-identical to the pre-glide behavior.
+// The ONE plane trigger for both redraw overloads: assigns current_floor_,
+// and starts / retargets / advances the render-only glide dolly around it.
+// Every suppression rung and every unclassified (Teleport/Unknown) change
+// snaps — i.e. is byte-identical to the pre-glide behavior.
 void viewscreen::update_floor_glide(GameWorld& vworld, walker* controlob,
-                                    Sint32 camera_floor_override)
+                                    bool respawn_focus)
 {
-	// The planes the pane draws: in a mission's stack the camera's plane is
-	// the drawn level's place in it, and the stack (its lowest level) is the
-	// identity a glide keeps across a move between its levels. The mission's
-	// clock is the root's: a level that is not taking its turn does not hold
-	// it.
-	const DrawPlanes planes(vworld, editor_floor_override_ < 0);
+	// The planes the pane draws: the camera's plane is the drawn level's
+	// place in its stack, and the stack (its lowest level) is the identity a
+	// glide keeps across a move between its levels. The mission's clock is
+	// the root's: a level that is not taking its turn does not hold it.
+	const DrawPlanes planes(vworld);
 	const GameWorld& clock = og::mission::root_of(vworld);
 	const void* const stack_key = planes.at(0).world;
 	const Sint32 prev_floor = current_floor_;
-	const Sint32 new_floor = (editor_floor_override_ >= 0)
-	    ? editor_floor_override_
-	    : (camera_floor_override >= 0
-	           ? camera_floor_override
-	           : (planes.is_stack()
-	                  ? static_cast<Sint32>(planes.own())
-	                  : (controlob ? static_cast<Sint32>(controlob->floor()) : 0)));
+	const Sint32 new_floor = static_cast<Sint32>(planes.own());
 	const std::uint32_t frame = effects_frame_tick();
 	const std::uint32_t control_id = controlob ? controlob->entity_id() : 0;
 
@@ -573,22 +552,19 @@ void viewscreen::update_floor_glide(GameWorld& vworld, walker* controlob,
 	// Suppression ladder (in order): any rung = snap + re-baseline, exactly
 	// today's behavior.
 	const bool s1_cfg_off = !cfg.is_on("effects", "floor_glide");
-	const bool s2_single_floor = planes.count() <= 1;
-	const bool s3_editor_override = editor_floor_override_ >= 0;
+	const bool s2_single_plane = planes.count() <= 1;
 	const bool s4_authoring = editor_authoring_view_;
-	const bool s5_camera_override = camera_floor_override >= 0;
 	// The dust path calls the fall tracker only when cfg "dust" is on, so the
 	// classifier would silently never baseline with dust off: run it here
 	// under the glide's own gate (the once-per-frame guard makes the later
 	// dust-path call a no-op; effects_advance_frame ran before all viewports).
-	if (!s1_cfg_off && !s2_single_floor && !s3_editor_override && !s4_authoring)
+	if (!s1_cfg_off && !s2_single_plane && !s4_authoring)
 		effects_track_air_falls(vworld);
 	const bool suppressed =
 	    s1_cfg_off ||                                    // S1 cfg toggle
-	    s2_single_floor ||                               // S2 structural gate
-	    s3_editor_override ||                            // S3 editor floor cut
+	    s2_single_plane ||                               // S2 structural gate
 	    s4_authoring ||                                  // S4 authoring view
-	    s5_camera_override ||                            // S5 respawn focus snaps
+	    respawn_focus ||                                 // S5 respawn focus snaps
 	    controlob == nullptr ||                          // S6 (baseline id -> 0)
 	    control_id != glide_prev_control_id_ ||          // S7 possession/handoff
 	    stack_key != glide_world_key_ ||                 // S8 stack identity...
@@ -812,9 +788,8 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 	// pane's level asks).
 	GameWorld& vworld = shown_level(data->world());
 	shown_level_ = og::mission::index_of(vworld);
-	// A camera fixed on a floor draws that level's own floors; the level
-	// editor draws the stack of the level it edits, as play does.
-	const DrawPlanes planes(vworld, editor_floor_override_ < 0);
+	// The level editor draws the stack of the level it edits, as play does.
+	const DrawPlanes planes(vworld);
     interpolation_alpha = query_render_interpolation_alpha();
 
 	// check if we are partially into a grid square and require
@@ -861,14 +836,14 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
         camera_topy_float = static_cast<float>(topy);
 	}
 
-	// Screen shake: a detonation (explosion / bomb FX) on the camera floor
-	// inside this viewport jolts the whole draw by a deterministic
+	// Screen shake: a detonation (explosion / bomb FX) in the level the pane
+	// shows, inside this viewport, jolts the whole draw by a deterministic
 	// hash-of-tick jitter on topx/topy (render-only; the level editor's
-	// floor-override path never shakes). Restored after the floor loop +
-	// weather draw, so the radar and publish_primary_render_sample report
-	// the UNSHAKEN camera (camera_topx_float above is captured pre-shake).
+	// draw never shakes). Restored after the plane loop + weather draw, so
+	// the radar and publish_primary_render_sample report the UNSHAKEN camera
+	// (camera_topx_float above is captured pre-shake).
 	const Sint32 unshaken_topx = topx, unshaken_topy = topy;
-	apply_screen_shake(*this, vworld, controlob);
+	apply_screen_shake(*this, vworld);
 
 	if (topx < 0)
 		xneg = 1;
@@ -878,24 +853,20 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 	//note  >> 4 is equivalent to /16 but faster, since it doesn't divide
 	//likewise <<4 is equivalent to *16, but faster
 
-	// A respawn focus fixes the camera's plane: the spot's floor, or in a
-	// mission's stack the focused level's place in it.
-	update_floor_glide(
-	    vworld, controlob,
-	    !respawn_focus.has_value()
-	        ? Sint32{-1}
-	        : (planes.is_stack() ? static_cast<Sint32>(planes.own())
-	                             : respawn_focus->floor));
-	// Multi-floor: draw stacked floors bottom-up, interleaving each floor's tiles
-	// + entities at a per-floor opacity (floors below fade with depth, the camera
-	// floor is opaque, floors above are faint ghosts). The opaque camera floor
-	// occludes lower floors except through "air" holes (empty graphics). Single-
-	// floor levels draw exactly one opaque pass (byte-identical to pre-Z).
+	// A respawn focus shows the focused level (its place in its stack is
+	// the camera's plane) and snaps the glide.
+	update_floor_glide(vworld, controlob, respawn_focus.has_value());
+	// A stack: draw its planes bottom-up, interleaving each plane's tiles +
+	// entities at a per-plane opacity (planes below fade with depth, the
+	// camera plane is opaque, planes above are faint ghosts). The opaque
+	// camera plane occludes lower planes except through "air" holes (empty
+	// graphics). A level that is one plane draws exactly one opaque pass
+	// (byte-identical to pre-Z).
 	{
 		// The render surface persists across frames and is never cleared per
 		// frame; the engine relies on opaque tiles overwriting every pixel. On an
-		// upper floor the out-of-bounds border (drawn only for floor 0) and the
-		// camera floor's air-hole cells are covered ONLY by sub-255 alpha blends,
+		// upper plane the out-of-bounds border (drawn only for plane 0) and the
+		// camera plane's air-hole cells are covered ONLY by sub-255 alpha blends,
 		// which read-modify-write and so compound against the previous frame ->
 		// flashing. Clear this view's viewport to a stable black base first.
 		// Gated on more than one plane so a single level stays byte-identical
@@ -950,8 +921,7 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 				continue; // alpha 0 — BEFORE any topx/topy shift
 			const unsigned char falpha = fp.falpha;
 			const bool base_floor = (f == 0);
-			// The plane's grid, decor and entity lists: floor f of a world
-			// with stacked floors, or level f of the stack.
+			// The plane's grid, decor and entity lists: level f of the stack.
 			const DrawPlane plane = planes.at(static_cast<int>(f));
 			// Vertical parallax: non-camera floors scroll at a slightly different
 			// rate (shift, via topx/topy) AND, when faded, composite at a per-floor
@@ -973,7 +943,7 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 			}
 			// A level of a stack lies at its tile offset from the pane's
 			// level: its window is the parallax-shifted camera moved by the
-			// offset (planes of a world's own floors sit at offset 0).
+			// offset.
 			topx += plane.dx * GRID_SIZE;
 			topy += plane.dy * GRID_SIZE;
 			// A faded/ghosted non-camera floor (alpha<255) renders 1:1 onto an
@@ -1010,16 +980,15 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 			}
 			// The pad shift (or a level's offset) can push topx/topy newly
 			// negative mid-pass, which takes the extra edge column; otherwise
-			// the pass keeps the camera's xneg/yneg (byte-identical for a
-			// world's floors; for a moved window the camera's extra column
-			// falls outside the viewport).
+			// the pass keeps the camera's xneg/yneg (for a moved window the
+			// camera's extra column falls outside the viewport).
 			const Sint32 pass_xneg = (topx < 0) ? 1 : xneg;
 			const Sint32 pass_yneg = (topy < 0) ? 1 : yneg;
-			PixieData& gridp = plane.world->grid_for_floor(plane.floor);
+			PixieData& gridp = plane.world->grid;
 			// Decor plane (BASE+DECOR layering): gated on validity + matching
 			// dims, so a level without decor renders through exactly the
 			// legacy tile loop below.
-			const PixieData& decorp = plane.world->decor_for_floor(plane.floor);
+			const PixieData& decorp = plane.world->decor;
 			if (gridp.valid())
 			{
 				const unsigned short maxx = gridp.w;
@@ -1034,7 +1003,7 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 						// background graphic [grid(x,y)] -> put in buffer
 						if (i<0 || j<0 || i>=maxx || j>=maxy)
 						{
-							if (!base_floor) continue; // upper floors: transparent border
+							if (!base_floor) continue; // upper planes: transparent border
 							if (j == -1 && i>-1 && i<maxx)  // show side of wall
 								renderer->draw_tile(PIX_WALLSIDE1, i*GRID_SIZE, j*GRID_SIZE, this, tile_alpha);
 							else if (j == -2 && i>-1 && i<maxx)  // show top side of wall
@@ -1099,19 +1068,19 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 			}
 			topx = par_topx; topy = par_topy; // undo the parallax (+ pad) shift
 		}
-		// Default (ghosts-off) multifloor look: floors above the camera are
-		// NOT drawn; their solid tiles + entities cast shadows down onto the
-		// camera floor instead — after the camera floor's entities, before
+		// Default (ghosts-off) stack look: planes above the camera are NOT
+		// drawn; their solid tiles + entities cast shadows down onto the
+		// camera plane instead — after the camera plane's entities, before
 		// weather/HUD. Render-only; never in the editor's authoring draw; a
-		// single-floor world short-circuits inside (byte-identical).
+		// level that is one plane short-circuits inside (byte-identical).
 		if (!ghosts_on && !editor_authoring_view_)
 			draw_upper_floor_shadows(this, planes);
 	}
 	// Weather (per the world's synced WeatherKind: cloud banks + ground
 	// shadows, or full-screen rain + lightning) wherever the camera sits
-	// under open sky: a multifloor TOP floor, or a single-floor level whose
-	// terrain reads outdoor (render-only; gated inside on the kind and cfg
-	// "effects" weather — off touches zero pixels).
+	// under open sky: the TOP plane of a stack, or a level that is one plane
+	// whose terrain reads outdoor (render-only; gated inside on the kind and
+	// cfg "effects" weather — off touches zero pixels).
 	draw_cloud_overlay(this, planes);
 	topx = unshaken_topx; topy = unshaken_topy; // undo the shake
 	// Gameplay chrome is composited nearest after the zoomed/filtered scenery.
@@ -1483,49 +1452,46 @@ unsigned char viewscreen::floor_render_alpha(int f) const
 
 void viewscreen::draw_floor_effects(const DrawPlanes& planes, int floor)
 {
-	// The plane's own world and lists (a floor of a world with stacked
-	// floors, or a level of a stack); on_plane keeps a stacked world's
-	// entities to their floor.
+	// The plane's own level and lists.
 	const DrawPlane plane = planes.at(floor);
 	GameWorld& pworld = *plane.world;
 	const bool shadows_on = cfg.is_on("effects", "shadows");
 	// Reflections, ripples, trails, dust and the stair overlays key on
-	// floor == current_floor_. During a floor glide that pass renders
-	// through the off-screen floor layer; these draws are redirected into
-	// it automatically (all pointb/blit paths write through
-	// E_Screen->render, which floor_layer_begin swaps), so they fade
-	// coherently with their floor — no gating needed.
+	// floor == current_floor_. During a glide that pass renders through the
+	// off-screen layer; these draws are redirected into it automatically
+	// (all pointb/blit paths write through E_Screen->render, which
+	// floor_layer_begin swaps), so they fade coherently with their plane —
+	// no gating needed.
 	const bool camera_pass = floor == current_floor_;
 	// Stair direction affordance (B1): pulse an up/down chevron over the
-	// camera floor's PIX_ZSTAIR tiles, under the sprites. Core usability —
+	// camera plane's PIX_ZSTAIR tiles, under the sprites. Core usability —
 	// deliberately NOT an "effects" cfg toggle — but never in the level
-	// editor (its authoring view keeps authoring pixels untouched) or a
-	// floor-override camera. Levels without stair tiles render
-	// byte-identically.
-	if (camera_pass && editor_floor_override_ < 0 && !editor_authoring_view_ &&
-	    draw_stair_overlays(this, pworld.grid_for_floor(plane.floor)))
+	// editor (its authoring view keeps authoring pixels untouched). Levels
+	// without stair tiles render byte-identically.
+	if (camera_pass && !editor_authoring_view_ &&
+	    draw_stair_overlays(this, pworld.grid))
 		TRACE("render", "stair_overlay floor=%d", floor);
 	// Cheap pass tests lead: cfg.is_on walks two string maps, and a
-	// non-camera floor pass reads none of these keys.
+	// non-camera plane pass reads none of these keys.
 	const bool reflections_on = camera_pass &&
 	    cfg.is_on("effects", "reflections");
 	const bool ripples_on = camera_pass && cfg.is_on("effects", "ripples");
 	const bool trails_on = camera_pass && cfg.is_on("effects", "trails");
 	const bool dust_key_on = camera_pass && planes.count() > 1 &&
 	    cfg.is_on("effects", "dust");
-	// Dust falls only when some floor exists above the camera.
+	// Dust falls only when some plane exists above the camera.
 	const bool dust_on = dust_key_on &&
 	    current_floor_ < static_cast<Sint32>(planes.count() - 1);
 	// The falling cue rides the dust key (it IS falling debris): a landing
-	// floor always has the from-floor above it, so the extra top-floor
-	// condition on dust_on would be redundant here. Spectator/capture
-	// cameras keep it; only the editor's authoring view stays clean (same
-	// gate as the overhang shadows — nothing falls in the editor anyway).
+	// plane always has the plane fallen from above it, so the extra top
+	// condition on dust_on would be redundant here. Only the editor's
+	// authoring view stays clean (same gate as the overhang shadows —
+	// nothing falls in the editor anyway).
 	const bool fall_cue_on = dust_key_on && !editor_authoring_view_;
 	if (fall_cue_on)
 	{
 		effects_track_air_falls(pworld);
-		if (draw_fall_cues(this, pworld, plane.floor))
+		if (draw_fall_cues(this, pworld))
 			TRACE("effects", "fall_cue floor=%d", floor);
 	}
 	if (!shadows_on && !reflections_on && !ripples_on && !trails_on &&
@@ -1535,12 +1501,12 @@ void viewscreen::draw_floor_effects(const DrawPlanes& planes, int floor)
 	// the entity sprites overdraw them.
 	if (ripples_on)
 	{
-		const PixieData& camera_grid = pworld.grid_for_floor(plane.floor);
+		const PixieData& camera_grid = pworld.grid;
 		int n = 0;
 		for (auto& uptr : pworld.oblist)
 		{
 			walker* w = uptr.get();
-			if (w && !w->dead() && on_plane(*w, plane) &&
+			if (w && !w->dead() &&
 			    draw_walker_ripples(*w, this, camera_grid))
 				++n;
 		}
@@ -1549,19 +1515,19 @@ void viewscreen::draw_floor_effects(const DrawPlanes& planes, int floor)
 	}
 	if (reflections_on)
 	{
-		const PixieData& camera_grid = pworld.grid_for_floor(plane.floor);
+		const PixieData& camera_grid = pworld.grid;
 		int n = 0;
 		for (auto& uptr : pworld.oblist)
 		{
 			walker* w = uptr.get();
-			if (w && !w->dead() && on_plane(*w, plane) &&
+			if (w && !w->dead() &&
 			    draw_walker_reflection(*w, this, camera_grid))
 				++n;
 		}
 		for (auto& uptr : pworld.weaplist)
 		{
 			walker* w = uptr.get();
-			if (w && !w->dead() && on_plane(*w, plane) &&
+			if (w && !w->dead() &&
 			    draw_walker_reflection(*w, this, camera_grid))
 				++n;
 		}
@@ -1574,14 +1540,14 @@ void viewscreen::draw_floor_effects(const DrawPlanes& planes, int floor)
 		for (auto& uptr : pworld.oblist)
 		{
 			walker* w = uptr.get();
-			if (w && !w->dead() && on_plane(*w, plane) &&
+			if (w && !w->dead() &&
 			    draw_walker_shadow(*w, this))
 				++n;
 		}
 		for (auto& uptr : pworld.weaplist)
 		{
 			walker* w = uptr.get();
-			if (w && !w->dead() && on_plane(*w, plane) &&
+			if (w && !w->dead() &&
 			    draw_walker_shadow(*w, this))
 				++n;
 		}
@@ -1596,17 +1562,16 @@ void viewscreen::draw_floor_effects(const DrawPlanes& planes, int floor)
 		for (auto& uptr : pworld.weaplist)
 		{
 			walker* w = uptr.get();
-			if (w && !w->dead() && on_plane(*w, plane) &&
+			if (w && !w->dead() &&
 			    draw_walker_trail(*w, this))
 				++n;
 		}
 		if (n > 0)
 			TRACE("effects", "trails floor=%d n=%d", floor, n);
 	}
-	// Dust shaken loose by movers on the floor DIRECTLY ABOVE the camera
-	// falls in this floor's space, under the sprites (a level above in a
-	// stack lies at its offset: its movers fall through the window moved
-	// by it).
+	// Dust shaken loose by movers on the plane DIRECTLY ABOVE the camera
+	// falls in this plane's space, under the sprites (the level above lies
+	// at its offset: its movers fall through the window moved by it).
 	if (dust_on)
 	{
 		const DrawPlane above = planes.at(floor + 1);
@@ -1618,7 +1583,7 @@ void viewscreen::draw_floor_effects(const DrawPlanes& planes, int floor)
 		for (auto& uptr : above.world->oblist)
 		{
 			walker* w = uptr.get();
-			if (w && !w->dead() && on_plane(*w, above) &&
+			if (w && !w->dead() &&
 			    draw_walker_dust(*w, this))
 				++n;
 		}
@@ -1631,8 +1596,8 @@ void viewscreen::draw_floor_effects(const DrawPlanes& planes, int floor)
 
 void viewscreen::draw_floor_effects_post(const DrawPlanes& planes, int floor)
 {
-	// Fire glow reads as light, so it blends OVER the sprites — camera floor
-	// only (a glow composited into a faded floor layer would dim with it).
+	// Fire glow reads as light, so it blends OVER the sprites — camera plane
+	// only (a glow composited into a faded plane's layer would dim with it).
 	// The cfg gate makes "off" cost nothing.
 	if (floor != current_floor_ || !cfg.is_on("effects", "fire_glow"))
 		return;
@@ -1643,7 +1608,7 @@ void viewscreen::draw_floor_effects_post(const DrawPlanes& planes, int floor)
 		for (auto& uptr : list)
 		{
 			walker* w = uptr.get();
-			if (w && !w->dead() && on_plane(*w, plane) &&
+			if (w && !w->dead() &&
 			    draw_walker_fire_glow(*w, this))
 				++n;
 		}
@@ -1661,7 +1626,7 @@ void viewscreen::draw_floor_entities(const DrawPlanes& planes, int floor,
 	// The plane's own lists: a level of a stack, asleep or awake, is drawn
 	// as it stands.
 	const DrawPlane plane = planes.at(floor);
-	// Direct fallback has no whole-floor fade/scale stage. Optional pre/post
+	// Direct fallback has no whole-plane fade/scale stage. Optional pre/post
 	// effects do not all have alpha-aware primitives, so omit them for this
 	// degraded non-camera pass instead of drawing full-brightness artifacts.
 	const bool direct_faded_fallback = alpha < 255 && !layer_active;
@@ -1671,7 +1636,7 @@ void viewscreen::draw_floor_entities(const DrawPlanes& planes, int floor,
 	for (auto& uptr : plane.world->fxlist)
 	{
 		walker* w = uptr.get();
-		if (w && !w->dead() && on_plane(*w, plane))
+		if (w && !w->dead())
 			draw_walker(*w, this, alpha, layer_active);
 	}
 
@@ -1679,7 +1644,7 @@ void viewscreen::draw_floor_entities(const DrawPlanes& planes, int floor,
 	for (auto& uptr : plane.world->oblist)
 	{
 		walker* w = uptr.get();
-		if (w && !w->dead() && on_plane(*w, plane))
+		if (w && !w->dead())
 			draw_walker(*w, this, alpha, layer_active);
 	}
 
@@ -1687,7 +1652,7 @@ void viewscreen::draw_floor_entities(const DrawPlanes& planes, int floor,
 	for (auto& uptr : plane.world->weaplist)
 	{
 		walker* w = uptr.get();
-		if (w && !w->dead() && on_plane(*w, plane))
+		if (w && !w->dead())
 			draw_walker(*w, this, alpha, layer_active);
 	}
 	if (!direct_faded_fallback)

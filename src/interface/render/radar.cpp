@@ -134,28 +134,6 @@ GameWorld& radar_level(const viewscreen* view, LevelRuntimeData& data)
 {
     return (view != nullptr) ? view->shown_level(data.world()) : data.world();
 }
-
-// Which floor's terrain (and blips) the radar should show: the level
-// editor's floor override when active, else the control walker's floor.
-// Single-floor levels always report 0, so the legacy radar path is
-// untouched (pixel-identical).
-short radar_terrain_floor(viewscreen* view, walker* control,
-                          const GameWorld& level)
-{
-    const int floors = level.floor_count();
-    if (floors <= 1)
-        return 0;
-    int f = 0;
-    if (view != nullptr && view->editor_floor_override_ >= 0)
-        f = static_cast<int>(view->editor_floor_override_);
-    else if (control != nullptr)
-        f = static_cast<int>(control->floor());
-    if (f < 0)
-        f = 0;
-    if (f >= floors)
-        f = floors - 1;
-    return static_cast<short>(f);
-}
 } // namespace
 
 // ************************************************************
@@ -282,19 +260,14 @@ short radar::draw(LevelRuntimeData* data)
 	}
 
     walker* control = sanitize_radar_control(viewscreenp, *data);
-	// The level shown, and its floor: the minimap tracks the level and the
-	// floor being played (or edited). Re-bake the terrain bmp only when
-	// either changes — update() is slow — and never on single-floor levels
-	// (radar_terrain_floor pins 0) or for a lone world's level.
+	// The level shown: the minimap tracks the level being played (or
+	// edited). Re-bake the terrain bmp only when it changes — update() is
+	// slow — and never for a lone world's level.
 	GameWorld& shown = radar_level(viewscreenp, *data);
-	const short terrain_floor = radar_terrain_floor(viewscreenp, control, shown);
 	const bool level_changed =
 	    og::mission::level_count(data->world()) > 1 && &shown != bmp_level_;
-	if (level_changed || terrain_floor != bmp_floor_)
-	{
-		bmp_floor_ = terrain_floor;
+	if (level_changed)
 		update(data);
-	}
 	if (control)
 	{
 		radarx = static_cast<short>(control->xpos()/GRID_SIZE - xview/2);
@@ -360,11 +333,6 @@ short radar::draw(LevelRuntimeData* data)
 		    if (ob && ob->hidden() &&
 		        (ob->possess_link() != 0 || control == nullptr ||
 		         ob->team_num() != obteam))
-		        continue;
-		    // Multi-floor: only blip entities on the floor the radar shows
-		    // (the terrain floor baked just above).
-		    if (ob && shown.floor_count() > 1 &&
-		        static_cast<int>(ob->floor()) != static_cast<int>(bmp_floor_))
 		        continue;
             oborder = ob->query_order();
 			const og::RadarBlip* fam_blip =
@@ -528,9 +496,6 @@ short radar::draw(LevelRuntimeData* data)
 		    !(ob->hidden() &&
 		      (control == nullptr || ob->team_num() != obteam)))
 		{
-			if (shown.floor_count() > 1 &&
-			    static_cast<int>(ob->floor()) != static_cast<int>(bmp_floor_))
-				continue;
 			oborder  = ob->query_order();
 			obfamily = ob->family();
 			const og::RadarBlip* fam_blip =
@@ -680,10 +645,6 @@ short radar::draw(LevelRuntimeData* data)
 				if (target->hidden() &&
 				    (control == nullptr || target->team_num() != obteam))
 					continue;
-				if (shown.floor_count() > 1 &&
-				    static_cast<int>(target->floor()) !=
-				        static_cast<int>(bmp_floor_))
-					continue;
 				if (!on_screen(
 				        static_cast<short>((target->xpos() + 1) / GRID_SIZE),
 				        static_cast<short>((target->ypos() + 1) / GRID_SIZE),
@@ -801,22 +762,13 @@ void radar::update(LevelRuntimeData* data)
 		sync_to_grid(data);
 	}
 
-	// Multi-floor: bake the terrain of the floor the radar shows. Fall back
-	// to the base grid when that floor's grid is missing or of a different
-	// size (extents above were derived from the base grid). bmp_floor_ never
-	// leaves 0 on single-floor levels, so this reads the legacy grid there.
-	const PixieData& floor_grid = level.grid_for_floor(bmp_floor_);
-	const bool use_floor_grid = floor_grid.valid()
-	    && static_cast<short>(floor_grid.w) == sizex
-	    && static_cast<short>(floor_grid.h) == sizey;
-	const PixieData& baked_grid =
-	    use_floor_grid ? floor_grid : level.grid;
+	const PixieData& baked_grid = level.grid;
 
-	// Decor plane of the same floor (BASE+DECOR layering): where a cell
-	// carries decor with a defined radar color, the decor wins over the base
-	// tile color (see decor_radar_color). Gated on validity + matching dims,
-	// so no-decor levels bake through exactly the legacy switch below.
-	const PixieData& decor_plane = level.decor_for_floor(bmp_floor_);
+	// Decor plane of the level (BASE+DECOR layering): where a cell carries
+	// decor with a defined radar color, the decor wins over the base tile
+	// color (see decor_radar_color). Gated on validity + matching dims, so
+	// no-decor levels bake through exactly the legacy switch below.
+	const PixieData& decor_plane = level.decor;
 	const bool has_decor = decor_plane.valid()
 	    && static_cast<short>(decor_plane.w) == sizex
 	    && static_cast<short>(decor_plane.h) == sizey;

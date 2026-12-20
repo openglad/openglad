@@ -133,25 +133,23 @@ class viewscreen
 		void display_text(); // put the text to the buffer, if there
 		void shift_text(Sint32 row); // cycle text upward
 		void clear_text(void); // clear all text in buffer
-		// Stacked rendering: draw the planes (draw_planes.h: a world's
-		// stacked floors, or the levels of a mission's stack) bottom-up with
-		// per-plane opacity (the camera plane opaque, planes below fade with
-		// depth, planes above are faint ghosts), interleaving each plane's
-		// tiles + entities so the camera plane occludes lower planes except
-		// through air holes. One plane collapses to one opaque pass
-		// (byte-identical).
+		// Stacked rendering: draw the planes (draw_planes.h: the levels of a
+		// mission's stack) bottom-up with per-plane opacity (the camera plane
+		// opaque, planes below fade with depth, planes above are faint
+		// ghosts), interleaving each plane's tiles + entities so the camera
+		// plane occludes lower planes except through air holes. One plane
+		// collapses to one opaque pass (byte-identical).
 		void draw_floor_entities(const DrawPlanes& planes, int floor, //moved here to fix radar
 		                         unsigned char alpha, bool layer_active);
-		// Floor-glide trigger + suppression ladder: the ONE place (both redraw
-		// overloads call it) that assigns current_floor_ from the control
-		// walker / editor override, starting or advancing the render-only
-		// camera dolly on a classified floor change (Stairs/Fall animate,
-		// Teleport and every suppression rung snap — today's behavior).
-		// vworld is the level the pane draws; in a mission's stack the
-		// camera's plane is that level's place in its stack, and a move to
-		// a stack neighbour glides like a floor change.
+		// Glide trigger + suppression ladder: the ONE place (both redraw
+		// overloads call it) that assigns current_floor_, the camera's plane
+		// (the drawn level's place in its stack), starting or advancing the
+		// render-only camera dolly on a classified move to a stack neighbour
+		// (Stairs/Fall animate, Teleport and every suppression rung snap).
+		// vworld is the level the pane draws; respawn_focus is true while
+		// the pane shows the level a dead hero will stand up in (it snaps).
 		void update_floor_glide(GameWorld& vworld, walker* controlob,
-		                       Sint32 camera_floor_override = -1);
+		                       bool respawn_focus = false);
 		// The level this pane shows (docs/multi-level-design.md section 11),
 		// out of `world`, the world it is drawn from: in the level editor,
 		// the level it edits; the level that holds its character, or for a
@@ -273,40 +271,34 @@ class viewscreen
 			Sint32 xview;
 			Sint32 yview;
 			float interpolation_alpha = 1.0f;
-			// Plane the camera-followed walker is on (its floor, or its level's
-			// place in a mission's stack, 0 = the bottom); the background draws
-			// planes 0..current_floor_ bottom-up (air reveals lower planes) and
-			// draw_floor_entities layers entities the same way. 0 for a single
-			// level.
+			// The camera's plane: the place in its stack of the level the pane
+			// shows (0 = the bottom); the background draws planes
+			// 0..current_floor_ bottom-up (air reveals lower planes) and
+			// draw_floor_entities layers entities the same way. 0 for a level
+			// that is one plane.
 			Sint32 current_floor_ = 0;
 			// The mission index of the level this pane drew last (0 on a lone
 			// world): the level a held camera keeps showing.
 			int shown_level_ = 0;
-		// When >= 0, forces the rendered floor. Set by capture/spectator
-		// cameras. -1 in gameplay (and in the level editor, which shows a
-		// level through editor_level_ below) so the control walker's floor is
-		// used.
-		Sint32 editor_floor_override_ = -1;
 		// True only for the level editor's authoring view: suppresses the
-		// ghosts-off upper-floor shadow pass so the level being edited renders
-		// clean, and play's presentation with it (screen shake, the look-up
-		// hold, stair overlays, the floor glide), and still draws dormant
-		// walkers. Spectator/capture cameras leave this false — they use
-		// editor_floor_override_ for the floor cut but must render the real
-		// gameplay presentation (shadows included).
+		// ghosts-off shadow pass of the planes above so the level being
+		// edited renders clean, and play's presentation with it (screen
+		// shake, the look-up hold, stair overlays, the glide), and still
+		// draws dormant walkers.
 		bool editor_authoring_view_ = false;
 		// The mission index of the level the level editor edits, or -1: the
 		// pane shows that level (shown_level) and draws its stack, and the
 		// minimap follows it. The editor sets it around its draw and its
-		// minimap refreshes only.
+		// minimap refreshes only (and the capture tool around a shot of a
+		// level).
 		int editor_level_ = -1;
 		// Look-up hold (KEY_LOOKUP): true while this viewport's player holds
-		// the key, ADDING the floors above the camera to this frame as faint
-		// alpha ghosts. This hold is the ONLY way to see floors above — there
-		// is no cfg setting for it. It gates nothing else: floors BELOW the
-		// camera always render depth-faded (+ depth-tintable) whether or not
-		// the key is held (see floor_render_alpha). Recomputed at the top of
-		// every redraw; render-only, never fed into the sim.
+		// the key, ADDING the planes above the camera to this frame as faint
+		// alpha ghosts. This hold is the ONLY way to see the levels above —
+		// there is no cfg setting for it. It gates nothing else: planes BELOW
+		// the camera always render depth-faded (+ depth-tintable) whether or
+		// not the key is held (see floor_render_alpha). Recomputed at the top
+		// of every redraw; render-only, never fed into the sim.
 		bool ghost_hold_override_ = false;
 
 		// §4.5 networked follow camera (render-only; stamped by the

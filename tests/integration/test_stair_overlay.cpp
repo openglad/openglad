@@ -387,7 +387,7 @@ TEST_F(StairOverlay, zz_capture_stair_and_lava_scene)
     restore_world(vs);
 }
 
-TEST_F(StairOverlay, overlay_follows_the_camera_floor)
+TEST_F(StairOverlay, overlay_follows_the_camera_level)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);

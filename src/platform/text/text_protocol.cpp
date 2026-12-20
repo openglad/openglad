@@ -45,22 +45,17 @@
 namespace og::ui {
 namespace {
 
-// Where a walker stands, for the protocol's lines: in a mission of several
-// levels the index of the level that holds it ("level"), else its floor
-// ("floor"), as a lone world's lines always said.
-static void json_place(std::ostream& os, const GameWorld& world,
-                       const GameWorld& level, const walker& w)
+// Where a walker stands, for the protocol's lines: the mission index of the
+// level that holds it ("level"; 0 on a lone world).
+static void json_place(std::ostream& os, const GameWorld& level)
 {
-    if (og::mission::level_count(world) > 1)
-        os << ",\"level\":" << og::mission::index_of(level);
-    else
-        os << ",\"floor\":" << w.floor();
+    os << ",\"level\":" << og::mission::index_of(level);
 }
 
-// `world` is the session's world (a mission's root); `level` the level whose
-// lists hold `w` (the world itself on a lone world).
-static void json_entity(std::ostream& os, const GameWorld& world,
-                        const GameWorld& level, const walker* w, int index)
+// `level` is the level whose lists hold `w` (the session's world itself on
+// a lone world).
+static void json_entity(std::ostream& os, const GameWorld& level,
+                        const walker* w, int index)
 {
     // The seat's countdown (the text client's HUD is this state): the same
     // shared model the SDL and curses HUDs read, answered for every living.
@@ -74,7 +69,7 @@ static void json_entity(std::ostream& os, const GameWorld& world,
        << ",\"team\":" << static_cast<int>(w->team_num())
        << ",\"x\":" << w->xpos()
        << ",\"y\":" << w->ypos();
-    json_place(os, world, level, *w);
+    json_place(os, level);
     os << ",\"hp\":" << (w->stats() ? w->stats()->hitpoints() : 0)
        << ",\"max_hp\":" << (w->stats() ? w->stats()->max_hitpoints() : 0)
        << ",\"act\":" << static_cast<int>(w->act_type())
@@ -237,7 +232,7 @@ static void cmd_state(const GameWorld& world)
         for (const GameWorld* level : levels) {
             for (auto& uptr : level->*which) {
                 if (idx > 0) os << ",";
-                json_entity(os, world, *level, uptr.get(), idx++);
+                json_entity(os, *level, uptr.get(), idx++);
             }
         }
     };
@@ -373,9 +368,8 @@ static void cmd_path(GameWorld& world, std::uint32_t eid)
         return;
     }
     GameWorld& level = og::mission::level_holding(world, w);
-    const bool mission = og::mission::level_count(world) > 1;
     os << ",\"x\":" << w->xpos() << ",\"y\":" << w->ypos();
-    json_place(os, world, level, *w);
+    json_place(os, level);
     walker* foe = w->foe();
     if (foe == nullptr)
     {
@@ -388,21 +382,19 @@ static void cmd_path(GameWorld& world, std::uint32_t eid)
     // the link).
     os << ",\"foe\":{\"eid\":" << foe->entity_id()
        << ",\"x\":" << foe->xpos() << ",\"y\":" << foe->ypos();
-    json_place(os, world, level, *foe);
+    json_place(os, level);
     os << "}";
 
     og::mission::LevelScopeInMission in_level(level);
     GameplayPathfindingState* pathing = ensure_pathfinding_state(*current_game);
     std::vector<void*> path;
     float cost = 0.0f;
-    const auto make_state = [](int x, int y, int f) {
+    const auto make_state = [](int x, int y) {
         return reinterpret_cast<void*>(static_cast<intptr_t>(
-            static_cast<intptr_t>(f) * FLOOR_STRIDE +
             (y / GRID_SIZE) * MAP_WIDTH + (x / GRID_SIZE)));
     };
-    pathing->solve_for(w, make_state(w->xpos(), w->ypos(), w->floor()),
-                       make_state(foe->xpos(), foe->ypos(), foe->floor()),
-                       path, cost);
+    pathing->solve_for(w, make_state(w->xpos(), w->ypos()),
+                       make_state(foe->xpos(), foe->ypos()), path, cost);
     os << ",\"path_len\":" << path.size() << ",\"cost\":" << cost
        << ",\"path\":[";
     for (size_t i = 0; i < path.size(); i++)
@@ -410,47 +402,41 @@ static void cmd_path(GameWorld& world, std::uint32_t eid)
         if (i > 0) os << ",";
         os << "[" << GET_STATE_X(path[i]) / GRID_SIZE << ","
            << GET_STATE_Y(path[i]) / GRID_SIZE << ","
-           << (mission ? og::mission::index_of(level)
-                       : static_cast<int>(GET_STATE_FLOOR(path[i])))
-           << "]";
+           << og::mission::index_of(level) << "]";
     }
     os << "]}";
     std::cout << os.str() << "\n";
     std::cout.flush();
 }
 
-// The place the grid and obat commands name: a floor of a lone world, or in
-// a mission of several levels the index of a level (on its one floor, 0).
-// Opens the command's line with the place's key; null when the mission holds
-// no level of that index, the line then closed with an error.
+// The level the grid and obat commands name: the mission index of a level
+// (0 on a lone world). Opens the command's line with the level's key; null
+// when the mission holds no level of that index, the line then closed with
+// an error.
 static GameWorld* place_named(std::ostream& os, GameWorld& world,
-                              std::string_view cmd, int place, int& floor)
+                              std::string_view cmd, int place)
 {
-    const bool mission = og::mission::level_count(world) > 1;
-    GameWorld* const level = mission ? og::mission::level_at(world, place) : &world;
-    floor = mission ? 0 : place;
-    os << "{\"cmd\":\"" << cmd << "\",\"" << (mission ? "level" : "floor")
-       << "\":" << place;
+    GameWorld* const level = og::mission::level_at(world, place);
+    os << "{\"cmd\":\"" << cmd << "\",\"level\":" << place;
     if (level == nullptr)
         os << ",\"error\":\"no such level\"}";
     return level;
 }
 
 // Diagnostic: dump grid tile ids, walker-blind grid passability, and obmap
-// occupancy counts for a rect of cells on one floor (of one level).
+// occupancy counts for a rect of cells of one level.
 static void cmd_grid(GameWorld& world, int place, int x0, int y0, int x1,
                      int y1)
 {
     std::ostringstream os;
-    int floor = 0;
-    GameWorld* const level = place_named(os, world, "grid", place, floor);
+    GameWorld* const level = place_named(os, world, "grid", place);
     if (level == nullptr)
     {
         std::cout << os.str() << "\n";
         std::cout.flush();
         return;
     }
-    const PixieData& g = level->grid_for_floor(static_cast<short>(floor));
+    const PixieData& g = level->grid;
     os << ",\"rows\":[";
     bool first_row = true;
     for (int y = y0; y <= y1 && y < g.h; y++)
@@ -468,13 +454,11 @@ static void cmd_grid(GameWorld& world, int place, int x0, int y0, int x1,
             const int tile = g.data[static_cast<std::size_t>(x + y * g.w)];
             const bool pass = level->query_grid_passable(
                 static_cast<float>(x * GRID_SIZE),
-                static_cast<float>(y * GRID_SIZE), nullptr,
-                static_cast<short>(floor));
+                static_cast<float>(y * GRID_SIZE), nullptr);
             size_t occupancy = 0;
             const std::list<walker*>* pile = level->myobmap != nullptr
                 ? level->myobmap->find_list(static_cast<short>(x * GRID_SIZE),
-                                           static_cast<short>(y * GRID_SIZE),
-                                           static_cast<short>(floor))
+                                           static_cast<short>(y * GRID_SIZE))
                 : nullptr;
             if (pile != nullptr)
                 occupancy = pile->size();
@@ -493,8 +477,7 @@ static void cmd_grid(GameWorld& world, int place, int x0, int y0, int x1,
 static void cmd_obat(GameWorld& world, int place, int cx, int cy)
 {
     std::ostringstream os;
-    int floor = 0;
-    GameWorld* const level = place_named(os, world, "obat", place, floor);
+    GameWorld* const level = place_named(os, world, "obat", place);
     if (level == nullptr)
     {
         std::cout << os.str() << "\n";
@@ -505,8 +488,7 @@ static void cmd_obat(GameWorld& world, int place, int cx, int cy)
        << ",\"cy\":" << cy << ",\"entries\":[";
     const std::list<walker*>* list = level->myobmap != nullptr
         ? level->myobmap->find_list(static_cast<short>(cx * GRID_SIZE),
-                                   static_cast<short>(cy * GRID_SIZE),
-                                   static_cast<short>(floor))
+                                   static_cast<short>(cy * GRID_SIZE))
         : nullptr;
     if (list != nullptr)
     {
@@ -524,7 +506,7 @@ static void cmd_obat(GameWorld& world, int place, int cx, int cy)
                << ",\"order\":" << static_cast<int>(e->query_order())
                << ",\"family\":" << static_cast<int>(e->family())
                << ",\"x\":" << e->xpos() << ",\"y\":" << e->ypos();
-            json_place(os, world, *level, *e);
+            json_place(os, *level);
             os << ",\"dead\":" << (e->dead() ? "true" : "false") << "}";
         }
     }
@@ -546,13 +528,13 @@ static bool run_query(GameWorld& world, const std::string& cmd, std::istream& is
         iss >> eid;
         cmd_path(world, eid);
     } else if (cmd == "grid") {
-        int floor = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-        iss >> floor >> x0 >> y0 >> x1 >> y1;
-        cmd_grid(world, floor, x0, y0, x1, y1);
+        int level = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        iss >> level >> x0 >> y0 >> x1 >> y1;
+        cmd_grid(world, level, x0, y0, x1, y1);
     } else if (cmd == "obat") {
-        int floor = 0, cx = 0, cy = 0;
-        iss >> floor >> cx >> cy;
-        cmd_obat(world, floor, cx, cy);
+        int level = 0, cx = 0, cy = 0;
+        iss >> level >> cx >> cy;
+        cmd_obat(world, level, cx, cy);
     } else {
         return false;
     }

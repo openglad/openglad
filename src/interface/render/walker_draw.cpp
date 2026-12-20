@@ -514,9 +514,8 @@ bool draw_walker(walker& w, viewscreen* view_buf, unsigned char alpha,
 
 	// Delayed spawns: a dormant walker has not entered the world yet, so
 	// gameplay never draws it. The level editor still renders it for authoring
-	// (its authoring view), and so does a floor-override camera.
-	if (w.dormant() && view_buf->editor_floor_override_ < 0 &&
-	    !view_buf->editor_authoring_view_)
+	// (its authoring view).
+	if (w.dormant() && !view_buf->editor_authoring_view_)
 		return false;
 	// A hidden walker (a dug-in skeleton, a ghost riding its host) is drawn
 	// only to its own team, as a dither below; foes and spectator cameras
@@ -659,12 +658,12 @@ bool draw_walker(walker& w, viewscreen* view_buf, unsigned char alpha,
         }
 	}
 	else if (w.stats()->query_bit_flags(BIT_FORESTWALK) &&
-	         (drawn_walker_level(w).smoother_for_floor(w.floor()).query_genre_x_y(draw_x / GRID_SIZE, draw_y / GRID_SIZE) == TYPE_TREES
-	          // Concealing decor (SHRUB): same cell probe; both on the walker's
-	          // own floor. Gated on plane validity, so no-decor levels take the
+	         (drawn_walker_level(w).mysmoother.query_genre_x_y(draw_x / GRID_SIZE, draw_y / GRID_SIZE) == TYPE_TREES
+	          // Concealing decor (SHRUB): same cell probe; both in the walker's
+	          // own level. Gated on plane validity, so no-decor levels take the
 	          // legacy TREES check byte-identically; keeps the draw suppression
 	          // in lockstep with the sim's forestwalk hide (living.cpp).
-	          || drawn_walker_level(w).decor_conceals_at(w.floor(), draw_x / GRID_SIZE, draw_y / GRID_SIZE))
+	          || drawn_walker_level(w).decor_conceals_at(0, draw_x / GRID_SIZE, draw_y / GRID_SIZE))
 	         && !w.stats()->query_bit_flags(BIT_FLYING)
 	         && (w.flight_left() < 1) )
     {
@@ -1029,12 +1028,12 @@ bool draw_walker_tile(walker& w, viewscreen* view_buf)
 			                        0 ); //type of phantom
 	}
 	else if (w.stats()->query_bit_flags(BIT_FORESTWALK) &&
-	         (drawn_walker_level(w).smoother_for_floor(w.floor()).query_genre_x_y(draw_x / GRID_SIZE, draw_y / GRID_SIZE) == TYPE_TREES
-	          // Concealing decor (SHRUB): same cell probe; both on the walker's
-	          // own floor. Gated on plane validity, so no-decor levels take the
+	         (drawn_walker_level(w).mysmoother.query_genre_x_y(draw_x / GRID_SIZE, draw_y / GRID_SIZE) == TYPE_TREES
+	          // Concealing decor (SHRUB): same cell probe; both in the walker's
+	          // own level. Gated on plane validity, so no-decor levels take the
 	          // legacy TREES check byte-identically; keeps the draw suppression
 	          // in lockstep with the sim's forestwalk hide (living.cpp).
-	          || drawn_walker_level(w).decor_conceals_at(w.floor(), draw_x / GRID_SIZE, draw_y / GRID_SIZE))
+	          || drawn_walker_level(w).decor_conceals_at(0, draw_x / GRID_SIZE, draw_y / GRID_SIZE))
 	         && !w.stats()->query_bit_flags(BIT_FLYING)
 	         && (w.flight_left() < 1) )
 		og::runtime::current_session->myscreen_->walkputbuffer( xscreen, yscreen, w.sizex(), w.sizey(),

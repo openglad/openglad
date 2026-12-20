@@ -238,9 +238,9 @@ public:
     // by `scale` about (cx,cy). With pads > 0 (a below floor, scale<1) the
     // layer holds a (w+2*pad_x)x(h+2*pad_y) window at (x,y) that is squeezed
     // onto the FULL viewport, so no black ring remains. Default no-ops for
-    // backends without an off-screen surface. The caller gates these on
-    // floor_count()>1, so single-floor / camera-floor rendering never enters
-    // this path.
+    // backends without an off-screen surface. The caller gates these on a
+    // stack of more than one plane, so a lone level / the camera plane never
+    // enters this path.
     virtual bool floor_layer_begin(Sint32 /*x*/, Sint32 /*y*/, Sint32 /*w*/, Sint32 /*h*/)
     {
         return false;

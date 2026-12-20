@@ -257,8 +257,7 @@ public:
     // Entity search (moved from screen)
     // Return the first foe met by the obmap spiral, with a nearest-scan fallback.
     walker* find_near_foe(walker* ob);
-    // Return the nearest live foe from the full-list scan (floor-blind except
-    // for a flyer on a level with floors, #512).
+    // Return the nearest live foe from the full-list scan.
     walker* find_nearest_foe(walker* ob);
     walker* find_nearest_blood(walker* who);
     walker* find_nearest_player(walker* ob);
@@ -312,7 +311,7 @@ private:
 std::string get_scenario_title(const char* filename);
 
 // Move a fully-loaded world's content into `level`'s attached world: entity
-// lists (with their owned guys), grid + decor + obmap + stacked floors, mode/
+// lists (with their owned guys), grid + decor + obmap, mode/
 // respawn state, the level scalars and stack links, and last its mission (the
 // other levels, each handed the attached world's services, bindings and
 // settings; og::mission::carry_mission). This is LevelRuntimeData::load()'s own
