@@ -28,7 +28,6 @@
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/mission.h>
-#include <openglad/gameplay/mission_exits.h>
 #include <openglad/gameplay/pathfinding_grid.h>
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/statistics.h>
@@ -217,8 +216,9 @@ TEST_F(MissionExits, a_stair_down_moves_to_the_level_below)
     EXPECT_TRUE(on_cell(a, 8, 8));
     EXPECT_EQ(&lower, where(b)) << "a body on the landing does not stop the descent";
     EXPECT_TRUE(on_cell(b, 19, 7)) << "nudged: ring 1, first in row order";
-    EXPECT_FALSE(blocker->xpos() < b->xpos() + b->sizex() && b->xpos() < blocker->xpos() + 16 &&
-                 blocker->ypos() < b->ypos() + b->sizey() && b->ypos() < blocker->ypos() + 16)
+    EXPECT_TRUE(on_cell(blocker, 20, 8));
+    MissionLevelScope in_lower(lower);
+    EXPECT_TRUE(lower.query_object_passable(b->xpos(), b->ypos(), b))
         << "the arrival never overlaps the body on the landing";
 }
 
@@ -480,8 +480,7 @@ TEST_F(MissionExits, a_fall_with_nothing_clear_below_hovers_and_tries_again_afte
         ASSERT_EQ(&root(), where(a)) << "nowhere to land: it hovers on its air (tick " << t << ")";
         ASSERT_FALSE(a->dead());
     }
-    // The last refusal was on tick 22; the floor below clears.
-    tick();
+    // Refused on ticks 1, 8, 15 and 22; then the level below clears.
     ASSERT_EQ(TransferOutcome::Refused, mission().last_outcome(a->entity_id()));
     fill(lower, PIX_GRASS1);
     tick(6);
@@ -563,7 +562,8 @@ TEST_F(MissionExits, a_fall_of_two_levels_costs_fifteen_percent_in_the_level_it_
 
     const std::vector<og::sim::Event> events = tw.events.drain();
     const auto clang = std::find_if(events.begin(), events.end(), [](const og::sim::Event& e) {
-        return e.kind == og::sim::EventKind::PlaySound && e.a == SOUND_CLANG;
+        return e.kind == og::sim::EventKind::PlaySound &&
+               e.a == static_cast<std::uint32_t>(SOUND_CLANG);
     });
     ASSERT_NE(events.end(), clang) << "a charged landing sounds";
     EXPECT_EQ(2, clang->level) << "the landing is settled in the level it lands in";
@@ -669,17 +669,19 @@ TEST_F(MissionExits, air_with_no_level_below_is_a_pit_even_for_the_invulnerable)
     walker* a = hero(root(), 7, 7);
     a->set_invulnerable_left(200);
     paint(root(), 7, 7, PIX_AIR);
+    walker* b = hero(root(), 12, 9);
+    paint(root(), 12, 7, PIX_AIR);
 
     tick();
     EXPECT_TRUE(a->dead()) << "the entry level has a level above and none below: its air is a pit";
     EXPECT_TRUE(a->damage_numbers.empty()) << "a pit is no damage";
+    ASSERT_FALSE(b->dead()) << "b stands on ground";
 
     // A link to a level that is not in the mission leads nowhere either.
     upper.below_link = GameWorld::StackLink{};
     root().above_link = GameWorld::StackLink{};
     root().below_link = GameWorld::StackLink{40, 0, 0};
-    walker* b = hero(root(), 12, 7);
-    paint(root(), 12, 7, PIX_AIR);
+    put(b, 12, 7);
     tick();
     EXPECT_TRUE(b->dead());
 }
@@ -758,7 +760,7 @@ TEST_F(MissionExits, an_arrival_outside_the_target_grid_is_refused)
     tick();
     EXPECT_EQ(&root(), where(a)) << "(45, 7) is off the 40-wide level below: nothing is clear";
     EXPECT_FALSE(a->dead()) << "it hovers";
-    EXPECT_TRUE(mission().transfers().empty());
+    EXPECT_EQ(TransferOutcome::None, mission().last_outcome(a->entity_id())) << "nothing was queued";
 
     root().below_link.dx = 0;
     lower.above_link.dx = 0;
@@ -852,7 +854,6 @@ TEST_F(MissionExits, air_and_stairs_are_plain_ground_in_a_level_with_no_stack_li
         EXPECT_FALSE(w->dead()) << "no stack link: no pit";
         EXPECT_EQ(&root(), where(w)) << "no stack link: no stairs";
     }
-    EXPECT_TRUE(mission().transfers().empty());
 }
 
 TEST_F(MissionExits, a_walker_with_a_move_already_queued_takes_no_exit_that_tick)
