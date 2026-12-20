@@ -562,6 +562,136 @@ TEST_F(LevelFileIoCoverage, tower_skim_rejects_every_torn_record_shape)
     EXPECT_TRUE(og::data::tower_floor_files_exist(two_floor_id));
 }
 
+// A version-11 or -12 record for the tower's presence check: no objects, no
+// description, `floors` floors. A version-12 record goes on with its decor
+// flag and its stack links (tower_tail).
+std::vector<std::uint8_t> tower_record(std::uint8_t version, std::uint8_t floors)
+{
+    std::vector<std::uint8_t> bytes = tower_v10_header();
+    bytes[3] = version;
+    append_native(bytes, std::int16_t{0}); // no objects
+    bytes.push_back(0);                    // no description lines
+    bytes.push_back(floors);
+    return bytes;
+}
+
+// The tail of a version-12 record of one floor: its decor flag, then the
+// links below and above (level, dx, dy each; level 0 is no link).
+std::vector<std::uint8_t> tower_tail(std::vector<std::uint8_t> bytes,
+                                     std::int16_t below, std::int16_t above)
+{
+    bytes.push_back(0); // no decor plane
+    for (const std::int16_t value : {below, std::int16_t{0}, std::int16_t{0},
+                                     above, std::int16_t{0}, std::int16_t{0}})
+        append_native(bytes, value);
+    return bytes;
+}
+
+// A tower floor's files are its mission: the presence check reads a version
+// 11 or 12 tail whole (the decor flags, the stack links) and follows every
+// link of every level it finds, each level once, so every level the links
+// reach must have its whole file set too.
+TEST_F(LevelFileIoCoverage, tower_presence_reads_the_tail_and_follows_every_stack_link)
+{
+    constexpr int kEntry = 9501;
+    constexpr int kUpper = 9502;
+    constexpr int kTop = 9503;
+    const auto fss = [this](int id) {
+        return user_ / "scen" / ("scen" + std::to_string(id) + ".fss");
+    };
+    const auto grid = [this](int id) {
+        return user_ / "pix" / ("scen" + std::to_string(id) + ".png");
+    };
+    ScopedFilesAbsent files({fss(kEntry), grid(kEntry), fss(kUpper), grid(kUpper),
+                             fss(kTop), grid(kTop)});
+    ASSERT_TRUE(files.ready());
+    ASSERT_TRUE(write_bytes(grid(kEntry), {0x89}));
+    const auto entry_reads = [&](const std::vector<std::uint8_t>& bytes) {
+        EXPECT_TRUE(write_bytes(fss(kEntry), bytes));
+        return og::data::tower_floor_files_exist(kEntry);
+    };
+
+    // Version 11: a decor flag per floor follows the floor count.
+    std::vector<std::uint8_t> bytes = tower_record(11, 1);
+    EXPECT_FALSE(entry_reads(bytes)) << "a version-11 record without its decor flag";
+    bytes.push_back(0);
+    EXPECT_TRUE(entry_reads(bytes));
+
+    // Version 12: one floor, its decor flag, then six link fields.
+    bytes = tower_record(12, 1);
+    bytes.push_back(0);
+    EXPECT_FALSE(entry_reads(bytes)) << "a version-12 record without its links";
+    append_native(bytes, std::int16_t{0});
+    append_native(bytes, std::int16_t{0});
+    append_native(bytes, std::int16_t{0});
+    EXPECT_FALSE(entry_reads(bytes)) << "a version-12 record with half its links";
+    EXPECT_TRUE(entry_reads(tower_tail(tower_record(12, 1), 0, 0)));
+    std::vector<std::uint8_t> two_floors = tower_record(12, 2);
+    two_floors.push_back(0); // the second floor's decor flag
+    EXPECT_FALSE(entry_reads(tower_tail(two_floors, 0, 0)))
+        << "a version-12 file holds one floor, as the loader insists";
+
+    // The link above names the upper story: absent until its files are.
+    EXPECT_FALSE(entry_reads(tower_tail(tower_record(12, 1), 0, kUpper)))
+        << "a level the entry level's link names has no file";
+    ASSERT_TRUE(write_bytes(fss(kUpper), tower_tail(tower_record(12, 1), kEntry, 0)));
+    EXPECT_FALSE(og::data::tower_floor_files_exist(kEntry)) << "nor a grid";
+    ASSERT_TRUE(write_bytes(grid(kUpper), {}));
+    EXPECT_FALSE(og::data::tower_floor_files_exist(kEntry)) << "a zero-byte grid";
+    ASSERT_TRUE(write_bytes(grid(kUpper), {0x89}));
+    EXPECT_TRUE(og::data::tower_floor_files_exist(kEntry))
+        << "every level of the floor has its files; the link back is followed once";
+    ASSERT_TRUE(write_bytes(fss(kUpper), tower_record(12, 1)));
+    EXPECT_FALSE(og::data::tower_floor_files_exist(kEntry))
+        << "the upper story's level file is torn";
+
+    // The upper story's own link above is followed too.
+    ASSERT_TRUE(write_bytes(fss(kUpper), tower_tail(tower_record(12, 1), kEntry, kTop)));
+    EXPECT_FALSE(og::data::tower_floor_files_exist(kEntry))
+        << "the top story the upper story's link names has no file";
+    ASSERT_TRUE(write_bytes(fss(kTop), tower_tail(tower_record(12, 1), kUpper, 0)));
+    ASSERT_TRUE(write_bytes(grid(kTop), {0x89}));
+    EXPECT_TRUE(og::data::tower_floor_files_exist(kEntry));
+}
+
+// The delete reads the floor's levels before it removes anything and takes
+// every one the stack links reach, with every grid and plane of each; a level
+// no link reaches stays.
+TEST_F(LevelFileIoCoverage, tower_delete_takes_every_level_the_stack_links_reach)
+{
+    constexpr int kEntry = 9511;
+    constexpr int kUpper = 9512;
+    constexpr int kTop = 9513;
+    constexpr int kApart = 9514;
+    const auto fss = [this](int id) {
+        return user_ / "scen" / ("scen" + std::to_string(id) + ".fss");
+    };
+    const auto pix = [this](int id, std::string_view suffix) {
+        return user_ / "pix" / ("scen" + std::to_string(id) + std::string(suffix) + ".png");
+    };
+    ScopedFilesAbsent files({fss(kEntry), pix(kEntry, ""), fss(kUpper), pix(kUpper, ""),
+                             pix(kUpper, "_d0"), fss(kTop), pix(kTop, ""), fss(kApart),
+                             pix(kApart, "")});
+    ASSERT_TRUE(files.ready());
+    ASSERT_TRUE(write_bytes(fss(kEntry), tower_tail(tower_record(12, 1), 0, kUpper)));
+    ASSERT_TRUE(write_bytes(fss(kUpper), tower_tail(tower_record(12, 1), kEntry, kTop)));
+    ASSERT_TRUE(write_bytes(fss(kTop), tower_tail(tower_record(12, 1), kUpper, 0)));
+    ASSERT_TRUE(write_bytes(fss(kApart), tower_tail(tower_record(12, 1), 0, 0)));
+    for (const fs::path& path : {pix(kEntry, ""), pix(kUpper, ""), pix(kUpper, "_d0"),
+                                 pix(kTop, ""), pix(kApart, "")})
+        ASSERT_TRUE(write_bytes(path, {0x89}));
+    ASSERT_TRUE(og::data::tower_floor_files_exist(kEntry));
+
+    EXPECT_TRUE(og::data::delete_tower_floor_files(kEntry));
+    for (const fs::path& path : {fss(kEntry), pix(kEntry, ""), fss(kUpper), pix(kUpper, ""),
+                                 pix(kUpper, "_d0"), fss(kTop), pix(kTop, "")})
+        EXPECT_FALSE(fs::exists(path)) << path;
+    EXPECT_TRUE(fs::exists(fss(kApart))) << "a level no link reaches stays";
+    EXPECT_TRUE(fs::exists(pix(kApart, "")));
+    EXPECT_FALSE(og::data::delete_tower_floor_files(kEntry))
+        << "nothing of the floor is left to remove";
+}
+
 // A tower floor whose .fss is present and non-empty but cannot be opened
 // (no read permission) reads as ABSENT, so ensure_floor_files regenerates
 // it instead of trusting a floor count it could not read. Paired control:

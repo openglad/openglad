@@ -1,12 +1,14 @@
 /* Headless unit tests for the Tower Climb floor generator (WP-5).
  *
  * Covers: floor_seed purity, the §5.6 ramp knob table, the (run_seed, N) ->
- * byte-identical .fss + PNG determinism contract (generate-twice compare —
- * this contract IS the future MP door), the audit sweep over floors 1-60 x
- * 3 run seeds (the recipe's coverage engine), the T0 fallback path, the
- * headless reload self-check (westlands pattern), the open-stairs briefing
- * consistency, and the D7 .glad member-list invariant (the shipped package
- * carries the Gate ONLY — ids >= 701 would shadow and freeze a run).
+ * byte-identical .fss + PNG determinism contract over every level of the
+ * floor (generate-twice compare — this contract IS the future MP door), the
+ * audit sweep over floors 1-60 x 3 run seeds (the recipe's coverage engine),
+ * the T0 fallback path, the headless reload self-check (westlands pattern),
+ * a floor of several stories written and loaded as a mission, the
+ * open-stairs briefing consistency, and the D7 .glad member-list invariant
+ * (the shipped package carries the Gate ONLY — ids >= 701 would shadow and
+ * freeze a run).
  * All byte/tick driven — no wall-clock timing.
  */
 #include <gtest/gtest.h>
@@ -17,6 +19,7 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/mapgen/builders.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/resources/filesystem.h>
@@ -32,6 +35,7 @@
 #include <list>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 // The staged-assets dir next to the running binary (unit_main links the
@@ -45,14 +49,21 @@ namespace fs = std::filesystem;
 using og::tower::build_tower_floor;
 using og::tower::floor_seed;
 using og::tower::generate_tower_floor_to_user_dir;
+using og::tower::storey_level;
+using og::tower::TowerFloorBuild;
 using og::tower::TowerFloorReport;
 
 // Remove every possibly-left tower floor file (tests generate sparse ids,
-// so the contiguous run-start prune shape is not enough here).
+// so the contiguous run-start prune shape is not enough here), the levels of
+// the upper stories included even when their floor's entry level is gone.
 void prune_all_floors()
 {
-    for (int id = og::kTowerFirstFloorLevel; id <= 760; ++id)
-        (void)og::data::delete_tower_floor_files(id);
+    for (int floor = 1; floor <= 60; ++floor)
+    {
+        (void)og::data::delete_tower_floor_files(og::kTowerGateLevel + floor);
+        for (const int storey : {1, 2})
+            (void)og::data::delete_tower_floor_files(storey_level(floor, storey));
+    }
 }
 
 std::vector<unsigned char> file_bytes(const fs::path& p)
@@ -62,22 +73,35 @@ std::vector<unsigned char> file_bytes(const fs::path& p)
                                       std::istreambuf_iterator<char>());
 }
 
-// Snapshot every artifact of floor N: the .fss plus all grid/decor PNGs.
-std::map<std::string, std::vector<unsigned char>> floor_artifacts(int id)
+// Snapshot every artifact of floor N: for its entry level and the levels of
+// its upper stories, the .fss plus all grid/decor PNGs.
+std::map<std::string, std::vector<unsigned char>> floor_artifacts(int floor)
 {
     std::map<std::string, std::vector<unsigned char>> out;
     const fs::path user(get_user_path());
-    const fs::path fss = user / "scen" / std::format("scen{}.fss", id);
-    if (fs::exists(fss))
-        out[fss.filename().string()] = file_bytes(fss);
-    const std::string grid = std::format("scen{:04d}", id);
-    std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(user / "pix", ec))
+    for (const int level : {og::kTowerGateLevel + floor, storey_level(floor, 1),
+                            storey_level(floor, 2)})
     {
-        const std::string name = entry.path().filename().string();
-        if (name.rfind(grid, 0) == 0)
-            out[name] = file_bytes(entry.path());
+        const fs::path fss = user / "scen" / std::format("scen{}.fss", level);
+        if (fs::exists(fss))
+            out[fss.filename().string()] = file_bytes(fss);
+        const std::string grid = og::data::level_grid_name(level);
+        std::error_code ec;
+        for (const auto& entry : fs::directory_iterator(user / "pix", ec))
+        {
+            const std::string name = entry.path().filename().string();
+            if (name.rfind(grid, 0) == 0)
+                out[name] = file_bytes(entry.path());
+        }
     }
+    return out;
+}
+
+std::string joined(const std::vector<std::string>& lines)
+{
+    std::string out;
+    for (const std::string& line : lines)
+        out += line + "\n";
     return out;
 }
 
@@ -156,18 +180,20 @@ TEST_F(TowerFloorGenTest, generate_twice_byte_identical)
             generate_tower_floor_to_user_dir(kRunSeed, floor_number);
         ASSERT_TRUE(first.written);
         ASSERT_TRUE(og::data::tower_floor_files_exist(id));
-        const auto bytes_a = floor_artifacts(id);
+        const auto bytes_a = floor_artifacts(floor_number);
         ASSERT_TRUE(bytes_a.count(std::format("scen{}.fss", id)) == 1);
         ASSERT_GE(bytes_a.size(), 2u) << "expected the .fss plus >= 1 PNG";
 
         ASSERT_TRUE(og::data::delete_tower_floor_files(id));
         ASSERT_FALSE(og::data::tower_floor_files_exist(id));
+        ASSERT_TRUE(floor_artifacts(floor_number).empty())
+            << "the delete takes every level of the floor";
 
         const TowerFloorReport second =
             generate_tower_floor_to_user_dir(kRunSeed, floor_number);
         ASSERT_TRUE(second.written);
         EXPECT_EQ(first.attempts, second.attempts);
-        const auto bytes_b = floor_artifacts(id);
+        const auto bytes_b = floor_artifacts(floor_number);
 
         ASSERT_EQ(bytes_a.size(), bytes_b.size());
         for (const auto& [name, bytes] : bytes_a)
@@ -181,12 +207,11 @@ TEST_F(TowerFloorGenTest, generate_twice_byte_identical)
 
 TEST_F(TowerFloorGenTest, different_run_seed_differs)
 {
-    const int id = og::kTowerGateLevel + 1;
     ASSERT_TRUE(generate_tower_floor_to_user_dir(1u, 1).written);
-    const auto bytes_a = floor_artifacts(id);
+    const auto bytes_a = floor_artifacts(1);
     prune_all_floors();
     ASSERT_TRUE(generate_tower_floor_to_user_dir(2u, 1).written);
-    const auto bytes_b = floor_artifacts(id);
+    const auto bytes_b = floor_artifacts(1);
     EXPECT_NE(bytes_a, bytes_b)
         << "different run seeds produced byte-identical floors";
 }
@@ -205,11 +230,8 @@ TEST(TowerAuditSweep, floors_1_to_60_x3_seeds_build_clean)
             bool clean = false;
             for (int attempt = 0; attempt < 4 && !clean; ++attempt)
             {
-                GameWorld world(0);
-                std::list<std::string> description;
                 const std::vector<std::string> failures =
-                    build_tower_floor(world, description, run_seed, f,
-                                      attempt);
+                    build_tower_floor(run_seed, f, attempt).audit_failures;
                 if (failures.empty())
                 {
                     clean = true;
@@ -220,13 +242,8 @@ TEST(TowerAuditSweep, floors_1_to_60_x3_seeds_build_clean)
                     break;
                 }
                 if (attempt == 3)
-                {
-                    std::string joined;
-                    for (const std::string& e : failures)
-                        joined += e + "\n";
-                    ADD_FAILURE()
-                        << "even the T0 fallback failed audits:\n" << joined;
-                }
+                    ADD_FAILURE() << "even the T0 fallback failed audits:\n"
+                                  << joined(failures);
             }
             EXPECT_TRUE(clean);
         }
@@ -245,16 +262,12 @@ TEST(TowerFallback, t0_fallback_is_audit_clean)
     for (const int f : {2, 16, 30})
     {
         SCOPED_TRACE("floor " + std::to_string(f));
-        GameWorld world(0);
-        std::list<std::string> description;
-        const std::vector<std::string> failures =
-            build_tower_floor(world, description, 0xBADF00Du, f,
-                              /*attempt=*/3);
-        std::string joined;
-        for (const std::string& e : failures)
-            joined += e + "\n";
-        EXPECT_TRUE(failures.empty()) << joined;
-        EXPECT_LE(world.floor_count(), 2) << "fallback keeps it simple";
+        const TowerFloorBuild build =
+            build_tower_floor(0xBADF00Du, f, /*attempt=*/3);
+        ASSERT_NE(nullptr, build.root);
+        EXPECT_TRUE(build.audit_failures.empty()) << joined(build.audit_failures);
+        EXPECT_LE(og::mission::level_count(*build.root), 2)
+            << "fallback keeps it simple";
 
         // Re-deriving a configured entity restores the FAMILY'S OWN row:
         // set_derived_stats re-reads speed, sight, damage and fire rate for
@@ -262,20 +275,17 @@ TEST(TowerFallback, t0_fallback_is_audit_clean)
         // ones the entity already had. Pick a deliberately non-soldier foe —
         // a wrong-row regression (hard-coded FAMILY_SOLDIER) is invisible on
         // a soldier.
-        walker* entity = nullptr;
-        for (const auto& uptr : world.oblist)
-        {
-            walker* const candidate = uptr.get();
-            if (candidate != nullptr &&
-                candidate->query_order() == Order::Living &&
-                candidate->family() != FAMILY_SOLDIER)
-            {
-                entity = candidate;
-                break;
-            }
-        }
+        walker* const entity = og::mission::find_object(
+            *build.root, [](const walker& candidate) {
+                return candidate.query_order() == Order::Living &&
+                       candidate.family() != FAMILY_SOLDIER;
+            });
         ASSERT_NE(nullptr, entity)
             << "the fallback floor must place a non-soldier living";
+        // The level of the floor the entity stands on configures it.
+        GameWorld* const level = og::mission::level_of(*entity);
+        ASSERT_NE(nullptr, level);
+        GameWorld& world = *level;
         const Order order = entity->query_order();
         const int family = entity->family();
         const PixieData* const graphics =
@@ -317,19 +327,15 @@ TEST(TowerAuditContext, build_leaves_the_ambient_context_world_as_it_found_it)
     ASSERT_NE(nullptr, current_game) << "the unit harness installs a context";
     GameWorld* const before = current_game->world;
 
-    GameWorld world(0);
-    std::list<std::string> description;
-    const std::vector<std::string> failures =
-        build_tower_floor(world, description, 4242u, 7, /*attempt=*/0);
+    const TowerFloorBuild build = build_tower_floor(4242u, 7, /*attempt=*/0);
+    ASSERT_NE(nullptr, build.root);
 
     EXPECT_EQ(before, current_game->world)
         << "run_audits must leave the ambient context's world as it found it";
-    EXPECT_NE(&world, current_game->world)
-        << "the scratch world must not be left installed";
-    std::string joined;
-    for (const std::string& e : failures)
-        joined += e + "\n";
-    EXPECT_TRUE(failures.empty()) << joined;
+    for (int index = 0; index < og::mission::level_count(*build.root); ++index)
+        EXPECT_NE(og::mission::level_at(*build.root, index), current_game->world)
+            << "no level of the built floor may be left installed";
+    EXPECT_TRUE(build.audit_failures.empty()) << joined(build.audit_failures);
 }
 
 // --- Reload self-check (westlands pattern: LevelRuntimeData + headless hooks).
@@ -345,9 +351,9 @@ TEST_F(TowerFloorGenTest, generated_floor_reloads_headlessly)
 
     EXPECT_EQ("Floor 1", world.title);
     EXPECT_NE(0, world.type & GameWorld::TYPE_TOWER);
-    EXPECT_GE(world.floor_count(), 1);
-    for (int f = 0; f < world.floor_count(); ++f)
-        EXPECT_TRUE(world.grid_for_floor(f).valid()) << "floor " << f;
+    for (int index = 0; index < og::mission::level_count(world); ++index)
+        EXPECT_TRUE(og::mission::level_at(world, index)->grid.valid())
+            << "level " << index;
 
     ASSERT_FALSE(fx.level.description.empty());
     for (const std::string& line : fx.level.description)
@@ -356,47 +362,148 @@ TEST_F(TowerFloorGenTest, generated_floor_reloads_headlessly)
     int starts = 0;
     int livings = 0;
     int generators = 0;
-    for (const auto& uptr : world.oblist)
-    {
-        walker* ob = uptr.get();
-        if (ob == nullptr)
-            continue;
-        if (ob->query_order() == Order::Special &&
-            ob->family() == FAMILY_RESERVED_TEAM && ob->team_num() == 0)
+    og::mission::for_each_object(world, [&](walker& ob) {
+        if (ob.query_order() == Order::Special &&
+            ob.family() == FAMILY_RESERVED_TEAM && ob.team_num() == 0)
             ++starts;
-        else if (ob->query_order() == Order::Living)
+        else if (ob.query_order() == Order::Living)
         {
             ++livings;
-            EXPECT_TRUE(ob->team_num() == 2 || ob->team_num() == 3)
+            EXPECT_TRUE(ob.team_num() == 2 || ob.team_num() == 3)
                 << "foes climb on teams 2/3 (never the hold-post teams 0/1)";
         }
-        else if (ob->query_order() == Order::Generator)
+        else if (ob.query_order() == Order::Generator)
             ++generators;
-    }
+    });
     EXPECT_EQ(10, starts) << "the crew deploys onto 10 markers";
     EXPECT_GT(livings, 0);
     EXPECT_LE(livings + 8 * generators, 120) << "MAXOBS Frenzy budget";
 
     int exits = 0;
-    for (const auto& uptr : world.fxlist)
-    {
-        walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Treasure &&
-            ob->family() == FAMILY_EXIT)
+    for (const GameWorld* level : og::mission::levels(world))
+        for (const auto& uptr : level->fxlist)
         {
-            ++exits;
-            EXPECT_EQ(og::kTowerGateLevel + 2, ob->stats()->level())
-                << "the exit chains to the NEXT floor id";
+            walker* ob = uptr.get();
+            if (ob != nullptr && ob->query_order() == Order::Treasure &&
+                ob->family() == FAMILY_EXIT)
+            {
+                ++exits;
+                EXPECT_EQ(og::kTowerGateLevel + 2, ob->stats()->level())
+                    << "the exit chains to the NEXT floor id";
+            }
         }
-    }
     EXPECT_EQ(1, exits);
 
     // Round-trip footing: the audit passes on the RELOADED world too.
     const auto footing = og::mapgen::audit_footing(world);
-    std::string joined;
-    for (const std::string& e : footing)
-        joined += e + "\n";
-    EXPECT_TRUE(footing.empty()) << joined;
+    EXPECT_TRUE(footing.empty()) << joined(footing);
+}
+
+// --- A floor of several stories is a mission (docs/multi-level-design.md 3.5).
+
+// Its first story is the entry level 700 + N; each story above it is an
+// interior level 10000 + 2N + (story - 1) with a grid of its own, linked to
+// the story under it at offset 0 (the stairs line up); the start markers
+// stand on the entry level and the exit to the next floor on the top story.
+// Paired control: a floor of one story is the lone level it always was.
+TEST_F(TowerFloorGenTest, a_floor_of_several_stories_is_written_and_loaded_as_a_mission)
+{
+    constexpr std::uint32_t kRunSeed = 42u;
+    constexpr int kFloor = 16; // a Spires floor of three stories on this seed
+    const int entry = og::kTowerGateLevel + kFloor;
+    ASSERT_EQ(10032, storey_level(kFloor, 1));
+    ASSERT_EQ(10033, storey_level(kFloor, 2));
+    ASSERT_TRUE(generate_tower_floor_to_user_dir(kRunSeed, kFloor).written);
+
+    const fs::path user(get_user_path());
+    const std::vector<std::pair<int, std::string>> files = {
+        {entry, "scen0716"}, {10032, "lv10032"}, {10033, "lv10033"}};
+    for (const auto& [level, grid] : files)
+    {
+        SCOPED_TRACE("level " + std::to_string(level));
+        EXPECT_TRUE(fs::exists(user / "scen" / std::format("scen{}.fss", level)));
+        EXPECT_TRUE(fs::exists(user / "pix" / (grid + ".png")));
+        EXPECT_FALSE(fs::exists(user / "pix" / (grid + "_f1.png")))
+            << "every level of the mission is a level of one floor";
+    }
+    EXPECT_TRUE(og::data::tower_floor_files_exist(entry));
+
+    {
+        westlands_fixture::LoadedWestlandsLevel fx(entry, 42u);
+        ASSERT_TRUE(fx.loaded) << "the floor's mission must load from the user path";
+        GameWorld& root = fx.world();
+        ASSERT_EQ(3, og::mission::level_count(root));
+        GameWorld& first = *og::mission::level_at(root, 0);
+        GameWorld& second = *og::mission::level_at(root, 1);
+        GameWorld& third = *og::mission::level_at(root, 2);
+        EXPECT_EQ(&root, &first) << "the entry level is the mission's root";
+        EXPECT_EQ(entry, first.id);
+        EXPECT_EQ(10032, second.id);
+        EXPECT_EQ(10033, third.id);
+
+        EXPECT_EQ("Floor 16", first.title);
+        EXPECT_EQ("Floor 16 (level 2)", second.title);
+        EXPECT_EQ("Floor 16 (level 3)", third.title);
+        EXPECT_EQ(0, first.type & GameWorld::TYPE_INTERIOR);
+        for (const GameWorld* level : {&first, &second, &third})
+        {
+            SCOPED_TRACE("level " + std::to_string(level->id));
+            EXPECT_NE(0, level->type & GameWorld::TYPE_TOWER);
+            if (level != &first)
+                EXPECT_NE(0, level->type & GameWorld::TYPE_INTERIOR);
+        }
+
+        const auto expect_link = [](const GameWorld::StackLink& link, int level_id) {
+            EXPECT_EQ(level_id, link.level_id);
+            EXPECT_EQ(0, link.dx);
+            EXPECT_EQ(0, link.dy);
+        };
+        EXPECT_FALSE(first.below_link.present());
+        expect_link(first.above_link, 10032);
+        expect_link(second.below_link, entry);
+        expect_link(second.above_link, 10033);
+        expect_link(third.below_link, 10032);
+        EXPECT_FALSE(third.above_link.present());
+
+        const auto starts_on = [](const GameWorld& level) {
+            int starts = 0;
+            for (const auto& uptr : level.oblist)
+                if (uptr != nullptr && uptr->query_order() == Order::Special &&
+                    uptr->family() == FAMILY_RESERVED_TEAM && uptr->team_num() == 0)
+                    ++starts;
+            return starts;
+        };
+        const auto exits_on = [](const GameWorld& level) {
+            std::vector<int> destinations;
+            for (const auto& uptr : level.fxlist)
+                if (uptr != nullptr && uptr->query_order() == Order::Treasure &&
+                    uptr->family() == FAMILY_EXIT)
+                    destinations.push_back(uptr->stats()->level());
+            return destinations;
+        };
+        EXPECT_EQ(10, starts_on(first)) << "the crew deploys on the first story";
+        EXPECT_EQ(0, starts_on(second));
+        EXPECT_EQ(0, starts_on(third));
+        EXPECT_TRUE(exits_on(first).empty());
+        EXPECT_TRUE(exits_on(second).empty());
+        EXPECT_EQ(std::vector<int>{og::kTowerGateLevel + kFloor + 1}, exits_on(third))
+            << "the top story's exit leads to the next floor";
+
+        EXPECT_EQ("F16: 1/3", floor_hud_label(first, 0));
+        EXPECT_EQ("F16: 2/3", floor_hud_label(second, 0));
+        EXPECT_EQ("F16: 3/3", floor_hud_label(third, 0));
+    }
+
+    // The control: floor 1 has one story, and is written as one level.
+    ASSERT_TRUE(generate_tower_floor_to_user_dir(kRunSeed, 1).written);
+    EXPECT_FALSE(fs::exists(user / "scen" /
+                            std::format("scen{}.fss", storey_level(1, 1))));
+    westlands_fixture::LoadedWestlandsLevel lone(og::kTowerGateLevel + 1, 42u);
+    ASSERT_TRUE(lone.loaded);
+    EXPECT_EQ(1, og::mission::level_count(lone.world()));
+    EXPECT_FALSE(og::mission::has_stack_link(lone.world()));
+    EXPECT_EQ(0, lone.world().type & GameWorld::TYPE_INTERIOR);
+    EXPECT_EQ("FLR: 1", floor_hud_label(lone.world(), 0));
 }
 
 // --- Open-stairs floors and their briefing line agree. -------------------------
@@ -407,12 +514,12 @@ TEST(TowerOpenStairs, type_bit_and_briefing_agree_and_boss_floors_never_open)
     for (int f = 1; f <= 20; ++f)
     {
         SCOPED_TRACE("floor " + std::to_string(f));
-        GameWorld world(0);
-        std::list<std::string> description;
-        (void)build_tower_floor(world, description, 42u, f, /*attempt=*/0);
+        const TowerFloorBuild build = build_tower_floor(42u, f, /*attempt=*/0);
+        ASSERT_NE(nullptr, build.root);
+        const GameWorld& world = *build.root;
         const bool open = (world.type & SCEN_TYPE_CAN_EXIT) != 0;
         bool announced = false;
-        for (const std::string& line : description)
+        for (const std::string& line : build.description)
             if (line == "The stairs stand open.")
                 announced = true;
         EXPECT_EQ(open, announced);
