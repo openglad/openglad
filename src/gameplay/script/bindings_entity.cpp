@@ -415,56 +415,6 @@ int m_setworldxy(lua_State* L)
     return 0;
 }
 
-// The level of the running mission whose number a script names; a number
-// that names no level of it is a script error that names the binding.
-GameWorld& mission_level(lua_State* L, lua_Integer level_id, const char* who)
-{
-    GameWorld* world = world_arg(L);
-    GameWorld* level = nullptr;
-    // rule: A level number a script hands og.in_level, og.level_awake or w:send_to_level must be
-    //   the number of a level of the running mission (a lone level is a mission of one); any other
-    //   number, one too large for a level number included, is a script error naming the binding
-    //   and the number.
-    // tests: MissionScripts.a_number_outside_the_mission_is_a_script_error_for_every_level_binding
-    // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
-    if (level_id >= std::numeric_limits<int>::min() && level_id <= std::numeric_limits<int>::max())
-        level = og::mission::level_by_id(*world, static_cast<int>(level_id));
-    if (level == nullptr)
-        script_raise(L, "%s: level %I is not in the mission", who, level_id);
-    return *level;
-}
-
-// walker:send_to_level(level_id, x, y) -> boolean: queues a move of the
-// walker to pixel (x, y) of that level of the mission, made at the end of the
-// tick with the other moves between levels.
-int m_send_to_level(lua_State* L)
-{
-    walker* w = self_arg(L);
-    const lua_Integer level_id = luaL_checkinteger(L, 2);
-    GameWorld& level = mission_level(L, level_id, "send_to_level");
-    const auto x = static_cast<std::int16_t>(luaL_checkinteger(L, 3));
-    const auto y = static_cast<std::int16_t>(luaL_checkinteger(L, 4));
-    const Order order = w->query_order();
-    // rule: w:send_to_level(id, x, y) queues a move of the walker to pixel (x, y) of that level of
-    //   the mission, made at the end of the tick with the other moves (the landing search of a
-    //   move made by a script), to a sleeping level as well, and answers true. It queues nothing
-    //   and answers false for a weapon, an effect or a treasure (they never change level), for a
-    //   walker already in that level, and for a walker that already has a move queued this tick.
-    // tests: MissionScripts.send_to_level_moves_the_walker_at_the_end_of_the_tick
-    // tests: MissionScripts.send_to_level_outside_a_tick_waits_for_the_next_ticks_moves
-    // tests: MissionScripts.send_to_level_refuses_weapons_effects_and_treasure
-    // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
-    if (order == Order::Weapon || order == Order::FX || order == Order::Treasure)
-    {
-        lua_pushboolean(L, 0);
-        return 1;
-    }
-    const bool queued = og::mission::request_transfer(*w, level, x, y,
-                                                      og::mission::TransferKind::Script);
-    lua_pushboolean(L, queued ? 1 : 0);
-    return 1;
-}
-
 int m_center_on(lua_State* L)
 {
     walker* w = self_arg(L);
@@ -1560,6 +1510,56 @@ int og_cosmetic_rand(lua_State* L)
 int og_level_id(lua_State* L)
 {
     lua_pushinteger(L, static_cast<lua_Integer>(world_arg(L)->id));
+    return 1;
+}
+
+// The level of the running mission whose number a script names; a number
+// that names no level of it is a script error that names the binding.
+GameWorld& mission_level(lua_State* L, lua_Integer level_id, const char* who)
+{
+    GameWorld* world = world_arg(L);
+    GameWorld* level = nullptr;
+    // rule: A level number a script hands og.in_level, og.level_awake or w:send_to_level must be
+    //   the number of a level of the running mission (a lone level is a mission of one); any other
+    //   number, one too large for a level number included, is a script error naming the binding
+    //   and the number.
+    // tests: MissionScripts.a_number_outside_the_mission_is_a_script_error_for_every_level_binding
+    // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
+    if (level_id >= std::numeric_limits<int>::min() && level_id <= std::numeric_limits<int>::max())
+        level = og::mission::level_by_id(*world, static_cast<int>(level_id));
+    if (level == nullptr)
+        script_raise(L, "%s: level %I is not in the mission", who, level_id);
+    return *level;
+}
+
+// walker:send_to_level(level_id, x, y) -> boolean: queues a move of the
+// walker to pixel (x, y) of that level of the mission, made at the end of the
+// tick with the other moves between levels.
+int m_send_to_level(lua_State* L)
+{
+    walker* w = self_arg(L);
+    const lua_Integer level_id = luaL_checkinteger(L, 2);
+    GameWorld& level = mission_level(L, level_id, "send_to_level");
+    const auto x = static_cast<std::int16_t>(luaL_checkinteger(L, 3));
+    const auto y = static_cast<std::int16_t>(luaL_checkinteger(L, 4));
+    const Order order = w->query_order();
+    // rule: w:send_to_level(id, x, y) queues a move of the walker to pixel (x, y) of that level of
+    //   the mission, made at the end of the tick with the other moves (the landing search of a
+    //   move made by a script), to a sleeping level as well, and answers true. It queues nothing
+    //   and answers false for a weapon, an effect or a treasure (they never change level), for a
+    //   walker already in that level, and for a walker that already has a move queued this tick.
+    // tests: MissionScripts.send_to_level_moves_the_walker_at_the_end_of_the_tick
+    // tests: MissionScripts.send_to_level_outside_a_tick_waits_for_the_next_ticks_moves
+    // tests: MissionScripts.send_to_level_refuses_weapons_effects_and_treasure
+    // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
+    if (order == Order::Weapon || order == Order::FX || order == Order::Treasure)
+    {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    const bool queued = og::mission::request_transfer(*w, level, x, y,
+                                                      og::mission::TransferKind::Script);
+    lua_pushboolean(L, queued ? 1 : 0);
     return 1;
 }
 
