@@ -249,6 +249,26 @@ TEST_F(MissionRoutes, a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_h
     EXPECT_EQ(nullptr, orc->foe());
 }
 
+TEST_F(MissionRoutes, a_foe_in_line_with_its_stair_does_not_stop_short_of_the_tile)
+{
+    spawn(root(), 0, 64, 64, ACT_CONTROL);
+    GameWorld& below = add_level(2);
+    root().below_link = GameWorld::StackLink{2, 0, 0};
+    below.above_link = GameWorld::StackLink{1, 0, 0};
+    tile(below, 20, 8, PIX_ZSTAIR_UP);
+    wake(below);
+    // In line with the stair, 98 px from the spot centred on it: a soldier's 4 px steps bring it
+    // to 10 px short, where a point walk counts itself arrived with its centre still on the tile
+    // before.
+    walker* orc = bot(below, 1, static_cast<short>(20 * GRID_SIZE - 98), static_cast<short>(8 * GRID_SIZE));
+    choose(below, *orc);
+    ASSERT_NE(nullptr, orc->way());
+
+    ASSERT_TRUE(tick_until([&] { return centre(*orc) == std::make_pair(20, 8); }, 600))
+        << "the orc walks all the way onto the stair tile, now at " << orc->xpos() << ","
+        << orc->ypos();
+}
+
 TEST_F(MissionRoutes, a_foe_ignores_a_sleeping_level_and_a_route_through_one)
 {
     spawn(root(), 0, 64, 64, ACT_CONTROL);

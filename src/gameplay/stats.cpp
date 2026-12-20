@@ -3027,6 +3027,7 @@ void statistics::walk_way()
 	//   stair takes it from there; a pad has eaten it on the way). Within walk_to_point's arrival
 	//   distance it steps straight at the tile instead, so it does not stop short of it.
 	// tests: MissionRoutes.a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_heroes
+	// tests: MissionRoutes.a_foe_in_line_with_its_stair_does_not_stop_short_of_the_tile
 	if (cx == way.tile_x && cy == way.tile_y)
 		controller_->path_to_foe.clear();
 	else if (std::abs(x - controller_->xpos()) + std::abs(y - controller_->ypos()) < GOTO_ARRIVAL_DISTANCE)
