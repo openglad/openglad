@@ -389,8 +389,12 @@ void build_warm_mint(const LevelDataHooks& hooks)
     // ...elementals hold the channel-B bridge gaps...
     place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 26, 20, 6, true);
     place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 45, 20, 6, true);
-    // ...golems of warm metal flank the stair...
-    place_living(d, FAMILY_GOLEM, 2, 0, 55, 19, 6, true);
+    // ...golems of warm metal flank the stair (each three tiles square,
+    // two rows clear of the stair on either side: a guard post on the
+    // stair cell or a cell a climber steps off to would seal the climb —
+    // the north golem stood at y19, over the stair itself, until the stair
+    // audit caught it)...
+    place_living(d, FAMILY_GOLEM, 2, 0, 55, 16, 6, true);
     place_living(d, FAMILY_GOLEM, 2, 0, 55, 24, 6, true);
     // ...and the furnace dead wake at 400, as the crew crosses.
     static constexpr int furnace_dead[6][2] = {

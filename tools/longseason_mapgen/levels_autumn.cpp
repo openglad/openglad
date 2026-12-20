@@ -205,7 +205,10 @@ void build_ledger_debt(const LevelDataHooks& hooks)
     place_exit(d, 0, 55, 38, 11); // the ore-track east, to the deep mine
 
     // Ambience. Torches flanking the doors inside (door lanes x30-31 stay
-    // open) and the loft stairheads; the squatters' fires in the den.
+    // open) and the loft stairheads; the squatters' fires in the den. (The
+    // east fire stands in the loft's corner at x40, not beside the NE
+    // stairhead at x39: a brazier blocks ground, and no cell a climber
+    // lands on or steps off to may hold one — the stair audit.)
     paint_decor(d, 0, 29, 9, DECOR_TORCH1);
     paint_decor(d, 0, 32, 9, DECOR_TORCH1);
     paint_decor(d, 0, 29, 35, DECOR_TORCH1);
@@ -213,7 +216,7 @@ void build_ledger_debt(const LevelDataHooks& hooks)
     paint_decor(d, 1, 37, 11, DECOR_TORCH1);
     paint_decor(d, 1, 24, 33, DECOR_TORCH1);
     paint_decor(d, 1, 22, 10, DECOR_BRAZIER);
-    paint_decor(d, 1, 39, 10, DECOR_BRAZIER);
+    paint_decor(d, 1, 40, 10, DECOR_BRAZIER);
     // Worn pebbles over the paths; what the slime left of the mill hands
     // along the race banks OUTSIDE the mill; yard-corner brush kept OFF
     // the door lanes, the bridges and the ore-track.
