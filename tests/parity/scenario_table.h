@@ -1161,14 +1161,14 @@ inline constexpr FactPredicate kFacts_family_tower1_scen99[] = {
 // family-specific behavior and data.
 
 inline constexpr Mutation kMut_combat_damage = {
-    "src/gameplay/walker_combat.cpp", 284,
+    "src/gameplay/walker_combat.cpp", 281,
     "target->stats()->set_hitpoints(target->stats()->hitpoints() - tempdamage);",
     "target->stats()->set_hitpoints(target->stats()->hitpoints() - 0);",
     "Zeroes the per-hit damage applied to combat targets in walker::do_combat_damage; for any scenario that actually exercises melee combat this leaves the target alive and flips WalkerDiedByFinal and team-alive predicates."
 };
 
 inline constexpr Mutation kMut_walker_ai_wander = {
-    "src/gameplay/walker_combat.cpp", 495,
+    "src/gameplay/walker_combat.cpp", 492,
     "do_combat_damage(attacker, target, tempdamage_i);",
     "do_combat_damage(attacker, target, 0);",
     "Forces the walker_combat dispatch site to pass tempdamage=0 into do_combat_damage; in AI-driven combat scenarios the target takes no damage so AI walkers don't lose HP. Distinct from kMut_combat_damage (line 189) which mutates the target HP decrement inside the do_combat_damage body."
@@ -1189,7 +1189,7 @@ inline constexpr Mutation kMut_smoke_inputs_no_move = {
 };
 
 inline constexpr Mutation kMut_smoke_tick_freeze = {
-    "src/gameplay/game_world.cpp", 2678,
+    "src/gameplay/game_world.cpp", 2645,
     "tick_count_++;",
     "tick_count_ += 0;",
     "Stops the per-tick world counter from advancing, freezing the schema-v1 tick field at 0. smoke_empty_scen99 flips TickReached(1) through --evaluate-facts because its Invariant gtest checks capture determinism; smoke_nonempty_scen99 flips TickReached(60) and its SemanticParity result.",
@@ -2131,7 +2131,7 @@ inline constexpr FactPredicate kFacts_weapon_knife_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_knife_emission = {
-    "src/gameplay/walker.cpp", 1862,
+    "src/gameplay/walker.cpp", 1861,
     "weapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "weapon->set_stepsize((weapon->stepsize() * 512.0f) / 256.0f);",
     "Inflates the cardinal-facing projectile stepsize multiplier (walker.cpp:1190, applied in create_weapon() for FACE_UP/RIGHT/DOWN/LEFT). FAMILY_KNIFE fires FACE_RIGHT at the adjacent target; base stepsize 5 normally scales by 362/256 (~1.414) to ~7 giving a constant dx=7,dy=waver step of hypot(7,1)*100 = 707 centi-px/tick. Changing 362->512 scales to 10, raising the per-tick step to ~1005 centi-px/tick, which exceeds the WeaponSpeed(FAMILY_KNIFE,600,800) upper bound and flips that trajectory predicate. The only travelling weaplist family in this arena is the knife (FAMILY_BLOOD stays stationary), so the speed flip is unambiguous. WeaponNetTravel STRAIGHT stays satisfied because the path is still straight, but WeaponSpeed alone flipping satisfies the >=1-predicate canary requirement."
@@ -2154,7 +2154,7 @@ inline constexpr FactPredicate kFacts_weapon_rock_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_rock_emission = {
-    "src/gameplay/walker.cpp", 1862,
+    "src/gameplay/walker.cpp", 1861,
     "weapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "weapon->set_stepsize((weapon->stepsize() * 181.0f) / 256.0f);",
     "Halves the cardinal-facing weapon stepsize scale. FAMILY_ROCK remains emitted and travels straight, but its per-tick step falls below the exact 800-centipixel speed pin, flipping WeaponSpeed."
@@ -2177,7 +2177,7 @@ inline constexpr FactPredicate kFacts_weapon_arrow_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_arrow_emission = {
-    "src/gameplay/walker.cpp", 1862,
+    "src/gameplay/walker.cpp", 1861,
     "weapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "weapon->set_stepsize((weapon->stepsize() * 256.0f) / 256.0f);",
     "walker::create_weapon scales every fired projectile's stepsize by 362/256 (~1.414) for the cardinal/diagonal facing cases; FAMILY_ARROW is a data-only weapon family (descriptor installed from packs/core/families/weapon-02-arrow.lua, no script movement hook) so its per-tick speed is exactly this scaled stepsize. Dropping the scale (362->256) cuts the arrow's step from ~11.3px/tick to 8px/tick, so weapon_tracks seq=0 max_step_centi falls from 1105 to ~800, below WeaponSpeed(FAMILY_ARROW,1000,1250)'s lower bound, flipping that predicate. The path stays straight so WeaponNetTravel(STRAIGHT) is unaffected, demonstrating the speed teeth are independent of the path-class teeth."
@@ -2207,7 +2207,7 @@ inline constexpr FactPredicate kFacts_weapon_fireball_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_fireball_emission = {
-    "src/gameplay/walker.cpp", 1862,
+    "src/gameplay/walker.cpp", 1861,
     "(weapon->stepsize() * 362.0f)",
     "(weapon->stepsize() * 256.0f)",
     "Removes the sqrt(2)=362/256 cardinal-fire velocity scale applied to the fired FIREBALL's stepsize in walker::create_weapon(); the projectile's per-tick step drops from ~922 to ~600-667 centi-px/tick, so WeaponSpeed(FAMILY_FIREBALL,850,1000) observes a max consecutive step below 850 and flips pass->fail. Path stays straight so WeaponNetTravel(STRAIGHT) is unaffected (>=1 trajectory predicate flips, as required)."
@@ -2264,7 +2264,7 @@ inline constexpr FactPredicate kFacts_weapon_tree_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_tree_emission = {
-    "src/gameplay/weap.cpp", 137,
+    "src/gameplay/weap.cpp", 136,
     "if (!wfd || !wfd->skip_sit_notify)",
     "if (family() == FAMILY_TREE) { setxy(static_cast<short>(xpos() + 2), ypos()); } if (!wfd || !wfd->skip_sit_notify)",
     "ACT_SIT case in weap::act() normally leaves the direct-spawn tree fixed at its spawn xy; this family-gated nudge advances FAMILY_TREE +2px/tick every tick it sits, so its weapon_tracks path becomes a straight x-run (pathlen ~= 29800 centi over 149 steps, max step = 200 centi). WeaponNetTravel(FAMILY_TREE,STATIONARY,200) flips (29800 > 200) and WeaponSpeed(FAMILY_TREE,0,0) flips (200 > 0). Bracing the injected family guard keeps the adjacent original if unambiguous under -Wmisleading-indentation."
@@ -2286,7 +2286,7 @@ inline constexpr FactPredicate kFacts_weapon_meteor_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_meteor_emission = {
-    "src/gameplay/walker.cpp", 1862,
+    "src/gameplay/walker.cpp", 1861,
     "362.0f",
     "181.0f",
     "Halves the cardinal-fire stepsize boost (362/256 ~= 1.414 -> 181/256 ~= 0.707) applied in walker::create_weapon() to projectiles fired UP/RIGHT/DOWN/LEFT. FAMILY_METEOR is fired RIGHT (cardinal), so its per-tick stepsize halves: max_step_centi drops from ~1020 to ~510 centi-px/tick, falling below the 950 floor of WeaponSpeed(FAMILY_METEOR,950,1100), which flips pass->fail."
@@ -2310,7 +2310,7 @@ inline constexpr FactPredicate kFacts_weapon_sprinkle_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_sprinkle_emission = {
-    "src/gameplay/walker.cpp", 1862,
+    "src/gameplay/walker.cpp", 1861,
     "\t\t\tweapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "\t\t\tweapon->set_stepsize((weapon->stepsize() * 181.0f) / 256.0f);",
     "Halves the cardinal-fire stepsize boost. FAMILY_SPRINKLE fires right, so its speed drops below WeaponSpeed's 900 floor and its net displacement drops below WeaponNetTravel's 2500 threshold; both trajectory predicates flip."
@@ -2389,7 +2389,7 @@ inline constexpr FactPredicate kFacts_weapon_blob_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_blob_emission = {
-    "src/gameplay/walker.cpp", 1862,
+    "src/gameplay/walker.cpp", 1861,
     "weapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "weapon->set_stepsize((weapon->stepsize() * 256.0f) / 256.0f);",
     "Neutralizes the cardinal-facing 1.414x stepsize boost (362/256) applied to weapons fired straight (FACE_UP/RIGHT/DOWN/LEFT) in create_weapon(). The FAMILY_BLOB the slime fires FACE_RIGHT now keeps its base stepsize (~2.12 px/tick instead of ~3 px/tick), so its max consecutive-tick step drops from 316 to ~224 centi-px/tick, below the WeaponSpeed(FAMILY_BLOB, 280, 360) floor of 280 -> WeaponSpeed flips pass->fail. BLOB is still emitted and still tracked with consecutive samples (no Indeterminate), and the path stays straight so WeaponNetTravel still holds. The from/to omit the line's leading TABs and match as the unique substring of walker.cpp:1190 (the canary's _apply_mutation does a substring str.replace, and the lint parser transports the from-text through a tab-delimited line, so embedded tabs would corrupt the canary's IFS parse — identical convention to the sibling kMut_weapon_knife_emission/_rock/_arrow which target the same line)."
@@ -2601,7 +2601,7 @@ inline constexpr FactPredicate kFacts_weapon_wave2_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_wave2_emission = {
-    "src/gameplay/weap.cpp", 193,
+    "src/gameplay/weap.cpp", 192,
     "\t\t\t\treturn 1;",
     "\t\t\t\tif (family() == FAMILY_WAVE2) { setxy(xpos() + 5, ypos() + 0); } return 1;",
     "Injects a per-tick +5px x-step into FAMILY_WAVE2's ACT_RANDOM act() path; the previously-stationary wave moves, so max_step_centi jumps to 500 and pathlen_centi grows ~74500, flipping WeaponSpeed([0,0]) and WeaponNetTravel(STATIONARY,50). The braces + ypos()+0 keep both setxy args int (unambiguous int32_t overload) and suppress -Wmisleading-indentation.",
@@ -2758,7 +2758,7 @@ inline constexpr FactPredicate kFacts_weapon_hammer_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_hammer_emission = {
-    "src/gameplay/walker.cpp", 1862,
+    "src/gameplay/walker.cpp", 1861,
     "\t\t\tweapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "\t\t\tweapon->set_stepsize((weapon->stepsize() * 181.0f) / 256.0f);",
     "Halves the cardinal-facing weapon stepsize multiplier. HAMMER fires right, so its per-tick step falls from about 922 to 460 centipixels, below WeaponSpeed's 850 floor; emission and straight-path predicates remain satisfied."
@@ -2813,7 +2813,7 @@ inline constexpr FactPredicate kFacts_weapon_door_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_door_emission = {
-    "src/gameplay/weap.cpp", 137,
+    "src/gameplay/weap.cpp", 136,
     "if (!wfd || !wfd->skip_sit_notify)",
     "if (wfd && (worldmove(1, 0), false))",
     "Rewrites the guard in weap::act()'s ACT_SIT case (weap.cpp:85-91) so the case, instead of being a stationary no-op, worldmoves the sitting weapon 1px east every tick. The original guard `if (!wfd || !wfd->skip_sit_notify)` gates a 'Weapon sitting' notification; the mutated `if (wfd && (worldmove(1, 0), false))` keeps wfd referenced (no unused-variable warning), unconditionally evaluates worldmove(1,0) -- advancing xpos by 1px/tick -- then yields false so the notification is still suppressed (DOOR has skip_sit_notify=true). The direct-spawned FAMILY_DOOR weapon, which hits this ACT_SIT case every tick, is no longer stationary: its weapon_tracks walk from (120,120) at tick0 to (270,120) at tick150 (150 distinct positions). max_step_centi jumps from 0 to 100 (WeaponSpeed(FAMILY_DOOR,0,0) fails its [0,0] bracket) and pathlen_centi reaches ~15000 (WeaponNetTravel STATIONARY,100 fails). Both trajectory predicates flip from pass to fail; the mutation lives in src/gameplay/weap.cpp, outside the forbidden tests/parity and openglad-master prefixes, and the canary restores via git checkout."
@@ -3501,7 +3501,7 @@ inline constexpr FactPredicate kFacts_event_end_game_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_event_end_game_emission = {
-    "src/gameplay/walker_combat.cpp", 284,
+    "src/gameplay/walker_combat.cpp", 281,
     "target->stats()->set_hitpoints(target->stats()->hitpoints() - tempdamage);",
     "target->stats()->set_hitpoints(target->stats()->hitpoints() - 0);",
     "Zeroes per-hit damage in walker::do_combat_damage; the lone-player-vs-three-enemies arena no longer kills the player so end_game (which fires when the last team-0 walker dies) is never reached."
@@ -3516,7 +3516,7 @@ inline constexpr FactPredicate kFacts_event_set_end_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_event_set_end_emission = {
-    "src/gameplay/game_world.cpp", 2967,
+    "src/gameplay/game_world.cpp", 2933,
     "level_done = 0; // an awake foe",
     "level_done = 2; // an awake foe",
     "Neuters the enemy-alive guard in GameWorld::tick's normal living-act loop (the branch that runs for awake enemies; the sibling guards cover dormant, frozen, and weapon walkers): instead of resetting level_done to 0 when a live non-friendly Living enemy acts, it forces level_done to stay 2. With enemies still alive the level_done==2 completion check latches game_ended and the server layer pushes EventKind::SetEnd, so the arena's set_end suppression is broken and the event sneaks through. (`level_done = 0;` has textual twins in this function -- the dormant guard above and the frozen guard below, byte-identical including indentation -- so the pin names the awake one by its trailing comment, which only that line carries.)"
@@ -4521,7 +4521,7 @@ inline constexpr FactPredicate kFacts_summon_lifetime_decrement_faerie_scen99[] 
 };
 
 inline constexpr Mutation kMut_summon_lifetime_decrement_faerie_scen99 = {
-    "src/gameplay/living.cpp", 176,
+    "src/gameplay/living.cpp", 173,
     "const auto remaining_lifetime = lifetime() - 1;",
     "const auto remaining_lifetime = lifetime();",
     "Removes the `- 1` so remaining_lifetime == lifetime() every tick; `if (remaining_lifetime < 1)` at line 106 is permanently false and the lifetime-expiry kill at 108-109 never fires. With the druid kept alive (off-map enemy), owner-death cascades at 87/98 also never fire, so the faerie is still alive at tick 650 and WalkerDiedByFinal(FAMILY_FAERIE) fails because an alive FAMILY_FAERIE remains. Exercises the decrement path rather than initialisation."
@@ -4568,7 +4568,7 @@ inline constexpr FactPredicate kFacts_generator_saturation_scen99[] = {
 };
 
 inline constexpr Mutation kMut_generator_saturation_scen99 = {
-    "src/gameplay/walker.cpp", 2428,
+    "src/gameplay/walker.cpp", 2426,
     "if (current_game->world->living_count < MAXOBS)",
     "if (false && current_game->world->living_count < MAXOBS)",
     "Disables the act_generate emission-roll block; the generator never fires, zero FAMILY_MAGE spawn, and WalkerFamilyCount(FAMILY_MAGE, 27, 27) fails."
@@ -5094,7 +5094,7 @@ inline constexpr FactPredicate kFacts_multiplayer_two_teams_scen99[] = {
 };
 
 inline constexpr Mutation kMut_multiplayer_two_teams_scen99 = {
-    "src/gameplay/walker.cpp", 3809,
+    "src/gameplay/walker.cpp", 3508,
     "return headus->team_num() == headtarget->team_num();",
     "return headus == headtarget || headus->team_num() != headtarget->team_num();",
     "Keeps identical owner-chain heads friendly while inverting the team-number comparison for distinct heads, continuing to consume both locals. Because the three scenario walkers have distinct teams and no owners, every relationship becomes friendly: the melee never starts, every walker keeps full HP, and play_sound collapses to one event, below the floor of four."
@@ -5156,7 +5156,7 @@ inline constexpr FactPredicate kFacts_midcombat_partial_hp_scen99[] = {
     pred::EventKindAtLeast(/*play_sound*/1, 4),
 };
 inline constexpr Mutation kMut_midcombat_partial_hp_scen99 = {
-    "src/gameplay/walker_combat.cpp", 284,
+    "src/gameplay/walker_combat.cpp", 281,
     "    target->stats()->set_hitpoints(target->stats()->hitpoints() - tempdamage);",
     "    target->stats()->set_hitpoints(target->stats()->hitpoints() - 0);",
     "Zeroes the central per-hit combat-damage write in walker::do_combat_damage; neither soldier takes damage and both finish at full HP (12000), leaving no FAMILY_SOLDIER in the WalkerHpRangeAtFinalTick band -- flipping it."
@@ -8452,7 +8452,7 @@ inline constexpr FactPredicate kFacts_thief_charm_expires_on_timer_scen99[] = {
 };
 
 inline constexpr Mutation kMut_thief_charm_expires_on_timer_scen99 = {
-    "src/gameplay/living.cpp", 320,
+    "src/gameplay/living.cpp", 317,
     "set_team_num(real_team_num());",
     "set_team_num(team_num());",
     "The decay still zeroes charm_left and clears real_team_num but never moves the soldier back: team-1 alive 1 -> 0 and team-0 alive 1 -> 2 at tick 160. This is the only pin on the one remaining un-charm."
@@ -9022,7 +9022,7 @@ inline constexpr FactPredicate kFacts_mage_bot_heartburst_fixes_scen99[] = {
     // rng_drift: each explosion is compute_base_damage's roll on 83, 78.44 + rng(9) against no armour, so the rule allows exactly 78 to 86 a tower and the band is 130 less those values; commit d758bcb17
 };
 inline constexpr Mutation kMut_mage_bot_heartburst_fixes_scen99 = {
-    "src/gameplay/living.cpp", 583,
+    "src/gameplay/living.cpp", 580,
     "(current_special() > 4 && og::sim::session_gameplay_fixes() == 0)",
     "(current_special() > 4)",
     "Folds every roll of 5 back to slot 1 again even with the setting on, so the HEARTBURST never comes (slot 1 refuses with three foes in reach): no explosion strikes, a tower is whole or killed by a fireball (each strikes for hundreds), and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 4400, 5200) fails."
@@ -9099,7 +9099,7 @@ inline constexpr FactPredicate kFacts_cleric_turn_no_undead_fixes_scen99[] = {
         "consequence: with the setting on a ring with foes but nothing undead is refused (NO UNDEAD IN RANGE) before any roll: no SOUND_HEAL, five combat sounds (the soldier bot, with no heading at tick 0, is refused the CHARGE that would rush nowhere and takes its ordinary act instead, fix W)"),
 };
 inline constexpr Mutation kMut_cleric_turn_no_undead_fixes_scen99 = {
-    "src/gameplay/walker_specials.cpp", 594,
+    "src/gameplay/walker_specials.cpp", 545,
     "if (!any_undead)",
     "if (!any_undead && false)",
     "Disables the refusal (the ring's undead check never refuses), so the cast goes on with only a living soldier in reach, turns nothing and plays SOUND_HEAL: EventKindExactly(play_sound, 5) reads 6."
@@ -10862,7 +10862,7 @@ inline constexpr FactPredicate kFacts_soldier_bot_refused_roll_acts_scen99[] = {
         "consequence: the classic bot walks toward the player between rolls and idles on each refused roll"),
 };
 inline constexpr Mutation kMut_soldier_bot_refused_roll_acts_scen99 = {
-    "src/gameplay/living.cpp", 564,
+    "src/gameplay/living.cpp", 561,
     "rng_.next(5) ) //1 in 5 to do our special",
     "rng_.next(1) ) //1 in 5 to do our special",
     "The special coin always comes up, so every act is a refused roll and the classic bot never moves from (120,120): WalkerPositionMoved(FAMILY_SOLDIER, 152, 152) fails."
@@ -10873,7 +10873,7 @@ inline constexpr FactPredicate kFacts_soldier_bot_refused_roll_acts_fixes_scen99
         "consequence: with the setting on a refused roll takes the bot's ordinary act, so it walks further than the classic one"),
 };
 inline constexpr Mutation kMut_soldier_bot_refused_roll_acts_fixes_scen99 = {
-    "src/gameplay/living.cpp", 615,
+    "src/gameplay/living.cpp", 612,
     "if (og::sim::session_gameplay_fixes() == 0)",
     "if (true)",
     "Ends the act on every refused roll as the classic game does, so the bot idles like the classic one and stops short of (160,160): WalkerPositionMoved(FAMILY_SOLDIER, 160, 160) fails."
@@ -10909,7 +10909,7 @@ inline constexpr FactPredicate kFacts_orc_stale_shove_scen99[] = {
         "consequence: the classic stale shove draws one more rng(3) each act; on this seed the parted stream gives the orc a HOWL (one sound)"),
 };
 inline constexpr Mutation kMut_orc_stale_shove_scen99 = {
-    "src/gameplay/living.cpp", 816,
+    "src/gameplay/living.cpp", 813,
     "shove(collide_ob(), x, y);",
     "(void)0;",
     "Drops every walk shove, real and stale, so the orc never draws the shove rolls and its stream never reaches the HOWL: EventKindExactly(play_sound, 1) reads 0.",
@@ -10924,7 +10924,7 @@ inline constexpr FactPredicate kFacts_orc_stale_shove_fixes_scen99[] = {
         "consequence: the orc stays pressed against the tower at x 248; the classic orc drifts west to x 227"),
 };
 inline constexpr Mutation kMut_orc_stale_shove_fixes_scen99 = {
-    "src/gameplay/living.cpp", 807,
+    "src/gameplay/living.cpp", 804,
     "|| og::sim::step_meets(*this, x, y, *collide_ob())))",
     "|| true))",
     "Shoves collide_ob whatever the step met, as the classic walk does, so the stale shove of the tree-stopped fallback returns with its rng(3): on the parted stream the orc drifts to (212, 140), so WalkerPositionMoved(FAMILY_ORC, 248, 128) fails (no HOWL comes on that stream either: its four sounds are the tower's arrows)."
@@ -11451,7 +11451,7 @@ inline constexpr FactPredicate kFacts_elemental_struck_short_pool_fixes_scen99[]
         "consequence: with the setting on the hit responses draw nothing, and on the fixed stream the orc below the elemental takes its two blows, at ticks 39 and 40 (25.35 + rng(5) on its 28: 28 and 28), and nothing else: 84 of its 140 at the end"),
 };
 inline constexpr Mutation kMut_elemental_struck_short_pool_fixes_scen99 = {
-    "src/gameplay/living.cpp", 949,
+    "src/gameplay/living.cpp", 945,
     "stats_->magicpoints() < og::sim::cast_cost(*this, static_cast<int>(current_special()), shifter_down() != 0))",
     "false)",
     "The price test never refuses, so the hit response draws rng(3) for the unpaid STARBURST again at the orcs' blows: on the parted stream that orc ends at 85 hp, so WalkerHpRangeAtFinalTick(FAMILY_ORC, 8400, 8400) fails.",
@@ -11623,7 +11623,7 @@ inline constexpr FactPredicate kFacts_elf_forest_haste_scen99[] = {
     pred::EventKindExactly(/*notification*/2, 1),
 };
 inline constexpr Mutation kMut_elf_forest_haste_scen99 = {
-    "src/gameplay/living.cpp", 375,
+    "src/gameplay/living.cpp", 372,
     "(og::sim::session_gameplay_fixes() != 0 ? normal_stepsize() : stepsize())",
     "(og::sim::session_gameplay_fixes() == 0 ? normal_stepsize() : stepsize())",
     "With the setting off the forest step is taken off the normal step, as fix AG does, so the haste never compounds: the elf walks 39 px to (517, 39) and WalkerPositionMoved(FAMILY_ELF, 487, 69) fails on y."
@@ -11637,7 +11637,7 @@ inline constexpr FactPredicate kFacts_elf_forest_haste_fixes_scen99[] = {
     pred::EventKindExactly(/*notification*/2, 1),
 };
 inline constexpr Mutation kMut_elf_forest_haste_fixes_scen99 = {
-    "src/gameplay/living.cpp", 375,
+    "src/gameplay/living.cpp", 372,
     "(og::sim::session_gameplay_fixes() != 0 ? normal_stepsize() : stepsize())",
     "(og::sim::session_gameplay_fixes() == 0 ? normal_stepsize() : stepsize())",
     "With the setting on the forest step is taken off the carried step again, as the classic game does, so the haste compounds: the elf walks 69 px to (487, 69) and WalkerPositionMoved(FAMILY_ELF, 517, 39) fails on x."
@@ -11995,7 +11995,7 @@ inline constexpr FactPredicate kFacts_thief_bomb_colour_score_scen99[] = {
         "the classic thief's own team is paid nothing for its bomb"),
 };
 inline constexpr Mutation kMut_thief_bomb_colour_score_scen99 = {
-    "src/gameplay/walker_combat.cpp", 510,
+    "src/gameplay/walker_combat.cpp", 507,
     "gameplay_fixes != 0 ? playerteam : team_num()",
     "gameplay_fixes != 0 ? playerteam : headguy->team_num()",
     "The classic payments pay the chain head's team, so the blast's blow on the tower pays team 1: ScoreDelta(0, 91, 93) reads 0 and ScoreDelta(1, 0, 0) reads 91 to 93."
@@ -12175,7 +12175,7 @@ inline constexpr FactPredicate kFacts_archer_charmed_arrow_in_flight_fixes_scen9
     // rng_drift: the blow is compute_base_damage's roll on the fire arrow's 7, 5.68 + rng(2) against no armour, so the rule allows exactly 6 or 7 hp and the band is those two values; commit 497a97652
 };
 inline constexpr Mutation kMut_archer_charmed_arrow_in_flight_fixes_scen99 = {
-    "src/gameplay/walker_specials.cpp", 860,
+    "src/gameplay/walker_specials.cpp", 811,
     "return this;",
     "return chain_head();",
     "Friendliness climbs the owner chain again for everything that does not ride a walker, so the fire arrow in the air follows the charmed archer onto the thief's side and passes him: WalkerHpRangeAtFinalTick(FAMILY_THIEF, 6800, 6900) reads 7500."
@@ -12414,7 +12414,7 @@ inline constexpr FactPredicate kFacts_tower_foe_between_spots_scen99[] = {
         "consequence: the classic check steps over the soldier between its spots at y 120 and 97, so the tower never fires"),
 };
 inline constexpr Mutation kMut_tower_foe_between_spots_scen99 = {
-    "src/gameplay/walker.cpp", 2350,
+    "src/gameplay/walker.cpp", 2348,
     "weapon->ypos() + static_cast<float>(i) * weapon->lasty());",
     "weapon->ypos() + weapon->lasty());",
     "The classic loop steps one step a spot instead of 0, 1, 3, 6 ... steps out, so its second spot (y 108) meets the soldier on tick 4: direct_walk starts the ATTACK order, the arrow leaves on tick 6 and lands on tick 8, and WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 115 or 116."
@@ -12692,7 +12692,7 @@ inline constexpr FactPredicate kFacts_orc_bot_bumps_door_scen99[] = {
         "consequence: the classic bump swings at the door the orc walks into, and on this seed the swing's blow lands on it and clangs on tick 2; nothing else sounds by tick 10"),
 };
 inline constexpr Mutation kMut_orc_bot_bumps_door_scen99 = {
-    "src/gameplay/living.cpp", 1201,
+    "src/gameplay/living.cpp", 1197,
     "return og::sim::session_gameplay_fixes() != 0 && is_bot() && body->is_door() &&",
     "return og::sim::session_gameplay_fixes() == 0 && is_bot() && body->is_door() &&",
     "A bot leaves a door alone with the setting off too, as Gameplay Fixes BF has it with the setting on: the classic orc's bump starts no swing at the door and nothing clangs, so EventKindExactly(play_sound, 1) reads 0."
@@ -12707,7 +12707,7 @@ inline constexpr FactPredicate kFacts_orc_bot_bumps_door_fixes_scen99[] = {
         "consequence: with the setting on a bot that walks into an enemy door starts no swing at it: no blow lands on the door and nothing clangs"),
 };
 inline constexpr Mutation kMut_orc_bot_bumps_door_fixes_scen99 = {
-    "src/gameplay/living.cpp", 875,
+    "src/gameplay/living.cpp", 872,
     "&& !ob->dead() && !dead() && !leaves_a_door_alone(ob))",
     "&& !ob->dead() && !dead())",
     "The bump swings at a door again, as before Gameplay Fixes BF: the orc's swing at the door it walks into lands on tick 2 and clangs, so EventKindExactly(play_sound, 0) reads 1."
@@ -12765,7 +12765,7 @@ inline constexpr FactPredicate kFacts_tower_blow_names_door_scen99[] = {
         "consequence: the classic blow makes the door the tower's foe, so once a bot the tower shoots at the door: the seat's arrow on tick 1 and, on this seed, the bot's arrows on ticks 15 and 20"),
 };
 inline constexpr Mutation kMut_tower_blow_names_door_scen99 = {
-    "src/gameplay/walker_combat.cpp", 534,
+    "src/gameplay/walker_combat.cpp", 531,
     "if (current_game->world->gameplay_fixes == 0 || !target->is_door())",
     "if (current_game->world->gameplay_fixes != 0 || !target->is_door())",
     "A blow on a door names no foe with the setting off too, as Gameplay Fixes BF has it with the setting on: the classic tower, a bot from tick 6, holds no foe its arrows reach and shoots nothing more, so EventKindAtLeast(play_sound, 2) reads 1."
@@ -12779,7 +12779,7 @@ inline constexpr FactPredicate kFacts_tower_blow_names_door_fixes_scen99[] = {
         "consequence: with the setting on the blow that lands on the door names no foe, so once a bot the tower holds no foe its arrows reach and shoots nothing more: the seat's arrow is the one sound"),
 };
 inline constexpr Mutation kMut_tower_blow_names_door_fixes_scen99 = {
-    "src/gameplay/walker_combat.cpp", 534,
+    "src/gameplay/walker_combat.cpp", 531,
     "if (current_game->world->gameplay_fixes == 0 || !target->is_door())",
     "if (true)",
     "A blow names whatever it lands on again, as before Gameplay Fixes BF: the seat's arrow makes the door the tower's foe, and the bot shoots at it on ticks 8, 13, 18 and 23, its check passing on its foe, so EventKindExactly(play_sound, 1) reads 5."
@@ -13267,7 +13267,7 @@ inline constexpr FactPredicate kFacts_orc_bots_shove_at_door_fence_fixes_scen99[
         "consequence: with the setting on the shove of a bot ally at the fence is refused (a door it cannot open meets its step), so each bot keeps its own ATTACK order at the fence and neither reaches the soldier by tick 150"),
 };
 inline constexpr Mutation kMut_orc_bots_shove_at_door_fence_fixes_scen99 = {
-    "src/gameplay/living.cpp", 714,
+    "src/gameplay/living.cpp", 711,
     "if (current_game->world->step_refused(",
     "if (!current_game->world->query_grid_passable(",
     "The shove asks the terrain alone again, as before Gameplay Fixes BI: the captain at the fence is shoved along it with its orders replaced, gets round the fence's end and strikes the soldier, so WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 94 hp."
@@ -13837,7 +13837,7 @@ inline constexpr FactPredicate kFacts_archer_bot_ring_no_cast_fixes_scen99[] = {
     // negative_assertion: no fire arrow with the setting on; the pin lets the ringed orc count for the ring rule and the ring is cast (0 -> 7).
 };
 inline constexpr Mutation kMut_archer_bot_ring_no_cast_fixes_scen99 = {
-    "src/gameplay/game_world.cpp", 4105,
+    "src/gameplay/game_world.cpp", 4065,
     "return asker->door_shut(w);",
     "return asker->door_shut(w) && false;",
     "The cast rules' door filter is dropped: the ringed orc, behind the archer, counts as a foe it does not face, and the ring is cast, so WeaponFamilyCount(FAMILY_FIRE_ARROW, 0, 0) reads 7."
@@ -14134,7 +14134,7 @@ inline constexpr FactPredicate kFacts_orc_bot_keyed_door_scen99[] = {
     // rng_drift: the rule decides that the key opens a door the orc's step meets, not how many its steps meet by the budget, so the band runs from every door gone to one gone; commit 3d9dcdcd8
 };
 inline constexpr Mutation kMut_orc_bot_keyed_door_scen99 = {
-    "src/gameplay/obmap.cpp", 872,
+    "src/gameplay/obmap.cpp", 815,
     "return !holds_key_of_level(keys, door->stats()->level());",
     "return !holds_key_of_level(keys & 0u, door->stats()->level());",
     "The door test forgets the keys the walker holds: no door opens, so WeaponFamilyCount(FAMILY_DOOR, 0, 7) reads 8."
@@ -14150,7 +14150,7 @@ inline constexpr FactPredicate kFacts_orc_bot_keyed_door_fixes_scen99[] = {
     // intended_diff: the rule decides that a blow lands by the budget, not how many land or what each takes, so the band runs from alive to one hit point short of full; commit 3d9dcdcd8
 };
 inline constexpr Mutation kMut_orc_bot_keyed_door_fixes_scen99 = {
-    "src/gameplay/obmap.cpp", 872,
+    "src/gameplay/obmap.cpp", 815,
     "return !holds_key_of_level(keys, door->stats()->level());",
     "return !holds_key_of_level(keys & 0u, door->stats()->level());",
     "The door test forgets the keys the walker holds: no door opens and the orc stays outside, so WeaponFamilyCount(FAMILY_DOOR, 0, 7) reads 8 and the soldier keeps its 120 hp."
@@ -14544,7 +14544,7 @@ inline constexpr FactPredicate kFacts_archer_bot_random_act_keeps_door_fixes_sce
         "consequence: with the setting on the archer keeps the door it holds through its random act's one-in-80 on tick 41: the act goes on with the door as its foe, and its arrow leaves on tick 45 and is the one arrow in flight"),
 };
 inline constexpr Mutation kMut_archer_bot_random_act_keeps_door_fixes_scen99 = {
-    "src/gameplay/living.cpp", 1076,
+    "src/gameplay/living.cpp", 1072,
     "if ((!current_game->world->rng_.next(80) && !stats_->keep_asked_of(*this)) || (!foe()))",
     "if ((!current_game->world->rng_.next(80)) || (!foe()))",
     "The random act no longer keeps a held door: on tick 41 its one-in-80 searches afresh (the cloaked seat's rolls) and finds no foe it gets at; no arrow leaves by the end of tick 45, so WeaponFamilyCount(FAMILY_ARROW, 1, 1) reads 0."
@@ -14598,7 +14598,7 @@ inline constexpr FactPredicate kFacts_archer_arrows_at_door_scen99[] = {
     // rng_drift: the rule decides that an arrow flies through by the budget, not how many do or what each takes, so the band runs from alive to one hit point short of full; commit d51a995e1
 };
 inline constexpr Mutation kMut_archer_arrows_at_door_scen99 = {
-    "src/gameplay/obmap.cpp", 486,
+    "src/gameplay/obmap.cpp", 450,
     "if (w->is_door() && og::sim::session_gameplay_fixes() != 0)",
     "if (w->is_door() && og::sim::session_gameplay_fixes() == 0)",
     "Gameplay Fixes BM plays with the setting off: the door draws no roll and stops both of the classic row's arrows, so the tower keeps its 130 hp and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 100, 12999) fails."
@@ -14613,7 +14613,7 @@ inline constexpr FactPredicate kFacts_archer_arrows_at_door_fixes_scen99[] = {
         "consequence: with the setting on every arrow that meets the door strikes it: nothing flies through, and the tower behind the door keeps its 130 hp"),
 };
 inline constexpr Mutation kMut_archer_arrows_at_door_fixes_scen99 = {
-    "src/gameplay/obmap.cpp", 486,
+    "src/gameplay/obmap.cpp", 450,
     "if (w->is_door() && og::sim::session_gameplay_fixes() != 0)",
     "if (w->is_door() && og::sim::session_gameplay_fixes() != 0 && false)",
     "The door takes the clash roll again with the setting on (the line check's test weapon with it): on this seed the first arrow wins it and strikes the tower on tick 8 and the second on tick 15, so WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 13000, 13000) reads 120 hp."
@@ -14657,7 +14657,7 @@ inline constexpr FactPredicate kFacts_orc_swings_at_door_scen99[] = {
         "consequence: classic, each swing at the door takes the clash roll; on this seed the swings of ticks 5 and 14 land and clang, and the swing of tick 23 passes the door and is thrown away: two clangs"),
 };
 inline constexpr Mutation kMut_orc_swings_at_door_scen99 = {
-    "src/gameplay/obmap.cpp", 486,
+    "src/gameplay/obmap.cpp", 450,
     "if (w->is_door() && og::sim::session_gameplay_fixes() != 0)",
     "if (w->is_door() && og::sim::session_gameplay_fixes() == 0)",
     "Gameplay Fixes BM plays with the setting off: the door draws no roll and all three of the classic row's swings land and clang, so EventKindExactly(play_sound, 2) reads 3."
@@ -14671,7 +14671,7 @@ inline constexpr FactPredicate kFacts_orc_swings_at_door_fixes_scen99[] = {
         "consequence: with the setting on every swing at the door lands: the swings of ticks 5, 14 and 23 each strike the door and clang"),
 };
 inline constexpr Mutation kMut_orc_swings_at_door_fixes_scen99 = {
-    "src/gameplay/obmap.cpp", 486,
+    "src/gameplay/obmap.cpp", 450,
     "if (w->is_door() && og::sim::session_gameplay_fixes() != 0)",
     "if (w->is_door() && og::sim::session_gameplay_fixes() != 0 && false)",
     "The door takes the clash roll again with the setting on, as before Gameplay Fixes BM: on this seed the swing of tick 23 wins it and passes the door, so EventKindExactly(play_sound, 3) reads 2."
