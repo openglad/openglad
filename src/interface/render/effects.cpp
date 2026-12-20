@@ -1286,7 +1286,18 @@ void track_level_falls(GameWorld& level)
 			const std::int32_t cy =
 			    (static_cast<std::int32_t>(prev.y) + w->sizey() / 2) /
 			    GRID_SIZE;
-			const bool from_stair = move->left->query_genre_x_y(cx, cy) == TYPE_ZSTAIRS;
+			// Between two levels of a mission the stair is taken at the start
+			// of the walker's act, and a player's hero steps onto it in the
+			// same tick (its input walks it first), so no frame shows it on
+			// the stair it left: it stands on the paired stair of the level
+			// it arrived in, which reads the same. (A landing search that had
+			// to nudge it off the paired stair leaves the move a cut.)
+			const std::int32_t ax = (static_cast<std::int32_t>(wx) + w->sizex() / 2) / GRID_SIZE;
+			const std::int32_t ay = (static_cast<std::int32_t>(wy) + w->sizey() / 2) / GRID_SIZE;
+			const bool onto_stair = &level != prev.level &&
+			    level.smoother_for_floor(f).query_genre_x_y(ax, ay) == TYPE_ZSTAIRS;
+			const bool from_stair =
+			    move->left->query_genre_x_y(cx, cy) == TYPE_ZSTAIRS || onto_stair;
 			const bool near_hole =
 			    wx - move->prev_x <= kFallCueMaxNudgePx &&
 			    move->prev_x - wx <= kFallCueMaxNudgePx &&
