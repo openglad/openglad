@@ -337,9 +337,10 @@ TEST(MissionNet, a_lone_worlds_keyframe_differs_from_the_old_layout_by_three_byt
     // grid block (2 sizes, 2 flags, the u32 size, the grid, the u32 tile
     // count), no guys (u32), one ob record (u32 count first), no effects, no
     // weapons, no removed ids (a u32 count each). A record is the guy id and
-    // the entity id (u32 each) and 422 bytes of fields.
+    // the entity id (u32 each) and the 275 bytes of every field of protocol
+    // v23 (dirty bits 1-97).
     constexpr std::size_t kWorldStateBytes = 539;
-    constexpr std::size_t kOldRecordBytes = 4 + 4 + 422;
+    constexpr std::size_t kOldRecordBytes = 4 + 4 + 275;
     const std::size_t grid_bytes =
         static_cast<std::size_t>(lone.root().grid.w) * lone.root().grid.h;
     const std::size_t records_offset = 1 + kWorldStateBytes + 4 + 4 + grid_bytes + 4 + 4 + 4;

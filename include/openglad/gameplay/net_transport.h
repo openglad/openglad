@@ -219,7 +219,15 @@ constexpr std::uint8_t net_message_type_value(NetMessageType message_type) noexc
 // v18 on purpose: not one snapshot byte changes, this protocol byte already
 // rejects every v22 peer, and a content-free snapshot bump would only make
 // every stored snapshot/replay fixture mismatch for no byte change.
-inline constexpr std::uint8_t kNetworkProtocolVersion = 23;
+// v24: a mission of several levels. Every entity gains a u8 level_index on
+// dirty bit 98 (field count 99), the index of the mission level it is in;
+// every keyframe and delta payload ends with the levels' tail (a u8 member
+// count, then per other level: i16 number, u8 awake, u32 rng_state, u32
+// level_tick_count, i32 living_count and a grid block); every sim event
+// gains a u8 level after `c`. Snapshot format v19, replay format v26. A
+// lone world's keyframe differs from v18's by the format byte, the level
+// byte of each entity record and a zero member count.
+inline constexpr std::uint8_t kNetworkProtocolVersion = 24;
 
 // Global networked player-index cap (seats across ALL peers). Distinct from
 // MAX_PLAYERS, which stays 4 and caps the seats of ONE machine (input slots,
