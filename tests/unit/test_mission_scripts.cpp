@@ -993,15 +993,16 @@ struct LineupMission : TestGameWorld
         return thing(into, Order::Special, FAMILY_RESERVED_TEAM, team, x, y);
     }
 
-    // A deployed roster fighter (carries a guy) of `level` and `hp`.
-    walker* hero(GameWorld& into, int team, int x, int y, int level = 1, float hp = 0.0f)
+    // A deployed roster fighter (carries a guy) of experience level `rank`
+    // and `hp` hit points (the soldier's own when 0).
+    walker* hero(GameWorld& into, int team, int x, int y, int rank = 1, float hp = 0.0f)
     {
         walker* w = npc(into, team, x, y);
         if (w == nullptr)
             return nullptr;
         w->set_owned_myguy(std::make_unique<guy>(FAMILY_SOLDIER));
         w->myguy->id = next_guy_id++;
-        w->stats()->set_level(level);
+        w->stats()->set_level(rank);
         if (hp > 0.0f) {
             w->stats()->set_max_hitpoints(hp);
             w->stats()->set_hitpoints(hp);

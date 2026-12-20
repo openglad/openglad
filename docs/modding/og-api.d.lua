@@ -149,6 +149,7 @@
 ---@field lasty fun(self: og.Walker): number
 ---@field leader fun(self: og.Walker): og.Walker?
 ---@field level integer # read/write property over s_level/s_set_level (write-through, same narrowing)
+---@field level_id fun(self: og.Walker): integer # walker:level_id() -> integer: the number of the level of the mission that holds the walker.
 ---@field lifetime integer|fun(self: og.Walker): integer # write-through property: `self.lifetime = v` runs m_set_lifetime; reads answer the method (method-first)
 ---@field lineofsight fun(self: og.Walker): integer
 ---@field magicpoints number # read/write property over s_magicpoints/s_set_magicpoints (write-through, same narrowing)
