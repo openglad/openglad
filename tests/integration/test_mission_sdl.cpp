@@ -189,6 +189,19 @@ int walk_right_until(GameLoopFrameState& st, int seat, const std::function<bool(
     return frames;
 }
 
+// The floor glide's traces so far, for a failure's message.
+std::string glide_traces()
+{
+    std::lock_guard<std::mutex> lock(g_trace_mutex);
+    std::string out;
+    for (const TraceEntry& entry : g_trace_buffer)
+    {
+        if (entry.category == "effects" && entry.message.rfind("floor_glide", 0) == 0)
+            out += entry.message + "\n";
+    }
+    return out;
+}
+
 // The hit point bars one pane draws when it is drawn again.
 int bars_drawn(viewscreen& pane)
 {
@@ -617,7 +630,7 @@ TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
         << first->control->myguy->name;
     EXPECT_EQ(og::mission::index_of(*shown_above), first->shown_level_);
     EXPECT_TRUE(trace_contains("effects", "floor_glide start cause=1 from=1 to=2"))
-        << "the pane glides up the stair";
+        << "the pane glides up the stair\n" << glide_traces();
     ASSERT_NE(nullptr, second->control);
     EXPECT_EQ(other->entity_id(), second->control->entity_id());
     EXPECT_EQ(0, second->shown_level_) << "the second hero stayed in the entry level";
@@ -719,7 +732,7 @@ TEST_F(SdlMission, the_display_follows_a_hero_down_the_hole_and_through_a_pad)
     EXPECT_EQ(shown_below, og::mission::level_of(*pane->control));
     EXPECT_EQ(og::mission::index_of(*shown_below), pane->shown_level_);
     EXPECT_TRUE(trace_contains("effects", "floor_glide start cause=2 from=1 to=0"))
-        << "the pane glides down with the fall";
+        << "the pane glides down with the fall\n" << glide_traces();
 
     // The exit pad of the level below leads to the fourth level.
     for (int i = 0; i < 20; ++i)
