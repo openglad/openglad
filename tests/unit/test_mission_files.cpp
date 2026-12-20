@@ -987,6 +987,19 @@ TEST_F(MissionFiles, attaching_another_world_carries_the_mission_and_leaves_the_
     // A world carried into itself keeps its mission.
     og::mission::carry_mission(owned, owned);
     EXPECT_EQ(6, og::mission::level_count(owned));
+
+    // A world with no mission carried into one that has one leaves it lone.
+    {
+        auto stale = std::make_unique<GameWorld>(6u);
+        stale->clear();
+        stale->create_new_grid();
+        stale->id = 6;
+        ASSERT_NE(nullptr, og::mission::make_root(external).add_level(std::move(stale)));
+    }
+    GameWorld lone(3u);
+    og::mission::carry_mission(lone, external);
+    EXPECT_EQ(1, og::mission::level_count(external));
+    EXPECT_EQ(1, og::mission::level_count(lone));
 }
 
 TEST_F(MissionFiles, adopting_a_staged_mission_carries_it_with_the_staged_settings)
