@@ -19,6 +19,7 @@
 #include <openglad/core/constants.h>
 #include <openglad/core/order.h>
 #include <openglad/core/pixdefs.h>
+#include <openglad/core/runtime_trace.h>
 #include <openglad/gameplay/dirty_field_bits.h>
 #include <openglad/gameplay/event.h>
 #include <openglad/gameplay/game_client.h>
@@ -188,12 +189,15 @@ private:
 
 // A server over `host` and one client over `mirror` (null: a client with no
 // world), linked in process with every message round-tripped through the wire
-// and compared field by field (the transport's serialization check).
+// and compared field by field (the transport's serialization check). The
+// server's runtime trace tells what kind of snapshot each step broadcast.
 class Link
 {
 public:
     Link(MissionSide& host, MissionSide* mirror) : host_(host), mirror_(mirror)
     {
+        og::runtime::set_runtime_trace_enabled(true);
+        og::runtime::clear_runtime_trace();
         og::sim::InProcessTransport::Options options;
         options.validate_serialization = true;
         server_transport_ = og::sim::InProcessTransport::create_server(options);
@@ -207,6 +211,14 @@ public:
         host.run([&] { server_->connect_client(peer_); });
     }
 
+    ~Link()
+    {
+        og::runtime::clear_runtime_trace();
+        og::runtime::set_runtime_trace_enabled(false);
+    }
+    Link(const Link&) = delete;
+    Link& operator=(const Link&) = delete;
+
     void bind(walker* hero)
     {
         host_.run([&] { server_->bind_player(peer_, 0u, 0, hero); });
@@ -216,7 +228,18 @@ public:
     // last frame's smoothing finished: alpha 1).
     void step()
     {
+        og::runtime::clear_runtime_trace();
         host_.run([&] { server_->step(); });
+        broadcast_.clear();
+        for (const og::runtime::RuntimeTraceRecord& record : og::runtime::drain_runtime_trace())
+        {
+            if (record.category != "game_server")
+                continue;
+            if (record.event == "broadcast_delta_snapshot")
+                broadcast_ = "delta";
+            else if (record.event.starts_with("broadcast_keyframe"))
+                broadcast_ = "keyframe";
+        }
         if (mirror_ != nullptr)
             mirror_->run([&] { client_->poll_messages(1.0f); });
         else
@@ -242,6 +265,8 @@ public:
 
     og::sim::GameServer& server() { return *server_; }
     og::sim::GameClient& client() { return *client_; }
+    // What the last step broadcast: "delta", "keyframe" or nothing.
+    const std::string& broadcast() const { return broadcast_; }
 
 private:
     MissionSide& host_;
@@ -251,6 +276,7 @@ private:
     og::sim::PeerId peer_ = 0;
     std::unique_ptr<og::sim::GameServer> server_;
     std::unique_ptr<og::sim::GameClient> client_;
+    std::string broadcast_;
 };
 
 InputState holding(InputAction action)
@@ -533,6 +559,7 @@ TEST(MissionNet, a_walker_that_changes_level_arrives_in_the_mirrors_level_by_tha
 
     host.run([&] { ASSERT_TRUE(og::mission::move_now(*mover, host.level(1), 480, 400)); });
     link.step();
+    ASSERT_EQ("delta", link.broadcast());
     ASSERT_EQ(host.root().tick_count_, link.client().last_seen_server_tick());
     EXPECT_EQ(mirrored, find_in(mirror.level(1).oblist, id)) << "the same object, moved";
     ASSERT_NE(nullptr, find_in(mirror.level(1).oblist, id));
@@ -568,6 +595,7 @@ TEST(MissionNet, smoothing_starts_afresh_when_a_walker_changes_level)
         walking->setxy(512, 160);
     });
     link.step();
+    ASSERT_EQ("delta", link.broadcast());
     const auto moved = link.client().render_position(mover->entity_id(), 0.0f);
     ASSERT_TRUE(moved.has_value());
     EXPECT_EQ(mover->worldx(), moved->worldx) << "no glide from the level it left";
@@ -617,6 +645,7 @@ TEST(MissionNet, an_entity_removed_in_an_interior_level_leaves_the_mirror_by_del
     walker* hero = host.living(0, 0, 160, 160);
     walker* foe = host.living(1, 1, 320, 320);
     const std::uint32_t id = foe->entity_id();
+    host.living(0, 1, 560, 560); // a foe far off: the level goes on, deltas flow
     MissionSide mirror({2});
     Link link(host, &mirror);
     link.bind(hero);
@@ -628,6 +657,7 @@ TEST(MissionNet, an_entity_removed_in_an_interior_level_leaves_the_mirror_by_del
         host.level(1).remove_ob(foe);
     });
     link.step();
+    ASSERT_EQ("delta", link.broadcast());
     ASSERT_EQ(host.root().tick_count_, link.client().last_seen_server_tick());
     EXPECT_EQ(nullptr, og::mission::find_by_id(mirror.root(), id));
     EXPECT_TRUE(mirror.level(1).oblist.empty());
@@ -640,6 +670,7 @@ TEST(MissionNet, a_tile_changed_in_an_interior_level_reaches_the_mirror_by_delta
 {
     MissionSide host({2});
     walker* hero = host.living(0, 0, 160, 160);
+    host.living(0, 1, 560, 560); // a foe far off: the level goes on, deltas flow
     cell(host.level(0), 4, 5) = PIX_GRASS1;
     cell(host.level(1), 4, 5) = PIX_GRASS1;
     MissionSide mirror({2});
@@ -654,6 +685,7 @@ TEST(MissionNet, a_tile_changed_in_an_interior_level_reaches_the_mirror_by_delta
                                                static_cast<short>(5 * GRID_SIZE + 2)));
     });
     link.step();
+    ASSERT_EQ("delta", link.broadcast());
     ASSERT_EQ(host.root().tick_count_, link.client().last_seen_server_tick());
     EXPECT_EQ(PIX_GRASS1_DAMAGED, cell(mirror.level(1), 4, 5));
     EXPECT_EQ(PIX_GRASS1, cell(mirror.level(0), 4, 5));
@@ -667,6 +699,7 @@ TEST(MissionNet, tile_damage_lands_in_the_level_it_happened_in_on_both_sides)
 {
     MissionSide host({2});
     walker* hero = host.living(0, 0, 160, 160);
+    host.living(0, 1, 560, 560); // a foe far off: the level goes on, deltas flow
     cell(host.level(0), 6, 7) = PIX_GRASS1;
     cell(host.level(1), 6, 7) = PIX_GRASS1;
     MissionSide mirror({2});
@@ -681,6 +714,7 @@ TEST(MissionNet, tile_damage_lands_in_the_level_it_happened_in_on_both_sides)
                            static_cast<std::uint32_t>(7 * GRID_SIZE + 3));
     });
     link.step();
+    ASSERT_EQ("delta", link.broadcast());
     EXPECT_EQ(PIX_GRASS1_DAMAGED, cell(host.level(1), 6, 7));
     EXPECT_EQ(PIX_GRASS1, cell(host.level(0), 6, 7));
     EXPECT_EQ(PIX_GRASS1_DAMAGED, cell(mirror.level(1), 6, 7));
@@ -695,6 +729,7 @@ TEST(MissionNet, a_level_waking_on_the_server_wakes_in_the_mirror_by_delta)
     MissionSide host({2});
     walker* hero = host.living(0, 0, 160, 160);
     walker* scout = host.living(0, 0, 200, 160);
+    host.living(0, 1, 560, 560); // a foe far off: the level goes on, deltas flow
     MissionSide mirror({2});
     Link link(host, &mirror);
     link.bind(hero);
@@ -703,6 +738,7 @@ TEST(MissionNet, a_level_waking_on_the_server_wakes_in_the_mirror_by_delta)
 
     host.run([&] { ASSERT_TRUE(og::mission::move_now(*scout, host.level(1), 320, 320)); });
     link.step();
+    ASSERT_EQ("delta", link.broadcast());
     ASSERT_TRUE(host.awake(1));
     EXPECT_TRUE(mirror.awake(1));
     link.step();
@@ -734,6 +770,7 @@ TEST(MissionNet, damage_numbers_and_hit_flashes_of_an_interior_level_reach_the_m
         foe->set_hurt_flash(true);
     });
     link.step();
+    ASSERT_EQ("delta", link.broadcast());
     ASSERT_EQ(1u, mirrored->damage_numbers.size());
     EXPECT_EQ(7.0f, mirrored->damage_numbers.front().value);
     EXPECT_TRUE(mirrored->hurt_flash());
