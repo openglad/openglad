@@ -33,6 +33,22 @@ end
 -- clear, the withdraw prompt when it is not but the destination is already
 -- earned, and otherwise says why nothing happened.
 local function exit_on_eat(self, eater)
+  -- A pad into another level of the mission: no prompt, no "Foes remain!".
+  -- rule: An exit pad that leads to another level of the mission (a mission of several levels)
+  --   asks nothing and says nothing: a player-controlled walker passes through it, a computer-run
+  --   walker passes only when its way out of the level names this pad, and for any other walker
+  --   nothing happens. A pad that leads out of the mission keeps every rule below.
+  -- tests: MissionRoutes.a_hero_on_a_pad_into_the_mission_moves_with_no_prompt_and_lands_latched_on_the_return_pad
+  -- tests: MissionRoutes.a_bot_crosses_a_pad_only_on_its_way
+  if self:mission_door() then
+    -- rule: (the same rule: the seat's walker, or a bot whose way names this pad, passes)
+    -- tests: MissionRoutes.a_hero_on_a_pad_into_the_mission_moves_with_no_prompt_and_lands_latched_on_the_return_pad
+    -- tests: MissionRoutes.a_bot_crosses_a_pad_only_on_its_way
+    if eater:act_type() == C.ACT_CONTROL or eater:way_leads_through(self) then
+      self:pass_door(eater)
+    end
+    return true
+  end
   -- Pure prefix (no sim writes): identical accept/reject as the C++.
   -- rule: An exit pad ignores an eater that touches it from inside its own act (re-entrant touch).
   -- tests: RuntimeCoveragePaths.treasure_navigation_early_returns_and_withdraw_decline

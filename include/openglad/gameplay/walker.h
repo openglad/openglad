@@ -25,6 +25,7 @@
 #include <openglad/gameplay/sim_entity.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/kit_state.h>
+#include <openglad/gameplay/mission_routes.h>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -675,6 +676,21 @@ class walker : public og::sim::SimEntity
 			remembered_owner_id_ = id;
 		}
 
+		// The way out of this walker's level (og::mission, mission_routes.h):
+		// chosen by the hand-out of a mission of several levels for a walker
+		// with nobody to fight in its own level. Null unless it was chosen in
+		// the level the walker stands in; a foe or a leader ends it.
+		// Server-only, never replicated.
+		[[nodiscard]] const og::mission::Way* way() const noexcept
+		{
+			// rule: A way holds only in the level it was chosen in: once its walker stands in
+			//   another level it has none.
+			// tests: MissionRoutes.a_way_ends_when_its_walker_arrives_in_another_level
+			return (way_.level != nullptr && way_.level == owning_world()) ? &way_ : nullptr;
+		}
+		void set_way(const og::mission::Way& way) noexcept { way_ = way; }
+		void drop_way() noexcept { way_ = og::mission::Way{}; }
+
 		// Kill-attribution transients (server-only, like the teleport stamp
 		// above: no dirty bit, not in EntitySnapshot). The combat path stamps
 		// the OWNER-CHAIN-ROOT Living that last landed a positive-damage hit
@@ -855,6 +871,8 @@ class walker : public og::sim::SimEntity
 		// See remembered_leader_id above: server-only, never replicated.
 		std::uint32_t remembered_leader_id_ = 0;
 		std::uint32_t remembered_owner_id_ = 0;
+		// See way above: server-only, never replicated.
+		og::mission::Way way_;
 		// Kill-attribution stamp (see the accessors above): server-only,
 		// never replicated.
 		std::uint32_t last_attacker_id_ = 0;

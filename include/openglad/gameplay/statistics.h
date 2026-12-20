@@ -218,6 +218,9 @@ class statistics
 		bool right_walk_to_point(short x, short y); // right-hand rule toward a point
 		bool direct_walk_to_point(short x, short y); // walk in a line toward a point
 		bool walk_to_point(short x, short y); // walk intelligently toward a point
+		// walk_way: one round of the walk along the walker's way out of its level (og::mission,
+		// walker::way): it stands once the centre of its box is on the way's tile.
+		void walk_way();
 		// Cross-floor fallback: when a foe on another floor has no A*-reachable
 		// cell (common on sparse upper floors), route toward the nearest Z-stair
 		// leading toward foe_floor instead of chasing the foe's x/y on our own

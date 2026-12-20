@@ -34,6 +34,7 @@
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/living.h>
+#include <openglad/gameplay/mission_routes.h>
 #include <openglad/gameplay/net_transport.h>
 #include <openglad/gameplay/possession.h>
 #include <openglad/gameplay/sim_emit.h>
@@ -4059,6 +4060,45 @@ int m_set_owner(lua_State* L)
     return 0;
 }
 
+// --- Exit pads into another level of the mission (og::mission, mission_routes.h) -------------
+
+// walker:mission_door() -> bool: is this walker a live exit pad that leads to a level of the
+// mission it stands in, a mission of several levels? A pad out of the mission, and every pad of a
+// level that is a mission of its own, answers false.
+int m_mission_door(lua_State* L)
+{
+    const bool door = og::mission::door_leads_in(*world_arg(L), *self_arg(L));
+    // plumbing: bool -> Lua boolean conversion of the C++ answer
+    lua_pushboolean(L, door ? 1 : 0);
+    return 1;
+}
+
+// walker:way_leads_through(pad) -> bool: does this walker's way out of its level (the way a bot
+// with nobody to fight in its level takes) name that exit pad?
+int m_way_leads_through(lua_State* L)
+{
+    walker* const w = self_arg(L);
+    walker* const pad = resolve_walker(L, 2, /*required=*/true);
+    const bool through = og::mission::way_leads_through(*w, *pad);
+    // plumbing: bool -> Lua boolean conversion of the C++ answer
+    lua_pushboolean(L, through ? 1 : 0);
+    return 1;
+}
+
+// walker:pass_door(mover) -> bool: queues the mover's move through this exit pad into the level of
+// the mission it leads to, landing on that level's pad back, else its arrival spot, else its
+// centre. False, and nothing is queued, for a pad that leads out of the mission and for a refused
+// move (a second move of the tick, or a mover already there).
+int m_pass_door(lua_State* L)
+{
+    walker* const pad = self_arg(L);
+    walker* const mover = resolve_walker(L, 2, /*required=*/true);
+    const bool queued = og::mission::pass_door(*world_arg(L), *pad, *mover);
+    // plumbing: bool -> Lua boolean conversion of the C++ answer
+    lua_pushboolean(L, queued ? 1 : 0);
+    return 1;
+}
+
 const luaL_Reg kWalkerMethods[] = {
     {"xpos", m_xpos}, {"ypos", m_ypos},
     {"sizex", m_sizex}, {"sizey", m_sizey}, {"sizez", m_sizez},
@@ -4231,6 +4271,11 @@ const luaL_Reg kWalkerMethods[] = {
     {"g_name", g_name},
     {"g_update_derived_stats", g_update_derived_stats},
     {"g_upgrade_to_level", g_upgrade_to_level},
+    // --- Exit pads into another level of the mission (og::mission) ---
+    {"mission_door", m_mission_door},
+    {"way_leads_through", m_way_leads_through},
+    {"pass_door", m_pass_door},
+    // --- end of the mission's exit pads ---
     {nullptr, nullptr},
 };
 

@@ -13,6 +13,7 @@
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/mission_routes.h>
 #include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/scenario_strip.h>
 #include <openglad/gameplay/script/family_hooks.h>
@@ -2995,6 +2996,10 @@ bool GameWorld::run_level_turn(bool fold_census)
                     // tests: SemBotBreak.an_enemy_that_appears_takes_every_door_holder_off_its_door, parity:orc_bot_room_opens_scen99, parity:orc_bot_room_opens_fixes_scen99
                     if (ob->stats() != nullptr)
                         (void)ob->stats()->keeps_door(*ob);
+                    // A follower or a summoned creature left behind takes up the leader or
+                    // the owner it remembers once they stand in the same level, before the
+                    // hand-out (og::mission::follow_memory).
+                    og::mission::follow_memory(*this, *ob);
                     // Testing .. trying to FORCE foes :)
                     // rule: After acting, every live walker in the object list (any order, any
                     //   team) with neither a foe nor a leader is handed the nearest qualifying foe
@@ -3016,6 +3021,13 @@ bool GameWorld::run_level_turn(bool fold_census)
                         // tests: SemBotBreak.a_melee_bot_handed_a_door_replans_on_its_next_chase_at_each_place_a_door_is_handed
                         if (door != nullptr)
                             statistics::hand_door(*ob, door);
+                        // rule: In a mission of several levels a walker the hand-out left with
+                        //   no foe is given its way out of its level, or loses it
+                        //   (og::mission::choose_way).
+                        // tests: MissionRoutes.a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_heroes
+                        // tests: MissionRoutes.the_way_is_dropped_when_a_foe_appears
+                        if (ob->foe() == nullptr)
+                            og::mission::choose_way(*this, *ob);
                     }
                 }
             }

@@ -289,6 +289,11 @@ TransferOutcome Mission::apply(const TransferRequest& request)
         return TransferOutcome::Refused;
     move(source, target, *mover, static_cast<std::int16_t>(spot->first),
          static_cast<std::int16_t>(spot->second));
+    // rule: A walker that came through an exit pad is latched to the pad it lands on
+    //   (latch_arrival), so it does not go straight back.
+    // tests: MissionRoutes.a_hero_on_a_pad_into_the_mission_moves_with_no_prompt_and_lands_latched_on_the_return_pad
+    if (request.kind == TransferKind::Pad)
+        latch_arrival(target, *mover);
     return TransferOutcome::Moved;
 }
 

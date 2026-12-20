@@ -295,6 +295,15 @@ void walker::move_myguy_to(walker* target)
 
 void walker::set_foe(walker* target)
 {
+	// rule: No walker holds a pointer to a walker in another level of its mission (og::mission): a
+	//   foe in another level is refused, and nothing changes. A foe ends the walker's way out of
+	//   its level.
+	// tests: MissionRoutes.no_setter_stores_a_pointer_into_another_level
+	// tests: MissionRoutes.the_way_is_dropped_when_a_foe_appears
+	if (target != nullptr && og::mission::in_other_level(*this, *target))
+		return;
+	if (target != nullptr)
+		way_ = og::mission::Way{};
 	foe_ = target;
 	// plumbing: set_foe/set_leader/set_owner/set_collide_ob mirror the pointer into a stable entity
 	//   id for snapshots (null -> 0).
@@ -304,6 +313,22 @@ void walker::set_foe(walker* target)
 
 void walker::set_leader(walker* target)
 {
+	// rule: A leader in another level of the mission is remembered (by id), not pointed at; a
+	//   leader in the walker's own level is followed and ends the memory and the walker's way; no
+	//   leader (null) leaves the memory as it is (a move between levels remembers the leader it
+	//   drops).
+	// tests: MissionRoutes.no_setter_stores_a_pointer_into_another_level
+	// tests: MissionRoutes.a_follower_left_behind_walks_after_its_leader_and_takes_it_up_again
+	if (target != nullptr && og::mission::in_other_level(*this, *target))
+	{
+		remembered_leader_id_ = target->entity_id();
+		target = nullptr;
+	}
+	else if (target != nullptr)
+	{
+		remembered_leader_id_ = 0;
+		way_ = og::mission::Way{};
+	}
 	leader_ = target;
 	// plumbing: set_foe/set_leader/set_owner/set_collide_ob mirror the pointer into a stable entity
 	//   id for snapshots (null -> 0).
@@ -313,6 +338,17 @@ void walker::set_leader(walker* target)
 
 void walker::set_owner(walker* target)
 {
+	// rule: An owner in another level of the mission is remembered (by id), not pointed at; an
+	//   owner in the walker's own level ends the memory; no owner (null) leaves the memory as it is.
+	// tests: MissionRoutes.no_setter_stores_a_pointer_into_another_level
+	// tests: MissionRoutes.a_summoned_creature_follows_its_owner_into_another_level
+	if (target != nullptr && og::mission::in_other_level(*this, *target))
+	{
+		remembered_owner_id_ = target->entity_id();
+		target = nullptr;
+	}
+	else if (target != nullptr)
+		remembered_owner_id_ = 0;
 	owner_ = target;
 	// plumbing: set_foe/set_leader/set_owner/set_collide_ob mirror the pointer into a stable entity
 	//   id for snapshots (null -> 0).

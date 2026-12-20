@@ -22,6 +22,8 @@
 // enters and back, so sim code keeps reading and writing it through
 // current_game->world as it always has.
 
+#include <openglad/gameplay/mission_routes.h>
+
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -112,6 +114,9 @@ public:
     // What became of this walker's move when the queue was last applied.
     [[nodiscard]] TransferOutcome last_outcome(std::uint32_t entity_id) const noexcept;
 
+    // The census and the exits of the mission's levels (mission_routes.h).
+    [[nodiscard]] Routes& routes() noexcept { return routes_; }
+
     // The mission's tick (docs/multi-level-design.md section 5), run by the
     // root's GameWorld::tick() while the root holds the mission's state, that
     // is outside every MissionLevelScope of its levels. A tick from inside one
@@ -142,6 +147,7 @@ private:
     std::uint32_t awake_ = 1;  // bit i: level i is awake
     std::vector<TransferRequest> transfers_;
     std::vector<std::pair<std::uint32_t, TransferOutcome>> outcomes_;
+    Routes routes_;
 };
 
 // Gives `world` a mission (an empty one the first time) and returns it.

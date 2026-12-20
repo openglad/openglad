@@ -17,6 +17,7 @@
 #include <openglad/gameplay/families/specials_view.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/input_state.h>
+#include <openglad/gameplay/mission_routes.h>
 #include <openglad/gameplay/possession.h>
 #include <openglad/gameplay/sim_control_policy.h>
 #include <openglad/gameplay/sim_emit.h>
@@ -799,6 +800,9 @@ SimInputResult sim_process_player_input(
                         w->set_action(0);
                     }
                 }
+                // The followers this hero left behind in other levels of the mission forget
+                // it and return to normal operation too.
+                og::mission::release_followers(level, *control);
                 control->set_action(0);
                 result.notify_text = "RELEASING MEN!";
                 result.notify_source = control;
