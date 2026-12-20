@@ -697,11 +697,12 @@ public:
     void go_to_level(GameWorld& target);
     // Ctrl+PageUp on the top level: a new interior level above it, the same
     // size, all air, numbered free_interior_level_number, linked both ways
-    // with offset 0. False (and a message) when the mission is full.
+    // with offset 0. False (and a message) when the mission is full or no
+    // number is free.
     bool add_level_above();
     // Ctrl+PageDown: takes the top level of the edited level's stack out of
     // the mission, its objects with it; its files go at the next save. False
-    // (and a message) when the top is the entry level.
+    // when the top is the entry level (it stays).
     bool remove_top_level();
     // Every level number in use: the package's (interior levels included),
     // the mission's, and those of the levels taken out and not yet deleted.
@@ -1036,13 +1037,13 @@ bool LevelEditorData::add_level_above()
     GameWorld& root = level->world();
     if (og::mission::level_count(root) >= og::mission::kMaxLevels)
     {
-        timed_dialog("A mission holds at most 32 levels.");
+        popup_dialog("Add Level", "A mission holds at most 32 levels.");
         return false;
     }
     const std::optional<int> number = free_interior_level_number(root.id, taken_level_numbers());
     if (!number)
     {
-        timed_dialog("No level number is free.");
+        popup_dialog("Add Level", "No level number is free.");
         return false;
     }
     GameWorld& top = edited_level();
@@ -1229,15 +1230,13 @@ bool LevelEditorData::saveLevelAs(int id)
 
 void LevelEditorData::refresh_minimap()
 {
-    EditedLevelView shown(og::runtime::current_session->myscreen_->viewob[0].get(),
-                          eds().current_level);
+    EditedLevelView shown(myradar.viewscreenp, eds().current_level);
     myradar.update(level.get());
 }
 
 void LevelEditorData::restart_minimap()
 {
-    EditedLevelView shown(og::runtime::current_session->myscreen_->viewob[0].get(),
-                          eds().current_level);
+    EditedLevelView shown(myradar.viewscreenp, eds().current_level);
     myradar.start(level.get());
 }
 
@@ -1672,7 +1671,7 @@ void LevelEditorData::activate_mode_button(SimpleButton* button)
             walker* obj = sel.get_object(&edited_level());
             if(obj != nullptr)
             {
-                level->remove_ob(obj);
+                edited_level().remove_ob(obj);
                 eds().levelchanged = 1;
             }
         }
@@ -1892,7 +1891,7 @@ Sint32 LevelEditorData::display_panel(screen* s)
     
     // Draw minimap (of the level being edited)
     {
-        EditedLevelView shown(s->viewob[0].get(), eds().current_level);
+        EditedLevelView shown(myradar.viewscreenp, eds().current_level);
         myradar.draw(level.get());
     }
 

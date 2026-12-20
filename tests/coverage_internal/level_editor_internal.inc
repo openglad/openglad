@@ -616,6 +616,17 @@ int level_editor_test_mouse_release_workflows()
             check(data.level->world().oblist.size() == entry_before);
             check(!upper.oblist.empty() &&
                   data.get_object(world_x, world_y) == upper.oblist.front().get());
+            // The Delete button takes the selected object out of the level
+            // it sits in.
+            if (!upper.oblist.empty())
+            {
+                data.selection.clear();
+                data.selection.push_back(SelectionInfo(upper.oblist.front().get()));
+                data.activate_mode_button(&data.deleteButton);
+                check(upper.oblist.empty());
+                check(data.selection.empty());
+                check(data.level->world().oblist.size() == entry_before);
+            }
             check(data.remove_top_level());
             check(&data.edited_level() == &data.level->world());
             check(data.get_object(world_x, world_y) == target);
