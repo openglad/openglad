@@ -109,7 +109,6 @@ walker* spawn_victim(GameWorld& world, int tx, int ty)
     v->set_team_num(0);
     v->set_real_team_num(0);
     v->set_act_type(ACT_SIT);
-    v->set_floor(0);
     v->setxy(static_cast<short>(tx * GRID_SIZE),
              static_cast<short>(ty * GRID_SIZE));
     v->stats()->set_max_hitpoints(30000.0f);
@@ -369,7 +368,6 @@ TEST_F(ImaginationsTwitchers, posted_hostiles_wake_and_attack_adjacent_enemy)
         }
         ASSERT_NE(nullptr, spawn) << "no college produced a hostile spawn";
         spawn->stats()->clear_command();
-        spawn->set_floor(0);
         spawn->setxy(static_cast<short>(14 * GRID_SIZE),
                      static_cast<short>(14 * GRID_SIZE));
         spawn->set_act_type(ACT_GUARD);
@@ -480,7 +478,6 @@ TEST_F(ImaginationsTwitchers, company_members_are_never_reposted)
     bool reposted = false;
     for (int t = 0; t < 130; ++t)
     {
-        member->set_floor(0);
         member->setxy(static_cast<short>(7 * GRID_SIZE),
                       static_cast<short>(20 * GRID_SIZE));
         world.tick();
@@ -524,7 +521,6 @@ TEST_F(ImaginationsTwitchers, no_faerie_jams_against_the_castle_walls)
             walker* member = crew[m];
             if (member == nullptr || member->dead())
                 continue;
-            member->set_floor(0);
             member->setxy(static_cast<short>((x0 + static_cast<int>(m)) * 16),
                           static_cast<short>(y * 16));
             member->set_act_type(ACT_GUARD);
@@ -608,8 +604,10 @@ TEST_F(ImaginationsTwitchers, no_faerie_jams_against_the_castle_walls)
 // awake hostile hunter left stationary with no enemy in contact. A
 // subject up against the band is exempt from the motion rule only while
 // it is BLEEDING (its hitpoints strictly lower than at the previous
-// sample): the spikes are its stand-down. The Big One is exempt while on the rock (the
-// script drives him there; he has no foe within reach by design).
+// sample): the spikes are its stand-down. The Big One is exempt while on the
+// rock (the script drives him there; he has no foe within reach by
+// design): the rock is the sky above the asteroid, its own level, so the
+// asteroid's lists this scan walks hold him only once he is down.
 TEST_F(ImaginationsTwitchers, no_raider_jams_against_the_asteroid_castle)
 {
     LoadedWestlandsLevel fx(3, 42u);
@@ -627,7 +625,6 @@ TEST_F(ImaginationsTwitchers, no_raider_jams_against_the_asteroid_castle)
             walker* member = crew[m];
             if (member == nullptr || member->dead())
                 continue;
-            member->set_floor(0);
             member->setxy(static_cast<short>((x0 + static_cast<int>(m)) * 16),
                           static_cast<short>(y * 16));
             member->set_act_type(ACT_GUARD);
@@ -638,7 +635,7 @@ TEST_F(ImaginationsTwitchers, no_raider_jams_against_the_asteroid_castle)
     };
     park(30, 11); // in the court, behind the wall
 
-    // Aggro every placed post the way a real assault does.
+    // Aggro every placed post on the asteroid the way a real assault does.
     constexpr int kAsteroidWokenHostiles = 10; // 7 yard + 3 pen posts
     int woken = 0;
     for (const auto& uptr : world.oblist)
@@ -646,7 +643,7 @@ TEST_F(ImaginationsTwitchers, no_raider_jams_against_the_asteroid_castle)
         walker* ob = uptr.get();
         if (ob != nullptr && ob->query_order() == Order::Living &&
             !ob->dead() && ob->team_num() == 1 && ob->spawn_delay() == 0 &&
-            ob->floor() == 0 && ob->stepsize() >= 1.0f)
+            ob->stepsize() >= 1.0f)
         {
             ob->set_act_type(ACT_RANDOM);
             ++woken;
@@ -691,8 +688,6 @@ TEST_F(ImaginationsTwitchers, no_raider_jams_against_the_asteroid_castle)
                 ob->dead() || ob->dormant() || ob->team_num() == 0 ||
                 ob->stepsize() < 1.0f)
                 continue;
-            if (ob->family() == FAMILY_GOLEM && ob->floor() == 1)
-                continue;
             const bool posted = ob->act_type() == ACT_GUARD;
             const float x = static_cast<float>(ob->xpos());
             const float y = static_cast<float>(ob->ypos());
@@ -720,8 +715,7 @@ TEST_F(ImaginationsTwitchers, no_raider_jams_against_the_asteroid_castle)
                 EXPECT_TRUE(posted || bleeding || moved >= kMoveEpsilon)
                     << "twitcher: family " << static_cast<int>(ob->family())
                     << " at tile (" << ob->xpos() / 16 << ", "
-                    << ob->ypos() / 16 << ") floor " << ob->floor()
-                    << " tick "
+                    << ob->ypos() / 16 << ") tick "
                     << kSamplePhaseTicks + (sample + 1) * kSampleTicks
                     << " hunting (ACT_RANDOM), moved " << moved
                     << " px with no enemy in contact: a raider at the "

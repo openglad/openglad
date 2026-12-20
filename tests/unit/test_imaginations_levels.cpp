@@ -6,11 +6,12 @@
  * castle in a faerie war, gold that wakes allied ghosts, a gate only
  * twelve faerie-held keys can drop) and scen 3 "The Asteroid Castle"
  * (our castle on an asteroid in space, a spike band that bites raiders,
- * the Big One lured off the floating Balloon Rock). These pins hold the packaged
- * bytes to the authored structure (floor/grid identity, army counts,
- * text budgets, the loop-home exit) and re-run the og::mapgen ground
- * audits on the SHIPPED package, so a regeneration that breaks footing
- * or seals the castle goes red here, not in a playtest.
+ * the Big One lured off the floating Balloon Rock, in the sky above the
+ * asteroid: its interior level 1031). These pins hold the packaged bytes
+ * to the authored structure (the levels of each mission, grid identity,
+ * army counts, text budgets, the loop-home exit) and re-run the
+ * og::mapgen ground audits on the SHIPPED package, so a regeneration that
+ * breaks footing or seals the castle goes red here, not in a playtest.
  *
  * Scen 3's own pins live in test_imaginations_asteroid.cpp (its own unit
  * group, for the instrumented lanes' time budget); the shared fixture is
@@ -27,6 +28,8 @@
 
 #include "imaginations_levels_fixture.h"
 
+#include <openglad/gameplay/mission.h>
+
 namespace {
 
 using namespace imaginations_levels_fixture;
@@ -37,7 +40,7 @@ struct ShippedLevel
 {
     int id;
     const char* title;
-    int floors;
+    std::vector<int> levels; // the mission's level numbers, entry first
     int grid_w;
     int grid_h;
     int start_markers;
@@ -49,11 +52,12 @@ struct ShippedLevel
     int exit_destination;
 };
 
-constexpr ShippedLevel kLevels[] = {
-    {1, "The Raspberry Isle", 1, 64, 64, 16, 0, 0, 19, 3, 1, 2},
-    {2, "The Castle of Gold", 1, 64, 64, 12, 0, 1, 27, 0, 1, 3},
-    // The newest level's exit loops home to 1 until scen 4 ships.
-    {3, "The Asteroid Castle", 2, 64, 64, 16, 1, 0, 22, 0, 1, 1},
+const ShippedLevel kLevels[] = {
+    {1, "The Raspberry Isle", {1}, 64, 64, 16, 0, 0, 19, 3, 1, 2},
+    {2, "The Castle of Gold", {2}, 64, 64, 12, 0, 1, 27, 0, 1, 3},
+    // The newest level's exit loops home to 1 until scen 4 ships. The
+    // Balloon Rock's sky is the asteroid's interior level.
+    {3, "The Asteroid Castle", {3, 1031}, 64, 64, 16, 1, 0, 22, 0, 1, 1},
 };
 
 // SCENARIO INFORMATION dialog budget (33 glyphs per briefing line).
@@ -70,22 +74,35 @@ TEST_F(ImaginationsCampaignTest, levels_round_trip_the_authored_structure)
             << "generated scens carry the provenance bit";
         GameWorld& world = fx.world();
         EXPECT_EQ(expected.title, world.title);
-        ASSERT_EQ(expected.floors, world.floor_count());
-        ASSERT_EQ(expected.grid_w, world.grid.w);
-        ASSERT_EQ(expected.grid_h, world.grid.h);
+        std::vector<int> numbers;
+        for (int i = 0; i < og::mission::level_count(world); ++i)
+        {
+            GameWorld& lv = *og::mission::level_at(world, i);
+            numbers.push_back(lv.id);
+            ASSERT_EQ(expected.grid_w, lv.grid.w) << "level " << lv.id;
+            ASSERT_EQ(expected.grid_h, lv.grid.h) << "level " << lv.id;
+            // Every level but the entry is interior: never listed or
+            // completed on its own.
+            EXPECT_EQ(i > 0, (lv.type & GameWorld::TYPE_INTERIOR) != 0)
+                << "level " << lv.id;
+            if (i > 0)
+                EXPECT_EQ(expected.title + std::string(" (level ") +
+                              std::to_string(i + 1) + ")",
+                          lv.title);
+        }
+        ASSERT_EQ(expected.levels, numbers);
         ASSERT_FALSE(fx.level.description.empty())
             << "the dream-log briefing must ship";
         for (const std::string& line : fx.level.description)
             EXPECT_LE(line.size(), kBriefingLineBudget) << line;
 
+        // Counted over every level of the mission.
         int starts = 0;
         int livings[MAX_TEAM + 1] = {};
         int generators[MAX_TEAM + 1] = {};
-        for (const auto& uptr : world.oblist)
+        og::mission::for_each_object(world, [&](walker& w)
         {
-            walker* ob = uptr.get();
-            if (ob == nullptr)
-                continue;
+            walker* ob = &w;
             const int team = ob->team_num() & 7;
             if (ob->query_order() == Order::Living)
                 ++livings[team];
@@ -94,7 +111,7 @@ TEST_F(ImaginationsCampaignTest, levels_round_trip_the_authored_structure)
             else if (ob->query_order() == Order::Special &&
                      ob->family() == FAMILY_RESERVED_TEAM && team == 0)
                 ++starts;
-        }
+        });
         EXPECT_EQ(expected.start_markers, starts);
         EXPECT_EQ(expected.team0_livings, livings[0])
             << "placed allies (the asteroid's Purple Man)";
@@ -103,18 +120,20 @@ TEST_F(ImaginationsCampaignTest, levels_round_trip_the_authored_structure)
         EXPECT_EQ(expected.team1_generators, generators[1]);
 
         int exits = 0;
-        for (const auto& uptr : world.fxlist)
-        {
-            walker* ob = uptr.get();
-            if (ob != nullptr && ob->query_order() == Order::Treasure &&
-                ob->family() == FAMILY_EXIT)
+        for (int i = 0; i < og::mission::level_count(world); ++i)
+            for (const auto& uptr : og::mission::level_at(world, i)->fxlist)
             {
-                ++exits;
-                EXPECT_EQ(expected.exit_destination, ob->stats()->level())
-                    << "each dream exits to the next; the newest loops "
-                       "home to 1";
+                walker* ob = uptr.get();
+                if (ob != nullptr && ob->query_order() == Order::Treasure &&
+                    ob->family() == FAMILY_EXIT)
+                {
+                    ++exits;
+                    EXPECT_EQ(expected.exit_destination,
+                              ob->stats()->level())
+                        << "each dream exits to the next; the newest loops "
+                           "home to 1";
+                }
             }
-        }
         EXPECT_EQ(expected.exits, exits);
     }
 }
@@ -672,7 +691,7 @@ TEST_F(ImaginationsCampaignTest, castle_walls_stand_whole)
                     ++bases;
             }
         EXPECT_GT(bases, 20) << "level " << level << " has its wall bases";
-        const PixieData& dec = fx.world().decor_for_floor(0);
+        const PixieData& dec = fx.world().decor;
         ASSERT_EQ(g.w, dec.w);
         int torches = 0;
         for (std::size_t c = 0;
