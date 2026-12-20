@@ -35,6 +35,7 @@
 #include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/net_transport_inprocess.h>
 #include <openglad/gameplay/obmap.h>
+#include <openglad/gameplay/script/family_hooks.h>
 #include <openglad/gameplay/script/pack_scripts.h>
 #include <openglad/gameplay/script/script_host.h>
 #include <openglad/gameplay/sim_control_policy.h>
@@ -531,7 +532,9 @@ TEST_F(MissionPlay, a_completed_mission_loads_with_the_foes_of_every_level_purge
         for (const auto& uptr : l.oblist)
         {
             if (uptr->query_order() == Order::Living && uptr->team_num() == 1)
+            {
                 EXPECT_TRUE(uptr->dead()) << l.id;
+            }
         }
     }
     EXPECT_FALSE(pad_of(kFar, kNext)->dead()) << "the exit pads stay";
