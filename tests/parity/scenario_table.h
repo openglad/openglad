@@ -10651,8 +10651,8 @@ inline constexpr FactPredicate kFacts_soldier_charge_front_foe_scen99[] = {
 };
 inline constexpr Mutation kMut_soldier_charge_front_foe_scen99 = {
     "src/gameplay/stats.cpp", 1470,
-    "return !current_game->world->query_passable(controlx + xdelta, controly + ydelta, controller_, controller_->floor(), quiet);",
-    "return true || !current_game->world->query_passable(controlx + xdelta, controly + ydelta, controller_, controller_->floor(), quiet);",
+    "return !current_game->world->query_passable(controlx + xdelta, controly + ydelta, controller_, 0, quiet);",
+    "return true || !current_game->world->query_passable(controlx + xdelta, controly + ydelta, controller_, 0, quiet);",
     "Answers blocked without probing, so CHARGE still refuses PATH BLOCKED but no probe bumps the tower, which ends at 112 hp: WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 9300, 9300) fails (the sound count stays 8: the tower's own shots fall differently)."
 };
 inline constexpr FactPredicate kFacts_soldier_charge_front_foe_fixes_scen99[] = {

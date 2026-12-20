@@ -86,7 +86,7 @@ bool living::act_round()
 	// tests: LivingCombat.living_act_bonus_rounds_and_dead_gate
 	// tests: LivingCombat.living_round8_dead_outline_forestwalk_and_offmap_walk_paths
 	// tests: LivingUnit.living_r11_act_owner_dead_and_action_follow
-	// tests: SemLiving.a_dead_walker_does_nothing_and_a_pit_death_ends_the_act_at_once
+	// tests: SemLiving.a_dead_walker_does_nothing_in_its_act
 	if (dead())
 		return 0;
 
@@ -106,7 +106,7 @@ bool living::act_round()
 	// tests: LivingCombat.living_act_bonus_rounds_and_dead_gate
 	// tests: LivingCombat.living_round8_dead_outline_forestwalk_and_offmap_walk_paths
 	// tests: LivingUnit.living_r11_act_owner_dead_and_action_follow
-	// tests: SemLiving.a_dead_walker_does_nothing_and_a_pit_death_ends_the_act_at_once, MissionExits.a_walker_that_dies_in_a_pit_stops_acting_that_same_turn
+	// tests: MissionExits.a_walker_that_dies_in_a_pit_stops_acting_that_same_turn
 	if (dead())
 		return 0;
 
@@ -327,7 +327,6 @@ bool living::act_round()
 	//   of the trees its step is reset to its normal stepsize every act.
 	// tests: Decor.shrub_conceals_for_living_and_weapon_but_bones_does_not
 	// tests: LivingUnit.speed_bonus_counts_down_to_zero_and_rides_every_tick
-	// tests: SemAi2.a_forestwalker_upstairs_is_slowed_only_by_its_own_floors_trees
 	if ( stats_->query_bit_flags(BIT_FORESTWALK) &&
 	        (
 	            current_game->world->smoother_for_floor(floor()).query_genre_x_y(xpos() / GRID_SIZE, ypos() / GRID_SIZE) == TYPE_TREES

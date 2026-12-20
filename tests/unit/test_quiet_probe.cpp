@@ -183,12 +183,11 @@ protected:
         return place(w, x, y, sx, sy);
     }
 
-    walker* stain_at(short x, short y, int floor = 0)
+    walker* stain_at(short x, short y)
     {
         walker* w = world().add_fx_ob(Order::Treasure, FAMILY_STAIN);
         if (w == nullptr)
             return nullptr;
-        w->set_floor(static_cast<short>(floor));
         return place(w, x, y, 16, 16);
     }
 
@@ -379,7 +378,7 @@ TEST_F(QuietProbe, every_blocker_answers_like_the_loud_probe_and_changes_nothing
         const float y = static_cast<float>(b.prober->ypos());
         const WorldState before = state(b.prober, b.watched);
         const bool quiet =
-            world().query_passable(x, y, b.prober, b.prober->floor(), true);
+            world().query_passable(x, y, b.prober, 0, true);
         const WorldState after_quiet = state(b.prober, b.watched);
         EXPECT_EQ(before, after_quiet)
             << "before " << before.describe() << "\nafter  "
@@ -1612,10 +1611,8 @@ TEST_F(QuietProbe, body_spot_near_tries_the_corner_then_the_ring_in_order)
 }
 
 // find_blood_in_reach: every live stain under the finder's 800 (squared
-// centre distance), on the asker's floor, nearest first, ties in fxlist
-// order; a dead stain, a stain on another floor and one at 800 or more are
-// left out. Its first answer is find_nearest_blood's when every stain is on
-// the asker's floor.
+// centre distance), nearest first, ties in fxlist order; a dead stain and
+// one at 800 or more are left out. Its first answer is find_nearest_blood's.
 // RED (planted): the sort's compare turned around (a.first > b.first).
 TEST_F(QuietProbe, find_blood_in_reach_walks_the_finders_stains_nearest_first)
 {
@@ -1630,8 +1627,7 @@ TEST_F(QuietProbe, find_blood_in_reach_walks_the_finders_stains_nearest_first)
     walker* edge = stain_at(428, 400);         // 784, still in
     walker* out = stain_at(400, 429);          // 841, out
     walker* dead = stain_at(401, 400);         // 1, but dead
-    walker* upstairs = stain_at(400, 401, 1);  // 1, another floor
-    for (walker* w : {far, tie_a, near, tie_b, edge, out, dead, upstairs})
+    for (walker* w : {far, tie_a, near, tie_b, edge, out, dead})
         ASSERT_NE(nullptr, w);
     dead->set_dead(1);
 
@@ -1642,8 +1638,6 @@ TEST_F(QuietProbe, find_blood_in_reach_walks_the_finders_stains_nearest_first)
     EXPECT_EQ(want, got);
     EXPECT_TRUE(world().find_blood_in_reach(nullptr).empty());
 
-    // #456: the 1-px stain upstairs is on another floor, so the nearest
-    // finder skips it (it never hides the stain on the cleric's floor).
     EXPECT_EQ(near, world().find_nearest_blood(cleric));
 }
 

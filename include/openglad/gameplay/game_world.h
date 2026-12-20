@@ -424,12 +424,12 @@ public:
     bool query_object_passable(float x, float y, walker* ob, int floor, bool quiet = false, bool weapons_block = false);
     bool query_grid_passable(float x, float y, walker* ob, int floor, bool quiet = false);
     // og::reach: is a door that bars `w` (og::reach::door_bars) and is not w's own foe met by w's
-    // box at (x, y) on `floor`? Asked through obmap::query_list's own loop in its doors-only mode
+    // box at (x, y)? Asked through obmap::query_list's own loop in its doors-only mode
     // (obmap::DoorsOnly): nothing eaten, opened, collided or drawn. False with no body map or no
     // walker. Defined in reach.cpp.
-    bool door_bars_at(short x, short y, walker* w, int floor);
+    bool door_bars_at(short x, short y, walker* w);
     // The step test of the straight walk (to a foe and to a point) and of the shove: the terrain
-    // refuses w's box at (x, y) on w's floor (the 3-arg query_grid_passable), or, with the Gameplay
+    // refuses w's box at (x, y) (the 3-arg query_grid_passable), or, with the Gameplay
     // Fixes setting on and w a bot, a door that bars w and is not its foe meets the box
     // (door_bars_at; Gameplay Fixes BI, a door a bot cannot open is a wall to it). Defined in
     // reach.cpp.
@@ -487,12 +487,9 @@ public:
     bool clear_sight_line(const walker* from, const walker* to);
 
     // Search the obmap spiral for the first foe met; fall back to the
-    // nearest-foe scan when it finds none or leaves the map. That scan is
-    // floor-blind except for a flyer on a level with floors, who is answered
-    // the nearest foe on its own floor when there is one (#512).
+    // nearest-foe scan when it finds none or leaves the map.
     walker* find_near_foe(walker* ob);
-    // Scan all live, non-dormant foes and return the nearest by 2D distance;
-    // floor-blind except for a flyer on a level with floors (#512).
+    // Scan all live, non-dormant foes and return the nearest by 2D distance.
     walker* find_nearest_foe(walker* ob);
     // The one test of a foe candidate that the quick foe search, the full scan, the range finder
     // (find_foes_in_range) and og::reach::shut_out ask: `w` is alive, awake (not dormant), visible
@@ -503,30 +500,24 @@ public:
     // visible (not hidden), and a Living or a Generator. The census of a mission's levels
     // (og::mission::Routes) asks it too. Defined at the end of game_world.cpp.
     [[nodiscard]] static bool foe_body(const walker& w);
-    // The full foe scan's answer, kept in its one pass: the nearest foe on any
-    // floor and, for a living that flies on a level with more than one floor,
-    // the nearest on its own floor (#512). With Gameplay Fixes on a candidate
-    // that would replace either pick and that only a locked door keeps the
-    // searcher from (og::reach, asked of one Asker for the whole scan) is
-    // passed over for both (fix BJ).
+    // The full foe scan's answer, kept in its one pass: the nearest foe. With
+    // Gameplay Fixes on a candidate that would replace the pick and that only a
+    // locked door keeps the searcher from (og::reach, asked of one Asker for the
+    // whole scan) is passed over (fix BJ).
     struct NearestFoePick
     {
         walker* any = nullptr;
         std::int32_t any_distance = 10000;
-        walker* own = nullptr;
-        std::int32_t own_distance = 10000;
-        int own_floor = -1;  // -1: the searcher does not fly, or the level has one floor
         std::optional<og::reach::Asker> asker;  // the searcher, for the door question
-        void set_searcher(walker& ob, int floors);
+        void set_searcher(walker& ob);
         void offer(walker* foe, std::int32_t distance);
         [[nodiscard]] walker* answer() const;
     };
-    // The nearest live stain on who's floor (squared centre distance under
-    // 800), or nullptr; a stain on another floor is never answered (#456).
+    // The nearest live stain (squared centre distance under 800), or nullptr.
     walker* find_nearest_blood(walker* who);
     // Every stain find_nearest_blood would consider (live FAMILY_STAIN
-    // treasure on who's floor, squared centre distance under 800), nearest
-    // first; ties keep fxlist order. Draw-free; empty for a null who.
+    // treasure, squared centre distance under 800), nearest first; ties keep
+    // fxlist order. Draw-free; empty for a null who.
     std::vector<walker*> find_blood_in_reach(walker* who);
     walker* find_nearest_player(walker* ob);
     std::list<walker*> find_in_range(const std::list<std::unique_ptr<walker>>& somelist,
