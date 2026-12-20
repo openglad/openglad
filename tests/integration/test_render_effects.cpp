@@ -5290,6 +5290,20 @@ TEST_F(RenderEffects, screen_shake_gates_editor_other_floors_and_off_screen)
         << "the editor path must render byte-identically with shake on";
     vs->editor_floor_override_ = -1;
 
+    // The level editor's authoring view (it fixes no floor): never shakes.
+    vs->editor_authoring_view_ = true;
+    cfg.apply_setting("effects", "screen_shake", "off");
+    ASSERT_TRUE(do_redraw(vs));
+    const std::vector<RGB> authoring_frame = grab_viewport(vs);
+    cfg.apply_setting("effects", "screen_shake", "on");
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    vs->editor_authoring_view_ = false;
+    ASSERT_FALSE(trace_contains("effects", "screen_shake"))
+        << "the level editor's authoring view must not shake";
+    ASSERT_TRUE(rects_equal(authoring_frame, grab_viewport(vs)))
+        << "the authoring view must render byte-identically with shake on";
+
     // A detonation on another floor does not reach the camera.
     GameWorld& world = scr()->world();
     world.set_floor_count(2);

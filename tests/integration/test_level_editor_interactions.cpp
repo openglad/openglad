@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 #include <openglad/interface/level_runtime_data.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/smooth.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/core/terrain_types.h>
@@ -50,6 +51,7 @@ void level_editor_testing_prompt_queue_push(const char* s);
 // polled from an injector thread (each is written only in response to input
 // that injector itself sent); the level pointer is read after the loop returns.
 LevelRuntimeData* level_editor_testing_level();
+GameWorld* level_editor_testing_edited_level();
 int level_editor_testing_level_type();
 int level_editor_testing_level_par_value();
 int level_editor_testing_mode();
@@ -655,7 +657,7 @@ TEST(LevelEditorInteractions, terrain_brush_paints_and_object_brush_places_on_th
     LevelRuntimeData* lvl = level_editor_testing_level();
     ASSERT_NE(nullptr, lvl) << "the editor must have published its level";
     const int levelchanged_after = eds().levelchanged;
-    const int current_floor_after = eds().current_floor;
+    const GameWorld* edited_after = level_editor_testing_edited_level();
 
     picker_testing_yes_or_no_queue_clear();
 
@@ -669,15 +671,15 @@ TEST(LevelEditorInteractions, terrain_brush_paints_and_object_brush_places_on_th
         << "the object pane's first cell is the Living/soldier brush";
     EXPECT_EQ(static_cast<int>(Order::Living), static_cast<int>(placed->query_order()))
         << "the placed object should carry the brush's order";
-    EXPECT_EQ(current_floor_after, static_cast<int>(placed->floor()))
-        << "placement stamps the floor the editor is painting";
+    EXPECT_EQ(&lvl->world(), edited_after)
+        << "a new level is a lone entry level, and the editor edits it";
     EXPECT_EQ(1, levelchanged_after) << "placing an object dirties the level";
 
     // The paint stroke and the placement clicked the same map cell, so the
     // walker's snapped position names the cell the terrain brush wrote.
     const int cell_x = static_cast<int>(placed->xpos()) / GRID_SIZE;
     const int cell_y = static_cast<int>(placed->ypos()) / GRID_SIZE;
-    smoother& sm = lvl->world().smoother_for_floor(0);
+    smoother& sm = lvl->world().mysmoother;
     EXPECT_EQ(TYPE_WATER, sm.query_genre_x_y(cell_x, cell_y))
         << "the tile pane's water brush must be written into the clicked cell "
            "(a new level's grid is all grass)";
@@ -1459,7 +1461,6 @@ TEST(LevelEditorInteractions, editor_exit_clicks_cannot_activate_the_main_menu)
 // From picker_dialogs.cpp (TESTING).
 void picker_testing_yes_or_no_queue_clear();
 // From level_editor.cpp (TESTING).
-int level_editor_testing_object_brush_worldz();
 int level_editor_testing_default_maxrows();
 LevelRuntimeData* level_editor_testing_level();
 
@@ -1583,12 +1584,14 @@ int run_editor_with_key_script(std::vector<EditorScriptStep> script)
 
 // Ctrl+S on a clean level must say exactly "No changes to save." and touch
 // nothing: if that arm were dropped, a stray Ctrl+S would either repack the
-// campaign or report a save that never happened. The brush keys in the same
-// session are the positive control — they prove the key handler really ran.
+// campaign or report a save that never happened. A wheel notch after the
+// dialog is the positive control — it proves the event loop really ran on.
 TEST(LevelEditorInteractions, ctrl_s_with_nothing_dirty_reports_no_changes_and_saves_nothing)
 {
+    const int maxrows = level_editor_testing_default_maxrows();
     EditorDecorStateGuard state_guard;   // enters with both dirty flags 0
     picker_testing_yes_or_no_queue_clear();
+    eds().rowsdown = 0;
 
     std::vector<EditorScriptStep> script;
     script.push_back(ctrl_key(SDLK_S));
@@ -1596,24 +1599,15 @@ TEST(LevelEditorInteractions, ctrl_s_with_nothing_dirty_reports_no_changes_and_s
     // three-second product timeout is never paid.
     script.push_back(
         key_after_dialog(SDLK_F12, "timed_dialog_open No changes to save."));
-    // O,T,O reaches Object mode from whichever mode an earlier test left.
-    script.push_back(
-        key_after_dialog(SDLK_O, "timed_dialog_closed No changes to save."));
-    script.push_back(plain_key(SDLK_T));
-    script.push_back(plain_key(SDLK_O));
-    // ',' floors the brush at Z 0 (40 presses is more than any reachable
-    // height, so the last ones exercise the refusal), then '.' raises it three
-    // half-tiles.
-    for (int i = 0; i < 40; ++i)
-        script.push_back(plain_key(SDLK_COMMA));
-    for (int i = 0; i < 3; ++i)
-        script.push_back(plain_key(SDLK_PERIOD));
+    // One wheel notch up from the first tile row wraps to the last.
+    script.push_back(EditorScriptStep{SDLK_UNKNOWN, SDL_KMOD_NONE, 1,
+                                      "timed_dialog_closed No changes to save."});
 
     const int injector_result = run_editor_with_key_script(std::move(script));
 
     const int levelchanged_after = eds().levelchanged;
     const int campaignchanged_after = eds().campaignchanged;
-    const int worldz_after = level_editor_testing_object_brush_worldz();
+    const int rowsdown_after = eds().rowsdown;
 
     EXPECT_EQ(0, injector_result);
     EXPECT_TRUE(trace_contains("dialog", "timed_dialog_open No changes to save."))
@@ -1627,75 +1621,165 @@ TEST(LevelEditorInteractions, ctrl_s_with_nothing_dirty_reports_no_changes_and_s
     EXPECT_EQ(0, levelchanged_after) << "a refused save leaves the level clean";
     EXPECT_EQ(0, campaignchanged_after)
         << "a refused save leaves the campaign clean";
-    EXPECT_EQ(24, worldz_after)
-        << "three '.' presses raise the brush three half-tiles above the floor";
+    EXPECT_EQ(maxrows - 1, rowsdown_after)
+        << "the wheel notch after the dialog reached the editor";
 }
 
-// The authored Z height survives leaving and re-entering the editor, and one
-// ',' lowers it by exactly one half-tile from there. Without this second arm
-// the 24 above could come from a brush that only ever counts up.
-TEST(LevelEditorInteractions, comma_lowers_the_object_brush_z_height_by_one_half_tile)
+namespace
+{
+// Ctrl+PageUp on a lone level adds an interior level above it and edits it;
+// the stroke and the placement that follow land in that level.
+bool ctrl_key_settled(SDL_Keycode key)
+{
+    return editor_input_settled(og::input_native::EventType::KeyUp,
+                                [=] { (void)push_checked_key_press_mod(key, SDL_KMOD_LCTRL); });
+}
+
+int editor_upper_level_paint_and_place_injector(void* /*data*/)
+{
+    og::runtime::ensure_thread_session();
+    bool ok = wait_for_trace_line("canvas", "editor_pin_classic",
+                                  kEditorEntryCeilingMs);
+
+    // A new level: a lone entry level, all grass, no objects, drawn from 0,0.
+    if (ok)
+        ok = author_new_level();
+    // Ctrl+PageUp adds the level above and moves the editor onto it. The
+    // edited index is a scalar the editor writes only from this key.
+    if (ok)
+        ok = ctrl_key_settled(SDLK_PAGEUP) &&
+             wait_until([]() { return eds().current_level == 1; }, kEditorEditCeilingMs);
+
+    if (ok)
+        ok = retry_until([]() { return key_settled(SDLK_T); },
+                         []() { return level_editor_testing_mode() == 0; });
+    // Warm-up stroke, as in the paint-and-place test: it spends a "Pick"
+    // toggle an earlier session may have left armed.
+    if (ok)
+        ok = stroke_dirties_the_level(kMapCellX, kMapCellY);
+    if (ok)
+    {
+        eds().rowsdown = 0;
+        ok = retry_until(
+            []() { return click_settled(kTilePaneWaterX, kTilePaneWaterY); },
+            []() { return level_editor_testing_terrain_brush() == PIX_WATER1; });
+    }
+    if (ok)
+        ok = stroke_dirties_the_level(kMapCellX, kMapCellY);
+
+    if (ok)
+        ok = key_settled(SDLK_O) &&
+             wait_until([]() { return level_editor_testing_mode() == 1; },
+                        kEditorEditCeilingMs);
+    if (ok)
+    {
+        eds().rowsdown = 0;
+        ok = retry_until(
+            []() { return click_settled(kObjectPaneFirstX, kObjectPaneFirstY); },
+            []() {
+                return level_editor_testing_object_brush_family() == FAMILY_SOLDIER &&
+                       level_editor_testing_object_brush_order() ==
+                           static_cast<int>(Order::Living);
+            });
+    }
+    if (ok)
+        ok = stroke_dirties_the_level(kMapCellX, kMapCellY);
+
+    og::runtime::current_session->myscreen_->world().end = 1;
+    return ok ? 0 : 1;
+}
+} // namespace
+
+// Every tool works on the level being edited: after Ctrl+PageUp, the terrain
+// brush paints the level above and the object brush places into it, and the
+// entry level under it keeps its grass and stays empty.
+TEST(LevelEditorInteractions, terrain_and_object_brushes_work_on_the_level_added_above)
 {
     EditorDecorStateGuard state_guard;
     picker_testing_yes_or_no_queue_clear();
+    level_editor_testing_prompt_queue_clear();
 
-    std::vector<EditorScriptStep> raise{plain_key(SDLK_O), plain_key(SDLK_T),
-                                        plain_key(SDLK_O)};
-    for (int i = 0; i < 40; ++i)
-        raise.push_back(plain_key(SDLK_COMMA));
-    for (int i = 0; i < 3; ++i)
-        raise.push_back(plain_key(SDLK_PERIOD));
-    const int raise_result = run_editor_with_key_script(std::move(raise));
-    const int worldz_raised = level_editor_testing_object_brush_worldz();
+    SDL_Thread* thread = SDL_CreateThread(
+        editor_upper_level_paint_and_place_injector, "editor_upper_level", nullptr);
+    ASSERT_TRUE(thread != nullptr) << "failed to create injector thread";
 
-    std::vector<EditorScriptStep> lower{plain_key(SDLK_O), plain_key(SDLK_T),
-                                        plain_key(SDLK_O), plain_key(SDLK_COMMA)};
-    const int lower_result = run_editor_with_key_script(std::move(lower));
-    const int worldz_lowered = level_editor_testing_object_brush_worldz();
+    (void)level_editor();
 
-    EXPECT_EQ(0, raise_result);
-    EXPECT_EQ(0, lower_result);
-    EXPECT_EQ(24, worldz_raised)
-        << "40 ',' presses floor the brush at 0 and three '.' raise it to 24";
-    EXPECT_EQ(16, worldz_lowered)
-        << "one ',' drops the brush exactly GRID_SIZE/2 from 24";
+    int injector_result = 1;
+    SDL_WaitThread(thread, &injector_result);
+
+    LevelRuntimeData* lvl = level_editor_testing_level();
+    ASSERT_NE(nullptr, lvl) << "the editor must have published its level";
+    GameWorld* edited = level_editor_testing_edited_level();
+    picker_testing_yes_or_no_queue_clear();
+
+    ASSERT_EQ(0, injector_result)
+        << "every scripted key and click must be consumed and acknowledged by the editor";
+    GameWorld& entry = lvl->world();
+    ASSERT_EQ(2, og::mission::level_count(entry))
+        << "Ctrl+PageUp on a lone level adds one level above it";
+    ASSERT_NE(nullptr, edited);
+    ASSERT_EQ(og::mission::level_above(entry), edited)
+        << "the editor edits the level it added";
+    EXPECT_TRUE(entry.oblist.empty()) << "nothing was placed into the entry level";
+    ASSERT_EQ(1u, edited->oblist.size())
+        << "the placement landed in the level being edited";
+    const walker* placed = edited->oblist.front().get();
+    ASSERT_NE(nullptr, placed);
+    EXPECT_EQ(FAMILY_SOLDIER, placed->family());
+
+    const int cell_x = static_cast<int>(placed->xpos()) / GRID_SIZE;
+    const int cell_y = static_cast<int>(placed->ypos()) / GRID_SIZE;
+    EXPECT_EQ(TYPE_WATER, edited->mysmoother.query_genre_x_y(cell_x, cell_y))
+        << "the water brush painted the level being edited";
+    EXPECT_EQ(TYPE_GRASS, entry.mysmoother.query_genre_x_y(cell_x, cell_y))
+        << "the entry level under it keeps its grass";
 }
 
-// Page Up/Down is the whole Z-axis authoring UI: Ctrl+PageUp stacks a floor
-// (and lands the editor on it), plain Page Up/Down walk the stack, and
-// Ctrl+PageDown drops the top floor. A level with one floor cannot lose it —
-// that is what the twelve leading Ctrl+PageDown presses assert.
-TEST(LevelEditorInteractions, page_keys_add_switch_and_drop_editor_floors)
+// Page Up/Down is the whole stack authoring UI: Ctrl+PageUp on the top level
+// adds an interior level above it (and lands the editor on it), plain Page
+// Up/Down walk the stack, and Ctrl+PageDown takes the top level out. The entry
+// level is never taken out — that is what the twelve leading Ctrl+PageDown
+// presses assert.
+TEST(LevelEditorInteractions, page_keys_add_step_through_and_remove_the_levels_of_a_stack)
 {
     EditorDecorStateGuard state_guard;
     picker_testing_yes_or_no_queue_clear();
 
     std::vector<EditorScriptStep> script;
-    // Normalize: whatever floor count the mounted campaign's first level
-    // carries, Ctrl+PageDown becomes a no-op once one floor is left.
+    // Normalize: whatever stack the mounted campaign's first level carries,
+    // Ctrl+PageDown changes nothing once the entry level is alone.
     for (int i = 0; i < 12; ++i)
         script.push_back(ctrl_key(SDLK_PAGEDOWN));
-    script.push_back(ctrl_key(SDLK_PAGEUP));    // 1 floor -> 2, editor on 1
-    script.push_back(ctrl_key(SDLK_PAGEUP));    // 2 floors -> 3, editor on 2
-    script.push_back(plain_key(SDLK_PAGEDOWN)); // -> floor 1
-    script.push_back(plain_key(SDLK_PAGEUP));   // -> floor 2
-    script.push_back(ctrl_key(SDLK_PAGEDOWN));  // drop floor 2 -> 2 floors
+    script.push_back(ctrl_key(SDLK_PAGEUP));    // 1 level -> 2, editor on 1
+    script.push_back(ctrl_key(SDLK_PAGEUP));    // 2 levels -> 3, editor on 2
+    script.push_back(plain_key(SDLK_PAGEDOWN)); // -> level 1
+    script.push_back(plain_key(SDLK_PAGEUP));   // -> level 2
+    script.push_back(ctrl_key(SDLK_PAGEDOWN));  // take level 2 out -> 2 levels
 
     const int injector_result = run_editor_with_key_script(std::move(script));
 
     LevelRuntimeData* level = level_editor_testing_level();
     ASSERT_NE(nullptr, level) << "the editor must have run at least once";
-    const int floor_count_after = level->world().floor_count();
-    const int current_floor_after = eds().current_floor;
+    GameWorld& entry = level->world();
+    const int level_count_after = og::mission::level_count(entry);
+    const int current_level_after = eds().current_level;
     const int levelchanged_after = eds().levelchanged;
+    GameWorld* const upper = og::mission::level_above(entry);
 
     EXPECT_EQ(0, injector_result);
-    EXPECT_EQ(2, floor_count_after)
-        << "twelve refused drops, two adds and one drop leave exactly two floors";
-    EXPECT_EQ(1, current_floor_after)
-        << "dropping the floor the editor stood on moves it down one";
+    EXPECT_EQ(2, level_count_after)
+        << "twelve refused removals, two adds and one removal leave two levels";
+    EXPECT_EQ(1, current_level_after)
+        << "taking out the level the editor stood on moves it down one";
+    ASSERT_NE(nullptr, upper) << "the entry level links up to the level left";
+    EXPECT_EQ(upper, og::mission::level_at(entry, 1));
+    EXPECT_EQ(nullptr, og::mission::level_above(*upper))
+        << "the level taken out no longer hangs above its old level";
+    EXPECT_NE(0, upper->type & GameWorld::TYPE_INTERIOR)
+        << "a level added above is an interior level";
     EXPECT_EQ(1, levelchanged_after)
-        << "changing the floor stack dirties the level";
+        << "changing the stack dirties the level";
 }
 
 // The tile-selector wheel wraps instead of running off either end of the

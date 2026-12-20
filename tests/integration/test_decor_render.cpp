@@ -367,6 +367,16 @@ TEST_F(DecorRender, upper_floor_decor_ghosts_under_look_up_hold)
     EXPECT_GT(count_diff(unghosted, ghosted), 0)
         << "the released frame must not draw the floor-above decor";
 
+    // The level editor's authoring view ignores the hold: the editor owns
+    // its own level navigation.
+    hold.set(true);
+    vs->editor_authoring_view_ = true;
+    ASSERT_TRUE(do_redraw_data(vs));
+    const std::vector<RGB> authoring = grab_rect(sx, sy, GRID_SIZE, GRID_SIZE);
+    vs->editor_authoring_view_ = false;
+    EXPECT_GT(count_diff(authoring, ghosted), 0)
+        << "the authoring view must not ghost the floor above under the hold";
+
     restore_world(vs);
 }
 

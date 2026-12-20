@@ -253,8 +253,19 @@ TEST_F(StairOverlay, chevrons_draw_over_stair_tiles_and_pulse)
     const std::vector<RGB> editor_rect =
         grab_rect(sx, sy, GRID_SIZE + 2, GRID_SIZE + 2);
 
-    // Play draw: overlay pixels appear over the stair tile.
+    // The level editor's authoring view (it fixes no floor): no overlay.
     vs->editor_floor_override_ = -1;
+    vs->editor_authoring_view_ = true;
+    effects_reset_for_testing();
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    vs->editor_authoring_view_ = false;
+    ASSERT_FALSE(trace_contains("render", "stair_overlay"))
+        << "the level editor's authoring view must not show the overlay";
+    ASSERT_TRUE(rects_equal(editor_rect, grab_rect(sx, sy, GRID_SIZE + 2, GRID_SIZE + 2)))
+        << "the authoring view draws the stair tile as the floor-override draw does";
+
+    // Play draw: overlay pixels appear over the stair tile.
     effects_reset_for_testing();
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));

@@ -28,10 +28,10 @@ void set_screen_pos(screen* scr, Sint32 x, Sint32 y);
 Sint32 get_random_matching_tile(Sint32 whatback);
 Sint32 check_collide(Sint32 x, Sint32 y, Sint32 xsize, Sint32 ysize,
                      Sint32 x2, Sint32 y2, Sint32 xsize2, Sint32 ysize2);
-walker* some_hit(Sint32 x, Sint32 y, walker* ob, LevelRuntimeData* data);
+walker* some_hit(Sint32 x, Sint32 y, walker* ob, GameWorld& level);
 bool create_new_campaign(const std::string& campaign_id);
 bool does_campaign_exist(const std::string& campaign_id);
-bool are_objects_outside_area(LevelRuntimeData* level, int x, int y, int w, int h);
+bool are_objects_outside_area(const GameWorld& level, int x, int y, int w, int h);
 void get_connected_level_exits(int current_level, const std::list<int>& levels, std::set<int>& connected, std::list<std::string>& problems);
 std::string get_editor_family_label(Order order, Sint32 family, std::span<const std::string> livings, const char* treasures[], const char* weapons[]);
 std::string get_editor_level_label(Order order, Sint32 family, Sint32 level);
@@ -42,6 +42,7 @@ int level_editor_test_exercise_internal_helpers();
 int level_editor_test_decor_migrated_roundtrip();
 int level_editor_test_mouse_release_workflows();
 int level_editor_test_save_failure_reporting();
+int level_editor_test_mission_save_flows();
 int level_editor_test_save_with_an_unreadable_campaign_writes_nothing();
 int level_editor_test_campaign_menu_flows();
 int level_editor_test_nameless_selection_panel_rows();
@@ -243,6 +244,18 @@ TEST(LevelEditorHelpers, failed_saves_report_and_keep_the_level_dirty)
 {
     ASSERT_EQ(0, level_editor_test_save_failure_reporting())
         << "save-failure reporting failed at the negated check index";
+}
+
+// The editor writes the mission it holds as a whole: Save writes every level
+// and a reload gives the same mission, a level taken out loses its files at
+// the next save (and not before), Save As copies the mission under fresh
+// numbers and leaves the source loadable, Save As onto an interior level's
+// number asks first, a dropped link is named, and the campaign check reads
+// exits out of interior levels.
+TEST(LevelEditorHelpers, the_editor_saves_copies_and_checks_a_mission_as_a_whole)
+{
+    ASSERT_EQ(0, level_editor_test_mission_save_flows())
+        << "a mission editing step failed at the negated check index";
 }
 
 // A level save into a mounted campaign whose archive cannot be unpacked must
@@ -654,7 +667,7 @@ TEST(LevelEditorHelpers, level_editor_some_hit_checks_all_lists)
     target1p->setxy(10, 10);
     og::runtime::current_session->myscreen_->world().oblist.push_back(std::move(target1));
 
-    walker* hit = some_hit(10, 10, probep, &og::runtime::current_session->myscreen_->level_runtime_data());
+    walker* hit = some_hit(10, 10, probep, og::runtime::current_session->myscreen_->world());
     ASSERT_TRUE(hit == target1p) << "some_hit should find hit in oblist";
     ASSERT_TRUE(probep->collide_ob() == target1p) << "collide_ob should be set";
 
@@ -665,7 +678,7 @@ TEST(LevelEditorHelpers, level_editor_some_hit_checks_all_lists)
     walker* target2p = target2.get();
     target2p->setxy(10, 10);
     og::runtime::current_session->myscreen_->world().fxlist.push_back(std::move(target2));
-    hit = some_hit(10, 10, probep, &og::runtime::current_session->myscreen_->level_runtime_data());
+    hit = some_hit(10, 10, probep, og::runtime::current_session->myscreen_->world());
     ASSERT_TRUE(hit == target2p) << "some_hit should find hit in fxlist";
 
     og::runtime::current_session->myscreen_->world().fxlist.clear();
@@ -675,13 +688,13 @@ TEST(LevelEditorHelpers, level_editor_some_hit_checks_all_lists)
     walker* target3p = target3.get();
     target3p->setxy(10, 10);
     og::runtime::current_session->myscreen_->world().weaplist.push_back(std::move(target3));
-    hit = some_hit(10, 10, probep, &og::runtime::current_session->myscreen_->level_runtime_data());
+    hit = some_hit(10, 10, probep, og::runtime::current_session->myscreen_->world());
     ASSERT_TRUE(hit == target3p) << "some_hit should find hit in weaplist";
 
     og::runtime::current_session->myscreen_->world().weaplist.clear();
 
     // no hit
-    hit = some_hit(1000, 1000, probep, &og::runtime::current_session->myscreen_->level_runtime_data());
+    hit = some_hit(1000, 1000, probep, og::runtime::current_session->myscreen_->world());
     ASSERT_TRUE(hit == nullptr) << "some_hit should return null when no overlap";
     ASSERT_TRUE(probep->collide_ob() == nullptr) << "collide_ob should be cleared on miss";
 }
@@ -718,9 +731,9 @@ TEST(LevelEditorHelpers, level_editor_create_new_campaign_and_detect_exists)
     if (inside && outside) {
         inside->setxy(GRID_SIZE * 2, GRID_SIZE * 2);
         outside->setxy(GRID_SIZE * 20, GRID_SIZE * 20);
-        ASSERT_TRUE(are_objects_outside_area(&og::runtime::current_session->myscreen_->level_runtime_data(), 0, 0, 10, 10)) << "outside object should be detected";
+        ASSERT_TRUE(are_objects_outside_area(og::runtime::current_session->myscreen_->world(), 0, 0, 10, 10)) << "outside object should be detected";
         outside->setxy(GRID_SIZE * 3, GRID_SIZE * 3);
-        ASSERT_TRUE(!are_objects_outside_area(&og::runtime::current_session->myscreen_->level_runtime_data(), 0, 0, 10, 10)) << "all objects inside area should report false";
+        ASSERT_TRUE(!are_objects_outside_area(og::runtime::current_session->myscreen_->world(), 0, 0, 10, 10)) << "all objects inside area should report false";
 
         loader* l = og::runtime::current_session->myscreen_->myloader;
         auto fx_inside = l ? l->create_walker_owned(Order::FX, FAMILY_FLASH) : nullptr;
@@ -733,9 +746,9 @@ TEST(LevelEditorHelpers, level_editor_create_new_campaign_and_detect_exists)
             og::runtime::current_session->myscreen_->world().fxlist.push_back(std::move(fx_outside));
             fx_inside_p->setxy(GRID_SIZE * 2, GRID_SIZE * 2);
             fx_outside_p->setxy(GRID_SIZE * 20, GRID_SIZE * 20);
-            ASSERT_TRUE(are_objects_outside_area(&og::runtime::current_session->myscreen_->level_runtime_data(), 0, 0, 10, 10)) << "outside fx object should be detected";
+            ASSERT_TRUE(are_objects_outside_area(og::runtime::current_session->myscreen_->world(), 0, 0, 10, 10)) << "outside fx object should be detected";
             fx_outside_p->setxy(GRID_SIZE * 3, GRID_SIZE * 3);
-            ASSERT_TRUE(!are_objects_outside_area(&og::runtime::current_session->myscreen_->level_runtime_data(), 0, 0, 10, 10)) << "inside fx objects should report false";
+            ASSERT_TRUE(!are_objects_outside_area(og::runtime::current_session->myscreen_->world(), 0, 0, 10, 10)) << "inside fx objects should report false";
         }
 
         auto weap_inside = l ? l->create_walker_owned(Order::Weapon, FAMILY_BOMB) : nullptr;
@@ -748,9 +761,9 @@ TEST(LevelEditorHelpers, level_editor_create_new_campaign_and_detect_exists)
             og::runtime::current_session->myscreen_->world().weaplist.push_back(std::move(weap_outside));
             weap_inside_p->setxy(GRID_SIZE * 2, GRID_SIZE * 2);
             weap_outside_p->setxy(GRID_SIZE * 20, GRID_SIZE * 20);
-            ASSERT_TRUE(are_objects_outside_area(&og::runtime::current_session->myscreen_->level_runtime_data(), 0, 0, 10, 10)) << "outside weapon object should be detected";
+            ASSERT_TRUE(are_objects_outside_area(og::runtime::current_session->myscreen_->world(), 0, 0, 10, 10)) << "outside weapon object should be detected";
             weap_outside_p->setxy(GRID_SIZE * 3, GRID_SIZE * 3);
-            ASSERT_TRUE(!are_objects_outside_area(&og::runtime::current_session->myscreen_->level_runtime_data(), 0, 0, 10, 10)) << "inside weapon objects should report false";
+            ASSERT_TRUE(!are_objects_outside_area(og::runtime::current_session->myscreen_->world(), 0, 0, 10, 10)) << "inside weapon objects should report false";
         }
     }
     og::runtime::current_session->myscreen_->world().delete_objects();

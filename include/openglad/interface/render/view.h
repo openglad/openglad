@@ -282,13 +282,16 @@ class viewscreen
 			// The mission index of the level this pane drew last (0 on a lone
 			// world): the level a held camera keeps showing.
 			int shown_level_ = 0;
-		// When >= 0, forces the rendered floor. Set by the level editor (which
-		// has no control walker) and by capture/spectator cameras. -1 in
-		// gameplay so the control walker's floor is used.
+		// When >= 0, forces the rendered floor. Set by capture/spectator
+		// cameras. -1 in gameplay (and in the level editor, which shows a
+		// level through editor_level_ below) so the control walker's floor is
+		// used.
 		Sint32 editor_floor_override_ = -1;
 		// True only for the level editor's authoring view: suppresses the
-		// ghosts-off upper-floor shadow pass so the floor being edited renders
-		// clean. Spectator/capture cameras leave this false — they use
+		// ghosts-off upper-floor shadow pass so the level being edited renders
+		// clean, and play's presentation with it (screen shake, the look-up
+		// hold, stair overlays, the floor glide), and still draws dormant
+		// walkers. Spectator/capture cameras leave this false — they use
 		// editor_floor_override_ for the floor cut but must render the real
 		// gameplay presentation (shadows included).
 		bool editor_authoring_view_ = false;

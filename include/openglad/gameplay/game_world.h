@@ -435,7 +435,7 @@ public:
         //   when the grid is gone) and the world RNG after a world handoff
         //   (level_runtime_data.cpp,625); oracle smoothers_in_sync, asserted in
         //   TEST(Issue12EditorWallCrash,
-        //   floor_smoothers_follow_the_live_world_rng_across_a_level_load).
+        //   level_smoothers_follow_their_own_world_rng_across_a_mission_load).
         if (grid.valid())
             mysmoother.set_target(grid);
         else
@@ -447,7 +447,7 @@ public:
             //   it when the grid is gone) and the world RNG after a world handoff
             //   (level_runtime_data.cpp,625); oracle smoothers_in_sync, asserted in
             //   TEST(Issue12EditorWallCrash,
-            //   floor_smoothers_follow_the_live_world_rng_across_a_level_load).
+            //   level_smoothers_follow_their_own_world_rng_across_a_mission_load).
             if (floor.grid.valid())
                 floor.floor_smoother.set_target(floor.grid);
             else

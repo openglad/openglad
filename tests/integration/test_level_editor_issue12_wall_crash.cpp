@@ -39,6 +39,7 @@
 #include <openglad/core/test_trace.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/pixie_data.h>
 #include <openglad/gameplay/smooth.h>
 #include <openglad/gameplay/statistics.h>
@@ -175,15 +176,17 @@ void restore_shared_level()
     s->set_level_draw_pos(0, 0);
 }
 
+// One frame as the editor draws it: the pane shows the level being edited
+// (the entry level, index 0) in the authoring view.
 void draw_editor_frame(screen* s, radar& myradar)
 {
     s->begin_gameplay_frame();
     s->clearbuffer();
-    s->viewob[0]->editor_floor_override_ = 0;
+    s->viewob[0]->editor_level_ = 0;
     s->viewob[0]->editor_authoring_view_ = true;
     s->draw_level();
     myradar.draw(&s->level_runtime_data());
-    s->viewob[0]->editor_floor_override_ = -1;
+    s->viewob[0]->editor_level_ = -1;
     s->viewob[0]->editor_authoring_view_ = false;
 }
 
@@ -457,28 +460,30 @@ TEST(Issue12EditorWallCrash, radar_update_resyncs_after_map_shrink)
 
 namespace {
 
-constexpr int kFloorLoadLevelId = 9430;
-constexpr const char* kFloorLoadGridName = "issue12z";
+constexpr int kMissionLoadEntryId = 9430;
+constexpr int kMissionLoadInteriorId = 9431;
+constexpr const char* kMissionLoadEntryGrid = "issue12z";
+constexpr const char* kMissionLoadInteriorGrid = "issue12y";
 
 // save_level_to_user_dir() drops the fixture straight into user_path, where
 // the editor's own level list finds it. Sweep it back out however this test
 // leaves -- a stray scenario there shifts list_levels() for every later test
 // in this binary (it broke LevelEditorHelpers' validate-campaign counts once).
-struct FloorLoadFixtureCleanup
+struct MissionLoadFixtureCleanup
 {
-    ~FloorLoadFixtureCleanup()
+    ~MissionLoadFixtureCleanup()
     {
         const std::string user = get_user_path();
         std::error_code ec;
-        std::filesystem::remove(
-            user + std::string("scen/scen") + std::to_string(kFloorLoadLevelId) + ".fss", ec);
-        std::filesystem::remove(user + "pix/" + kFloorLoadGridName + ".png", ec);
-        for (int f = 1; f < 4; ++f)
+        const std::pair<int, const char*> levels[] = {
+            {kMissionLoadEntryId, kMissionLoadEntryGrid},
+            {kMissionLoadInteriorId, kMissionLoadInteriorGrid}};
+        for (const auto& [id, grid] : levels)
         {
             std::filesystem::remove(
-                user + "pix/" + kFloorLoadGridName + "_f" + std::to_string(f) + ".png", ec);
-            std::filesystem::remove(
-                user + "pix/" + kFloorLoadGridName + "_d" + std::to_string(f) + ".png", ec);
+                user + std::string("scen/scen") + std::to_string(id) + ".fss", ec);
+            std::filesystem::remove(user + "pix/" + grid + ".png", ec);
+            std::filesystem::remove(user + "pix/" + grid + "_d0.png", ec);
         }
     }
 };
@@ -497,66 +502,70 @@ void fill_grid(PixieData& g, int value)
 
 } // namespace
 
-// The OTHER borrowed pointer, found reviewing the pin above and live on this
-// tree until this commit. `smoother` borrows a grid view AND an RNG.
-// GameWorld::set_floor_count binds every stacked floor's smoother to that
-// world's rng_, but LevelRuntimeData::load builds the level in a STACK-LOCAL
-// GameWorld and then moves extra_floors_ out of it (replace_loaded_world_state).
-// Only the span was re-pointed, so each moved floor smoother kept the address
-// of a GameWorld that dies when load() returns: the first autotile stroke on
-// floor >= 1 of any loaded multi-floor level -- terrain brush or "Resmooth
-// terrain" -- drew through a dangling pointer. The shipped SDL client installs
-// no gameplay RNG override, so nothing masked it there. Same failure family as
-// the 2013 crash this file pins, one member over.
-TEST(Issue12EditorWallCrash, floor_smoothers_follow_the_live_world_rng_across_a_level_load)
+// The OTHER borrowed pointer, found reviewing the pin above. `smoother`
+// borrows a grid view AND an RNG. LevelRuntimeData::load builds the entry
+// level in a STACK-LOCAL GameWorld and then moves its grid out of it
+// (replace_loaded_world_state); a smoother left pointing at the loader's
+// world would draw through a dangling pointer at the first autotile stroke --
+// terrain brush or "Resmooth terrain". The shipped SDL client installs no
+// gameplay RNG override, so nothing would mask it there. Each level of a
+// mission is a world of its own, with its own RNG: its smoother must use that
+// one, never the entry level's or the loader's. Same failure family as the
+// 2013 crash this file pins, one member over.
+TEST(Issue12EditorWallCrash, level_smoothers_follow_their_own_world_rng_across_a_mission_load)
 {
-    FloorLoadFixtureCleanup fixture_cleanup;
+    MissionLoadFixtureCleanup fixture_cleanup;
 
-    // A two-floor level on disk, both floors plain grass.
+    // A two-level mission on disk: an entry level and an interior level
+    // above it, both plain grass.
     {
-        GameWorld src_world(1);
-        src_world.create_new_grid();
-        ASSERT_TRUE(src_world.grid.valid());
-        fill_grid(src_world.grid, PIX_GRASS1);
+        GameWorld entry(1);
+        entry.create_new_grid();
+        ASSERT_TRUE(entry.grid.valid());
+        fill_grid(entry.grid, PIX_GRASS1);
+        entry.id = kMissionLoadEntryId;
+        entry.above_link = GameWorld::StackLink{kMissionLoadInteriorId, 0, 0};
 
-        // Exactly what the editor's add_floor() does: grow the stack, then
-        // size, fill and re-target the new floor's grid.
-        const int gw = src_world.grid.w;
-        const int gh = src_world.grid.h;
-        src_world.set_floor_count(2);
-        const std::size_t cells =
-            static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh);
-        auto* buf = new unsigned char[cells];
-        std::fill_n(buf, cells, static_cast<unsigned char>(PIX_GRASS1));
-        src_world.grid_for_floor(1) = PixieData(1, static_cast<unsigned char>(gw),
-                                                static_cast<unsigned char>(gh), buf);
-        src_world.smoother_for_floor(1).set_target(src_world.grid_for_floor(1));
-        ASSERT_TRUE(src_world.smoothers_in_sync())
-            << "add_floor's own wiring must satisfy the invariant";
+        GameWorld interior(2);
+        interior.create_new_grid();
+        ASSERT_TRUE(interior.grid.valid());
+        fill_grid(interior.grid, PIX_GRASS1);
+        interior.id = kMissionLoadInteriorId;
+        interior.type = GameWorld::TYPE_INTERIOR;
+        interior.below_link = GameWorld::StackLink{kMissionLoadEntryId, 0, 0};
 
         og::data::LevelFileMetadata md;
-        md.grid_file = kFloorLoadGridName;
         og::data::LevelFileIoError io_error = og::data::LevelFileIoError::None;
-        ASSERT_TRUE(og::data::save_level_to_user_dir(src_world, kFloorLoadLevelId,
+        md.grid_file = kMissionLoadEntryGrid;
+        ASSERT_TRUE(og::data::save_level_to_user_dir(entry, kMissionLoadEntryId,
                                                      md, &io_error))
-            << "could not write the two-floor fixture level";
+            << "could not write the fixture's entry level";
+        md.grid_file = kMissionLoadInteriorGrid;
+        ASSERT_TRUE(og::data::save_level_to_user_dir(interior, kMissionLoadInteriorId,
+                                                     md, &io_error))
+            << "could not write the fixture's interior level";
     }
 
-    LevelRuntimeData dst(kFloorLoadLevelId, true);
-    ASSERT_TRUE(dst.load()) << "could not read the two-floor fixture level back";
-    GameWorld& w = dst.world();
-    ASSERT_EQ(2, w.floor_count()) << "the stacked floor did not survive the round trip";
-    ASSERT_TRUE(w.grid_for_floor(1).valid());
+    LevelRuntimeData dst(kMissionLoadEntryId, true);
+    ASSERT_TRUE(dst.load()) << "could not read the fixture mission back";
+    GameWorld& root = dst.world();
+    ASSERT_EQ(2, og::mission::level_count(root)) << "the interior level did not join its mission";
+    GameWorld* upper = og::mission::level_above(root);
+    ASSERT_NE(nullptr, upper);
+    ASSERT_TRUE(upper->grid.valid());
 
-    // The pin: both of every smoother's borrowed pointers belong to THIS world.
-    // Pointer comparison only -- nothing is dereferenced, so this discriminates
-    // without any undefined behaviour of its own.
-    ASSERT_TRUE(w.smoothers_in_sync())
-        << "a loaded floor smoother is still bound to the loader's throwaway world";
+    // The pin: both of every smoother's borrowed pointers belong to its own
+    // world. Pointer comparison only -- nothing is dereferenced, so this
+    // discriminates without any undefined behaviour of its own.
+    ASSERT_TRUE(root.smoothers_in_sync())
+        << "the entry level's smoother is still bound to the loader's throwaway world";
+    ASSERT_TRUE(upper->smoothers_in_sync())
+        << "the interior level's smoother is bound to another world";
 
-    // ... and the consequence, observed: smoothing a grass cell on floor 1 must
-    // draw from THIS world's RNG. Both overrides must be absent, or the draw
-    // would be routed away from rng_ and prove nothing.
+    // ... and the consequence, observed: smoothing a grass cell of the
+    // interior level must draw from THAT level's RNG and leave the entry
+    // level's alone. Both overrides must be absent, or the draw would be
+    // routed away from rng_ and prove nothing.
     ASSERT_EQ(nullptr, gameplay_rng_override())
         << "an earlier test left a gameplay RNG override installed";
     ASSERT_EQ(nullptr, og::sim::sim_random_override())
@@ -566,15 +575,19 @@ TEST(Issue12EditorWallCrash, floor_smoothers_follow_the_live_world_rng_across_a_
     og::sim::SimRandom reference(kSeed);
     const std::uint32_t roll = reference.next(4);
 
-    w.rng_.state_ = kSeed;
-    w.smoother_for_floor(1).smooth(5, 5);
+    root.rng_.state_ = kSeed ^ 0x5a5a5a5au;
+    const std::uint32_t root_state = root.rng_.state_;
+    upper->rng_.state_ = kSeed;
+    upper->mysmoother.smooth(5, 5);
 
-    EXPECT_EQ(reference.state_, w.rng_.state_)
-        << "the floor smoother drew its grass variant from some other world's RNG";
-    const PixieData& upper = w.grid_for_floor(1);
+    EXPECT_EQ(reference.state_, upper->rng_.state_)
+        << "the interior level's smoother drew its grass variant from some other world's RNG";
+    EXPECT_EQ(root_state, root.rng_.state_)
+        << "the interior level's smoother drew from the entry level's RNG";
+    const PixieData& grid = upper->grid;
     EXPECT_EQ(kGrassVariants[roll],
-              static_cast<int>(upper.data[static_cast<std::size_t>(5 * upper.w + 5)]))
-        << "the autotiled grass variant does not match this world's RNG stream";
+              static_cast<int>(grid.data[static_cast<std::size_t>(5 * grid.w + 5)]))
+        << "the autotiled grass variant does not match the interior level's RNG stream";
 }
 
 // ---------------------------------------------------------------------------
