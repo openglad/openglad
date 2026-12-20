@@ -112,6 +112,23 @@ Each action re-checks its own key against a direct dispatch, and the
 provision cap refuses past tier 3 — so the 26→1 replay loop and the
 backtrack exits can re-farm score, but never re-open a source or a sink.
 
+## Sieges
+
+A level of a mission sleeps until someone of the company stands in it
+(docs/multi-level-design.md). `scripts/sieges.lua` wakes the levels of a
+mission whose foes come to the company, from the entry level's `on_load`
+(`og.wake_level`), so they climb from the first tick. It reads no var and
+draws no randomness, and it runs on every save, so on these missions a run
+with the pack is not a run without it.
+
+| Mission | Levels woken | Why |
+|---|---|---|
+| 7 The Frozen Wall | 1071 (the wall's foot), 1072 (the galleries) | "Hold the Wall through the night": the Wild climbs from the foot to the Watch on the top, where the company enters. A foe goes only through awake levels, so the galleries wake with the foot. |
+
+Every other mission of stacked levels is one the company walks into (a
+descent, a delve, a tower or a climb), or one whose attackers stand in the
+entry level already: their levels wake when the company arrives.
+
 ## Networked play
 
 Campaign state is per-machine, like the campaign cursor: the host's camp
