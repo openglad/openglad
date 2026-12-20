@@ -18,6 +18,8 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/mapgen/builders.h>
+#include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/resources/gloader.h>
@@ -25,6 +27,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <format>
+#include <memory>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -1162,6 +1166,46 @@ TEST(MapgenSpawnExits, z_stair_edge_joins_the_floors)
         << join_errors(without_stair);
 }
 
+// A lead marker or a generator on a floor the world does not have: the crew
+// on such a marker reaches nothing, so every spawn exit of a generator on
+// open ground is cut off from it; a generator on such a floor is named for
+// it. Neither is looked for past the world's floors.
+TEST(MapgenSpawnExits, a_marker_or_a_generator_on_a_floor_the_world_does_not_have)
+{
+    GameWorld w(40u);
+    init_world(w, 1, 16, 12);
+    wire_entity_services(w);
+    place_start(w, 1, 2, 2);
+    walker* const marker = w.oblist.back().get();
+    walker* const gen = place_generator(w, FAMILY_TENT, 3, 0, 8, 6, 2);
+    ASSERT_NE(nullptr, gen);
+    GameWorld* const ambient_world = current_game->world;
+
+    const auto lost_marker = audit_generator_spawn_exits(w);
+    current_game->world = ambient_world;
+    ASSERT_EQ(1u, lost_marker.size()) << join_errors(lost_marker);
+    EXPECT_TRUE(any_error_contains(
+        lost_marker, std::format("generator family {} at tile (8, 6) floor 0: every spawn exit "
+                                 "is cut off from the lead start marker",
+                                 static_cast<int>(FAMILY_TENT))))
+        << join_errors(lost_marker);
+
+    // The marker on the world's floor: the same map is clean.
+    marker->set_floor(0);
+    const auto found = audit_generator_spawn_exits(w);
+    current_game->world = ambient_world;
+    EXPECT_TRUE(found.empty()) << join_errors(found);
+
+    gen->set_floor(2);
+    const auto lost_generator = audit_generator_spawn_exits(w);
+    current_game->world = ambient_world;
+    ASSERT_EQ(1u, lost_generator.size()) << join_errors(lost_generator);
+    EXPECT_EQ(std::format("spawn exits: generator family {} at tile (8, 6) floor 2: it stands on "
+                          "a floor its level does not have",
+                          static_cast<int>(FAMILY_TENT)),
+              lost_generator.front());
+}
+
 // The spawn-exit audit treats another generator's BODY as solid: a
 // generator walled in on three sides whose only open side is filled by a
 // neighbouring generator has no usable exit and is reported. Without the
@@ -1240,4 +1284,481 @@ TEST(MapgenDecor, scatter_decor_contract_modulus_zero_scatters_nothing)
             ++dressed;
     EXPECT_EQ(12 * 10, dressed)
         << "control: modulus 1 dresses every cell of the all-grass 12x10 world";
+}
+
+// --- A stack built level by level (StackDraft). ---------------------------------
+
+namespace {
+
+// The storey grid / floor grid a fixture paints, for either kind of build.
+PixieData& build_grid(GameWorld& w, int f)
+{
+    return w.grid_for_floor(f);
+}
+
+PixieData& build_grid(StackDraft& d, int k)
+{
+    return d.grid(k);
+}
+
+// build_fixture's level, built into either a world of floors or a draft.
+template <class Target>
+void build_fixture_into(Target& t, std::uint32_t seed)
+{
+    init_world(t, 2, 20, 14);
+    paint_rect(build_grid(t, 0), 0, 0, 19, 0, PIX_H_WALL1);
+    paint_rect(build_grid(t, 0), 14, 6, 17, 9, PIX_WATER1);
+    paint_rect(build_grid(t, 1), 0, 0, 19, 13, PIX_AIR);
+    paint_rect(build_grid(t, 1), 2, 2, 8, 6, PIX_GRASS1);
+    stair_pair(t, 0, 3, 3);
+    smooth_world(t);
+
+    place_start(t, 0, 2, 10);
+    place_start(t, 0, 4, 10);
+    place_living(t, FAMILY_SOLDIER, 2, 0, 10, 10, 3);
+    place_living(t, FAMILY_ARCHER, 2, 1, 5, 4, 2, true);
+    place_generator(t, FAMILY_TENT, 2, 0, 12, 3, 1);
+    place_exit(t, 1, 7, 5, 701);
+    place(t, Order::Living, FAMILY_ELF, 2, 1, 6, 3);
+
+    scatter_litter(t, seed, 0, 0, 0, 19, 13, 5);
+    scatter_boulders(t, seed, 0, 0, 0, 19, 13, 7);
+    scatter_decor(t, seed, 0, 0, 0, 19, 13, 4, DECOR_PEBBLES,
+                  {ScatterGround::Grass});
+    paint_decor(t, 1, 3, 4, DECOR_BONES);
+}
+
+// The rows of one floor of a world, or of one storey of a draft (whose
+// entities stand on its level's floor 0), with the floor column set to f.
+std::vector<EntityRow> rows_on(const GameWorld& w, int f)
+{
+    std::vector<EntityRow> rows;
+    for (EntityRow row : entity_rows(w))
+        if (std::get<3>(row) == f || w.floor_count() == 1)
+        {
+            std::get<3>(row) = f;
+            rows.push_back(row);
+        }
+    return rows;
+}
+
+std::vector<unsigned char> decor_bytes(const GameWorld& w, int floor)
+{
+    const PixieData& d = w.decor_for_floor(floor);
+    if (!d.valid())
+        return {};
+    return std::vector<unsigned char>(d.data.get(), d.data.get() + d.w * d.h);
+}
+
+// Builds with the world the build stands on as the current world, the way a
+// generator's level is (its walkers go on its own map).
+class CurrentWorld
+{
+public:
+    explicit CurrentWorld(GameWorld& w) : previous_(current_game->world)
+    {
+        current_game->world = &w;
+    }
+    ~CurrentWorld() { current_game->world = previous_; }
+    CurrentWorld(const CurrentWorld&) = delete;
+    CurrentWorld& operator=(const CurrentWorld&) = delete;
+
+private:
+    GameWorld* previous_;
+};
+
+} // namespace
+
+TEST(MapgenStackDraft, a_draft_builds_what_a_world_of_floors_builds)
+{
+    constexpr std::uint32_t kSeed = 20261220u;
+    GameWorld w(kSeed);
+    wire_entity_services(w);
+    build_fixture_into(w, kSeed);
+
+    GameWorld services(kSeed);
+    wire_entity_services(services);
+    StackDraft d(services);
+    build_fixture_into(d, kSeed);
+
+    ASSERT_EQ(2, d.storey_count());
+    int landings = 0;
+    int near = 0;
+    for (int f = 0; f < 2; ++f)
+    {
+        SCOPED_TRACE(std::format("storey {}", f));
+        EXPECT_EQ(grid_bytes(w, f), grid_bytes(d.storey(f), 0))
+            << "the paints, the stairs, the smoothing and the scatters";
+        EXPECT_EQ(decor_bytes(w, f), decor_bytes(d.storey(f), 0));
+        EXPECT_EQ(rows_on(w, f), rows_on(d.storey(f), f)) << "the entities, in order";
+        EXPECT_EQ(1, d.storey(f).floor_count()) << "each storey is a level of one floor";
+        for (int ty = -1; ty <= 14; ++ty)
+            for (int tx = -1; tx <= 20; ++tx)
+            {
+                ASSERT_EQ(cell_standable(w, f, tx, ty), cell_standable(d, f, tx, ty))
+                    << tx << "," << ty;
+                ASSERT_EQ(cell_is_fall_landing(w, f, tx, ty), cell_is_fall_landing(d, f, tx, ty))
+                    << tx << "," << ty;
+                ASSERT_EQ(cell_near_entity(w, f, tx, ty, 1), cell_near_entity(d, f, tx, ty, 1))
+                    << tx << "," << ty;
+                landings += cell_is_fall_landing(d, f, tx, ty) ? 1 : 0;
+                near += cell_near_entity(d, f, tx, ty, 1) ? 1 : 0;
+            }
+    }
+    EXPECT_GT(landings, 0) << "the fixture has fall landings to agree on";
+    EXPECT_GT(near, 0) << "and entity rings";
+    EXPECT_FALSE(paint_decor(d, 1, 0, 0, DECOR_BONES)) << "no decor over air";
+    EXPECT_FALSE(paint_decor(w, 1, 0, 0, DECOR_BONES));
+}
+
+TEST(MapgenStackDraft, an_entity_placed_in_a_storey_stands_on_that_levels_map)
+{
+    GameWorld services(5u);
+    wire_entity_services(services);
+    StackDraft d(services);
+    init_world(d, 3, 10, 8);
+    GameWorld* const ambient = current_game->world;
+
+    walker* elf = place(d, Order::Living, FAMILY_ELF, 1, 2, 4, 4);
+    ASSERT_NE(nullptr, elf);
+    EXPECT_EQ(ambient, current_game->world) << "the current world is put back";
+    EXPECT_EQ(0, elf->floor());
+    EXPECT_TRUE(d.storey(2).myobmap->walker_to_pos.contains(elf));
+    EXPECT_FALSE(d.storey(0).myobmap->walker_to_pos.contains(elf));
+    EXPECT_FALSE(d.storey(1).myobmap->walker_to_pos.contains(elf));
+    EXPECT_EQ(&d.storey(2), elf->owning_world());
+}
+
+TEST(MapgenStackDraft, handing_the_storeys_over_gives_each_level_its_own_stream)
+{
+    GameWorld services(9u);
+    services.rng_.state_ = 4242u;
+    StackDraft d(services);
+    init_world(d, 3, 6, 6);
+    EXPECT_EQ(4242u, d.storey(0).rng_.state_) << "the stream starts where the services' stands";
+    EXPECT_TRUE(d.storey(0).smoothers_in_sync());
+    EXPECT_FALSE(d.storey(1).smoothers_in_sync()) << "drafting, every storey draws storey 0's";
+    EXPECT_FALSE(d.storey(2).smoothers_in_sync());
+
+    std::vector<std::unique_ptr<GameWorld>> storeys = d.take_storeys();
+    ASSERT_EQ(3u, storeys.size());
+    EXPECT_EQ(0, d.storey_count()) << "the draft is left with none";
+    for (const auto& level : storeys)
+        EXPECT_TRUE(level->smoothers_in_sync());
+}
+
+// --- The audits on a mission. -----------------------------------------------------
+
+namespace {
+
+// Three floors with a failure for every audit: a walled pocket on the bottom
+// floor (a soldier and a generator no one walks to), a fall from the middle
+// floor onto water, a two-storey drop from the top, a guard on a stair's
+// arrival cell, a ground soldier over air. The middle floor holds the start
+// markers; stairs join each floor to the next.
+template <class Target>
+void build_audit_stack(Target& t)
+{
+    init_world(t, 3, 16, 12);
+    paint_rect(build_grid(t, 0), 11, 7, 15, 11, PIX_H_WALL1);
+    paint_rect(build_grid(t, 0), 12, 8, 14, 10, PIX_GRASS1);
+    paint(build_grid(t, 0), 5, 5, PIX_WATER1);
+    paint(build_grid(t, 1), 5, 5, PIX_AIR);
+    paint(build_grid(t, 1), 12, 3, PIX_AIR);
+    paint(build_grid(t, 2), 12, 3, PIX_AIR);
+    stair_pair(t, 0, 3, 8);
+    stair_pair(t, 1, 8, 8);
+
+    place_start(t, 1, 2, 2);
+    place_start(t, 1, 2, 4);
+    place_living(t, FAMILY_SOLDIER, 2, 0, 13, 9, 1);
+    place_generator(t, FAMILY_TENT, 2, 0, 12, 8, 1);
+    place_living(t, FAMILY_ARCHER, 2, 2, 8, 7, 1, /*guard=*/true);
+    place_living(t, FAMILY_SOLDIER, 2, 2, 12, 3, 1);
+    place_exit(t, 2, 14, 2, 77);
+}
+
+struct Verdicts
+{
+    std::vector<std::string> footing;
+    std::vector<std::string> stairs;
+    std::vector<std::string> falls;
+    std::vector<std::string> reach;
+    std::vector<std::string> spawns;
+};
+
+Verdicts audit_all(GameWorld& w)
+{
+    return {audit_footing(w), audit_stairs(w, true), audit_fall_lines(w, 1),
+            audit_reachability(w), audit_generator_spawn_exits(w)};
+}
+
+// A floor's verdict as the mission names it: "floor k" is the level storey k
+// became.
+std::vector<std::string> as_levels(std::vector<std::string> lines,
+                                   const std::array<int, 3>& ids)
+{
+    for (std::string& line : lines)
+    {
+        for (std::size_t a = 0; a < 3; ++a)
+            for (std::size_t b = 0; b < 3; ++b)
+            {
+                const std::string from = std::format("floor boundary {}<->{}", a, b);
+                const std::size_t at = line.find(from);
+                if (at != std::string::npos)
+                    line.replace(at, from.size(),
+                                 std::format("level boundary {}<->{}", ids[a], ids[b]));
+            }
+        for (std::size_t f = 0; f < 3; ++f)
+        {
+            const std::string from = std::format("floor {}", f);
+            for (std::size_t at = line.find(from); at != std::string::npos; at = line.find(from))
+                line.replace(at, from.size(), std::format("level {}", ids[f]));
+        }
+    }
+    std::sort(lines.begin(), lines.end());
+    return lines;
+}
+
+std::vector<std::string> sorted(std::vector<std::string> lines)
+{
+    std::sort(lines.begin(), lines.end());
+    return lines;
+}
+
+// A two-level mission built by hand: `upper` is the entry (id 50) over
+// `lower` (id 51), tile (x, y) of the upper level over (x + dx, y) of the
+// lower one.
+struct HandMission
+{
+    std::unique_ptr<GameWorld> root;
+    GameWorld* lower = nullptr;
+};
+
+HandMission hand_mission(int dx)
+{
+    HandMission m;
+    m.root = std::make_unique<GameWorld>(1u);
+    wire_entity_services(*m.root);
+    init_world(*m.root, 1, 12, 10);
+    m.root->id = 50;
+    og::mission::Mission& mission = og::mission::make_root(*m.root);
+    m.lower = mission.add_level(std::make_unique<GameWorld>(2u));
+    init_world(*m.lower, 1, 12, 10);
+    m.lower->id = 51;
+    m.lower->type = GameWorld::TYPE_INTERIOR;
+    m.root->below_link = GameWorld::StackLink{51, static_cast<short>(dx), 0};
+    m.lower->above_link = GameWorld::StackLink{50, static_cast<short>(-dx), 0};
+    return m;
+}
+
+} // namespace
+
+TEST(MapgenMissionAudits, a_stack_audited_as_floors_and_as_a_mission_gets_the_same_verdicts)
+{
+    GameWorld w(31u);
+    wire_entity_services(w);
+    Verdicts floors;
+    {
+        CurrentWorld building(w);
+        build_audit_stack(w);
+    }
+    floors = audit_all(w);
+
+    GameWorld services(31u);
+    wire_entity_services(services);
+    StackDraft d(services);
+    build_audit_stack(d);
+    std::unique_ptr<GameWorld> root = og::mission::assemble_stack(
+        d.take_storeys(), 600, [](int k) { return 7000 + k; });
+    ASSERT_EQ(3, og::mission::level_count(*root));
+    ASSERT_EQ(600, root->id) << "the middle storey holds the markers";
+    const std::array<int, 3> ids{7001, 600, 7002};
+    std::vector<std::size_t> held;
+    for (int i = 0; i < 3; ++i)
+        held.push_back(og::mission::level_at(*root, i)->oblist.size());
+    const Verdicts levels = audit_all(*root);
+
+    // Every audit has a verdict to agree on.
+    EXPECT_FALSE(floors.footing.empty());
+    EXPECT_FALSE(floors.stairs.empty());
+    EXPECT_FALSE(floors.falls.empty());
+    EXPECT_FALSE(floors.reach.empty());
+    EXPECT_FALSE(floors.spawns.empty());
+    EXPECT_TRUE(any_error_contains(floors.falls, "lands on impassable ground of floor 0"));
+    EXPECT_TRUE(any_error_contains(floors.falls, "drops 2 stories to floor 0"));
+    EXPECT_TRUE(any_error_contains(floors.stairs, "(8, 7) floor 2 would seal the staircase"));
+    EXPECT_TRUE(any_error_contains(floors.reach, "at tile (13, 9) floor 0 is unreachable"));
+    EXPECT_FALSE(any_error_contains(floors.reach, "at tile (14, 2)"))
+        << "the exit up the stairs is reachable";
+
+    EXPECT_EQ(as_levels(floors.footing, ids), sorted(levels.footing)) << join_errors(levels.footing);
+    EXPECT_EQ(as_levels(floors.stairs, ids), sorted(levels.stairs)) << join_errors(levels.stairs);
+    EXPECT_EQ(as_levels(floors.falls, ids), sorted(levels.falls)) << join_errors(levels.falls);
+    EXPECT_EQ(as_levels(floors.reach, ids), sorted(levels.reach)) << join_errors(levels.reach);
+    EXPECT_EQ(as_levels(floors.spawns, ids), sorted(levels.spawns)) << join_errors(levels.spawns);
+
+    // The walk leaves no probe behind in any level.
+    for (int i = 0; i < 3; ++i)
+        EXPECT_EQ(held[static_cast<std::size_t>(i)], og::mission::level_at(*root, i)->oblist.size())
+            << "level " << og::mission::level_at(*root, i)->id;
+}
+
+TEST(MapgenMissionAudits, the_audits_follow_a_links_offset_and_name_levels)
+{
+    // The lower level: a wall down column 4 splits it; its UP stair at (3, 5)
+    // lies under the upper level's DOWN stair at (5, 5) (offset 2).
+    HandMission m = hand_mission(-2);
+    GameWorld& upper = *m.root;
+    GameWorld& lower = *m.lower;
+    paint_rect(lower.grid, 4, 0, 4, 9, PIX_H_WALL1);
+    paint(lower.grid, 3, 5, PIX_ZSTAIR_UP);
+    paint(upper.grid, 5, 5, PIX_ZSTAIR_DOWN);
+    paint(upper.grid, 8, 2, PIX_AIR);
+    paint(lower.grid, 6, 2, PIX_WATER1);
+    {
+        CurrentWorld at(upper);
+        place_start(upper, 0, 1, 1);
+        place_living(upper, FAMILY_ARCHER, 2, 0, 5, 4, 1, /*guard=*/true);
+    }
+    {
+        CurrentWorld at(lower);
+        place_living(lower, FAMILY_SOLDIER, 2, 0, 1, 8, 1);
+    }
+
+    const std::vector<std::string> stairs = audit_stairs(upper, true);
+    EXPECT_FALSE(any_error_contains(stairs, "no aligned stair pair")) << join_errors(stairs);
+    EXPECT_TRUE(any_error_contains(stairs, "(5, 4) level 50 would seal the staircase"))
+        << "the arrival cells over the lower stair, at the offset: " << join_errors(stairs);
+
+    const std::vector<std::string> falls = audit_fall_lines(upper, 4);
+    ASSERT_EQ(1u, falls.size()) << join_errors(falls);
+    EXPECT_EQ("fall line at tile (8, 2) level 50 lands on impassable ground of level 51 "
+              "(the level must not rely on the engine's landing nudge)",
+              falls.front());
+
+    const std::vector<std::string> reach = audit_reachability(upper);
+    EXPECT_TRUE(reach.empty()) << "down the stair at the offset, onto the soldier's side: "
+                               << join_errors(reach);
+
+    // A DOWN stair two tiles east, over the far side of the wall, pairs
+    // with nothing and leads where the soldier cannot be walked to.
+    paint(upper.grid, 5, 5, PIX_GRASS1);
+    paint(upper.grid, 7, 5, PIX_ZSTAIR_DOWN);
+    EXPECT_TRUE(any_error_contains(audit_stairs(upper, true),
+                                   "stairs: no aligned stair pair on level boundary 51<->50"));
+    const std::vector<std::string> cut_off = audit_reachability(upper);
+    ASSERT_EQ(1u, cut_off.size()) << join_errors(cut_off);
+    EXPECT_NE(std::string::npos, cut_off.front().find("at tile (1, 8) level 51 is unreachable"));
+}
+
+TEST(MapgenMissionAudits, the_walk_goes_through_an_exit_pad_into_another_level)
+{
+    HandMission m = hand_mission(0);
+    GameWorld& entry = *m.root;
+    GameWorld& other = *m.lower;
+    // No stairs: only the pad leads from the entry to the other level.
+    {
+        CurrentWorld at(entry);
+        place_start(entry, 0, 1, 1);
+        place_exit(entry, 0, 8, 6, 51);
+    }
+    // A soldier walled in, which no walk reaches.
+    paint_rect(other.grid, 0, 0, 2, 2, PIX_H_WALL1);
+    paint(other.grid, 1, 1, PIX_GRASS1);
+    {
+        CurrentWorld at(other);
+        place_living(other, FAMILY_SOLDIER, 2, 0, 9, 8, 1);
+        place_living(other, FAMILY_SOLDIER, 2, 0, 1, 1, 1);
+    }
+
+    // A pad out of the mission leads nowhere the walk can follow: the other
+    // level is never entered, and nothing in it is reachable.
+    walker* pad = entry.fxlist.back().get();
+    pad->stats()->set_level(77);
+    const std::vector<std::string> unentered = audit_reachability(entry);
+    ASSERT_EQ(2u, unentered.size()) << join_errors(unentered);
+    EXPECT_TRUE(any_error_contains(unentered, "at tile (9, 8) level 51 is unreachable"));
+    EXPECT_TRUE(any_error_contains(unentered, "at tile (1, 1) level 51 is unreachable"));
+    pad->stats()->set_level(51);
+
+    const std::vector<std::string> reach = audit_reachability(entry);
+    ASSERT_EQ(1u, reach.size()) << join_errors(reach);
+    EXPECT_NE(std::string::npos, reach.front().find("at tile (1, 1) level 51 is unreachable"))
+        << join_errors(reach);
+}
+
+TEST(MapgenMissionAudits, the_spawn_exits_are_judged_through_an_exit_pad_as_the_walk_goes)
+{
+    HandMission m = hand_mission(0);
+    GameWorld& entry = *m.root;
+    GameWorld& other = *m.lower;
+    // No stairs: only the pad leads from the entry to the other level, where
+    // a tent stands on open ground.
+    {
+        CurrentWorld at(entry);
+        place_start(entry, 0, 1, 1);
+        place_exit(entry, 0, 8, 6, 51);
+    }
+    walker* gen = nullptr;
+    {
+        CurrentWorld at(other);
+        gen = place_generator(other, FAMILY_TENT, 3, 0, 2, 2, 2);
+    }
+    ASSERT_NE(nullptr, gen);
+    const std::vector<EntityRow> entry_before = entity_rows(entry);
+    const std::vector<EntityRow> other_before = entity_rows(other);
+    GameWorld* const ambient = current_game->world;
+
+    const std::vector<std::string> reach = audit_reachability(entry);
+    EXPECT_TRUE(reach.empty()) << join_errors(reach);
+    const std::vector<std::string> spawns = audit_generator_spawn_exits(entry);
+    EXPECT_TRUE(spawns.empty()) << "the spawns walk to the pad and through it: "
+                                << join_errors(spawns);
+    EXPECT_EQ(ambient, current_game->world);
+    EXPECT_EQ(entry_before, entity_rows(entry));
+    EXPECT_EQ(other_before, entity_rows(other));
+
+    // A pad out of the mission: neither audit gets into the other level.
+    entry.fxlist.back()->stats()->set_level(77);
+    const std::vector<std::string> unentered = audit_reachability(entry);
+    ASSERT_EQ(1u, unentered.size()) << join_errors(unentered);
+    EXPECT_NE(std::string::npos, unentered.front().find("at tile (2, 2) level 51 is unreachable"))
+        << join_errors(unentered);
+    const std::vector<std::string> cut_off = audit_generator_spawn_exits(entry);
+    ASSERT_EQ(1u, cut_off.size()) << join_errors(cut_off);
+    EXPECT_NE(std::string::npos,
+              cut_off.front().find("at tile (2, 2) level 51: every spawn exit is cut off "
+                                   "from the lead start marker"))
+        << join_errors(cut_off);
+}
+
+TEST(MapgenMissionAudits, a_probe_that_cannot_be_made_in_a_level_fails_the_walk_and_leaves_the_mission_as_found)
+{
+    HandMission m = hand_mission(0);
+    {
+        CurrentWorld at(*m.root);
+        place_start(*m.root, 0, 1, 1);
+        place_exit(*m.root, 0, 8, 6, 1);
+    }
+    {
+        CurrentWorld at(*m.lower);
+        place_living(*m.lower, FAMILY_SOLDIER, 2, 0, 9, 8, 1);
+    }
+    const std::vector<EntityRow> entry_before = entity_rows(*m.root);
+    const std::vector<EntityRow> lower_before = entity_rows(*m.lower);
+    const int entry_living = m.root->living_count;
+    const int lower_living = m.lower->living_count;
+    GameWorld* const ambient = current_game->world;
+
+    // The entry level's probe is made; the other level's cannot be.
+    m.lower->entity_factory = nullptr;
+    const std::vector<std::string> errors = audit_reachability(*m.root);
+    ASSERT_EQ(1u, errors.size()) << join_errors(errors);
+    EXPECT_EQ("reachability: could not seed the probe", errors.front());
+    EXPECT_EQ(entry_before, entity_rows(*m.root)) << "the probe made is erased again";
+    EXPECT_EQ(lower_before, entity_rows(*m.lower));
+    EXPECT_EQ(entry_living, m.root->living_count);
+    EXPECT_EQ(lower_living, m.lower->living_count);
+    EXPECT_EQ(ambient, current_game->world);
 }

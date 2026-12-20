@@ -139,6 +139,7 @@ set(OG_RESOURCES_DATA_SOURCES
     ${SRC_DIR}/resources/win_shares.cpp
     ${SRC_DIR}/resources/tower_progression.cpp
     ${SRC_DIR}/resources/mapgen/tower_floor_gen.cpp
+    ${SRC_DIR}/resources/mapgen/stack_files.cpp
     ${SRC_DIR}/resources/level_file_io.cpp
     ${SRC_DIR}/resources/level_selection.cpp
     ${SRC_DIR}/resources/our_palette.cpp

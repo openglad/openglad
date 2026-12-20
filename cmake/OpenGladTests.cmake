@@ -1368,12 +1368,14 @@ og_add_unit_group(og_unit_respawn FILES
 # hand-over of its state between levels, moves between levels and waking;
 # the exit tiles (stairs and air) that move walkers along stack links;
 # who goes where (the ways, the followers left behind, the exit pads);
-# the team across the levels (seats, the team start, respawns, the roster).
+# the team across the levels (seats, the team start, respawns, the roster);
+# a stack of one-floor levels made into a mission.
 og_add_unit_group(og_unit_mission FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mission.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_exits.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_routes.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_team.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_stack.cpp
 )
 
 og_add_unit_group(og_unit_mode FILES
@@ -1458,6 +1460,7 @@ target_compile_definitions(og_unit_onslaught PRIVATE
 
 og_add_unit_group(og_unit_mapgen FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mapgen_builders.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_stack_files.cpp
 )
 
 og_add_unit_group(og_unit_tower_gen FILES

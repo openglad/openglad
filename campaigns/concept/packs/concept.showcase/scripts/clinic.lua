@@ -35,8 +35,9 @@ local FAM_SOLDIER = assert(og.family_id("living", "core:soldier"))
 local CLERIC_NAME = "Clinic"
 local PATIENT_NAME = "Patient"
 
--- Floor 0 of Stairs is 24x18 grass with one Z-stair at tile (12, 9). The pair
--- stands two rows north of it: clear of the stair tile (neither of them ever
+-- The entry level of Stairs (600, the level the hooks below run for) is 24x18
+-- grass with one stair up at tile (12, 9). The pair stands two rows north of
+-- it: clear of the stair tile (neither of them ever
 -- takes the stairs), horizontally centred under the FOCUS=center camera, and
 -- high enough on screen to sit just below the notification lines, which is
 -- what lets one capture frame hold the toast and the HP bar together.
@@ -87,13 +88,8 @@ local function find_named(name)
   return nil
 end
 
--- Stairs seeds one orc upstairs. It walks the Z-stair down inside 150 ticks
--- and puts the Patient's bar somewhere the cleric cannot be blamed for, which
--- is exactly the measurement the scene exists to make -- so the clinic clears
--- the level of hostiles as it opens. Stairs keeps its exit, and an exit-
--- bearing level never auto-completes for want of foes (GameWorld::tick's
--- level_done ladder), so the scene runs as long as the capture wants it.
-local function clear_the_ward()
+-- The hostiles of the level being run die.
+local function clear_level()
   local obs = og.oblist()
   for i = 1, #obs do
     local ob = obs[i]
@@ -104,14 +100,29 @@ local function clear_the_ward()
   end
 end
 
--- One team-0 living, parked. set_floor precedes setxy (the obmap rule).
+-- Stairs seeds one orc in the level up the stair. Once that level wakes, the
+-- orc comes down the stair and puts the Patient's bar somewhere the cleric
+-- cannot be blamed for, which is exactly the measurement the scene exists to
+-- make -- so the clinic clears every level of the mission of hostiles as it
+-- opens (og.in_level runs the
+-- sweep in each; a handle never leaves the level it was read in). Stairs
+-- keeps its exit, and an exit-bearing level never auto-completes for want of
+-- foes (GameWorld::tick's level_done ladder), so the scene runs as long as
+-- the capture wants it.
+local function clear_the_ward()
+  local levels = og.mission_levels()
+  for i = 1, #levels do
+    og.in_level(levels[i], clear_level)
+  end
+end
+
+-- One team-0 living, parked.
 local function place_sitter(family, name, x, y)
   local ob = assert(og.add_ob("living", family))
   ob:set_team_num(0)
   ob:set_real_team_num(0)
   ob:s_set_name(name)
   ob:set_act_type(C.ACT_SIT)
-  ob:set_floor(0)
   ob:setxy(x, y)
   return ob
 end

@@ -4116,3 +4116,27 @@ bool GameWorld::foe_body(const walker& w)
     return !w.dead() && !w.dormant() && !w.hidden() &&
            (w.query_order() == Order::Living || w.query_order() == Order::Generator);
 }
+
+// Mission::adopt_level's renumbering (game_world.h). Appended at EOF so the parity canary pins
+// above never shift.
+void GameWorld::renumber_entities()
+{
+    // rule: A level that joins a mission with its content already in it (a stack made into a
+    //   mission) gives every entity a new id from the root's counter, in list order (objects,
+    //   effects, weapons, the dead), so ids stay unique across the mission; every link an entity
+    //   holds to itself (its statistics' controller above all) follows the new id, as it does when
+    //   an entity is first put in a list; the ids the level removed before are forgotten.
+    // tests: MissionStack.every_entity_of_an_assembled_mission_has_an_id_of_its_own
+    for (EntityList* list : {&oblist, &fxlist, &weaplist, &dead_list})
+    {
+        // plumbing: every entity of the list, in order
+        for (auto& uptr : *list)
+        {
+            uptr->set_entity_id(0);
+            assign_entity_id(*uptr);
+            refresh_self_reference_ids(*uptr);
+        }
+    }
+    rebuild_id_index();
+    clear_removed_entity_ids();
+}

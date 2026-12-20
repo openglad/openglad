@@ -23,7 +23,7 @@ local C = og.C
 
 local COURT_LEVEL = 605
 
--- Arena geometry in pixels (the court is 30x22 tiles, single floor).
+-- Arena geometry in pixels (the court is 30x22 tiles, one level).
 -- Constants are the one kind of upvalue R6 permits.
 local CENTER_X = 15 * C.GRID_SIZE
 local CENTER_Y = 11 * C.GRID_SIZE
@@ -110,7 +110,6 @@ local function judgment_pulse(boss)
       fx:s_set_hitpoints(0)
       fx:s_set_level(4)
       fx:set_ani_type(C.ANI_EXPLODE)
-      fx:set_floor(0)                  -- set_floor before setxy (obmap rule)
       fx:setxy(CENTER_X + dx + jx, CENTER_Y + dy + jy)
       -- Mild damage, scaled gently by the bench's own rank: one C float
       -- add (R2).

@@ -7,8 +7,8 @@ authors:         OpenGlad
 contributors:    
 
 description:     |
-    A sampler of the Z-axis: stacked
-    floors and stairs, air holes you
+    A sampler of stacked levels:
+    stairs up and down, air holes you
     fall through, see-through glass
     floors, arcing projectiles — and
     a Lua-scripted boss court whose

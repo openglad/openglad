@@ -43,6 +43,7 @@
 #include <array>
 #include <cstdint>
 #include <initializer_list>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -168,7 +169,82 @@ bool scatter_decor(GameWorld& w, std::uint32_t seed, int floor, int tx0,
 [[nodiscard]] bool cell_is_fall_landing(const GameWorld& w, int floor, int tx,
                                         int ty);
 
+// --- A stack built level by level (docs/multi-level-design.md 3.5). ----------
+// A draft holds one level per storey, bottom (0) to top, all of one size. Each
+// builder below that takes a draft and a storey does in that storey's level
+// what its world-and-floor form above does on a floor of one world;
+// og::mapgen::finish_stack (resources/mapgen/stack_files.h) makes the draft a
+// mission and writes its levels.
+class StackDraft
+{
+public:
+    // The storeys make their entities through `services`' entity services and
+    // take its settings; the genre smoothing of every storey draws one random
+    // stream, which starts where `services`' stands (as the floors of one
+    // world drew that world's). `services` must outlive init_world.
+    explicit StackDraft(const GameWorld& services);
+    ~StackDraft();
+    StackDraft(const StackDraft&) = delete;
+    StackDraft& operator=(const StackDraft&) = delete;
+
+    [[nodiscard]] int storey_count() const noexcept;
+    // The level of storey k (0 = the bottom one).
+    [[nodiscard]] GameWorld& storey(int k) const;
+    // Storey k's grid.
+    [[nodiscard]] PixieData& grid(int k) const;
+    // Hands the storeys over, bottom to top, each one's smoothers drawing its
+    // own level's stream; the draft is left with none.
+    [[nodiscard]] std::vector<std::unique_ptr<GameWorld>> take_storeys();
+
+private:
+    friend void init_world(StackDraft& draft, int storeys, int tw, int th);
+    const GameWorld& services_;
+    std::vector<std::unique_ptr<GameWorld>> storeys_;
+};
+
+// N storeys, each a level of tw x th tiles filled with grass, as init_world
+// fills the floors of one world.
+void init_world(StackDraft& draft, int storeys, int tw, int th);
+// UP on storey s, DOWN on storey s+1 at the same cell.
+void stair_pair(StackDraft& draft, int s, int tx, int ty);
+bool paint_decor(StackDraft& draft, int storey, int tx, int ty,
+                 unsigned char decor_id);
+// Smooths the storeys bottom to top, drawing the draft's one stream.
+void smooth_world(StackDraft& draft);
+// An entity placed in a storey's level stands on that level's map.
+walker* place(StackDraft& draft, Order order, int family, int team, int storey,
+              int tx, int ty);
+walker* place_living(StackDraft& draft, int family, int team, int storey,
+                     int tx, int ty, int level, bool guard = false,
+                     bool hold_post = false, bool specials_disabled = false,
+                     int spawn_delay = 0);
+walker* place_generator(StackDraft& draft, int family, int team, int storey,
+                        int tx, int ty, int level);
+void place_start(StackDraft& draft, int storey, int tx, int ty);
+void place_exit(StackDraft& draft, int storey, int tx, int ty, int destination);
+[[nodiscard]] bool cell_near_entity(const StackDraft& draft, int storey, int tx,
+                                    int ty, int margin);
+void scatter_boulders(StackDraft& draft, std::uint32_t seed, int storey,
+                      int tx0, int ty0, int tx1, int ty1, int modulus);
+void scatter_litter(StackDraft& draft, std::uint32_t seed, int storey, int tx0,
+                    int ty0, int tx1, int ty1, int modulus);
+bool scatter_decor(StackDraft& draft, std::uint32_t seed, int storey, int tx0,
+                   int ty0, int tx1, int ty1, int modulus,
+                   unsigned char decor_id,
+                   std::initializer_list<ScatterGround> grounds);
+[[nodiscard]] bool cell_standable(const StackDraft& draft, int storey, int tx,
+                                  int ty);
+// A fall from the storeys above lands on (tx, ty) of this one.
+[[nodiscard]] bool cell_is_fall_landing(const StackDraft& draft, int storey,
+                                        int tx, int ty);
+
 // --- Audits (audits.cpp). Each returns failure strings; empty = pass. ---------
+// Each audit takes a world of one or more floors, or the root of a mission of
+// several levels; on a mission it audits every level, follows the stack links
+// at their offsets where it looks across floors (the stairs, the fall lines,
+// the walk from the start), crosses the exit pads that lead to another level
+// of the mission where it walks, and names a level by its number where it
+// would name a floor ("level 7001", not "floor 1").
 // Footing/standability: every entity stands on ground its own footprint can
 // occupy; no ground troop over air or on blocking decor.
 [[nodiscard]] std::vector<std::string> audit_footing(GameWorld& world);
@@ -186,7 +262,10 @@ bool scatter_decor(GameWorld& w, std::uint32_t seed, int floor, int tx0,
     GameWorld& world, int max_fall_depth = 4);
 // A*-reachability: every non-flying living, every generator and every exit
 // must be reachable from the crew's lead start marker by a ground probe,
-// respecting passability, air holes, lava and Z-stairs. Needs an installed
+// respecting passability, air holes, lava and Z-stairs. In a mission the lead
+// marker is the entry level's first; the walk goes up and down stairs to the
+// levels they lead to, and through exit pads to the levels of the mission
+// they lead to (landing where a walker coming through would). Needs an installed
 // GameplayContext and the world's obmap (see header note); the probe is
 // removed again, leaving the entity lists exactly as found.
 [[nodiscard]] std::vector<std::string> audit_reachability(GameWorld& world);
@@ -211,7 +290,12 @@ struct SpawnExit
 // Spawn-egress audit: for every live generator, classify the eight positions
 // above. A position is USABLE when the spawn's own body fits there (terrain
 // plus the durable obstructions below) and CONNECTED when a ground route
-// runs from it to the crew's lead start marker. Three failures:
+// runs from it to the crew's lead start marker (up and down stairs, and in a
+// mission through the exit pads into its other levels, as the reachability
+// walk goes; a lead marker on a floor the world does not have reaches
+// nothing). A generator on a floor the world does not have is reported as
+// such ("it stands on a floor its level does not have"). Three failures of
+// the eight:
 //   * "no usable spawn exit" -- all eight blocked, so nothing is ever born
 //     and the generator is dead scenery;
 //   * "every spawn exit is cut off from the lead start marker" -- spawns
