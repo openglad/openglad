@@ -330,9 +330,12 @@ TEST_F(MissionTeam, switch_character_with_nobody_in_any_level_keeps_the_hero)
 }
 
 // A seat whose hero lies dead takes a teammate in another level when its own
-// level has nobody left, and spends the tick on the change.
+// level has nobody left, and spends the tick on the change. The teammate
+// drops the orders, weapon and leader the AI gave it, as any body a seat
+// changes to does.
 // Break: the early return after the death claim (the teammate walks in the
-// seat's old level that tick).
+// seat's old level that tick); the early return without the clear of a
+// changed body (the follow order and the leader stay).
 TEST_F(MissionTeam, a_dead_heros_seat_takes_a_teammate_in_another_level)
 {
     GameWorld& inner = add_level(2);
@@ -341,6 +344,12 @@ TEST_F(MissionTeam, a_dead_heros_seat_takes_a_teammate_in_another_level)
     kill(a);
     walker* b = hero(inner, 0, 400, 400, 42);
     b->set_curdir(static_cast<signed char>(FACE_RIGHT)); // a step right would move it at once
+    walker* lead = living(inner, 0, 600, 600);
+    lead->set_act_type(ACT_RANDOM);
+    b->set_leader(lead);
+    b->stats()->add_command(COMMAND_FOLLOW, 100, 0, 0);
+    b->set_default_weapon(static_cast<unsigned short>(FAMILY_KNIFE));
+    b->set_current_weapon(static_cast<unsigned short>(FAMILY_ROCK));
 
     walker* control = a;
     SimInputDebounce debounce{};
@@ -356,6 +365,9 @@ TEST_F(MissionTeam, a_dead_heros_seat_takes_a_teammate_in_another_level)
     EXPECT_EQ(400, b->xpos()) << "the change spends the tick: no step";
     EXPECT_TRUE(on_map(inner, b));
     EXPECT_FALSE(on_map(root(), b));
+    EXPECT_TRUE(b->stats()->commands.empty()) << "the follow order is dropped";
+    EXPECT_EQ(nullptr, b->leader()) << "and so is the leader";
+    EXPECT_EQ(FAMILY_KNIFE, b->current_weapon()) << "the weapon is back to its own";
 }
 
 // Under owner-locked control a seat with nobody left in its level takes a
@@ -393,6 +405,74 @@ TEST_F(MissionTeam, a_scripted_seat_reclaims_its_own_fighter_in_another_level)
     walker* fighter = hero(inner, 17, 400, 400, 61, 0);
 
     EXPECT_EQ(fighter, og::sim::sim_find_next_control_owned(root(), 0, 0));
+}
+
+// A seat bound in a scripted match takes its own fighter in another level,
+// not a team-0 prop of the entry level, and drives it there.
+// Break: bind_player's owner search and sim_find_next_control_owned's scripted
+// arm both searching only the entry level (the prop is bound). Either one
+// alone is not enough: bind_player falls back to the other.
+TEST_F(MissionTeam, a_scripted_bind_takes_the_seats_own_fighter_in_another_level)
+{
+    root().type = static_cast<char>(root().type | GameWorld::TYPE_SCRIPTED);
+    GameWorld& inner = add_level(2);
+    walker* prop = living(root(), 0, 200, 200);
+    prop->set_act_type(ACT_RANDOM);
+    walker* fighter = hero(inner, 17, 320, 320, 61, 0);
+    fighter->set_act_type(ACT_RANDOM);
+
+    auto server_transport = og::sim::InProcessTransport::create_server();
+    server_transport->accept_connections();
+    auto client = server_transport->create_client_transport();
+    const og::sim::PeerId peer = client->local_peer_id();
+    og::sim::GameServer server(root(), tw.events, *server_transport);
+    server.connect_client(peer);
+    server.bind_player(peer, 0u, 0, nullptr);
+
+    ASSERT_EQ(fighter, server.player_control(0)) << "the seat's own fighter";
+    EXPECT_EQ(0, fighter->user());
+    EXPECT_EQ(ACT_CONTROL, fighter->act_type());
+    EXPECT_EQ(-1, prop->user()) << "the prop stays with its AI";
+
+    const InputState right = holding(InputAction::MoveRight);
+    for (int i = 0; i < 6; ++i)
+    {
+        client->send_input(peer, std::make_shared<InputState>(right), root().tick_count_ + 1u);
+        server.step();
+    }
+    EXPECT_GT(fighter->xpos(), 320) << "the seat drives it in its level";
+    EXPECT_TRUE(on_map(inner, fighter));
+}
+
+// A seat left with no body while a respawn mode runs takes back the walker
+// that wears its seat number (a revive leaves it so), in whichever level it
+// stands.
+// Break: find_match_reclaim_control searching only the entry level (the seat
+// finds nobody).
+TEST_F(MissionTeam, a_seat_with_no_body_reclaims_its_walker_in_another_level)
+{
+    respawns(og::sim::kRespawnModeHeroes);
+    GameWorld& inner = add_level(2);
+    living(root(), 1, 480, 760);
+    walker* fighter = hero(inner, 0, 320, 320, 41, 0);
+    tick();
+
+    auto server_transport = og::sim::InProcessTransport::create_server();
+    server_transport->accept_connections();
+    auto client = server_transport->create_client_transport();
+    const og::sim::PeerId peer = client->local_peer_id();
+    og::sim::GameServer server(root(), tw.events, *server_transport);
+    server.connect_client(peer);
+    fighter->set_user(0);
+    server.bind_player(peer, 0u, 0, nullptr);
+    ASSERT_EQ(nullptr, server.player_control(0)) << "nothing unclaimed to bind";
+
+    const InputState right = holding(InputAction::MoveRight);
+    client->send_input(peer, std::make_shared<InputState>(right), root().tick_count_ + 1u);
+    server.step();
+
+    EXPECT_EQ(fighter, server.player_control(0)) << "the seat takes its walker back";
+    EXPECT_EQ(0, root().ending) << "and the team is not wiped";
 }
 
 // A spectator's camera follows the heroes of every level: a controlled

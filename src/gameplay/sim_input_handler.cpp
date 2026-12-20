@@ -231,10 +231,9 @@ walker* find_next_control_in(const GameWorld& candidates, const GameWorld& seat,
 
 // Whether a body stands in another level of the mission than the one a
 // seat's input runs in (never, in a lone world).
-[[nodiscard]] bool stands_in_another_level(const GameWorld& level, const walker& w)
+[[nodiscard]] bool stands_in_another_level(GameWorld& level, const walker& w)
 {
-    const GameWorld* const holder = og::mission::level_of(w);
-    return og::mission::level_count(level) > 1 && holder != nullptr && holder != &level;
+    return &og::mission::level_holding(level, &w) != &level;
 }
 
 } // namespace
@@ -593,11 +592,15 @@ SimInputResult sim_process_player_input(
         result.control_hp_changed = true;
         result.control_hp = control->stats()->hitpoints();
         // rule: In a mission, a seat whose new body stands in another level spends the tick on the
-        //   change: the body takes the seat and does nothing else until the seat's next input,
+        //   change: the body takes the seat, drops its queued commands, weapon and leader as any
+        //   body the seat changes to does, and does nothing else until the seat's next input,
         //   which runs in the body's level.
         // tests: MissionTeam.a_dead_heros_seat_takes_a_teammate_in_another_level
         if (stands_in_another_level(level, *control))
         {
+            // The clear the change of body gets below ("if we changed control
+            // characters"), which this return skips.
+            control->stats()->clear_command_for_control_switch(); // forced fright + charm survive (runaway-specials §4)
             result.new_control = control;
             return result;
         }
