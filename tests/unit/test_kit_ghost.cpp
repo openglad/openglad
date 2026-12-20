@@ -332,7 +332,7 @@ walker* hand_bolt(TestGameWorld& tw, walker* ghost, walker* foe, int hops)
 //
 // Perturbation: is_fork_target's order test deleted in the staged
 // effect_wail.lua. RED: "never to a generator" (a bolt forks to the tent),
-// 2 bolts made, not 1.
+// 2 bolts made, not 1, then 3 not 2.
 TEST(KitGhost, wail_bolt_homes_forks_only_where_it_may_and_fades)
 {
     og::test::ScopedHookFailureGuard guard;
