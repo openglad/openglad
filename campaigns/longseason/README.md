@@ -2375,18 +2375,18 @@ Entered from 10 (the ore-track). Curve position: crew level 5.
      severs nothing; the forward exit sits at (56,34), clear of it)
 
 ##### Stairs (aligned pairs; the cell is carved on BOTH levels)
-- stair_pair(w, 0, 28, 24) — the main winze: deep crossing (f0) up to the
-  main gallery (f1).
-- stair_pair(w, 0, 50, 28) — the winch shaft: east seam (f0) up to the
-  winch room (f1).
+- stair_pair(w, 0, 28, 24) — the main winze: deep crossing (level 1111) up to the
+  main gallery (level 11).
+- stair_pair(w, 0, 50, 28) — the winch shaft: east seam (level 1111) up to the
+  winch room (level 11).
 
 ##### Decor ambience (no shrubs underground)
-- DECOR_TORCH1: f1 entry hall mouth (5,21),(5,27); winch room (48,19),
-  (57,19); f1 stairheads (27,23),(49,27) shoulder cells; f0 stair
+- DECOR_TORCH1: level 11 entry hall mouth (5,21),(5,27); winch room (48,19),
+  (57,19); level 11 stairheads (27,23),(49,27) shoulder cells; level 1111 stair
   landings (30,25),(52,27).
 - DECOR_PEBBLES mod 9 over all carved dirt, both levels (DirtDark class).
-- DECOR_BONES mod 6 over the dead-miner workings: f0 north seam gallery
-  (26,6)-(48,17) and the deep crossing (24,18)-(40,30); f1 timber hall
+- DECOR_BONES mod 6 over the dead-miner workings: level 1111 north seam gallery
+  (26,6)-(48,17) and the deep crossing (24,18)-(40,30); level 11 timber hall
   (24,8)-(40,18).
 - scatter_litter(w,0, 20,31, 44,40, 47) — sparse jagged spoil in the
   south seam (modulus high; blocks even shots, kept off the y31-35 lane
@@ -2422,7 +2422,7 @@ Generators:
 | the seams wake (dormant, posted) | FIREELEMENTAL | 2 | 5 | YES | (30,8),(24,36) | 700 |
 | the seams wake (dormant, posted) | GHOST | 2 | 6 | YES | (40,12),(36,32) | 700 |
 
-Totals: f1 15 + f0 24 = 39 team-2 livings + 1 BONES generator (lvl 3);
+Totals: 15 in level 11 + 24 in level 1111 = 39 team-2 livings + 1 BONES generator (lvl 3);
 0 team-0; 4 delayed spawns (WAVE HUD at tick 700).
 MAXOBS ledger: 39 livings + 1 gen + 10 markers + 21 treasures + 3 exits
 = 74 objects; ~76 headroom covers the generator's trickle.
@@ -2431,11 +2431,11 @@ MAXOBS ledger: 39 livings + 1 gen + 10 markers + 21 treasures + 3 exits
 
 - Ore-glints (the warm metal, in situ): SILVER_BAR x8 — level 1111 (28,7),(44,7),
   (44,15),(54,22),(54,29),(22,33),(43,39),(28,29).
-- The shift-boss's pay chest: GOLD_BAR x4 — f1 winch room (56,21),(57,22);
-  f0 shaft room (57,33),(57,35).
-- DRUMSTICK x6 (the miners' cache): f1 stores (21,28),(24,33),(30,33);
-  f0 crossing (25,19),(39,19); f0 west drift (10,21).
-- MAGIC_POTION x2: f1 timber hall (39,9); f0 south seam (21,39).
+- The shift-boss's pay chest: GOLD_BAR x4 — level 11 winch room (56,21),(57,22);
+  level 1111 shaft room (57,33),(57,35).
+- DRUMSTICK x6 (the miners' cache): level 11 stores (21,28),(24,33),(30,33);
+  level 1111 crossing (25,19),(39,19); level 1111 west drift (10,21).
+- MAGIC_POTION x2: level 11 timber hall (39,9); level 1111 south seam (21,39).
 - FLIGHT_POTION x1: level 1111 (42,33) — by vein C; fly the veins, once.
 
 #### HEROES / NAMED
@@ -4062,8 +4062,8 @@ rosters):
   crucible ghosts are the only over-lava entities — flyers), fall-line
   audit: the four vault holes all land on open level 18 pavement; level 1182
   has zero walkable-adjacent AIR (lava seal ring).
-- Recipe C: A* lead (6,21) → (55,21) f2, → (2,36) f0, → (57,21) f0,
-  → (9,21) f1 all non-empty. Reachability of every living/generator from
+- Recipe C: A* lead (6,21) → (55,21) level 1182, → (2,36) level 18, → (57,21) level 18,
+  → (9,21) level 1181 all non-empty. Reachability of every living/generator from
   the lead marker: empty allowlist EXCEPT the two crucible ghosts
   (deliberate: flyers over lava, unreachable on foot — same exemption
   shape westlands 24 used for its caldera ghosts).
