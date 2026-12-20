@@ -3551,8 +3551,10 @@ bool apply_snapshot(GameWorld& world, const WorldSnapshot& snapshot)
         world.mission()->set_awake(index, member.awake);
         level.rng_.state_ = member.rng_state;
     }
-    // Every other level holds the settings the entry level was just given.
-    og::mission::share_settings(world);
+    // Every other level holds the settings the entry level was given at the
+    // top: each level was entered under its scope (for_each_level) after
+    // that, and a scope hands the settings over (hand_over), so the apply
+    // makes no pass of its own.
     world.living_count = snapshot.living_count;
     world.rng_.state_ = snapshot.rng_state;
     return grid_applied;

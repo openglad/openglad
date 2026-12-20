@@ -615,8 +615,8 @@ TEST(MissionNet, a_keyframe_whose_level_has_another_grid_size_strikes)
 // code reads where a walker stands; the settings the mirror holds itself (the
 // completed levels, from its own save) reach every level too, after the
 // level scopes of the apply have handed the mission's state back and forth.
-// Break: apply_snapshot without its share_settings call (the scopes move the
-// completed set into each level and back out, leaving the level none).
+// Break: the level scope's hand-over not copying the settings (each level of
+// the apply is entered under its scope after the entry level took them).
 TEST(MissionNet, a_snapshot_hands_the_sessions_settings_to_every_level_of_the_mirror)
 {
     MissionSide host({2, 3});
