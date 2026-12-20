@@ -3982,7 +3982,7 @@ All in the one level.
 |---|--------|-------|-------|-------|-------------------|-------|----------|
 | 1 | BIG_ORC (furnace-men) | 6 | 7 | no | 18: (22,5),(34,5),(46,5),(26,38),(34,37),(46,37) | 0 | no |
 | 2 | FIREELEMENTAL | 2 | 8 | YES | 18: on the channel-B bridge gaps: (26,20),(45,20) | 0 | no |
-| 3 | GOLEM (stair wards, warm metal) | 2 | 8 | YES | 18: (55,19),(55,24), flanking the stair | 0 | no |
+| 3 | GOLEM (stair wards, warm metal) | 2 | 8 | YES | 18: (55,16),(55,24), flanking the stair two rows clear of it (the north ward stood at (55,19), on the stair cells, until the stair audit moved it) | 0 | no |
 | 4 | SKELETON (the furnace dead wake) | 6 | 7 | no | 18: (24,15),(36,15),(48,15),(24,26),(36,26),(48,26) | 400 | no |
 | 5 | GOLEM (heap wards) | 4 | 9 | YES | 1181: one per treasure heap: (27,7),(46,16),(25,32),(43,38) | 0 | no |
 | 6 | SKELETON (vault dead) | 6 | 7 | no | 1181: (30,8),(38,10),(22,25),(46,25),(30,34),(38,31) | 0 | no |
