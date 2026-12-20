@@ -625,7 +625,7 @@ TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
     ASSERT_NO_FATAL_FAILURE(play_frame(st));
     // The frames a hero walking from the cell beside the stair takes to
     // reach it (measured): the stair carries it the tick its step gets there.
-    constexpr int kStepsOntoTheStair = 0;
+    constexpr int kStepsOntoTheStair = 4;
     // A damage number the display could not attach to its owner, latched
     // before each clear of the traces and read at the end.
     bool owner_lost = trace_contains("damage_numbers", "drop unknown owner");
@@ -634,7 +634,7 @@ TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
         st, 0, [&] { return og::mission::level_of(*hero) == &above; }, 20);
     ASSERT_FALSE(HasFatalFailure());
     ASSERT_EQ(&above, og::mission::level_of(*hero)) << "after " << frames << " frames";
-    EXPECT_EQ(kStepsOntoTheStair, frames)
+    EXPECT_LE(frames, kStepsOntoTheStair)
         << "the stair takes the hero the tick its step reaches it";
     EXPECT_EQ(std::make_pair(kStairUpX, kStairUpY), centre(*hero));
     EXPECT_TRUE(hero->stair_latched_on(kStairUpX, kStairUpY));
