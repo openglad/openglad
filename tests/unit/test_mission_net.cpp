@@ -1,0 +1,787 @@
+/* Copyright (C) 1995-2002  FSGames. Ported by Sean Ford and Yan Shosh
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ */
+// A mission of several levels over the network (docs/multi-level-design.md
+// section 10): one keyframe or delta carries every level's entities, grid and
+// state, a walker that changes level on the server changes level on the
+// mirror, the server's work around a broadcast covers every level, and a
+// replay of a mission records and verifies.
+
+#include "../test_game_world_fixture.h"
+#include "../test_zlib_helpers.h"
+
+#include <gtest/gtest.h>
+
+#include <openglad/core/constants.h>
+#include <openglad/core/order.h>
+#include <openglad/core/pixdefs.h>
+#include <openglad/gameplay/dirty_field_bits.h>
+#include <openglad/gameplay/event.h>
+#include <openglad/gameplay/game_client.h>
+#include <openglad/gameplay/game_server.h>
+#include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/input_action.h>
+#include <openglad/gameplay/input_state.h>
+#include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/net_constants.h>
+#include <openglad/gameplay/net_transport_inprocess.h>
+#include <openglad/gameplay/obmap.h>
+#include <openglad/gameplay/replay.h>
+#include <openglad/gameplay/sim_event_log.h>
+#include <openglad/gameplay/statistics.h>
+#include <openglad/gameplay/walker.h>
+#include <openglad/gameplay/world_snapshot.h>
+#include <openglad/resources/gloader.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using og::mission::MissionLevelScope;
+using og::sim::WorldSnapshot;
+
+loader& net_test_loader()
+{
+    static loader instance{EntityFactory{}};
+    return instance;
+}
+
+// The loader's walkers (sizes, stats, animations) for a world and, through
+// add_level, every level of its mission: the server's walkers are made by
+// add_ob and the mirror's by the snapshot apply, both through these.
+void wire_loader(GameWorld& world)
+{
+    loader* game_loader = &net_test_loader();
+    world.entity_factory = [game_loader](Order order, std::int32_t family) {
+        return game_loader->create_walker_owned(order, family);
+    };
+    world.entity_configurator = [game_loader](walker& entity, Order order,
+                                              std::int32_t family) -> const PixieData* {
+        game_loader->set_walker(&entity, order, family);
+        return game_loader->graphics_for(entity.query_order(), entity.family());
+    };
+    world.entity_derived_stats = [game_loader](walker* entity, Order order,
+                                               std::int32_t family) {
+        if (entity != nullptr)
+            game_loader->set_derived_stats(entity, order, family);
+    };
+}
+
+walker* find_in(const GameWorld::EntityList& list, std::uint32_t id)
+{
+    for (const auto& uptr : list)
+    {
+        if (uptr != nullptr && uptr->entity_id() == id)
+            return uptr.get();
+    }
+    return nullptr;
+}
+
+std::vector<std::uint32_t> ids_of(const GameWorld::EntityList& list)
+{
+    std::vector<std::uint32_t> ids;
+    for (const auto& uptr : list)
+        ids.push_back(uptr->entity_id());
+    return ids;
+}
+
+std::vector<unsigned char> grid_of(const GameWorld& level)
+{
+    return {level.grid.data.get(),
+            level.grid.data.get() + static_cast<std::size_t>(level.grid.w) * level.grid.h};
+}
+
+unsigned char& cell(GameWorld& level, int cx, int cy)
+{
+    return level.grid.data[static_cast<std::size_t>(cx + cy * level.grid.w)];
+}
+
+bool on_map(const GameWorld& level, const walker* w)
+{
+    return level.myobmap != nullptr &&
+           level.myobmap->walker_to_pos.find(const_cast<walker*>(w)) !=
+               level.myobmap->walker_to_pos.end();
+}
+
+std::string difference(const std::optional<og::sim::ReplayVerificationFailure>& failure)
+{
+    return failure.has_value()
+        ? failure->field + ": " + failure->expected_value + " vs " + failure->actual_value
+        : std::string("none");
+}
+
+// One side of a link (the server's world or a mirror): a world of level 1
+// that is the root of a mission of the given other levels, all of the same
+// grid size, with the loader's walkers. No other level: a lone world.
+class MissionSide
+{
+public:
+    explicit MissionSide(std::initializer_list<int> member_ids = {})
+    {
+        wire_loader(root());
+        root().my_team = 0;
+        for (const int id : member_ids)
+        {
+            auto level = std::make_unique<GameWorld>(static_cast<std::uint32_t>(id) * 977u);
+            level->clear();
+            level->create_new_grid();
+            level->id = id;
+            EXPECT_NE(nullptr, og::mission::make_root(root()).add_level(std::move(level)));
+        }
+    }
+
+    GameWorld& root() { return tw_.world(); }
+    GameWorld& level(int index) { return *og::mission::level_at(root(), index); }
+    og::sim::SimEventLog& events() { return tw_.events; }
+
+    // Runs fn with this side's gameplay context installed (the other side's
+    // may be the current one).
+    template <typename Fn>
+    decltype(auto) run(Fn&& fn)
+    {
+        ScopedGameplayContext context(tw_.level, tw_.save, tw_.events, cfg);
+        return fn();
+    }
+
+    // A stationary soldier of `team` at (x, y) in level `index`.
+    walker* living(int index, int team, short x, short y)
+    {
+        return run([&] {
+            GameWorld& in = level(index);
+            MissionLevelScope in_level(in);
+            walker* w = in.add_ob(Order::Living, FAMILY_SOLDIER);
+            EXPECT_NE(nullptr, w);
+            w->set_team_num(static_cast<unsigned char>(team));
+            w->set_real_team_num(255);
+            w->set_act_type(ACT_CONTROL);
+            w->setxy(x, y);
+            return w;
+        });
+    }
+
+    void tick(int count = 1)
+    {
+        run([&] {
+            for (int i = 0; i < count; ++i)
+                root().tick();
+        });
+    }
+
+    bool awake(int index) { return og::mission::is_awake(level(index)); }
+
+private:
+    TestGameWorld tw_{1};
+};
+
+// A server over `host` and one client over `mirror` (null: a client with no
+// world), linked in process with every message round-tripped through the wire
+// and compared field by field (the transport's serialization check).
+class Link
+{
+public:
+    Link(MissionSide& host, MissionSide* mirror) : host_(host), mirror_(mirror)
+    {
+        og::sim::InProcessTransport::Options options;
+        options.validate_serialization = true;
+        server_transport_ = og::sim::InProcessTransport::create_server(options);
+        server_transport_->accept_connections();
+        client_transport_ = server_transport_->create_client_transport();
+        peer_ = client_transport_->local_peer_id();
+        server_ = std::make_unique<og::sim::GameServer>(host.root(), host.events(),
+                                                        *server_transport_);
+        client_ = std::make_unique<og::sim::GameClient>(
+            *client_transport_, peer_, mirror != nullptr ? &mirror->root() : nullptr);
+        host.run([&] { server_->connect_client(peer_); });
+    }
+
+    void bind(walker* hero)
+    {
+        host_.run([&] { server_->bind_player(peer_, 0u, 0, hero); });
+    }
+
+    // One server tick and broadcast, then the client takes what came (the
+    // last frame's smoothing finished: alpha 1).
+    void step()
+    {
+        host_.run([&] { server_->step(); });
+        if (mirror_ != nullptr)
+            mirror_->run([&] { client_->poll_messages(1.0f); });
+        else
+            client_->poll_messages(1.0f);
+    }
+
+    // Steps until the client holds a baseline and the server streams it
+    // deltas.
+    void sync()
+    {
+        for (int i = 0; i < 4; ++i)
+            step();
+        ASSERT_TRUE(client_->baseline().has_value());
+        ASSERT_EQ(host_.root().tick_count_, client_->last_seen_server_tick());
+    }
+
+    void send(const InputState& input)
+    {
+        client_->send_input(input, host_.root().tick_count_ + 1u);
+    }
+
+    void drop() { client_transport_->disconnect(peer_); }
+
+    og::sim::GameServer& server() { return *server_; }
+    og::sim::GameClient& client() { return *client_; }
+
+private:
+    MissionSide& host_;
+    MissionSide* mirror_;
+    std::shared_ptr<og::sim::InProcessTransport> server_transport_;
+    std::shared_ptr<og::sim::InProcessTransport> client_transport_;
+    og::sim::PeerId peer_ = 0;
+    std::unique_ptr<og::sim::GameServer> server_;
+    std::unique_ptr<og::sim::GameClient> client_;
+};
+
+InputState holding(InputAction action)
+{
+    InputState input;
+    input.clear();
+    input.players[0].held[static_cast<int>(action)] = true;
+    return input;
+}
+
+} // namespace
+
+// --- The snapshot of a mission ------------------------------------------------
+
+// A keyframe of a mission of three levels carries every level: the mirror,
+// built as the same mission, holds each level's entities in order, its grid,
+// awake flag, random state, tick and living counts after the apply, and a
+// keyframe of the mirror is the server's, hash included.
+// Break: capture_entity_list stamping no level index (every record lands in
+// the entry level).
+TEST(MissionNet, a_keyframe_of_a_three_level_mission_round_trips_every_level)
+{
+    MissionSide host({2, 3});
+    host.living(0, 0, 160, 160);
+    host.living(1, 1, 320, 320);
+    host.living(1, 0, 96, 96); // a friend: level 2 wakes
+    host.living(2, 1, 400, 200);
+    cell(host.level(1), 3, 4) = PIX_WALL2;
+    cell(host.level(2), 5, 6) = PIX_WALL2;
+    host.tick(3);
+    ASSERT_TRUE(host.awake(1));
+    ASSERT_FALSE(host.awake(2));
+    ASSERT_GT(host.level(1).level_tick_count(), 0u);
+
+    // A consuming capture first, so the keyframe carries no removed ids.
+    const WorldSnapshot keyframe = host.run([&] {
+        (void)og::sim::capture_snapshot(host.root());
+        return og::sim::capture_keyframe_snapshot(host.root());
+    });
+    ASSERT_EQ(2u, keyframe.members.size());
+    const WorldSnapshot decoded =
+        og::sim::deserialize_snapshot(og::sim::serialize_snapshot(keyframe));
+    EXPECT_EQ("none", difference(og::sim::find_first_snapshot_difference(0, keyframe, decoded)));
+
+    MissionSide mirror({2, 3});
+    ASSERT_TRUE(og::sim::apply_snapshot(mirror.root(), decoded));
+    for (int index = 0; index < 3; ++index)
+    {
+        SCOPED_TRACE(index);
+        EXPECT_EQ(ids_of(host.level(index).oblist), ids_of(mirror.level(index).oblist));
+        EXPECT_FALSE(mirror.level(index).oblist.empty());
+        EXPECT_EQ(grid_of(host.level(index)), grid_of(mirror.level(index)));
+        EXPECT_EQ(host.awake(index), mirror.awake(index));
+        EXPECT_EQ(host.level(index).rng_.state_, mirror.level(index).rng_.state_);
+        EXPECT_EQ(host.level(index).level_tick_count(), mirror.level(index).level_tick_count());
+        EXPECT_EQ(host.level(index).living_count, mirror.level(index).living_count);
+    }
+    EXPECT_EQ(PIX_WALL2, cell(mirror.level(1), 3, 4));
+    EXPECT_EQ(PIX_WALL2, cell(mirror.level(2), 5, 6));
+
+    const WorldSnapshot again =
+        mirror.run([&] { return og::sim::peek_keyframe_snapshot(mirror.root()); });
+    EXPECT_EQ("none", difference(og::sim::find_first_snapshot_difference(0, keyframe, again)));
+    EXPECT_EQ(keyframe.snapshot_hash, og::sim::compute_snapshot_hash(again));
+}
+
+// A lone world's keyframe keeps the layout it had before missions, apart from
+// three differences: the format byte (19), one byte at the end of every
+// entity record (its level index, 0) and a zero member count at the very end.
+// Break: serialize_member_tail left out of the keyframe payload.
+TEST(MissionNet, a_lone_worlds_keyframe_differs_from_the_old_layout_by_three_bytes_only)
+{
+    MissionSide lone;
+    lone.living(0, 1, 160, 160);
+    const WorldSnapshot keyframe =
+        lone.run([&] { return og::sim::capture_keyframe_snapshot(lone.root()); });
+    ASSERT_TRUE(keyframe.members.empty());
+    const std::vector<std::uint8_t> wire = og::sim::serialize_snapshot(keyframe);
+    const std::size_t payload_length =
+        static_cast<std::size_t>(wire[2]) | (static_cast<std::size_t>(wire[3]) << 8);
+    const std::vector<std::uint8_t> payload = og::test_zlib::inflate_for_test(
+        wire.data() + og::sim::kTransportHeaderSize, payload_length);
+
+    // The old layout: the format byte, the 539 bytes of the world state, the
+    // grid block (2 sizes, 2 flags, the u32 size, the grid, the u32 tile
+    // count), no guys (u32), one ob record (u32 count first), no effects, no
+    // weapons, no removed ids (a u32 count each). A record is the guy id and
+    // the entity id (u32 each) and 422 bytes of fields.
+    constexpr std::size_t kWorldStateBytes = 539;
+    constexpr std::size_t kOldRecordBytes = 4 + 4 + 422;
+    const std::size_t grid_bytes =
+        static_cast<std::size_t>(lone.root().grid.w) * lone.root().grid.h;
+    const std::size_t records_offset = 1 + kWorldStateBytes + 4 + 4 + grid_bytes + 4 + 4 + 4;
+    const std::size_t old_size = records_offset + kOldRecordBytes + 4 + 4 + 4;
+
+    EXPECT_EQ(og::sim::kSnapshotFormatVersion, payload[0]);
+    EXPECT_EQ(19u, payload[0]) << "the format byte";
+    ASSERT_EQ(old_size + 1 + 1, payload.size()) << "one level byte, one member count";
+    EXPECT_EQ(0u, payload[records_offset + kOldRecordBytes]) << "the record ends with level 0";
+    EXPECT_EQ(0u, payload.back()) << "the payload ends with a zero member count";
+
+    // The byte after the old record is the record's level index.
+    std::vector<std::uint8_t> moved = payload;
+    moved[records_offset + kOldRecordBytes] = 7;
+    std::vector<std::uint8_t> framed(wire.begin(), wire.begin() + og::sim::kTransportHeaderSize);
+    const std::vector<std::uint8_t> deflated = og::test_zlib::deflate_for_test(moved);
+    framed[2] = static_cast<std::uint8_t>(deflated.size() & 0xffu);
+    framed[3] = static_cast<std::uint8_t>((deflated.size() >> 8) & 0xffu);
+    framed.insert(framed.end(), deflated.begin(), deflated.end());
+    const WorldSnapshot read = og::sim::deserialize_snapshot(framed);
+    ASSERT_EQ(1u, read.oblist.size());
+    EXPECT_EQ(7u, read.oblist[0].level_index);
+}
+
+// The comparison behind replay checks and the transport's serialization check
+// names a difference in the tail, or in an entity's level, field by field.
+// Break: compare_world_snapshot without compare_members.
+TEST(MissionNet, the_first_difference_names_a_differing_tail_field)
+{
+    WorldSnapshot expected;
+    expected.members.resize(2);
+    expected.members[1].rng_state = 5;
+    expected.oblist.resize(1);
+    expected.oblist[0].level_index = 1;
+
+    WorldSnapshot actual = expected;
+    actual.members[1].rng_state = 6;
+    std::optional<og::sim::ReplayVerificationFailure> failure =
+        og::sim::find_first_snapshot_difference(4, expected, actual);
+    ASSERT_TRUE(failure.has_value());
+    EXPECT_EQ("members[1].rng_state", failure->field);
+    EXPECT_EQ("5", failure->expected_value);
+    EXPECT_EQ("6", failure->actual_value);
+
+    actual = expected;
+    actual.members[0].grid_dirty_tiles.push_back({1, 2, 3});
+    failure = og::sim::find_first_snapshot_difference(4, expected, actual);
+    ASSERT_TRUE(failure.has_value());
+    EXPECT_EQ("members[0].grid_dirty_tiles.size", failure->field);
+
+    actual = expected;
+    actual.members.pop_back();
+    failure = og::sim::find_first_snapshot_difference(4, expected, actual);
+    ASSERT_TRUE(failure.has_value());
+    EXPECT_EQ("members.size", failure->field);
+
+    actual = expected;
+    actual.oblist[0].level_index = 2;
+    failure = og::sim::find_first_snapshot_difference(4, expected, actual);
+    ASSERT_TRUE(failure.has_value());
+    EXPECT_EQ("oblist[0].level_index", failure->field);
+}
+
+// An event's level rides the wire in both event batches.
+// Break: deserialize_event_payload not reading the level byte.
+TEST(MissionNet, an_events_level_rides_the_wire)
+{
+    og::sim::SimEventBatch batch;
+    batch.sequence = 9;
+    og::sim::Event tile;
+    tile.kind = og::sim::EventKind::DamageTile;
+    tile.a = 40;
+    tile.b = 56;
+    tile.level = 3;
+    batch.events.push_back(tile);
+
+    const og::sim::SimEventBatch flow = og::sim::deserialize_game_flow_event_batch(
+        og::sim::serialize_game_flow_event_batch(batch));
+    ASSERT_EQ(1u, flow.events.size());
+    EXPECT_EQ(3u, flow.events[0].level);
+    EXPECT_EQ(tile, flow.events[0]);
+
+    const og::sim::SimEventBatch sim = og::sim::deserialize_sim_event_batch(
+        og::sim::serialize_sim_event_batch(batch));
+    ASSERT_EQ(1u, sim.events.size());
+    EXPECT_EQ(3u, sim.events[0].level);
+}
+
+// A record naming a level the mirror's mission does not have is dropped: the
+// entity is made in no level, and the rest of the snapshot applies.
+// Break: such a record put in the entry level instead of dropped.
+TEST(MissionNet, a_record_naming_a_level_out_of_range_is_dropped)
+{
+    MissionSide host({2});
+    walker* kept = host.living(0, 1, 160, 160);
+    walker* stray = host.living(1, 1, 320, 320);
+    WorldSnapshot keyframe =
+        host.run([&] { return og::sim::capture_keyframe_snapshot(host.root()); });
+    for (og::sim::EntitySnapshot& record : keyframe.oblist)
+    {
+        if (record.entity_id == stray->entity_id())
+            record.level_index = 2;
+    }
+
+    MissionSide mirror({2});
+    EXPECT_TRUE(og::sim::apply_snapshot(mirror.root(), keyframe));
+    EXPECT_NE(nullptr, find_in(mirror.level(0).oblist, kept->entity_id()));
+    EXPECT_EQ(nullptr, og::mission::find_by_id(mirror.root(), stray->entity_id()));
+    EXPECT_TRUE(mirror.level(1).oblist.empty());
+}
+
+// A keyframe of another mission than the mirror's (here a level of another
+// number) is refused whole: nothing of it is applied, and the client counts
+// it as a strike until the session ends as unrecoverably out of step.
+// Break: apply_snapshot without its mission shape check.
+TEST(MissionNet, a_keyframe_of_another_mission_strikes)
+{
+    MissionSide host({2});
+    walker* hero = host.living(0, 0, 160, 160);
+    MissionSide mirror({3});
+    Link link(host, &mirror);
+    link.bind(hero);
+    for (int i = 0; i < 8 && !link.client().fatal_desync(); ++i)
+        link.step();
+    EXPECT_TRUE(link.client().fatal_desync());
+    EXPECT_TRUE(mirror.root().oblist.empty()) << "nothing of the snapshot was applied";
+    EXPECT_TRUE(mirror.level(1).oblist.empty());
+}
+
+// --- A move between levels -----------------------------------------------------
+
+// The delta of the tick a walker changes level carries its full record with
+// the new level and no removal, and the client's bookkeeping keeps it known.
+// Break: capture_entity_list stamping no level index.
+TEST(MissionNet, a_move_between_levels_sends_the_full_record_and_no_removal)
+{
+    MissionSide host({2});
+    walker* mover = host.living(0, 1, 320, 320);
+    const std::uint32_t id = mover->entity_id();
+    og::sim::PerClientState state;
+    host.run([&] {
+        og::sim::seed_client_snapshot_baseline(state,
+                                               og::sim::capture_keyframe_snapshot(host.root()));
+        (void)og::sim::capture_snapshot(host.root());
+        ASSERT_TRUE(og::mission::move_now(*mover, host.level(1), 480, 400));
+        const WorldSnapshot snapshot = og::sim::capture_snapshot(host.root());
+        og::sim::accumulate_snapshot_for_client(state, snapshot);
+        const WorldSnapshot delta = og::sim::consume_delta_snapshot_for_client(state, snapshot);
+
+        const auto records = std::count_if(delta.oblist.begin(), delta.oblist.end(),
+                                           [id](const og::sim::EntitySnapshot& r) {
+                                               return r.entity_id == id;
+                                           });
+        ASSERT_EQ(1, records) << "one record, no removal beside it";
+        const auto record = std::find_if(delta.oblist.begin(), delta.oblist.end(),
+                                         [id](const og::sim::EntitySnapshot& r) {
+                                             return r.entity_id == id;
+                                         });
+        EXPECT_EQ(1u, record->level_index);
+        for (std::uint8_t bit = 0; bit < og::dirty::FIELD_COUNT; ++bit)
+            EXPECT_NE(0u, record->dirty_mask[bit / 64] & (1ULL << (bit % 64))) << int(bit);
+        EXPECT_EQ(480, record->xpos);
+        EXPECT_TRUE(std::find(delta.removed_entity_ids.begin(), delta.removed_entity_ids.end(),
+                              id) == delta.removed_entity_ids.end());
+        EXPECT_EQ(og::sim::SnapshotEntityListKind::Ob, state.known_entity_lists.at(id));
+    });
+}
+
+// A walker that changes level on the server changes level on the mirror with
+// the delta of that very tick: the same object with the same id, in the
+// other level's list and collision map, its fields the server's.
+// Break: apply_snapshot without move_walkers_to_their_levels (the mirror
+// removes the walker and makes a new one).
+TEST(MissionNet, a_walker_that_changes_level_arrives_in_the_mirrors_level_by_that_ticks_delta)
+{
+    MissionSide host({2});
+    walker* hero = host.living(0, 0, 160, 160);
+    walker* mover = host.living(0, 1, 320, 320);
+    const std::uint32_t id = mover->entity_id();
+    MissionSide mirror({2});
+    Link link(host, &mirror);
+    link.bind(hero);
+    link.sync();
+    walker* const mirrored = find_in(mirror.level(0).oblist, id);
+    ASSERT_NE(nullptr, mirrored);
+
+    host.run([&] { ASSERT_TRUE(og::mission::move_now(*mover, host.level(1), 480, 400)); });
+    link.step();
+    ASSERT_EQ(host.root().tick_count_, link.client().last_seen_server_tick());
+    EXPECT_EQ(mirrored, find_in(mirror.level(1).oblist, id)) << "the same object, moved";
+    EXPECT_EQ(nullptr, find_in(mirror.level(0).oblist, id));
+    EXPECT_EQ(mover->xpos(), mirrored->xpos());
+    EXPECT_EQ(mover->ypos(), mirrored->ypos());
+    EXPECT_EQ(mover->stats()->hitpoints(), mirrored->stats()->hitpoints());
+    EXPECT_EQ(mover->team_num(), mirrored->team_num());
+    EXPECT_TRUE(on_map(mirror.level(1), mirrored));
+    EXPECT_FALSE(on_map(mirror.level(0), mirrored));
+    EXPECT_EQ(host.level(0).living_count, mirror.level(0).living_count);
+    EXPECT_EQ(host.level(1).living_count, mirror.level(1).living_count);
+}
+
+// A walker that changes level starts its smoothing afresh at its new spot;
+// one that walks inside its level keeps gliding from where it was.
+// Break: update_render_interpolation keeping the history across a level change.
+TEST(MissionNet, smoothing_starts_afresh_when_a_walker_changes_level)
+{
+    MissionSide host({2});
+    walker* hero = host.living(0, 0, 160, 160);
+    walker* mover = host.living(0, 1, 320, 320);
+    walker* walking = host.living(0, 1, 480, 160);
+    MissionSide mirror({2});
+    Link link(host, &mirror);
+    link.bind(hero);
+    link.sync();
+
+    host.run([&] {
+        ASSERT_TRUE(og::mission::move_now(*mover, host.level(1), 96, 400));
+        walking->setxy(512, 160);
+    });
+    link.step();
+    const auto moved = link.client().render_position(mover->entity_id(), 0.0f);
+    ASSERT_TRUE(moved.has_value());
+    EXPECT_EQ(mover->worldx(), moved->worldx) << "no glide from the level it left";
+    EXPECT_EQ(mover->worldy(), moved->worldy);
+    const auto glided = link.client().render_position(walking->entity_id(), 0.0f);
+    ASSERT_TRUE(glided.has_value());
+    EXPECT_EQ(480.0f, glided->worldx) << "a walk inside a level glides from its old spot";
+}
+
+// --- The broadcast covers every level ---------------------------------------------
+
+// An entity removed in an interior level disappears from the mirror's level
+// by delta.
+// Break: capture_snapshot_impl taking the removed ids of the entry level only.
+TEST(MissionNet, an_entity_removed_in_an_interior_level_leaves_the_mirror_by_delta)
+{
+    MissionSide host({2});
+    walker* hero = host.living(0, 0, 160, 160);
+    walker* foe = host.living(1, 1, 320, 320);
+    const std::uint32_t id = foe->entity_id();
+    MissionSide mirror({2});
+    Link link(host, &mirror);
+    link.bind(hero);
+    link.sync();
+    ASSERT_NE(nullptr, find_in(mirror.level(1).oblist, id));
+
+    host.run([&] {
+        MissionLevelScope in_level(host.level(1));
+        host.level(1).remove_ob(foe);
+    });
+    link.step();
+    ASSERT_EQ(host.root().tick_count_, link.client().last_seen_server_tick());
+    EXPECT_EQ(nullptr, og::mission::find_by_id(mirror.root(), id));
+    EXPECT_TRUE(mirror.level(1).oblist.empty());
+}
+
+// A tile changed in an interior level reaches the mirror's level by delta,
+// and no other level's grid moves.
+// Break: accumulate_grid_for_client without the members' pending grids.
+TEST(MissionNet, a_tile_changed_in_an_interior_level_reaches_the_mirror_by_delta)
+{
+    MissionSide host({2});
+    walker* hero = host.living(0, 0, 160, 160);
+    cell(host.level(0), 4, 5) = PIX_GRASS1;
+    cell(host.level(1), 4, 5) = PIX_GRASS1;
+    MissionSide mirror({2});
+    Link link(host, &mirror);
+    link.bind(hero);
+    link.sync();
+    ASSERT_EQ(PIX_GRASS1, cell(mirror.level(1), 4, 5));
+
+    host.run([&] {
+        MissionLevelScope in_level(host.level(1));
+        ASSERT_NE(0, host.level(1).damage_tile(static_cast<short>(4 * GRID_SIZE + 2),
+                                               static_cast<short>(5 * GRID_SIZE + 2)));
+    });
+    link.step();
+    ASSERT_EQ(host.root().tick_count_, link.client().last_seen_server_tick());
+    EXPECT_EQ(PIX_GRASS1_DAMAGED, cell(mirror.level(1), 4, 5));
+    EXPECT_EQ(PIX_GRASS1, cell(mirror.level(0), 4, 5));
+    EXPECT_EQ(grid_of(host.level(1)), grid_of(mirror.level(1)));
+}
+
+// A tile-damage event is applied in the level it happened in, on the server,
+// and reaches the same level of the mirror.
+// Break: apply_authoritative_event_state damaging the entry level's tile.
+TEST(MissionNet, tile_damage_lands_in_the_level_it_happened_in_on_both_sides)
+{
+    MissionSide host({2});
+    walker* hero = host.living(0, 0, 160, 160);
+    cell(host.level(0), 6, 7) = PIX_GRASS1;
+    cell(host.level(1), 6, 7) = PIX_GRASS1;
+    MissionSide mirror({2});
+    Link link(host, &mirror);
+    link.bind(hero);
+    link.sync();
+
+    host.run([&] {
+        MissionLevelScope in_level(host.level(1));
+        host.events().push(og::sim::EventKind::DamageTile,
+                           static_cast<std::uint32_t>(6 * GRID_SIZE + 3),
+                           static_cast<std::uint32_t>(7 * GRID_SIZE + 3));
+    });
+    link.step();
+    EXPECT_EQ(PIX_GRASS1_DAMAGED, cell(host.level(1), 6, 7));
+    EXPECT_EQ(PIX_GRASS1, cell(host.level(0), 6, 7));
+    EXPECT_EQ(PIX_GRASS1_DAMAGED, cell(mirror.level(1), 6, 7));
+    EXPECT_EQ(PIX_GRASS1, cell(mirror.level(0), 6, 7));
+}
+
+// A level that wakes on the server wakes on the mirror with that tick's
+// delta, and its clock rides the deltas after.
+// Break: apply_snapshot not writing the member's awake flag.
+TEST(MissionNet, a_level_waking_on_the_server_wakes_in_the_mirror_by_delta)
+{
+    MissionSide host({2});
+    walker* hero = host.living(0, 0, 160, 160);
+    walker* scout = host.living(0, 0, 200, 160);
+    MissionSide mirror({2});
+    Link link(host, &mirror);
+    link.bind(hero);
+    link.sync();
+    ASSERT_FALSE(mirror.awake(1));
+
+    host.run([&] { ASSERT_TRUE(og::mission::move_now(*scout, host.level(1), 320, 320)); });
+    link.step();
+    ASSERT_TRUE(host.awake(1));
+    EXPECT_TRUE(mirror.awake(1));
+    link.step();
+    link.step();
+    ASSERT_EQ(2u, host.level(1).level_tick_count());
+    EXPECT_EQ(2u, mirror.level(1).level_tick_count());
+    EXPECT_EQ(host.level(1).rng_.state_, mirror.level(1).rng_.state_);
+}
+
+// Damage numbers and the hit flash of a walker in an interior level reach
+// the mirror's walker, and the server empties and clears them after the
+// broadcast.
+// Break: lift_damage_number_events walking the entry level only.
+TEST(MissionNet, damage_numbers_and_hit_flashes_of_an_interior_level_reach_the_mirror)
+{
+    MissionSide host({2});
+    walker* hero = host.living(0, 0, 160, 160);
+    walker* foe = host.living(1, 1, 320, 320);
+    MissionSide mirror({2});
+    Link link(host, &mirror);
+    link.bind(hero);
+    link.sync();
+    walker* const mirrored = find_in(mirror.level(1).oblist, foe->entity_id());
+    ASSERT_NE(nullptr, mirrored);
+    ASSERT_TRUE(mirrored->damage_numbers.empty());
+
+    host.run([&] {
+        foe->damage_numbers.emplace_back(320.0f, 300.0f, 7.0f, static_cast<unsigned char>(3));
+        foe->set_hurt_flash(true);
+    });
+    link.step();
+    ASSERT_EQ(1u, mirrored->damage_numbers.size());
+    EXPECT_EQ(7.0f, mirrored->damage_numbers.front().value);
+    EXPECT_TRUE(mirrored->hurt_flash());
+    EXPECT_TRUE(foe->damage_numbers.empty()) << "the server emptied the list";
+    EXPECT_FALSE(foe->hurt_flash()) << "and cleared the flash";
+}
+
+// A seat whose player dropped keeps running its last input on a hero in an
+// interior level, in that level.
+// Break: process_disconnected_players without its LevelScopeInMission.
+TEST(MissionNet, a_dropped_seats_hero_in_an_interior_level_walks_in_that_level)
+{
+    MissionSide host({2});
+    host.living(0, 1, 480, 760);
+    walker* hero = host.living(1, 0, 320, 320);
+    host.tick(); // the interior wakes
+    ASSERT_TRUE(host.awake(1));
+    Link link(host, nullptr);
+    link.bind(hero);
+    link.sync();
+
+    link.send(holding(InputAction::MoveRight));
+    link.step();
+    const short before = hero->xpos();
+    link.drop();
+    for (int i = 0; i < 6; ++i)
+        link.step();
+    EXPECT_GT(hero->xpos(), before) << "the dropped seat keeps walking";
+    EXPECT_EQ(&host.level(1), og::mission::level_of(*hero));
+    EXPECT_TRUE(on_map(host.level(1), hero));
+    EXPECT_FALSE(on_map(host.level(0), hero));
+}
+
+// --- Replay -------------------------------------------------------------------------
+
+// A replay of a mission records its first keyframe with every level, and a
+// mission rebuilt from it runs the same ticks: every checkpoint verifies, and
+// the two missions end alike.
+// Break: apply_snapshot making every record in the entry level.
+TEST(MissionNet, a_replay_of_a_mission_records_and_verifies)
+{
+    MissionSide host({2});
+    host.living(0, 0, 160, 160);
+    host.living(0, 1, 640, 640);
+    host.living(1, 0, 300, 300); // level 2 wakes on the first tick
+    host.living(1, 1, 340, 300);
+
+    og::sim::ReplayHeader header;
+    header.campaign_id = "test";
+    header.level_id = 1;
+    og::sim::ReplayRecorder recorder(header);
+    host.run([&] { recorder.record_initial_world(host.root()); });
+    ASSERT_EQ(1u, recorder.initial_snapshot().members.size());
+    InputState idle;
+    idle.clear();
+    for (std::uint32_t tick = 1; tick <= 30; ++tick)
+    {
+        recorder.record_input(tick, idle);
+        host.tick();
+        if (tick % 10 == 0)
+            host.run([&] { recorder.record_world_keyframe(tick, host.root()); });
+    }
+    ASSERT_TRUE(host.awake(1));
+
+    og::sim::ReplayPlayer player;
+    ASSERT_TRUE(player.load_bytes(recorder.serialize()));
+    player.set_checkpoints(recorder.checkpoints());
+    ASSERT_EQ(1u, player.initial_snapshot().members.size());
+
+    MissionSide playback({2});
+    ASSERT_TRUE(playback.run(
+        [&] { return og::sim::apply_snapshot(playback.root(), player.initial_snapshot()); }));
+    for (std::uint32_t tick = 1; tick <= 30; ++tick)
+    {
+        playback.tick();
+        const std::optional<og::sim::ReplayVerificationFailure> failure =
+            playback.run([&] { return player.verify_world(playback.root(), tick); });
+        EXPECT_EQ("none", difference(failure)) << "tick " << tick;
+    }
+    EXPECT_TRUE(playback.awake(1));
+    const WorldSnapshot recorded =
+        host.run([&] { return og::sim::peek_keyframe_snapshot(host.root()); });
+    const WorldSnapshot replayed =
+        playback.run([&] { return og::sim::peek_keyframe_snapshot(playback.root()); });
+    EXPECT_EQ("none",
+              difference(og::sim::find_first_snapshot_difference(30, recorded, replayed)));
+    EXPECT_FALSE(playback.level(1).oblist.empty());
+}

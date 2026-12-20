@@ -1162,6 +1162,7 @@ og_add_unit_group(og_unit_network NO_DEFAULT_TEST FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_game_client_coverage.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_link_loss_window.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_net_transport_inprocess.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_net.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_net_transport_multiplex.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_net_transport_relay_ws.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_net_transport_websocket_client.cpp
