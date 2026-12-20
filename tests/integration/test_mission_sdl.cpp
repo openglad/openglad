@@ -29,6 +29,7 @@
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/world_snapshot.h>
+#include <openglad/interface/input.h>
 #include <openglad/interface/level_runtime_data.h>
 #include <openglad/interface/render/view.h>
 #include <openglad/interface/replay_runtime.h>
@@ -47,6 +48,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -167,6 +169,24 @@ void play_frame(GameLoopFrameState& st)
     ASSERT_EQ(static_cast<int>(GameFrameResult::Continue),
               static_cast<int>(game_frame_with_result(s, st, deps)));
     s.redraw();
+}
+
+// Holds the seat's own key for walking right, as its player would, frame
+// after frame until `done` answers true or `limit` frames have passed;
+// answers the frames played.
+int walk_right_until(GameLoopFrameState& st, int seat, const std::function<bool()>& done,
+                     int limit)
+{
+    SessionKeyStateGuard keys;
+    keys.set(static_cast<SDL_Keycode>(og::runtime::current_session->player_keys_[seat][KEY_RIGHT]),
+             true);
+    int frames = 0;
+    while (!done() && frames < limit && !::testing::Test::HasFatalFailure())
+    {
+        play_frame(st);
+        ++frames;
+    }
+    return frames;
 }
 
 // The hit point bars one pane draws when it is drawn again.
@@ -533,9 +553,8 @@ TEST_F(SdlMission, a_tile_damaged_in_an_interior_level_is_damaged_there_on_the_d
 
 // The game start loads the company into the mission and runs it through the
 // local transport shadow, for two players with a pane each. The authority
-// holds every level; the first player's hero, set on the up stair, is in the
-// level above on the next frame, latched on the paired stair, while the
-// frames go on. The display follows it: the first pane's character is that
+// holds every level; the first player's hero, walking onto the up stair, is
+// in the level above, latched on the paired stair, while the frames go on. The display follows it: the first pane's character is that
 // hero, with its guy, in the display's level above, and the pane draws that
 // level, gliding up the stair, while the second pane, whose hero stayed,
 // draws the entry level. A wounded foe sent up the stair after the hero is
@@ -576,16 +595,14 @@ TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
     walker* const other = seat_hero(authority, 1);
     ASSERT_NE(nullptr, hero);
     ASSERT_NE(nullptr, other);
+    // The first player walks onto the up stair from the cell beside it.
+    put_on_cell(*server, authority, *hero, kStairUpX - 1, kStairUpY);
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
     trace_clear();
-    put_on_cell(*server, authority, *hero, kStairUpX, kStairUpY);
-    int frames = 0;
-    while (og::mission::level_of(*hero) != &above && frames < 10)
-    {
-        ASSERT_NO_FATAL_FAILURE(play_frame(st));
-        ++frames;
-    }
+    int frames = walk_right_until(
+        st, 0, [&] { return og::mission::level_of(*hero) == &above; }, 20);
+    ASSERT_FALSE(HasFatalFailure());
     ASSERT_EQ(&above, og::mission::level_of(*hero)) << "after " << frames << " frames";
-    EXPECT_LE(frames, 2);
     EXPECT_EQ(std::make_pair(kStairUpX, kStairUpY), centre(*hero));
     EXPECT_TRUE(hero->stair_latched_on(kStairUpX, kStairUpY));
 
@@ -688,14 +705,13 @@ TEST_F(SdlMission, the_display_follows_a_hero_down_the_hole_and_through_a_pad)
     ASSERT_NE(nullptr, hero);
     EXPECT_EQ(0, pane->shown_level_);
 
+    // The player walks into the hole from the cell beside it.
+    put_on_cell(*server, authority, *hero, kHoleX - 1, kHoleY);
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
     trace_clear();
-    put_on_cell(*server, authority, *hero, kHoleX, kHoleY);
-    int frames = 0;
-    while (og::mission::level_of(*hero) != &below && frames < 30)
-    {
-        ASSERT_NO_FATAL_FAILURE(play_frame(st));
-        ++frames;
-    }
+    int frames = walk_right_until(
+        st, 0, [&] { return og::mission::level_of(*hero) == &below; }, 30);
+    ASSERT_FALSE(HasFatalFailure());
     ASSERT_EQ(&below, og::mission::level_of(*hero)) << "after " << frames << " frames";
     ASSERT_NO_FATAL_FAILURE(play_frame(st));
     ASSERT_NE(nullptr, pane->control);
@@ -708,18 +724,16 @@ TEST_F(SdlMission, the_display_follows_a_hero_down_the_hole_and_through_a_pad)
     // The exit pad of the level below leads to the fourth level.
     for (int i = 0; i < 20; ++i)
         ASSERT_NO_FATAL_FAILURE(play_frame(st)) << "the glide ends";
-    trace_clear();
     {
         ScopedServerWorldContext in_server(*server);
         MissionLevelScope in_below(below);
-        hero->setxy(kPadToFarX, kPadToFarY);
+        hero->setxy(static_cast<short>(kPadToFarX - hero->sizex() - 4), kPadToFarY);
     }
-    frames = 0;
-    while (og::mission::level_of(*hero) != &far && frames < 10)
-    {
-        ASSERT_NO_FATAL_FAILURE(play_frame(st));
-        ++frames;
-    }
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    trace_clear();
+    frames = walk_right_until(
+        st, 0, [&] { return og::mission::level_of(*hero) == &far; }, 40);
+    ASSERT_FALSE(HasFatalFailure());
     ASSERT_EQ(&far, og::mission::level_of(*hero)) << "after " << frames << " frames";
     ASSERT_NO_FATAL_FAILURE(play_frame(st));
     EXPECT_EQ(shown_far, og::mission::level_of(*pane->control));
