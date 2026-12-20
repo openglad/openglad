@@ -161,6 +161,10 @@ Mission& make_root(GameWorld& world);
 [[nodiscard]] bool tracks(GameWorld& world, const walker* candidate) noexcept;
 // The level whose lists hold `w`, or null.
 [[nodiscard]] GameWorld* level_of(const walker& w) noexcept;
+// The level a body's work runs in (a seat's input, the spectator's cycle, a
+// respawn): in a mission of several levels, the level whose lists hold `w`;
+// else `world` itself (a lone world, no walker, or a walker in no level).
+[[nodiscard]] GameWorld& level_holding(GameWorld& world, const walker* w) noexcept;
 
 // The stack: the levels a level's stack links name inside its mission (null
 // when there is no link or the named level is not in the mission), and the

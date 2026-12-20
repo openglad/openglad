@@ -56,18 +56,6 @@ walker* classic_fire_respawn(GameWorld& world, const RespawnEntry& entry,
     return og::mission::level_count(world) > 1;
 }
 
-// The level whose object list holds `w`: in a mission the level the walker
-// lies in, else `world` itself.
-[[nodiscard]] GameWorld& level_holding(GameWorld& world, const walker& w)
-{
-    GameWorld* const level = og::mission::level_of(w);
-    // rule: In a mission a respawn reads and changes the level the body lies in; a lone world is
-    //   its own only level.
-    // tests: MissionTeam.a_hero_who_dies_in_an_interior_level_respawns_at_home_when_the_spot_is_clear
-    // tests: MissionTeam.a_bot_respawns_in_its_own_level
-    return (level != nullptr && in_mission(world)) ? *level : world;
-}
-
 // What a respawn entry's floor byte holds for a body lying in `level`: in a
 // mission the index of that level, else (a lone world) the floor it names
 // today.
@@ -587,7 +575,7 @@ void schedule_respawn(GameWorld& world, walker* corpse)
         entry.y = corpse->ypos();
         entry.floor = static_cast<std::uint8_t>(corpse->floor());
     }
-    GameWorld& body_level = level_holding(world, *corpse);
+    GameWorld& body_level = og::mission::level_holding(world, corpse);
     entry.floor = entry_level_byte(body_level, entry.floor);
     respawn.respawn_queue.push_back(entry);
 
@@ -832,7 +820,7 @@ walker* classic_fire_player_respawn(GameWorld& world,
     // tests: SemRespawn.a_fire_for_a_hero_already_alive_does_not_heal_it_again
     if (w == nullptr || !w->dead() || w->query_order() != Order::Living)
         return nullptr;
-    GameWorld& level = level_holding(world, *w);
+    GameWorld& level = og::mission::level_holding(world, w);
     const SpawnHome home = spawn_home(world, *w);
     const bool has_spawn_point = w->spawn_x() >= 0 && w->spawn_y() >= 0;
     {

@@ -574,6 +574,21 @@ GameWorld* level_of(const walker& w) noexcept
     return (owner != nullptr && owner->tracks(&w)) ? owner : nullptr;
 }
 
+GameWorld& level_holding(GameWorld& world, const walker* w) noexcept
+{
+    // rule: In a mission of several levels, the work of a body runs in the level whose lists hold
+    //   it: a seat's input, a spectator's Switch Character, a respawn. A lone world, a seat with no
+    //   body and a walker in no level run in the world itself.
+    // tests: MissionTeam.a_seat_whose_hero_stands_in_an_interior_level_moves_it
+    // tests: MissionTeam.a_seat_with_no_body_reclaims_its_walker_in_another_level
+    // tests: MissionTeam.a_spectator_follows_heroes_in_every_level
+    // tests: MissionTeam.a_hero_who_dies_in_an_interior_level_respawns_at_home_when_the_spot_is_clear
+    // tests: MissionTeam.a_bot_respawns_in_its_own_level
+    // tests: SemControlPolicy.switch_character_with_nobody_else_keeps_the_visible_target_or_drops_it
+    GameWorld* const level = (w != nullptr) ? level_of(*w) : nullptr;
+    return (level != nullptr && level_count(world) > 1) ? *level : world;
+}
+
 GameWorld* level_below(GameWorld& world) noexcept
 {
     // plumbing: no link, or a link to no other level of the mission, is no level

@@ -554,17 +554,6 @@ std::uint32_t first_eligible_follow_target_id(GameWorld& world)
     return (visible != nullptr) ? visible->entity_id() : 0;
 }
 
-// The level a spectator's cycle starts in: the level the watched walker
-// stands in (a mission), else the world.
-GameWorld& follow_level(GameWorld& world, const walker& current)
-{
-    GameWorld* const level = og::mission::level_of(current);
-    // rule: A spectator's Switch Character cycles from the level the watched walker stands in.
-    // tests: MissionTeam.a_spectator_follows_heroes_in_every_level
-    // tests: SemControlPolicy.switch_character_with_nobody_else_keeps_the_visible_target_or_drops_it
-    return (level != nullptr && og::mission::level_count(world) > 1) ? *level : world;
-}
-
 } // namespace
 
 std::uint32_t default_follow_target_id(
@@ -606,7 +595,8 @@ std::uint32_t next_follow_target_id(GameWorld& world, walker* current,
     if (current == nullptr)
         return first_eligible_follow_target_id(world);
 
-    GameWorld& level = follow_level(world, *current);
+    // A spectator's cycle starts in the level the watched walker stands in.
+    GameWorld& level = og::mission::level_holding(world, current);
     walker* const preferred = sim_cycle_next_character_in_mission(
         level, current, reverse,
         [](const walker* w) { return follow_target_preferred(w); });

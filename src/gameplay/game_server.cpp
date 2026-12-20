@@ -464,15 +464,6 @@ bool has_living_member_for_any_bound_team(
            }) != nullptr;
 }
 
-// The level a seat's input runs in: the level its body stands in, in a
-// mission; the world itself otherwise (a lone world, or a seat with no body).
-GameWorld& seat_level(GameWorld& world, const walker* control)
-{
-    GameWorld* const level =
-        (control != nullptr) ? og::mission::level_of(*control) : nullptr;
-    return (level != nullptr && og::mission::level_count(world) > 1) ? *level : world;
-}
-
 
 std::string player_name_from_control(const walker* control,
                                      std::size_t player_index)
@@ -1433,7 +1424,7 @@ void GameServer::process_disconnected_players(std::uint32_t expected_tick)
         if (!disconnected.ai_control_enabled &&
             disconnected.player_index < kMaxGlobalPlayers &&
             og::sim::possession_seat_to_dead_rider(
-                seat_level(world_, disconnected.control), disconnected.control,
+                og::mission::level_holding(world_, disconnected.control), disconnected.control,
                 static_cast<short>(disconnected.player_index)))
         {
             player_controls_[disconnected.player_index] = disconnected.control;
@@ -1451,7 +1442,7 @@ void GameServer::process_disconnected_players(std::uint32_t expected_tick)
         walker* const previous_control = disconnected.control;
         {
             // The seat's input runs in the level its body stands in.
-            GameWorld& level = seat_level(world_, disconnected.control);
+            GameWorld& level = og::mission::level_holding(world_, disconnected.control);
             const og::mission::LevelScopeInMission in_level(level);
             sim_process_player_input(
                 disconnected.repeated_input,
@@ -2516,7 +2507,7 @@ bool GameServer::apply_polled_inputs(std::uint32_t expected_tick)
         {
             // The seat's input runs in the level its body stands in; every
             // write to the server's world below waits for the scope to close.
-            GameWorld& level = seat_level(world_, seat.control);
+            GameWorld& level = og::mission::level_holding(world_, seat.control);
             const og::mission::LevelScopeInMission in_level(level);
             result = sim_process_player_input(
                 input,
