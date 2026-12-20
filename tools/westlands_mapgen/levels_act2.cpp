@@ -162,7 +162,9 @@ void build_under_the_mountain(const LevelDataHooks& hooks)
     // hall's stair into it, and its watch meets the company there as it
     // arrives. The curve-4 company's forty-seed average fell from 6.45 to
     // 3.80 survivors. The watch sheds a level, 2/3 -> 1/2, four of it at
-    // level 1 and six at 2: 6.78.)
+    // level 1 and six at 2: 6.78. Measured again once the deep den below
+    // was woken from the first tick: 3.48 with the watch at 2/3, 7.03 with
+    // it eased, so the easing stays.)
     for (int i = 0; i < 10; ++i)
         place_living(w, FAMILY_SKELETON, 2, 1, gallery_skeletons[i][0],
                      gallery_skeletons[i][1], (i % 3 == 0) ? 1 : 2);
