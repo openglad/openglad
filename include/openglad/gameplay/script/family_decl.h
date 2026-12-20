@@ -45,7 +45,7 @@ namespace og::script {
 // og.campaign_*, og.campaign_var — docs/campaign-scripting-design.md).
 // v5 requires a HUD reason when a special cast returns false.
 // v6 adds the levels of a mission (og.in_level, og.mission_levels,
-// og.level_awake, walker:level_id, walker:send_to_level;
+// og.level_awake, og.wake_level, walker:level_id, walker:send_to_level;
 // docs/multi-level-design.md section 9).
 inline constexpr int kPackApiVersion = 6;
 

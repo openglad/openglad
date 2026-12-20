@@ -2982,10 +2982,10 @@ GameWorld& mission_level(lua_State* L, lua_Integer level_id, const char* who)
 {
     GameWorld* world = world_arg(L);
     GameWorld* level = nullptr;
-    // rule: A level number a script hands og.in_level, og.level_awake or w:send_to_level must be
-    //   the number of a level of the running mission (a lone level is a mission of one); any other
-    //   number, one too large for a level number included, is a script error naming the binding
-    //   and the number.
+    // rule: A level number a script hands og.in_level, og.level_awake, og.wake_level or
+    //   w:send_to_level must be the number of a level of the running mission (a lone level is a
+    //   mission of one); any other number, one too large for a level number included, is a script
+    //   error naming the binding and the number.
     // tests: MissionScripts.a_number_outside_the_mission_is_a_script_error_for_every_level_binding
     // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
     if (level_id >= std::numeric_limits<int>::min() && level_id <= std::numeric_limits<int>::max())
@@ -3078,6 +3078,19 @@ int og_level_awake(lua_State* L)
     GameWorld& level = mission_level(L, level_id, "og.level_awake");
     // plumbing: a C++ bool handed to Lua as a boolean.
     lua_pushboolean(L, og::mission::is_awake(level) ? 1 : 0);
+    return 1;
+}
+
+// og.wake_level(level_id) -> true: wakes that level of the mission as a hero's
+// arrival would: at the end of the tick (og.level_awake answers true from
+// then), and it takes its first turn, its on_load first, on the next tick. It
+// stays awake until the mission ends.
+int og_wake_level(lua_State* L)
+{
+    const lua_Integer level_id = luaL_checkinteger(L, 1);
+    GameWorld& level = mission_level(L, level_id, "og.wake_level");
+    og::mission::request_wake(level);
+    lua_pushboolean(L, 1);
     return 1;
 }
 
@@ -4462,6 +4475,7 @@ const luaL_Reg kOgWorldFuncs[] = {
     {"level_id", og_level_id},
     {"mission_levels", og_mission_levels},
     {"level_awake", og_level_awake},
+    {"wake_level", og_wake_level},
     {"in_level", og_in_level},
     {"level_tick", og_level_tick},
     {"world_tick", og_world_tick},

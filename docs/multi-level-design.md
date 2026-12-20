@@ -271,7 +271,9 @@ arrival, a respawn, a snapshot's apply, `og.in_level`.
    levels and steps 3 to 6 are skipped and the transfer queue is emptied.
 3. Apply the transfers queued so far, in queue order (section 6).
 4. Wake every sleeping level that now holds a living, visible, non-dormant
-   character friendly to `my_team`.
+   character friendly to `my_team`. A level a script asked to wake
+   (`og.wake_level`, since the last time this step ran) wakes here too, by the
+   same step, and takes its first turn on the next tick.
 5. Mission tail, on the root: the foe census over every level (asleep
    included, hidden and dormant foes counted, as today) sets `level_done`: 0
    while any level holds a foe, 1 when none does and some level holds an exit
@@ -536,6 +538,7 @@ API (`og.api.version` becomes 6):
 | `w:floor()`, `w:set_floor(n)` | `w:level_id()` gives the level number; it is not `w:level()`, because `self.level` is already the walker's experience level and a method of that name would hide it. `w:send_to_level(id, x, y)` queues a move (6.2); it works on a sleeping level too. |
 | the floor argument of `query_genre`, `query_grid_passable`, `query_passable`, `query_object_passable`, `spawn_spot_clear`, `scrub_corpse_stain`, `body_spot_near` | `og.in_level(id, fn)` runs `fn` under that level's scope and returns what it returns. It works on a sleeping level. It is a script error for a number outside the mission, during load, and during campaign hooks. |
 | third result of `og.map_size()` | `og.mission_levels()` lists the level numbers; `og.level_awake(id)`. |
+| a floor whose foes climbed to the crew from the first tick | `og.wake_level(id)` wakes that level as a hero's arrival would (section 5, step 4) and answers true; it stays awake until the mission ends. A mission whose foes come to the crew (a siege, an ambush) calls it from the entry level's `on_load`. It is a script error for a number outside the mission, during load, and during campaign hooks. |
 | `w:sizez()` | nothing |
 
 `og.level_id()` gives the number of the level being run. `w:worldz()` stays: it
