@@ -1632,8 +1632,48 @@ TEST(MapgenMissionAudits, the_walk_goes_through_an_exit_pad_into_another_level)
         place_living(other, FAMILY_SOLDIER, 2, 0, 1, 1, 1);
     }
 
+    // A pad out of the mission leads nowhere the walk can follow: the other
+    // level is never entered, and nothing in it is reachable.
+    walker* pad = entry.fxlist.back().get();
+    pad->stats()->set_level(77);
+    const std::vector<std::string> unentered = audit_reachability(entry);
+    ASSERT_EQ(2u, unentered.size()) << join_errors(unentered);
+    EXPECT_TRUE(any_error_contains(unentered, "at tile (9, 8) level 51 is unreachable"));
+    EXPECT_TRUE(any_error_contains(unentered, "at tile (1, 1) level 51 is unreachable"));
+    pad->stats()->set_level(51);
+
     const std::vector<std::string> reach = audit_reachability(entry);
     ASSERT_EQ(1u, reach.size()) << join_errors(reach);
     EXPECT_NE(std::string::npos, reach.front().find("at tile (1, 1) level 51 is unreachable"))
         << join_errors(reach);
+}
+
+TEST(MapgenMissionAudits, a_probe_that_cannot_be_made_in_a_level_fails_the_walk_and_leaves_the_mission_as_found)
+{
+    HandMission m = hand_mission(0);
+    {
+        CurrentWorld at(*m.root);
+        place_start(*m.root, 0, 1, 1);
+        place_exit(*m.root, 0, 8, 6, 1);
+    }
+    {
+        CurrentWorld at(*m.lower);
+        place_living(*m.lower, FAMILY_SOLDIER, 2, 0, 9, 8, 1);
+    }
+    const std::vector<EntityRow> entry_before = entity_rows(*m.root);
+    const std::vector<EntityRow> lower_before = entity_rows(*m.lower);
+    const int entry_living = m.root->living_count;
+    const int lower_living = m.lower->living_count;
+    GameWorld* const ambient = current_game->world;
+
+    // The entry level's probe is made; the other level's cannot be.
+    m.lower->entity_factory = nullptr;
+    const std::vector<std::string> errors = audit_reachability(*m.root);
+    ASSERT_EQ(1u, errors.size()) << join_errors(errors);
+    EXPECT_EQ("reachability: could not seed the probe", errors.front());
+    EXPECT_EQ(entry_before, entity_rows(*m.root)) << "the probe made is erased again";
+    EXPECT_EQ(lower_before, entity_rows(*m.lower));
+    EXPECT_EQ(entry_living, m.root->living_count);
+    EXPECT_EQ(lower_living, m.lower->living_count);
+    EXPECT_EQ(ambient, current_game->world);
 }

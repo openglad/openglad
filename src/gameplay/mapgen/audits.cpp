@@ -492,27 +492,43 @@ std::vector<std::string> audit_mission_reachability(GameWorld& root, walker& lea
     std::vector<walker*> probes(static_cast<std::size_t>(count), nullptr);
     spots[0].emplace_back(lead.xpos() / GRID_SIZE, lead.ypos() / GRID_SIZE);
 
-    // A ground probe in each level walked, on its first spot; off the map so
-    // it never self-blocks a solve, and erased again before returning.
-    auto probe_in = [&](int index) {
-        walker*& probe = probes[static_cast<std::size_t>(index)];
-        if (probe == nullptr)
+    // Erases the probes again (remove_ob also restores living_count).
+    auto erase_probes = [&]() {
+        for (int index = 0; index < count; ++index)
         {
+            walker* probe = probes[static_cast<std::size_t>(index)];
+            if (probe == nullptr)
+                continue;
             GameWorld& level = *og::mission::level_at(root, index);
             og::mission::MissionLevelScope in_level(level);
-            probe = level.add_ob(Order::Living, FAMILY_SOLDIER);
-            probe->set_team_num(0);
-            probe->set_real_team_num(0);
-            const auto [sx, sy] = spots[static_cast<std::size_t>(index)].front();
-            probe->setxy(static_cast<short>(sx * GRID_SIZE), static_cast<short>(sy * GRID_SIZE));
-            (void)level.myobmap->remove(probe);
+            (void)level.remove_ob(probe);
         }
-        return probe;
     };
+    // A ground probe in each level, taken off the map so it never
+    // self-blocks a solve (a solve starts from the spot it is given, not
+    // from where the probe stands).
+    for (int index = 0; index < count; ++index)
+    {
+        GameWorld& level = *og::mission::level_at(root, index);
+        og::mission::MissionLevelScope in_level(level);
+        walker* probe = level.add_ob(Order::Living, FAMILY_SOLDIER);
+        if (probe == nullptr)
+        {
+            erase_probes();
+            errors.push_back("reachability: could not seed the probe");
+            return errors;
+        }
+        probe->set_team_num(0);
+        probe->set_real_team_num(0);
+        probe->setxy(0, 0);
+        (void)level.myobmap->remove(probe);
+        probes[static_cast<std::size_t>(index)] = probe;
+    }
     // Does a ground walker get from a spot of level `index` to pixel (x, y)?
+    // In a level no walk got into, to nowhere.
     auto reaches = [&](int index, int x, int y) {
         GameWorld& level = *og::mission::level_at(root, index);
-        walker* probe = probe_in(index);
+        walker* probe = probes[static_cast<std::size_t>(index)];
         og::mission::MissionLevelScope in_level(level);
         GameplayPathfindingState* pathing = ensure_pathfinding_state(*current_game);
         const PathState goal = make_path_state(x, y, 0);
@@ -547,7 +563,7 @@ std::vector<std::string> audit_mission_reachability(GameWorld& root, walker& lea
             if (spots[static_cast<std::size_t>(index)].empty())
                 continue;
             GameWorld& level = *og::mission::level_at(root, index);
-            walker* probe = probe_in(index);
+            walker* probe = probes[static_cast<std::size_t>(index)];
             const PixieData& g = level.grid;
             // A stair the walk gets to takes it to the cell over or under,
             // at the link's offset, when the terrain there lets it land.
@@ -606,16 +622,7 @@ std::vector<std::string> audit_mission_reachability(GameWorld& root, walker& lea
         });
     }
 
-    // Erase the probes again (remove_ob also restores living_count).
-    for (int index = 0; index < count; ++index)
-    {
-        walker* probe = probes[static_cast<std::size_t>(index)];
-        if (probe == nullptr)
-            continue;
-        GameWorld& level = *og::mission::level_at(root, index);
-        og::mission::MissionLevelScope in_level(level);
-        (void)level.remove_ob(probe);
-    }
+    erase_probes();
     return errors;
 }
 
