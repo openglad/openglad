@@ -165,7 +165,7 @@ bool write_level(const LevelSpec& spec)
         if (soldier == nullptr)
             return false;
         soldier->set_team_num(1);
-        soldier->setxy(static_cast<short>(64 + 32 * i), 200);
+        soldier->setxy(static_cast<short>(64 + 32 * i), static_cast<short>(200));
     }
     LevelFileMetadata metadata;
     metadata.grid_file = std::format("mf{}", spec.id);
@@ -699,7 +699,9 @@ TEST_F(MissionFiles, each_loaded_level_holds_its_objects_on_its_own_map_with_ids
             for (int j = 0; j < og::mission::level_count(root); ++j)
             {
                 if (j != i)
+                {
                     EXPECT_FALSE(on_map(*og::mission::level_at(root, j), ob.get())) << level.id;
+                }
             }
         }
         for (const auto* list : {&level.oblist, &level.fxlist})
