@@ -1002,7 +1002,7 @@ TEST_F(SemReach, nothing_is_asked_or_built_with_the_setting_off)
         og::reach::Asker asker(*orc);
         const og::reach::CellsView view = asker.cells();
         EXPECT_EQ(on, view.shut != nullptr);
-        EXPECT_EQ(on, view.passes(Mode::Open, 12 * GRID_SIZE, 5 * GRID_SIZE, 0, og::reach::StepTest::Step))
+        EXPECT_EQ(on, view.passes(Mode::Open, 12 * GRID_SIZE, 5 * GRID_SIZE, og::reach::StepTest::Step))
             << "off: the empty view holds no standing cell";
         EXPECT_EQ(on ? (std::vector<const walker*>{door, door2}) : std::vector<const walker*>{}, asker.barring_doors());
         EXPECT_EQ(on, !asker.regions_touched(*door).empty());
