@@ -167,6 +167,8 @@ void sync_world_from_save_data(GameWorld& world, const SaveData& save)
 
     world.withdraw_requested = false;
     world.withdraw_level = -1;
+    // Every other level of a mission holds the session's settings too.
+    og::mission::share_settings(world);
 }
 
 void clear_battle_stats(guy& member)
@@ -651,13 +653,9 @@ bool load_headless_level_from_save(LevelRuntimeData& level_data,
     sync_world_from_save_data(world, save);
     world.difficulty = static_cast<short>(
         difficulty_percent_from_setting(difficulty_setting));
-    for (const auto& entity : world.oblist)
-    {
-        walker* const walker_ptr = entity.get();
-        if (walker_ptr != nullptr && walker_ptr->stats() != nullptr)
-            walker_ptr->set_difficulty(static_cast<std::uint32_t>(
-                walker_ptr->stats()->level()));
-    }
+    // Every level of the mission takes the settings and the difficulty, and
+    // every walker its levels placed is scaled once.
+    og::mission::scale_placed_walkers(world);
 
     spawn_team_from_save(world, save);
     // The completed-level purge, keyed on CAMPAIGN policy rather than the

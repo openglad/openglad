@@ -137,6 +137,7 @@ private:
     friend bool move_now(walker& mover, GameWorld& target, std::int16_t x, std::int16_t y);
     friend void carry_mission(GameWorld& from, GameWorld& to);
     friend void rebind_levels(GameWorld& root);
+    friend void share_settings(GameWorld& world);
 
     // Makes `member` a level of this mission: its root, the root's entity
     // services, context bindings and settings.
@@ -152,7 +153,10 @@ private:
     void wake_levels();
     [[nodiscard]] short census() const;
 
-    GameWorld& root_;
+    // The entry level's world. A carry (carry_mission) hands the whole object
+    // to another world and sets this, holder_ and the routes again; every
+    // other field goes with the object as it is.
+    GameWorld* root_;
     // The level that holds the mission's state (design 4.2): the root outside
     // every MissionLevelScope, the level a scope entered inside one.
     GameWorld* holder_;
@@ -208,14 +212,31 @@ void hand_settings(const GameWorld& root, GameWorld& member);
 // Carries the mission `from` owns to `to` (design 4.1), for the steps that
 // carry a loaded world's content into another world (the level load's commit,
 // LevelRuntimeData::attach_world, the staged-lobby adoption): `to`'s old
-// mission is dropped, every other level of `from`'s mission becomes a level
-// of `to`'s, with its awake flag and the queued moves, told its new root and
-// given `to`'s entity services, context bindings and settings; `from` is left
-// a lone world. Call it after `to` has its services, bindings and settings.
+// mission is dropped and `from`'s Mission object becomes `to`'s, with all it
+// holds (its levels, their awake flags, the queued moves and their outcomes,
+// the arrival spots); its census and exits are made afresh for `to`. Every
+// other level is told its new root and given `to`'s entity services, context
+// bindings and settings; `from` is left a lone world. Call it after `to` has
+// its services, bindings and settings.
 // `from` with no mission leaves `to` with none. Neither world may be a level
 // of another world's mission, and the mission is carried outside every
 // level's scope (asserted).
 void carry_mission(GameWorld& from, GameWorld& to);
+
+// Hands the root's settings (hand_settings) to every other level of
+// `world`'s mission, for a step that writes the session's settings into the
+// root once the mission is loaded: the sync from the save, the difficulty,
+// the control policy. A lone world has no other level. Call it outside every
+// level's scope, while the root holds the mission's state.
+void share_settings(GameWorld& world);
+
+// The pass a load runs once over the walkers its levels placed, after the
+// root holds the session's settings and difficulty and before the team is
+// placed: every level of `world`'s mission is handed the settings
+// (share_settings), then each of its placed walkers is scaled to its own
+// level and the mission's difficulty (walker::set_difficulty), under the
+// level's scope (a lone world without one).
+void scale_placed_walkers(GameWorld& world);
 
 // Gives every other level of `root`'s mission the root's entity services,
 // context bindings and settings again, as add_level and carry_mission do, for

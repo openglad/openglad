@@ -174,7 +174,7 @@ landing_spot(GameWorld& target, walker& mover, std::int16_t x, std::int16_t y,
 
 // --- Mission ----------------------------------------------------------------
 
-Mission::Mission(GameWorld& root) noexcept : root_(root), holder_(&root)
+Mission::Mission(GameWorld& root) noexcept : root_(&root), holder_(&root)
 {
 }
 
@@ -204,15 +204,15 @@ GameWorld* Mission::add_level(std::unique_ptr<GameWorld> level)
 
 void Mission::bind_member(GameWorld& member)
 {
-    member.mission_root_ = &root_;
-    member.entity_factory = root_.entity_factory;
-    member.entity_configurator = root_.entity_configurator;
-    member.entity_derived_stats = root_.entity_derived_stats;
-    member.scenario_title_provider = root_.scenario_title_provider;
-    member.gameplay_save_ = root_.gameplay_save_;
-    member.gameplay_sim_events_ = root_.gameplay_sim_events_;
-    member.gameplay_config_ = root_.gameplay_config_;
-    hand_settings(root_, member);
+    member.mission_root_ = root_;
+    member.entity_factory = root_->entity_factory;
+    member.entity_configurator = root_->entity_configurator;
+    member.entity_derived_stats = root_->entity_derived_stats;
+    member.scenario_title_provider = root_->scenario_title_provider;
+    member.gameplay_save_ = root_->gameplay_save_;
+    member.gameplay_sim_events_ = root_->gameplay_sim_events_;
+    member.gameplay_config_ = root_->gameplay_config_;
+    hand_settings(*root_, member);
 }
 
 void Mission::rehome(GameWorld& from, GameWorld& to)
@@ -222,31 +222,38 @@ void Mission::rehome(GameWorld& from, GameWorld& to)
         return;
     assert(from.mission_root_ == nullptr && to.mission_root_ == nullptr &&
            "a mission is carried between two worlds that are no level of another's");
-    to.mission_.reset();
     // rule: Carrying a loaded world's content into another world carries its mission too: the
     //   destination's old mission is dropped, and a source with no mission leaves the destination
     //   a lone world.
     // tests: MissionFiles.loading_a_mission_through_the_level_runtime_carries_it_into_its_world
     // tests: MissionFiles.attaching_another_world_carries_the_mission_and_leaves_the_old_world_lone
     if (from.mission_ == nullptr)
+    {
+        to.mission_.reset();
         return;
-    Mission& old = *from.mission_;
-    assert(old.holder_ == &from && "a mission is carried outside every level's scope");
-    Mission& carried = make_root(to);
-    carried.members_ = std::move(old.members_);
-    carried.awake_ = old.awake_;
-    carried.transfers_ = std::move(old.transfers_);
-    carried.outcomes_ = std::move(old.outcomes_);
+    }
+    assert(from.mission_->holder_ == &from && "a mission is carried outside every level's scope");
+    // The mission object itself changes hands, so every field it holds (its levels, which of them
+    // are awake, the queued moves and their last outcomes, the arrival spots) goes with it and none
+    // can be left behind. Only what names the root is set again, below.
+    to.mission_ = std::move(from.mission_);
+    Mission& carried = *to.mission_;
+    carried.root_ = &to;
+    carried.holder_ = &to;
+    // rule: A carried mission's census and exits were made for the world it left: they are made
+    //   afresh, for the new root, on the next question.
+    // tests: Mission.a_carried_mission_is_the_same_object_with_every_field_it_held
+    carried.routes_ = Routes{};
     // The levels drew their entity ids from the old root's counter.
     to.next_entity_id_ = std::max(to.next_entity_id_, from.next_entity_id_);
     // rule: Every level a carried mission holds is told its new root and given the new root's
-    //   entity services, context bindings and settings; the source is left a lone world.
+    //   entity services, context bindings and settings (bind_member, the one list add_level and
+    //   rebind_levels give too); the source is left a lone world.
     // tests: MissionFiles.loading_a_mission_through_the_level_runtime_carries_it_into_its_world
     // tests: MissionFiles.attaching_another_world_carries_the_mission_and_leaves_the_old_world_lone
     // tests: MissionFiles.adopting_a_staged_mission_carries_it_with_the_staged_settings
     for (auto& member : carried.members_)
         carried.bind_member(*member);
-    from.mission_.reset();
 }
 
 int Mission::level_count() const noexcept
@@ -259,7 +266,7 @@ GameWorld* Mission::level_at(int index) const noexcept
     // plumbing: index 0 is the root, 1.. the members in the order they were added; any other
     //   index names no level
     if (index == 0)
-        return &root_;
+        return root_;
     if (index < 0 || index >= level_count())
         return nullptr;
     return members_[static_cast<std::size_t>(index - 1)].get();
@@ -268,7 +275,7 @@ GameWorld* Mission::level_at(int index) const noexcept
 int Mission::index_of(const GameWorld& level) const noexcept
 {
     // plumbing: the root is index 0, a member its place in the list plus one, any other world -1
-    if (&level == &root_)
+    if (&level == root_)
         return 0;
     const auto found = std::find_if(members_.begin(), members_.end(),
                                     [&level](const auto& m) { return m.get() == &level; });
@@ -366,7 +373,7 @@ void Mission::apply_transfers()
     for (const TransferRequest& request : queued)
     {
         outcomes_.emplace_back(request.entity_id, apply(request));
-        finish_exit(root_, request, outcomes_.back().second);
+        finish_exit(*root_, request, outcomes_.back().second);
     }
 }
 
@@ -403,7 +410,7 @@ void Mission::seed_streams()
     //   stream is seeded with one draw from the entry level's, in index order.
     // tests: Mission.each_level_is_seeded_from_the_entry_levels_stream_on_the_first_tick
     for (auto& member : members_)
-        member->rng_.state_ = root_.rng_.next(0xFFFFFFFFu);
+        member->rng_.state_ = root_->rng_.next(0xFFFFFFFFu);
 }
 
 void Mission::wake_levels()
@@ -417,7 +424,7 @@ void Mission::wake_levels()
                 const walker* ob = uptr.get();
                 return ob != nullptr && !ob->dead() && !ob->dormant() && !ob->hidden() &&
                        ob->query_order() == Order::Living &&
-                       ob->is_friendly_to_team(static_cast<unsigned char>(root_.my_team)) != 0;
+                       ob->is_friendly_to_team(static_cast<unsigned char>(root_->my_team)) != 0;
             });
         // rule: A sleeping level wakes at the end of the tick in which a live Living friendly to
         //   the player's team stands in it, neither dormant nor hidden; it takes its first turn on
@@ -439,7 +446,7 @@ short Mission::census() const
         const GameWorld& level = *level_at(index);
         const auto foe = [this](const auto& uptr) {
             const walker* ob = uptr.get();
-            return ob != nullptr && !ob->dead() && root_.census_foe(*ob);
+            return ob != nullptr && !ob->dead() && root_->census_foe(*ob);
         };
         // rule: The mission's census, after every level's turn: level_done is 0 while any level,
         //   asleep or awake, holds a live foe (a hostile Living in its object or weapon list,
@@ -454,7 +461,7 @@ short Mission::census() const
                    std::any_of(level.fxlist.begin(), level.fxlist.end(), [this](const auto& uptr) {
                        const walker* ob = uptr.get();
                        return ob != nullptr && GameWorld::live_exit_pad(*ob) &&
-                              level_by_id(root_, ob->stats()->level()) == nullptr;
+                              level_by_id(*root_, ob->stats()->level()) == nullptr;
                    });
     }
     // rule: (the census above: 1 with an exit pad out of the mission, else 2)
@@ -468,27 +475,27 @@ void Mission::tick(og::sim::SimEventLog& events)
     //   scope: a tick from inside one is a programming error (asserted in a debug build) and does
     //   nothing.
     // tests: Mission.only_the_level_that_holds_the_missions_state_may_be_current
-    if (holder_ != &root_)
+    if (holder_ != root_)
     {
-        assert(holder_ == &root_ && "the mission ticks while its root holds the mission's state");
+        assert(holder_ == root_ && "the mission ticks while its root holds the mission's state");
         return;
     }
 
     // Step 1, the mission's head, on the root.
-    root_.clear_end_flags();
+    root_->clear_end_flags();
     // rule: A mission nobody plays is lost past 36000 ticks of its entry level (tick_head): nothing
     //   acts that tick in any level.
     // tests: Mission.an_unattended_mission_times_out_on_its_entry_levels_clock
-    if (!root_.tick_head(events))
+    if (!root_->tick_head(events))
         return;
     // rule: Each level has its own random stream, seeded on the mission's first tick (above).
     // tests: Mission.each_level_is_seeded_from_the_entry_levels_stream_on_the_first_tick
-    if (root_.level_tick_count() == 1)
+    if (root_->level_tick_count() == 1)
         seed_streams();
     // rule: FREEZE TIME counts down once per mission tick, on the entry level, before any level's
     //   turn; every level's turn reads the one count (hand_over).
     // tests: Mission.a_freeze_counts_down_once_a_tick_and_stops_foes_in_every_level
-    root_.run_freeze_countdown(events);
+    root_->run_freeze_countdown(events);
 
     // Step 2: every awake level's turn, in index order, under its scope.
     // plumbing: every level in index order; the asleep are skipped below
@@ -527,10 +534,10 @@ void Mission::tick(og::sim::SimEventLog& events)
     // Steps 3 to 5: the moves, the waking, the census and the completion decision.
     apply_transfers();
     wake_levels();
-    root_.level_done = census();
+    root_->level_done = census();
     // rule: A tick that ended the mission skips the sweeps of every level.
     // tests: Mission.a_won_mission_names_the_level_after_its_entry_level
-    if (root_.run_tick_tail())
+    if (root_->run_tick_tail())
         return;
 
     // Step 6: the stale-link sweep and the dead sweep of every awake level.
@@ -793,6 +800,40 @@ void hand_settings(const GameWorld& root, GameWorld& member)
 void carry_mission(GameWorld& from, GameWorld& to)
 {
     Mission::rehome(from, to);
+}
+
+void share_settings(GameWorld& world)
+{
+    GameWorld& root = root_of(world);
+    Mission* mission = root.mission();
+    // rule: A step that writes the session's settings into the entry level once its mission is
+    //   loaded (the sync from the save, the difficulty, the control policy) hands them to every
+    //   other level of the mission; a lone world has no other level.
+    // tests: MissionPlay.after_the_server_load_every_level_holds_the_settings_and_every_foe_is_scaled_once
+    // tests: MissionPlay.the_control_policy_reaches_every_level
+    if (mission == nullptr)
+        return;
+    assert(mission->holder_ == &root && "the settings are shared while the root holds them");
+    for (auto& member : mission->members_)
+        hand_settings(root, *member);
+}
+
+void scale_placed_walkers(GameWorld& world)
+{
+    share_settings(world);
+    // rule: A load scales the walkers its levels placed to their own levels and the difficulty
+    //   once, every level of the mission under its scope (so each reads the mission's difficulty),
+    //   before the team is placed.
+    // tests: MissionPlay.after_the_server_load_every_level_holds_the_settings_and_every_foe_is_scaled_once
+    for_each_level(world, [](GameWorld& level) {
+        // plumbing: every placed walker of the level, in list order
+        for (const auto& uptr : level.oblist)
+        {
+            // plumbing: an empty slot holds no walker
+            if (uptr != nullptr)
+                uptr->set_difficulty(static_cast<std::uint32_t>(uptr->stats()->level()));
+        }
+    });
 }
 
 void rebind_levels(GameWorld& root)

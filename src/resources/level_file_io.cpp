@@ -15,6 +15,7 @@
 #include <openglad/core/util.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/mission_routes.h>
 #include <openglad/gameplay/pixie_data.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/game_world.h>
@@ -1562,6 +1563,10 @@ public:
                                  &GameWorld::below_link))
                 return false;
         }
+        // Every level's file is in and no team stands on a marker yet: a
+        // level's first team-0 start marker is where a pad with no pad back
+        // into it lands.
+        og::mission::note_arrival_spots(root_);
         binding_.restore();
         return true;
     }

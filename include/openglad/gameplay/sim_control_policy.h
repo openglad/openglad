@@ -75,7 +75,8 @@ inline constexpr std::size_t kPlayerMachineSlots = 16;
 // Stamp the policy + machine map onto the authoritative world; the snapshot
 // stream replicates both to every mirror. Called by the networked host
 // installs and the dedicated server; local installs never call it (the
-// defaults are legacy).
+// defaults are legacy). Every other level of the world's mission is handed
+// the same two settings (og::mission::share_settings).
 void set_control_policy(
     GameWorld& world, std::uint8_t policy,
     const std::array<std::uint8_t, kPlayerMachineSlots>& machines) noexcept;

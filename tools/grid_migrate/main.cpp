@@ -59,6 +59,7 @@
 #include <openglad/resources/gparser.h>
 #include <openglad/resources/io_common.h>
 #include <openglad/resources/level_data_hooks.h>
+#include <openglad/resources/level_file_io.h>
 #include <openglad/resources/save_data.h>
 
 #include <array>
@@ -843,6 +844,28 @@ void check_equivalence(int id, GameWorld& old_world, GameWorld& new_world,
     }
 }
 
+// Reads scen<id>.fss alone into `level`, an interior level like any other:
+// the tool rewrites one file at a time and never loads the rest of a mission
+// (LevelRuntimeData::load would, and its save writes only the entry level).
+// The level's world is "the world" while its objects are made, so each one
+// enters that world's collision map, as a game load does.
+bool load_one_level(LevelRuntimeData& level)
+{
+    og::data::LevelFileMetadata metadata;
+    GameWorld& world = level.world();
+    GameWorld* const previous = current_game->world;
+    current_game->world = &world;
+    const bool loaded = og::data::load_level(std::format("scen{}.fss", world.id),
+                                             world, metadata);
+    current_game->world = previous;
+    if (!loaded)
+        return false;
+    level.grid_file = std::move(metadata.grid_file);
+    level.description = std::move(metadata.description);
+    level.generated = metadata.generated;
+    return true;
+}
+
 } // namespace
 } // namespace gridmig
 
@@ -900,7 +923,9 @@ int main(int argc, char* argv[])
             break;
         }
 
-        const std::vector<int> ids = list_levels_v();
+        // Every level file, interior levels included: each is rewritten on
+        // its own.
+        const std::vector<int> ids = list_all_level_numbers();
         if (ids.empty())
         {
             fail(std::format("campaign {} lists no levels", campaign_id));
@@ -915,7 +940,7 @@ int main(int argc, char* argv[])
         {
             auto level =
                 std::make_unique<LevelRuntimeData>(id, true, &hooks);
-            if (!level->load())
+            if (!load_one_level(*level))
             {
                 fail(std::format("scen{} failed to load from input", id));
                 continue;
@@ -966,7 +991,7 @@ int main(int argc, char* argv[])
         {
             const int id = ids[static_cast<std::size_t>(i)];
             LevelRuntimeData work(id, true, &hooks);
-            if (!work.load())
+            if (!load_one_level(work))
             {
                 fail(std::format("scen{} failed to re-load for transform",
                                  id));
@@ -1004,7 +1029,7 @@ int main(int argc, char* argv[])
         }
 
         // 4. The equivalence proof, level by level, plus the report.
-        const std::vector<int> new_ids = list_levels_v();
+        const std::vector<int> new_ids = list_all_level_numbers();
         if (new_ids != ids)
         {
             fail("produced package lists a different level set");
@@ -1014,7 +1039,7 @@ int main(int argc, char* argv[])
         {
             const int id = ids[static_cast<std::size_t>(i)];
             LevelRuntimeData reloaded(id, true, &hooks);
-            if (!reloaded.load())
+            if (!load_one_level(reloaded))
             {
                 fail(std::format("scen{} failed to reload from output", id));
                 continue;

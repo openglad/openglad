@@ -906,6 +906,70 @@ TEST_F(Mission, clearing_the_entry_level_drops_its_mission)
     EXPECT_EQ(1, og::mission::level_count(root()));
 }
 
+// A carry hands the Mission object itself to the new root, so whatever it
+// holds goes along (a field added to the class later included): its levels,
+// which of them are awake, the moves queued and the outcome of the last ones,
+// the arrival spots. Its census and exits, made for the world it left, are
+// made afresh for the new root, even within the same tick.
+// Break: copying the fields one by one into a new Mission (the arrival spots
+// were left behind); keeping the routes the old root's census made.
+TEST_F(Mission, a_carried_mission_is_the_same_object_with_every_field_it_held)
+{
+    GameWorld& held = hold_open(2);
+    GameWorld& marked = add_level(3);
+    root().below_link = GameWorld::StackLink{2, 0, 0};
+    held.above_link = GameWorld::StackLink{1, 0, 0};
+    wall(root(), 3, 3, PIX_ZSTAIR_DOWN);
+    walker* first_marker = spawn(marked, 0, 200, 100, Order::Special, FAMILY_RESERVED_TEAM);
+    og::mission::note_arrival_spots(root());
+    walker* mover = spawn(root(), 0, 64, 64);
+    walker* waiting = spawn(root(), 0, 128, 64);
+    ASSERT_TRUE(og::mission::move_now(*mover, marked, 400, 400));
+    ASSERT_TRUE(og::mission::request_transfer(*waiting, held, 64, 64, TransferKind::Script));
+    tick();  // level 3 wakes; the move of `waiting` is applied
+    ASSERT_TRUE(mission().awake(2));
+    ASSERT_EQ(TransferOutcome::Moved, mission().last_outcome(waiting->entity_id()));
+    ASSERT_TRUE(og::mission::request_transfer(*mover, root(), 96, 96, TransferKind::Script));
+    mission().routes().refresh(root());
+    ASSERT_EQ(1u, mission().routes().level(0).down.size());
+    og::mission::Mission* const carried = root().mission();
+
+    // The new root: the same clock, a down stair elsewhere.
+    GameWorld to(9u);
+    to.clear();
+    to.create_new_grid();
+    to.id = 1;
+    to.tick_count_ = root().tick_count_;
+    to.below_link = GameWorld::StackLink{2, 0, 0};
+    wall(to, 7, 7, PIX_ZSTAIR_DOWN);
+    og::mission::carry_mission(root(), to);
+
+    EXPECT_EQ(nullptr, root().mission()) << "the world it left is lone";
+    ASSERT_EQ(carried, to.mission()) << "the very object changed hands";
+    ASSERT_EQ(3, carried->level_count());
+    EXPECT_EQ(&held, carried->level_at(1));
+    EXPECT_EQ(&marked, carried->level_at(2));
+    EXPECT_EQ(&to, carried->level_at(0));
+    EXPECT_EQ(&to, &og::mission::root_of(marked));
+    EXPECT_FALSE(carried->awake(1));
+    EXPECT_TRUE(carried->awake(2));
+    EXPECT_EQ(TransferOutcome::Moved, carried->last_outcome(waiting->entity_id()));
+    ASSERT_EQ(1u, carried->transfers().size());
+    EXPECT_EQ(mover->entity_id(), carried->transfers().front().entity_id);
+    const og::mission::ArrivalSpot* spot = carried->arrival_spot(2);
+    ASSERT_NE(nullptr, spot) << "the arrival spot noted at load came along";
+    EXPECT_EQ(first_marker->xpos(), spot->x);
+    EXPECT_EQ(first_marker->ypos(), spot->y);
+    EXPECT_EQ(first_marker->sizex(), spot->w);
+    EXPECT_EQ(first_marker->sizey(), spot->h);
+
+    carried->routes().refresh(to);
+    const auto& down = carried->routes().level(0).down;
+    ASSERT_EQ(1u, down.size()) << "the new root's stairs are read";
+    EXPECT_EQ(7, down.front().x);
+    EXPECT_EQ(7, down.front().y);
+}
+
 TEST_F(Mission, ids_are_unique_across_the_levels_of_a_mission)
 {
     std::set<std::uint32_t> ids;
