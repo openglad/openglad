@@ -25,6 +25,7 @@
 #include <openglad/gameplay/sim_entity.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/kit_state.h>
+#include <openglad/gameplay/mission_routes.h>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -683,6 +684,24 @@ class walker : public og::sim::SimEntity
 			remembered_owner_id_ = id;
 		}
 
+		// The way out of this walker's level (og::mission, mission_routes.h):
+		// chosen by the hand-out of a mission of several levels for a walker
+		// with nobody to fight in its own level. Null unless it was chosen in
+		// the level the walker stands in; a foe or a leader ends it.
+		// Server-only, never replicated.
+		[[nodiscard]] const og::mission::Way* way() const noexcept;
+		void set_way(const og::mission::Way& way) noexcept { way_ = way; }
+		void drop_way() noexcept { way_ = og::mission::Way{}; }
+		// Does this walker's stair latch (z_stair_latched_ below) still hold
+		// the cell (cx, cy)? A way never starts on a stair it holds.
+		[[nodiscard]] bool stair_latched_on(std::int32_t cx, std::int32_t cy) const noexcept
+		{
+			return z_stair_latched_ && z_latch_cx_ == cx && z_latch_cy_ == cy;
+		}
+		// Arms the stair latch on the cell under this walker's centre (see
+		// z_stair_latched_ below): the arrival of a move by stair.
+		void latch_stair_arrival();
+
 		// Kill-attribution transients (server-only, like the teleport stamp
 		// above: no dirty bit, not in EntitySnapshot). The combat path stamps
 		// the OWNER-CHAIN-ROOT Living that last landed a positive-damage hit
@@ -863,6 +882,8 @@ class walker : public og::sim::SimEntity
 		// See remembered_leader_id above: server-only, never replicated.
 		std::uint32_t remembered_leader_id_ = 0;
 		std::uint32_t remembered_owner_id_ = 0;
+		// See way above: server-only, never replicated.
+		og::mission::Way way_;
 		// Kill-attribution stamp (see the accessors above): server-only,
 		// never replicated.
 		std::uint32_t last_attacker_id_ = 0;
@@ -886,7 +907,7 @@ class walker : public og::sim::SimEntity
 		// cell — the same centre-cell criterion the trigger itself uses, with
 		// the cooldown adding a few ticks of hysteresis against cell-boundary
 		// jitter. Never armed on single-floor levels, so parity-neutral.
-		void latch_stair_arrival();
+		// (latch_stair_arrival, public above, arms it.)
 		bool z_stair_latched_ = false;
 		std::int32_t z_latch_cx_ = -1;
 		std::int32_t z_latch_cy_ = -1;

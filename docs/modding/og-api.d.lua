@@ -155,10 +155,12 @@
 ---@field magicpoints number # read/write property over s_magicpoints/s_set_magicpoints (write-through, same narrowing)
 ---@field max_hp number # read/write property over s_max_hitpoints/s_set_max_hitpoints (write-through, same narrowing)
 ---@field max_magicpoints number # read/write property over s_max_magicpoints/s_set_max_magicpoints (write-through, same narrowing)
+---@field mission_door fun(self: og.Walker): boolean # walker:mission_door() -> bool: true for a live exit pad that leads to another level of its own mission.
 ---@field move_myguy_to fun(self: og.Walker, target: og.Walker)
 ---@field order fun(self: og.Walker): integer
 ---@field owner fun(self: og.Walker): og.Walker?
 ---@field pad_room fun(self: og.Walker, order: og.OrderName, family: integer, weapon_family: integer?): boolean # walker:pad_room(order, family [, weapon_family]) → boolean — is there room on the pad fire() would place this living's weapon on (the current one, or weapon_...
+---@field pass_door fun(self: og.Walker, mover: og.Walker): boolean # walker:pass_door(mover) -> bool: queues the mover's move through this exit pad into the level of the mission it leads to.
 ---@field possess_link fun(self: og.Walker): integer # walker:possess_link() -> integer (the partner's entity id, 0 = none)
 ---@field possess_ticks fun(self: og.Walker): integer # walker:possess_ticks() -> integer (the host's countdown, 0 = permanent)
 ---@field real_team_num fun(self: og.Walker): integer
@@ -288,6 +290,7 @@
 ---@field undead_foes_in_range fun(self: og.Walker, range: integer): integer # walker:undead_foes_in_range(range) -> integer: the foes within range TURN UNDEAD could turn (undead, not warded).
 ---@field user fun(self: og.Walker): integer
 ---@field view_all fun(self: og.Walker): integer
+---@field way_leads_through fun(self: og.Walker, pad: og.Walker): boolean # walker:way_leads_through(pad) -> bool: does this walker's way out of its level (the way a bot with nobody to fight in its level takes) name that exit pad?
 ---@field weapons_left integer|fun(self: og.Walker): integer # write-through property: `self.weapons_left = v` runs m_set_weapons_left; reads answer the method (method-first)
 ---@field worldx fun(self: og.Walker): number
 ---@field worldy fun(self: og.Walker): number

@@ -278,6 +278,25 @@ int Mission::index_of(const GameWorld& level) const noexcept
     return 1 + static_cast<int>(found - members_.begin());
 }
 
+bool Mission::live_exit_pad(const walker& ob)
+{
+    return GameWorld::live_exit_pad(ob);
+}
+
+const ArrivalSpot* Mission::arrival_spot(int index) const noexcept
+{
+    const auto at = static_cast<std::size_t>(index);
+    // plumbing: a level whose spot was never noted (or noted as none) has none
+    if (at >= arrival_spots_.size() || !arrival_spots_[at].has_value())
+        return nullptr;
+    return &*arrival_spots_[at];
+}
+
+void Mission::set_arrival_spots(std::vector<std::optional<ArrivalSpot>> spots)
+{
+    arrival_spots_ = std::move(spots);
+}
+
 bool Mission::awake(int index) const noexcept
 {
     return index >= 0 && index < level_count() && ((awake_ >> index) & 1u) != 0;
@@ -329,6 +348,11 @@ TransferOutcome Mission::apply(const TransferRequest& request)
         return TransferOutcome::Refused;
     move(source, target, *mover, static_cast<std::int16_t>(spot->first),
          static_cast<std::int16_t>(spot->second));
+    // rule: A walker that came through an exit pad is latched to the pad it lands on
+    //   (latch_arrival), so it does not go straight back.
+    // tests: MissionRoutes.a_hero_on_a_pad_into_the_mission_moves_with_no_prompt_and_lands_latched_on_the_return_pad
+    if (request.kind == TransferKind::Pad)
+        latch_arrival(target, *mover);
     return TransferOutcome::Moved;
 }
 

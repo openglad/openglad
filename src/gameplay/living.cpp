@@ -158,13 +158,16 @@ bool living::act_round()
 	if (lifetime())
 	{
 		// rule: A walker with a lifetime (a summon) dies if it has no owner, otherwise its lifetime
-		//   counts down one per act and it dies when it reaches 0.
+		//   counts down one per act and it dies when it reaches 0. An owner in another level of the
+		//   mission, remembered by id (og::mission), is an owner.
 		// tests: LivingCombat.living_act_lifetime_expiry_with_owner
 		// tests: LivingCombat.living_act_lifetime_expires_without_owner
 		// tests: parity:summon_lifetime_decrement_faerie_scen99
 		// tests: parity:summon_lifetime_faerie_scen99
 		// tests: SemLiving.a_lifetime_counts_down_one_per_act_and_zero_means_permanent
-		if (!owner() || owner()->dead()) // our owner gone?
+		// tests: MissionRoutes.a_summoned_creature_left_behind_lives_while_its_owner_lives_elsewhere
+		// tests: MissionRoutes.a_tent_troop_that_follows_the_heroes_through_a_pad_lives_on
+		if ((!owner() && remembered_owner_id() == 0) || (owner() && owner()->dead())) // our owner gone?
 		{
 			set_dead(1);
 			death();
@@ -1134,7 +1137,8 @@ bool living::do_action()
 		return 0;
 
 	// rule: An ally on Follow (Summon Defense) fights its own foe if it has one; otherwise it
-	//   follows the nearest player hero and takes up that hero's foe; with no foe anywhere it
+	//   follows the nearest player hero (og::mission::nearest_player: in a mission, one in another
+	//   level is remembered and gone after) and takes up that hero's foe; with no foe anywhere it
 	//   queues a 5-step follow. Unknown actions do nothing.
 	// tests: LivingCombat.living_walk_and_do_action_edge_branches
 	// tests: LivingCombat.living_do_action_follow_leader_null_and_command_paths
@@ -1152,7 +1156,7 @@ bool living::do_action()
 			// tests: LivingUnit.living_r11_act_owner_dead_and_action_follow
 			if (foe())
 				return 0;       // continue as normal
-			set_leader(current_game->world->find_nearest_player(this));
+			set_leader(og::mission::nearest_player(*current_game->world, *this));
 			// rule: An ally on Follow (Summon Defense) fights its own foe if it has one.
 			// tests: LivingCombat.living_walk_and_do_action_edge_branches
 			// tests: LivingCombat.living_do_action_follow_leader_null_and_command_paths

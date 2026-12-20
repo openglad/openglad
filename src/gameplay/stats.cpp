@@ -823,6 +823,11 @@ short statistics::do_command()
 			// tests: StatsUnit.stats_r12_command_and_hit_response_branches, SemBotReach.a_handed_foe_only_a_door_keeps_the_bot_from_is_let_go_at_the_top_of_its_next_round
 			if (controller_->foe() && !controller_->foe()->dead())
 				search_round();
+			else if (controller_->way() != nullptr)  // rule: In a mission of several levels a SEARCH
+				//   order with no live foe walks the walker's way out of its level while it has one
+				//   (walk_way).
+				// tests: MissionRoutes.a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_heroes
+				walk_way();
 			else // stop trying to walk to this foe
             {
 				commands.front().commandcount = 0;
@@ -2838,6 +2843,11 @@ bool statistics::shot_attacks(float xdelta, float ydelta)
 // wander read none. Appended at the end of the file so the parity pins above never shift.
 short statistics::idle_walk(walker& bot, Sint32 rounds)
 {
+	// rule: In a mission of several levels a bot with a way out of its level takes it (a SEARCH
+	//   order of 300 rounds, walk_way) instead of wandering; it draws nothing.
+	// tests: MissionRoutes.a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_heroes
+	if (bot.way() != nullptr)
+		return try_command(COMMAND_SEARCH, 300, 0, 0);
 	// One question of one Asker: whether the bot is shut out (og::reach::shut_out's answer) and the
 	// door og::reach::breaks would hand it, read from one walk over its hostiles.
 	const og::reach::Asker::LastResort last = og::reach::Asker(bot).last_resort(nullptr);
@@ -3001,4 +3011,27 @@ void statistics::hand_door(walker& bot, walker* door)
 	// tests: SemBotBreak.a_melee_bot_handed_a_door_replans_on_its_next_chase_at_each_place_a_door_is_handed, parity:orc_bot_handed_door_replans_scen99, parity:orc_bot_handed_door_replans_fixes_scen99
 	if (walks_into_door(bot, door))
 		bot.set_path_check_counter(0);
+}
+
+// og::mission (docs/multi-level-design.md 7.2): one round of the walk along the walker's way out
+// of its level. Appended at the end of the file so the parity pins above never shift.
+void statistics::walk_way()
+{
+	const og::mission::Way& way = *controller_->way();
+	const short x = static_cast<short>(way.tile_x * GRID_SIZE + (GRID_SIZE - controller_->sizex()) / 2);
+	const short y = static_cast<short>(way.tile_y * GRID_SIZE + (GRID_SIZE - controller_->sizey()) / 2);
+	const int cx = (controller_->xpos() + controller_->sizex() / 2) / GRID_SIZE;
+	const int cy = (controller_->ypos() + controller_->sizey() / 2) / GRID_SIZE;
+	// rule: A walker on its way walks to the way's tile (the stair tile, or the tile under the pad's
+	//   centre), by walk_to_point's route, and stands once the centre of its box is on the tile (a
+	//   stair takes it from there; a pad has eaten it on the way). Within walk_to_point's arrival
+	//   distance it steps straight at the tile instead, so it does not stop short of it.
+	// tests: MissionRoutes.a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_heroes
+	// tests: MissionRoutes.a_foe_in_line_with_its_stair_does_not_stop_short_of_the_tile
+	if (cx == way.tile_x && cy == way.tile_y)
+		controller_->path_to_foe.clear();
+	else if (std::abs(x - controller_->xpos()) + std::abs(y - controller_->ypos()) < GOTO_ARRIVAL_DISTANCE)
+		direct_walk_to_point(x, y);
+	else
+		walk_to_point(x, y);
 }

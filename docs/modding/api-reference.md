@@ -819,6 +819,20 @@ head, so the answer is never `nil`.
 | `move_myguy_to(target)` | — |
 | `set_difficulty(level)` | — |
 
+### Exit pads into another level of the mission
+
+A mission of several levels (an entry level and the interior levels it
+leads to) runs them as one game. An exit pad whose destination is a level of
+the mission is a door between two of them: it asks nothing and says nothing.
+The core pack's `exit_on_eat` lets a player-controlled walker through, and a
+computer-run walker only when its way out of the level names that pad.
+
+| Method | Result |
+|---|---|
+| `mission_door()` | `bool`: is this walker a live exit pad that leads to another level of the mission it stands in? `false` for a pad that leads out of the mission, for a pad that names its own level, and for every pad of a level that is a mission of its own (those keep the exit prompt). |
+| `way_leads_through(pad)` | `bool`: does this walker's way out of its level name that pad? A bot with nobody to fight in its own level is given a way toward the nearest level that holds someone it would fight (on the players' side any such level, otherwise an awake one by awake levels); a follower whose leader went to another level, or a summoned creature whose owner did, is given a way toward that level. Draws nothing. |
+| `pass_door(mover)` | `bool`: queues `mover`'s move through this pad, applied after every level's turn. It lands on the destination's first pad that leads back, else on the spot the destination's first team-0 start marker had when the mission was loaded, else at its centre, or on the nearest clear cell around that spot; it arrives latched to the pad it lands on, so it goes back only by stepping off and on again. `false`, and nothing queued, for a pad that leads out of the mission and for a refused move (a second move of the tick, or a mover already in that level). |
+
 ## Statistics (`s_` prefix, called on the walker)
 
 The `statistics` record is flattened onto the walker handle.

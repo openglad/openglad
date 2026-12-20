@@ -597,6 +597,10 @@ public:
     // (not hidden), not friendly to `searcher`, and a Living or a Generator. No cloak roll (each
     // search makes its own), no draw. Defined at the end of game_world.cpp.
     [[nodiscard]] static bool foe_candidate(const walker& searcher, const walker& w);
+    // foe_candidate's half that asks nothing of the searcher: `w` is alive, awake (not dormant),
+    // visible (not hidden), and a Living or a Generator. The census of a mission's levels
+    // (og::mission::Routes) asks it too. Defined at the end of game_world.cpp.
+    [[nodiscard]] static bool foe_body(const walker& w);
     // The full foe scan's answer, kept in its one pass: the nearest foe on any
     // floor and, for a living that flies on a level with more than one floor,
     // the nearest on its own floor (#512). With Gameplay Fixes on a candidate
