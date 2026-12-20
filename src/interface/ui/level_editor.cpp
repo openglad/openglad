@@ -243,7 +243,7 @@ static constexpr std::array<Sint32, 116> kDefaultBackgrounds = {
                          PIX_CLIFF_LEFT, PIX_CLIFF_BOTTOM, PIX_CLIFF_TOP, PIX_CLIFF_RIGHT,
                          PIX_CLIFF_LEFT, PIX_CLIFF_TOP_L, PIX_CLIFF_TOP_R, PIX_CLIFF_RIGHT,
 
-                         // Z-axis / multi-floor tiles (paint on the current floor).
+                         // Stack tiles: air, glass, drop blocks and stairs (paint on the edited level).
                          PIX_AIR, PIX_GLASS, PIX_DROPBLOCK_UP, PIX_DROPBLOCK_RIGHT,
                          PIX_DROPBLOCK_DOWN, PIX_DROPBLOCK_LEFT, PIX_ZSTAIR_UP, PIX_ZSTAIR_DOWN,
 
@@ -1396,7 +1396,7 @@ void LevelEditorData::activate_mode_button(SimpleButton* button)
     else if(button == &decorButton)
     {
         // Tile layering: flip the terrain brush between the base grid and the
-        // current floor's decor plane (Terrain mode only).
+        // edited level's decor plane (Terrain mode only).
         if(mode == Mode::Terrain)
         {
             eds().decor_mode = !eds().decor_mode;
@@ -4235,7 +4235,7 @@ Sint32 level_editor()
                             {
                                 if(eds().decor_mode)
                                 {
-                                    // Decor brush: write the current floor's
+                                    // Decor brush: write the edited level's
                                     // decor plane (no smoothing — the smoother
                                     // never sees the decor plane). Refusals
                                     // (air/Z-stair base) are silent no-ops.
