@@ -511,8 +511,9 @@ TEST(MissionNet, a_move_between_levels_sends_the_full_record_and_no_removal)
 }
 
 // A walker that changes level on the server changes level on the mirror with
-// the delta of that very tick: the same object with the same id, in the
-// other level's list and collision map, its fields the server's.
+// the delta of that very tick: the same object with the same id (it keeps
+// the damage numbers only the mirror holds), in the other level's list and
+// collision map, its fields the server's.
 // Break: apply_snapshot without move_walkers_to_their_levels (the mirror
 // removes the walker and makes a new one).
 TEST(MissionNet, a_walker_that_changes_level_arrives_in_the_mirrors_level_by_that_ticks_delta)
@@ -527,11 +528,16 @@ TEST(MissionNet, a_walker_that_changes_level_arrives_in_the_mirrors_level_by_tha
     link.sync();
     walker* const mirrored = find_in(mirror.level(0).oblist, id);
     ASSERT_NE(nullptr, mirrored);
+    // A floating number the mirror shows; a walker made anew has none.
+    mirrored->damage_numbers.emplace_back(320.0f, 300.0f, 4.0f, static_cast<unsigned char>(2));
 
     host.run([&] { ASSERT_TRUE(og::mission::move_now(*mover, host.level(1), 480, 400)); });
     link.step();
     ASSERT_EQ(host.root().tick_count_, link.client().last_seen_server_tick());
     EXPECT_EQ(mirrored, find_in(mirror.level(1).oblist, id)) << "the same object, moved";
+    ASSERT_NE(nullptr, find_in(mirror.level(1).oblist, id));
+    EXPECT_EQ(1u, find_in(mirror.level(1).oblist, id)->damage_numbers.size())
+        << "not removed and made anew";
     EXPECT_EQ(nullptr, find_in(mirror.level(0).oblist, id));
     EXPECT_EQ(mover->xpos(), mirrored->xpos());
     EXPECT_EQ(mover->ypos(), mirrored->ypos());
@@ -573,9 +579,38 @@ TEST(MissionNet, smoothing_starts_afresh_when_a_walker_changes_level)
 
 // --- The broadcast covers every level ---------------------------------------------
 
+// A capture takes the ids removed in every level, once.
+// Break: capture_snapshot_impl taking the removed ids of the entry level only.
+TEST(MissionNet, a_capture_takes_the_ids_removed_in_every_level)
+{
+    MissionSide host({2, 3});
+    walker* near = host.living(0, 1, 160, 160);
+    walker* far = host.living(2, 1, 320, 320);
+    const std::uint32_t near_id = near->entity_id();
+    const std::uint32_t far_id = far->entity_id();
+    host.run([&] {
+        (void)og::sim::capture_snapshot(host.root());
+        host.root().remove_ob(near);
+        {
+            MissionLevelScope in_level(host.level(2));
+            host.level(2).remove_ob(far);
+        }
+        const WorldSnapshot first = og::sim::capture_snapshot(host.root());
+        std::vector<std::uint32_t> removed = first.removed_entity_ids;
+        std::sort(removed.begin(), removed.end());
+        std::vector<std::uint32_t> expected = {near_id, far_id};
+        std::sort(expected.begin(), expected.end());
+        EXPECT_EQ(expected, removed);
+        EXPECT_TRUE(host.level(2).removed_entity_ids().empty()) << "taken from the level";
+        EXPECT_TRUE(og::sim::capture_snapshot(host.root()).removed_entity_ids.empty())
+            << "and named once";
+    });
+}
+
 // An entity removed in an interior level disappears from the mirror's level
 // by delta.
-// Break: capture_snapshot_impl taking the removed ids of the entry level only.
+// Break: apply_snapshot removing the walkers with no record from the entry
+// level only.
 TEST(MissionNet, an_entity_removed_in_an_interior_level_leaves_the_mirror_by_delta)
 {
     MissionSide host({2});
