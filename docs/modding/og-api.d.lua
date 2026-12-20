@@ -780,7 +780,7 @@
 ---@field level_id fun(): integer
 ---@field level_tick fun(): integer
 ---@field line_clear fun(first: og.Walker, second: og.Walker): boolean # og.line_clear(a, b) -> boolean: no wall cell between the two walkers' centres (false across floors).
----@field living_count fun(): integer
+---@field living_count fun(): integer # og.living_count() -> integer: the head-count of the mission, the livings of every level of it, asleep or awake.
 ---@field log fun(...: any)
 ---@field map_size fun(): integer, integer, integer # og.map_size() -> pixmaxx, pixmaxy, floor_count (every floor shares the pixel footprint)
 ---@field match_setting fun(s: "difficulty"|"fill_1"|"fill_2"|"fill_3"|"fill_4"|"gameplay_fixes"|"map_units_1"|"map_units_2"|"map_units_3"|"map_units_4"|"new_specials"|"respawn_mode"|"respawn_ticks"|"score_limit"|"strip_troops"|"team_count"|"time_limit"): integer # og.match_setting(name) — the lobby/save match knobs, reinterpreted as generic match settings.

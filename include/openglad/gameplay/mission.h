@@ -229,6 +229,11 @@ Mission& make_root(GameWorld& world);
 // The level of `world`'s mission whose number is level_id, or null.
 [[nodiscard]] GameWorld* level_by_id(GameWorld& world, int level_id) noexcept;
 [[nodiscard]] bool is_awake(const GameWorld& world) noexcept;
+// The head-count that throttles spawning (a generator's roll and its stop at
+// MAXOBS, og.living_count for scripts): the livings of every level of the
+// mission `world` is in, asleep or awake (GameWorld::living_count summed). A
+// lone world's is its own living_count.
+[[nodiscard]] int living_total(const GameWorld& world) noexcept;
 // Asks `level` to wake, for a script (og.wake_level): it wakes where a hero's
 // arrival wakes a level, at the end of the mission's next tick (the tick being
 // run, when one is), and takes its first turn on the tick after. A level that

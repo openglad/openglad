@@ -34,6 +34,7 @@
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/living.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mission_routes.h>
 #include <openglad/gameplay/net_transport.h>
 #include <openglad/gameplay/possession.h>
@@ -1709,10 +1710,13 @@ int og_family_flag(lua_State* L)
     return 1;
 }
 
+// og.living_count() -> integer: the head-count of the mission, the livings of
+// every level of it, asleep or awake. It is the count that throttles
+// spawning (og::mission::living_total); a lone level's is its own.
 int og_living_count(lua_State* L)
 {
-    lua_pushinteger(L,
-                    static_cast<lua_Integer>(world_arg(L)->living_count));
+    lua_pushinteger(L, static_cast<lua_Integer>(
+                           og::mission::living_total(*world_arg(L))));
     return 1;
 }
 

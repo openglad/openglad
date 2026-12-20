@@ -9,6 +9,7 @@
 // the levels, the mission's tick, the hand-over of the mission's state, the
 // moves between levels and their landing, waking, and the census.
 
+#include "../test_family_hook_dispatch.h"
 #include "../test_game_world_fixture.h"
 #include "../test_save_state_guard.h"
 #include "unit_pack_store_guard.h"
@@ -20,8 +21,11 @@
 #include <openglad/core/pixdefs.h>
 #include <openglad/core/tower_constants.h>
 #include <openglad/gameplay/event.h>
+#include <openglad/gameplay/families/family_descriptor.h>
+#include <openglad/gameplay/families/family_registry.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
+#include <openglad/gameplay/living.h>
 #include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/possession.h>
@@ -40,6 +44,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <set>
 #include <string>
@@ -1892,6 +1897,221 @@ TEST_F(Mission, a_tower_floor_s_stack_keeps_its_floor_number)
         << "a level under the tower floor shows that floor's number";
     EXPECT_EQ("FLR: 23", floor_hud_label(apart, 0))
         << "a level of the floor outside its stack is a single story of it";
+}
+
+
+// --- The crowd: the head-count that throttles spawning ------------------------------
+
+// A generator's roll alone: walker's act routines are protected, and a member
+// pointer formed through a derived class reaches them on any walker (never
+// instantiated).
+struct GeneratorRoll : walker
+{
+    static bool roll(walker& w) { return (w.*(&GeneratorRoll::act_generate))(); }
+};
+
+// The first sim stream state from which a level-3 generator's level draw
+// (bound 9) comes out at its highest, 8, and its threshold draw comes out
+// under 8 (the roll wins) with every bound in `wins` and at 8 or more (the
+// roll fails) with every bound in `fails`. 0 when no state up to a million
+// does (the test then fails on it).
+std::uint32_t roll_state(std::initializer_list<std::uint32_t> wins,
+                         std::initializer_list<std::uint32_t> fails)
+{
+    for (std::uint32_t seed = 1; seed < 1000000u; ++seed)
+    {
+        og::sim::SimRandom probe(seed);
+        if (probe.next(9) != 8)
+            continue;
+        const auto threshold = [&probe](std::uint32_t bound) {
+            og::sim::SimRandom copy(probe.state_);
+            return copy.next(bound);
+        };
+        const bool all_win = std::all_of(wins.begin(), wins.end(),
+                                         [&](std::uint32_t b) { return threshold(b) < 8; });
+        const bool all_fail = std::all_of(fails.begin(), fails.end(),
+                                          [&](std::uint32_t b) { return threshold(b) >= 8; });
+        if (all_win && all_fail)
+            return seed;
+    }
+    ADD_FAILURE() << "no stream state up to a million rolls as asked";
+    return 0;
+}
+
+// The state after `draws` draws from `state`.
+std::uint32_t after_draws(std::uint32_t state, int draws)
+{
+    og::sim::SimRandom probe(state);
+    for (int i = 0; i < draws; ++i)
+        (void)probe.next(1000);
+    return probe.state_;
+}
+
+class MissionCrowd : public Mission
+{
+protected:
+    void SetUp() override { og::test::mount_core_pack(); }
+
+    // A team-1 tower of generator level `level` at (x, y) in `world`,
+    // mustering mages, idle and ready to fire.
+    walker* tower(GameWorld& world, short x, short y, short level)
+    {
+        walker* gen = spawn(world, 1, x, y, Order::Generator, FAMILY_TOWER);
+        MissionLevelScope in_level(world);
+        gen->stats()->set_level(level);
+        gen->set_act_type(ACT_GENERATE);
+        gen->set_default_weapon(FAMILY_MAGE);
+        gen->set_current_weapon(FAMILY_MAGE);
+        gen->set_busy(0.0f);
+        gen->set_ani_type(ANI_WALK);
+        return gen;
+    }
+
+    // `count` more team-1 soldiers in `level`, in rows from its top-left.
+    void crowd(GameWorld& level, int count)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            const int at = level.living_count;
+            spawn(level, 1, static_cast<short>(32 + 20 * (at % 25)),
+                  static_cast<short>(32 + 20 * (at / 25)));
+        }
+    }
+
+    // The mages a fresh level-5 tower in the entry level musters in `acts`
+    // turns from `seed`; the entry level is emptied again afterwards.
+    int mages(int acts, std::uint32_t seed)
+    {
+        walker* gen = tower(root(), 400, 600, 5);
+        root().rng_.state_ = seed;
+        for (int i = 0; i < acts; ++i)
+            (void)gen->act();
+        const auto count = std::count_if(root().oblist.begin(), root().oblist.end(),
+                                         [](const auto& uptr) {
+                                             return uptr->query_order() == Order::Living &&
+                                                    uptr->family() == FAMILY_MAGE;
+                                         });
+        root().delete_level_objects();
+        return static_cast<int>(count);
+    }
+};
+
+// A generator rolls against the livings of its whole mission (design 4.2):
+// the same tower on the same stream musters far fewer mages beside a level
+// that holds a crowd than beside an empty one, and none at all once the
+// mission holds MAXOBS livings, though the tower's own level holds none.
+// Break: act_generate reading its own level's living_count.
+TEST_F(MissionCrowd, a_generator_rolls_against_the_livings_of_every_level_of_its_mission)
+{
+    GameWorld& beside = add_level(2);
+    mission().set_awake(1, true);
+    constexpr int kActs = 800;
+    constexpr std::uint32_t kSeed = 0x5EED5EEDu;
+
+    const int alone = mages(kActs, kSeed);
+    crowd(beside, 120);
+    ASSERT_EQ(120, og::mission::living_total(root()));
+    const int beside_a_crowd = mages(kActs, kSeed);
+    EXPECT_GT(alone, 0) << "the level-5 tower musters beside an empty level";
+    EXPECT_LT(3 * beside_a_crowd, alone)
+        << "beside 120 livings the tower musters " << beside_a_crowd << " mages, "
+        << "beside none " << alone;
+
+    crowd(beside, MAXOBS - 120);
+    ASSERT_EQ(0, root().living_count);
+    ASSERT_EQ(MAXOBS, og::mission::living_total(root()));
+    EXPECT_EQ(0, mages(kActs, kSeed)) << "a full mission: the tower musters nothing";
+    walker* gen = tower(root(), 400, 600, 5);
+    root().rng_.state_ = kSeed;
+    for (int i = 0; i < 20; ++i)
+        (void)GeneratorRoll::roll(*gen);
+    EXPECT_EQ(kSeed, root().rng_.state_) << "a full mission: the roll draws nothing";
+}
+
+// A sleeping level counts in the crowd: its livings take no turn, but they
+// stand in the mission. The stream state below wins the roll against the
+// entry level's own count (bound 300) and fails it against the mission's
+// (300 + 8 * 20); either way the roll draws exactly twice, so the stream
+// goes on as the classic one does.
+// Break: a crowd that counts the awake levels only.
+TEST_F(MissionCrowd, a_sleeping_level_counts_in_the_crowd_a_generator_rolls_against)
+{
+    GameWorld& sleeping = add_level(2);
+    crowd(sleeping, 20);
+    walker* gen = tower(root(), 400, 600, 3);
+    ASSERT_FALSE(og::mission::is_awake(sleeping));
+    ASSERT_EQ(0, root().living_count);
+    ASSERT_EQ(20, og::mission::living_total(sleeping));
+    const std::uint32_t state = roll_state({300}, {460});
+
+    root().rng_.state_ = state;
+    (void)GeneratorRoll::roll(*gen);
+    EXPECT_EQ(ANI_WALK, gen->ani_type()) << "the twenty sleeping livings hold the roll back";
+    EXPECT_EQ(after_draws(state, 2), root().rng_.state_) << "two draws, as ever";
+
+    {
+        MissionLevelScope in_level(sleeping);
+        sleeping.delete_level_objects();
+    }
+    ASSERT_EQ(0, og::mission::living_total(root()));
+    root().rng_.state_ = state;
+    (void)GeneratorRoll::roll(*gen);
+    EXPECT_EQ(ANI_ATTACK, gen->ani_type()) << "control: with the level beside emptied it fires";
+}
+
+// A lone level is a mission of one: its crowd is its own living_count, the
+// bound the classic roll drew against (the old-game parity rows judge it,
+// generator_saturation_scen99 among them). With five livings the state below
+// wins (bound 340); one more living makes it fail (348), and so would a
+// crowd that left the level's own livings out (300).
+// Break: living_total answering anything but a lone world's living_count.
+TEST_F(MissionCrowd, a_lone_levels_generator_rolls_against_its_own_livings_as_before)
+{
+    crowd(root(), 5);
+    walker* first = tower(root(), 400, 600, 3);
+    ASSERT_EQ(1, og::mission::level_count(root()));
+    ASSERT_EQ(5, root().living_count);
+    const std::uint32_t state = roll_state({340}, {348, 300});
+
+    root().rng_.state_ = state;
+    (void)GeneratorRoll::roll(*first);
+    EXPECT_EQ(ANI_ATTACK, first->ani_type()) << "five livings: bound 340, the roll wins";
+
+    crowd(root(), 1);
+    walker* second = tower(root(), 400, 700, 3);
+    root().rng_.state_ = state;
+    (void)GeneratorRoll::roll(*second);
+    EXPECT_EQ(ANI_WALK, second->ani_type()) << "six livings: bound 348, the same state fails";
+    EXPECT_EQ(after_draws(state, 2), root().rng_.state_) << "two draws, as ever";
+}
+
+// A big slime splits only while the mission has room for one more body: a
+// level beside it that holds the rest of MAXOBS refuses the split, though
+// the slime stands alone in its own level (its gate reads og.living_count,
+// the mission's head-count).
+// Break: og.living_count answering the level being run alone.
+TEST_F(MissionCrowd, a_big_slime_does_not_split_while_another_level_fills_the_mission)
+{
+    walker* slime = spawn(root(), 1, 400, 600, Order::Living, FAMILY_SLIME);
+    living* body = dynamic_cast<living*>(slime);
+    ASSERT_NE(nullptr, body);
+    slime->stats()->set_level(3);
+    GameWorld& other = add_level(2);
+    crowd(other, MAXOBS - 1);
+    ASSERT_EQ(1, root().living_count);
+    ASSERT_EQ(MAXOBS, og::mission::living_total(root()));
+    const FamilyDescriptor* desc = get_family_descriptor(FAMILY_SLIME);
+    ASSERT_NE(nullptr, desc);
+    EXPECT_FALSE(og::test::check_special_ai(*desc, body))
+        << "the level beside holds the rest of MAXOBS: no split";
+
+    {
+        MissionLevelScope in_level(other);
+        other.remove_ob(other.oblist.front().get());
+    }
+    ASSERT_EQ(MAXOBS - 1, og::mission::living_total(root()));
+    EXPECT_TRUE(og::test::check_special_ai(*desc, body))
+        << "control: one place left in the mission, the split is allowed";
 }
 
 }  // namespace

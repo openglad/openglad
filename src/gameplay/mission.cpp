@@ -676,6 +676,25 @@ bool is_awake(const GameWorld& world) noexcept
     return (mission == nullptr) || mission->awake(mission->index_of(world));
 }
 
+int living_total(const GameWorld& world) noexcept
+{
+    const Mission* mission = mission_of(world);
+    // rule: The head-count that throttles spawning is the mission's: the livings of every level,
+    //   asleep or awake, so a generator or a slime in one level answers to the crowd of all of
+    //   them, as when the levels were the floors of one map. A lone world's is its own.
+    // tests: MissionCrowd.a_generator_rolls_against_the_livings_of_every_level_of_its_mission
+    // tests: MissionCrowd.a_sleeping_level_counts_in_the_crowd_a_generator_rolls_against
+    // tests: MissionCrowd.a_lone_levels_generator_rolls_against_its_own_livings_as_before
+    // tests: parity:generator_saturation_scen99
+    if (mission == nullptr)
+        return world.living_count;
+    int total = 0;
+    // plumbing: every level in index order, the sleeping ones too
+    for (int index = 0; index < mission->level_count(); ++index)
+        total += mission->level_at(index)->living_count;
+    return total;
+}
+
 void request_wake(GameWorld& level) noexcept
 {
     Mission* mission = root_of(level).mission();

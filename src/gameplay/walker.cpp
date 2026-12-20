@@ -31,6 +31,7 @@
 #include <openglad/gameplay/families/generator_family_descriptor.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/weap.h>
 #include <openglad/gameplay/mode/mode_state.h>
@@ -2415,25 +2416,32 @@ walker::act_generate()
 	// exact even for crafted stats levels. Never changes the number or order
 	// of rng_ draws.
 	const std::uint64_t generator_rate_percent = query_generator_rate_percent();
+	// The crowd is the mission's head-count (og::mission::living_total): the
+	// livings of every level of it, asleep or awake. A lone level's is its
+	// own living_count, the very bound the classic roll drew against. Only
+	// the threshold's bound reads it; the draws and their order are as above.
+	const int crowd = og::mission::living_total(*current_game->world);
 	// rule: A generator spawns on a weighted roll each act: higher generator level spawns more
-	//   often, a crowded world (more livings) spawns less often, the session's generator-rate
-	//   percent (Calm 50 / Normal 100 / Frenzy 200, clamped 25..400; 0 = 100) scales the
-	//   comparison, not the draw bounds (so the RNG stream is identical at every rate); no spawn at
-	//   all once the world holds MAXOBS livings.
+	//   often, a crowded mission (more livings in all of its levels) spawns less often, the
+	//   session's generator-rate percent (Calm 50 / Normal 100 / Frenzy 200, clamped 25..400;
+	//   0 = 100) scales the comparison, not the draw bounds (so the RNG stream is identical at
+	//   every rate); no spawn at all once the mission holds MAXOBS livings.
 	// tests: WalkerCoreMore.generator_rate_200_spawns_more_than_rate_100_by_fixed_tick
 	// tests: parity:generator_saturation_scen99
 	// tests: WalkerCoreMore.walker_act_generate_zero_vector_and_hp_cap_paths
 	// tests: SemWalker2.a_failed_emission_roll_still_draws_twice_and_a_full_world_draws_none
+	// tests: MissionCrowd.a_generator_rolls_against_the_livings_of_every_level_of_its_mission
+	// tests: MissionCrowd.a_sleeping_level_counts_in_the_crowd_a_generator_rolls_against
+	// tests: MissionCrowd.a_lone_levels_generator_rolls_against_its_own_livings_as_before
 	bool emission_roll_won = false;
-	if (current_game->world->living_count < MAXOBS)
+	if (crowd < MAXOBS)
 	{
 		// Stateful RNG calls must not share an unsequenced expression. The
 		// legacy stream draws the generator level roll before the threshold.
 		const std::uint64_t level_draw = current_game->world->rng_.next(
 		    static_cast<std::uint32_t>(stats_->level() * 3));
 		const std::uint64_t threshold_draw = current_game->world->rng_.next(
-		    static_cast<std::uint32_t>(300 +
-		        (current_game->world->living_count * 8)));
+		    static_cast<std::uint32_t>(300 + (crowd * 8)));
 		emission_roll_won = level_draw * generator_rate_percent >
 		    threshold_draw * std::uint64_t{100};
 	}
