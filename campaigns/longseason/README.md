@@ -350,6 +350,61 @@ eased:
   measure's error 0.48), the nearest any step of the easing came. With
   the setting off it reads 4.92 [5.05], from 5.70 [5.45].
 
+### Update (2026-12-20, missions)
+
+Saltmere Bell (3), The Ledger Debt (10), Cold Seams (11) and The Warm
+Mint (18) were each one map of two or three floors. They ship now as
+missions: the storey the crew starts in is the entry level, the others
+are interior levels (1031; 1101; 1111; 1181 and 1182), and an interior
+level sleeps until one of the crew stands in it. The foes upstairs (or,
+on Cold Seams, downstairs) no longer come to the crew before it climbs;
+the crew meets them in their own level, and their delayed waves count
+from the moment it arrives. Every other level is byte for byte as
+before and reads as before on every seed.
+
+Crew survivors at tick 600, the stand-in crew of eight, Gameplay Fixes
+and New Specials on, forty seeds (the docs' first twenty in brackets;
+the error of the mean in parentheses). The first three seeds, 42 / 1337 /
+2025, are the measure's own:
+
+| level (floor) | before | now | seeds 42 / 1337 / 2025, before | now |
+|---|---|---|---|---|
+| 3 Saltmere Bell (7) | 7.72 (0.07) [7.70] | 7.95 (0.03) [7.95] | 8 / 8 / 7 | 8 / 8 / 7 |
+| 10 The Ledger Debt (1) | 5.33 (0.33) [5.55] | 7.88 (0.05) [7.90] | 8 / 2 / 4 | 7 / 8 / 8 |
+| 11 Cold Seams (5) | 6.75 (0.19) [6.60] | 7.62 (0.10) [7.55] | 8 / 5 / 6 | 8 / 8 / 8 |
+| 18 The Warm Mint (0) | 0.12 (0.12) [0.00] | 0.03 (0.03) [0.05] | 0 / 0 / 0 | 0 / 0 / 0 |
+
+All four stay at or over their floors on every one of the three seeds,
+and none fell. Three read higher, by more than two errors: the crew at
+the entry level no longer meets the interior level's foes before tick
+600.
+
+The win gates were measured with `scripts/longseason_playtest.sh`
+(6,000 ticks, crew at curve, roster B, the eight mixed): runs that clear
+the mission, before and now.
+
+| level | gate | seeds 42 / 1337 / 2025, before | now | ten or twenty seeds, before | now |
+|---|---|---|---|---|---|
+| 3 | kill, optional (TRADE) | 1 of 3 | 3 of 3 | 8 of 10 | 19 of 20 |
+| 10 | kill (PARTIAL) | 2 of 3 | 2 of 3 | 5 of 10 | 9 of 20 |
+| 11 | kill (PASS*) | 2 of 3 | 2 of 3 | 13 of 20 | 12 of 20 |
+| 18 | exit (PARTIAL) | 0 of 3 | 0 of 3 | crew wiped by tick 600 | crew wiped by tick 600 |
+
+One level was retuned:
+
+- Cold Seams (11): the deep seams' second shift now wakes on the crew's
+  arrival and lands on a crew already spent in the gallery. As first
+  built, the mission cleared on none of twenty seeds (0 of 3 pinned),
+  against 13 of 20 before. The four late fire elementals (the two nests
+  at 1,100 and the two of the 700 wake) are at level 1, from 2; no
+  fighter was taken away and no delay moved. It clears 12 of 20 (2 of 3
+  pinned). Taking the two fire elementals of the 700 wake out instead
+  cleared 8 of 20, lowering the 700 pair alone 6 of 20.
+
+Saltmere Bell clears more often than before; its gate lets the crew at
+curve fail the full clear and does not forbid the clear. The Warm Mint's
+crew falls in the gatehall before tick 600, as before.
+
 ### F4 CALIBRATION TABLE (measured 2026-07-09 — the contract as shipped)
 
 Method: scripts/longseason_playtest.sh (openglad_text --protocol; since
