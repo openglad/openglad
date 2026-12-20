@@ -12,6 +12,7 @@
  */
 #include <openglad/core/colors.h>
 #include <openglad/core/decordefs.h>
+#include <openglad/core/irandom.h>
 #include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/mission.h>
@@ -33,6 +34,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <format>
 #include <memory>
@@ -236,6 +238,27 @@ struct GlobalContextGuard
     ~GlobalContextGuard() { pop_test_context(); }
     GlobalContextGuard(const GlobalContextGuard&) = delete;
     GlobalContextGuard& operator=(const GlobalContextGuard&) = delete;
+};
+
+// A concealed forestwalker's fill dithers with the game's random numbers
+// (walkputbuffer's INVISIBLE_MODE): ctx().rng is a fixed stream for one
+// test, so what it draws does not hang on the tests that ran before it.
+class SeededRngGuard
+{
+public:
+    explicit SeededRngGuard(std::uint32_t seed)
+        : random_(seed)
+        , saved_(ctx().rng)
+    {
+        ctx().rng = &random_;
+    }
+    ~SeededRngGuard() { ctx().rng = saved_; }
+    SeededRngGuard(const SeededRngGuard&) = delete;
+    SeededRngGuard& operator=(const SeededRngGuard&) = delete;
+
+private:
+    SeededRandom random_;
+    IRandom* saved_;
 };
 
 // Pixel probes must not see the FX passes (shadows/weather/... darken or
@@ -533,6 +556,7 @@ TEST_F(DecorRender, shrub_conceals_forestwalk_walker_sprite)
     ASSERT_NE(nullptr, vs);
     prepare_world();
     EffectsOffGuard effects_off;
+    SeededRngGuard seeded(1);
     GameWorld& world = scr()->world();
     fill_base(world, PIX_GRASS1);
 
@@ -637,6 +661,7 @@ TEST_F(DecorRender, a_forestwalker_upstairs_is_hidden_only_by_its_own_level_s_tr
     ASSERT_NE(nullptr, vs);
     prepare_world();
     EffectsOffGuard effects_off;
+    SeededRngGuard seeded(1);
     GameWorld& world = scr()->world();
     fill_base(world, PIX_GRASS1);
     stack_a_level(world, PIX_GRASS1);
