@@ -716,6 +716,7 @@ std::unique_ptr<walker> GameWorld::release_from_oblist(walker& entity)
     auto& entries = oblist.raw_mutable();
     const auto found = std::find_if(entries.begin(), entries.end(),
                                     [&entity](const auto& uptr) { return uptr.get() == &entity; });
+    assert(found != entries.end() && "only a walker of the object list is released");
     std::unique_ptr<walker> released = std::move(*found);
     entries.erase(found);
     // No removed id is logged: the walker lives on, with its id, in another level.

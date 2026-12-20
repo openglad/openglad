@@ -967,12 +967,16 @@ TEST_F(Mission, a_request_of_a_walker_that_left_its_level_is_dropped)
     EXPECT_EQ(TransferOutcome::Dropped, mission().last_outcome(hero->entity_id()));
     EXPECT_TRUE(in_list(third.oblist, hero));
 
-    walker* flash = root().add_fx_ob(Order::FX, FAMILY_FLASH);
-    ASSERT_TRUE(og::mission::request_transfer(*flash, member, 200, 200, TransferKind::Script));
+    // A walker filed in the weapon list is in its level but not in its object list.
+    walker* filed = root().add_weap_ob(Order::Living, FAMILY_SOLDIER);
+    filed->set_team_num(1);
+    ASSERT_FALSE(filed->dead());
+    ASSERT_FALSE(filed->ignore());
+    ASSERT_TRUE(og::mission::request_transfer(*filed, member, 200, 200, TransferKind::Script));
     tick();
-    EXPECT_EQ(TransferOutcome::Dropped, mission().last_outcome(flash->entity_id()))
+    EXPECT_EQ(TransferOutcome::Dropped, mission().last_outcome(filed->entity_id()))
         << "only the object list's walkers change level";
-    EXPECT_TRUE(in_list(root().fxlist, flash));
+    EXPECT_TRUE(in_list(root().weaplist, filed));
 
     walker* ignored = spawn(root(), 0, 96, 64);
     ignored->set_ignore(1);
