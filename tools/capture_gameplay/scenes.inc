@@ -1072,3 +1072,217 @@ TEST(GameLoop, zz_capture_imaginations_overview)
     if (want("imag_overview_3"))
         overview_rec::record("imag_overview_3", 3, "imaginations");
 }
+
+// ---------------------------------------------------------------------------
+// The Concept missions of several levels played as a player plays them: the
+// hero walks onto a stair or into a hole holding the seat's own direction key
+// (and, on a stair, walks off the arrival cell and back on to come down
+// again), and every frame is written whole, the HUD and its FLR: k/n label
+// included. Each frame's line on stdout names the level the hero is in, the
+// level the pane draws, the glide and the label's place, so a reviewer picks
+// the frames before, during and after each move. OG_FX_CAPTURE_ONLY=<scene>
+// records one scene.
+// ---------------------------------------------------------------------------
+#include <cstdio>
+#include <optional>
+#include <openglad/gameplay/mission_exits.h>
+#include <openglad/resources/gparser.h>
+
+namespace mission_walk_rec {
+
+struct Approach
+{
+    int x = 0;
+    int y = 0;
+    int key = KEY_RIGHT;
+    int back = KEY_LEFT;
+};
+
+// The cell beside exit cell (tx, ty) of `level` the hero can stand on, the
+// direction key that walks it from there onto the exit, and the key back.
+std::optional<Approach> approach(GameWorld& level, walker& hero, int tx, int ty)
+{
+    const Approach sides[] = {{tx - 1, ty, KEY_RIGHT, KEY_LEFT},
+                              {tx + 1, ty, KEY_LEFT, KEY_RIGHT},
+                              {tx, ty - 1, KEY_DOWN, KEY_UP},
+                              {tx, ty + 1, KEY_UP, KEY_DOWN}};
+    for (const Approach& side : sides)
+    {
+        if (side.x < 0 || side.y < 0 || side.x >= level.grid.w || side.y >= level.grid.h ||
+            og::mission::exit_at(level, side.x, side.y) != nullptr)
+            continue;
+        const float px = static_cast<float>(side.x * GRID_SIZE + GRID_SIZE / 2 - hero.sizex() / 2);
+        const float py = static_cast<float>(side.y * GRID_SIZE + GRID_SIZE / 2 - hero.sizey() / 2);
+        if (level.query_grid_passable(px, py, &hero))
+            return side;
+    }
+    return std::nullopt;
+}
+
+// The exit cell of `kind` nearest the hero in the level that holds it.
+std::optional<std::pair<int, int>> nearest_exit(GameWorld& level, const walker& hero,
+                                                og::mission::TransferKind kind)
+{
+    const int hx = (hero.xpos() + hero.sizex() / 2) / GRID_SIZE;
+    const int hy = (hero.ypos() + hero.sizey() / 2) / GRID_SIZE;
+    std::optional<std::pair<int, int>> best;
+    long best_d = 0;
+    for (int y = 0; y < level.grid.h; ++y)
+        for (int x = 0; x < level.grid.w; ++x)
+        {
+            const og::mission::ExitTile* exit = og::mission::exit_at(level, x, y);
+            if (exit == nullptr || exit->kind != kind)
+                continue;
+            const long d = static_cast<long>(x - hx) * (x - hx) + static_cast<long>(y - hy) * (y - hy);
+            if (!best || d < best_d)
+            {
+                best = std::make_pair(x, y);
+                best_d = d;
+            }
+        }
+    return best;
+}
+
+struct Walk
+{
+    screen* s = nullptr;
+    screen* server = nullptr;
+    walker* hero = nullptr;
+    const char* scene = "";
+    GameLoopFrameState st;
+    int frame = 0;
+
+    // One frame as the player sees it, written whole, with its line.
+    void play(const char* note)
+    {
+        GameLoopDeps deps;
+        deps.enable_render = false;
+        deps.enable_event_poll = false;
+        deps.enable_frame_timing = false;
+        ASSERT_EQ(GameFrameResult::Continue, game_frame_with_result(*s, st, deps));
+        s->redraw();
+        score_panel(s);
+        s->swap();
+        gameplay_rec::dump_screen(s, scene, frame);
+        viewscreen* const vs = s->viewob[0].get();
+        const GameWorld* const in = og::mission::level_of(*hero);
+        std::printf("%s %03d %-6s hero_level=%d cell=%d,%d pane_level=%d plane=%d glide_left=%d "
+                    "cause=%d\n",
+                    scene, frame, note, in != nullptr ? in->id : -1,
+                    (hero->xpos() + hero->sizex() / 2) / GRID_SIZE,
+                    (hero->ypos() + hero->sizey() / 2) / GRID_SIZE,
+                    og::mission::level_at(s->world(), vs->shown_level_)->id,
+                    static_cast<int>(vs->current_floor_),
+                    static_cast<int>(vs->floor_glide_frames_left()),
+                    static_cast<int>(vs->floor_glide_cause()));
+        ++frame;
+    }
+
+    // Holds `key` until the hero is in another level than `from` (or
+    // `limit` frames), then plays `after` more frames with no key held.
+    bool hold_until_moved(int key, int limit, int after, const char* note)
+    {
+        const GameWorld* const from = og::mission::level_of(*hero);
+        {
+            SessionKeyStateGuard keys;
+            keys.set(static_cast<SDL_Keycode>(
+                         og::runtime::current_session->player_keys_[0][key]),
+                     true);
+            for (int i = 0; i < limit && og::mission::level_of(*hero) == from; ++i)
+            {
+                play(note);
+                if (::testing::Test::HasFatalFailure())
+                    return false;
+            }
+        }
+        const bool moved = og::mission::level_of(*hero) != from;
+        for (int i = 0; i < after && !::testing::Test::HasFatalFailure(); ++i)
+            play(moved ? "after" : "stuck");
+        return moved;
+    }
+
+    // Holds `key` for `count` frames.
+    void hold(int key, int count, const char* note)
+    {
+        SessionKeyStateGuard keys;
+        keys.set(static_cast<SDL_Keycode>(og::runtime::current_session->player_keys_[0][key]),
+                 true);
+        for (int i = 0; i < count && !::testing::Test::HasFatalFailure(); ++i)
+            play(note);
+    }
+};
+
+// Plays Concept level `scen` from its start: the hero walks onto the nearest
+// exit of `kind` in its level; on a stair, `round_trip` walks it off the
+// arrival cell and back onto the paired stair.
+void record(const char* scene, int scen, og::mission::TransferKind kind, bool round_trip)
+{
+    screen* const s = og::runtime::current_session->myscreen_;
+    gameplay_rec::build_save(s, "concept", scen, 1, {FAMILY_SOLDIER}, 6);
+    glad_init();
+    gameplay_rec::all_effects_on();
+    cfg.apply_setting("effects", "mini_hp_bar", "on");
+    gameplay_rec::force_weather(WeatherKind::None);
+    screen* const server = og::runtime::local_transport_shadow_testing_server_screen(
+        *og::runtime::current_game_session);
+    ASSERT_NE(nullptr, server);
+    walker* const hero = gameplay_rec::find_seat_control(server->world());
+    ASSERT_NE(nullptr, hero);
+    // The film follows the walk; the hero does not die of the level's foes.
+    hero->stats()->set_max_hitpoints(30000.0f);
+    hero->stats()->set_hitpoints(30000.0f);
+    Walk walk{s, server, hero, scene};
+    for (int i = 0; i < 3; ++i)
+        ASSERT_NO_FATAL_FAILURE(walk.play("start"));
+
+    GameWorld& level = og::mission::level_holding(server->world(), hero);
+    const auto target = nearest_exit(level, *hero, kind);
+    ASSERT_TRUE(target.has_value()) << scene << ": no exit of that kind in level " << level.id;
+    const auto side = approach(level, *hero, target->first, target->second);
+    ASSERT_TRUE(side.has_value()) << scene << ": no open cell beside " << target->first << ","
+                                  << target->second;
+    std::printf("%s level %d (%d levels): exit at %d,%d, approached from %d,%d\n", scene,
+                level.id, og::mission::level_count(server->world()), target->first,
+                target->second, side->x, side->y);
+    {
+        ScopedServerWorldContext in_server(*server);
+        og::mission::MissionLevelScope in_level(level);
+        hero->setxy(static_cast<short>(side->x * GRID_SIZE + GRID_SIZE / 2 - hero->sizex() / 2),
+                    static_cast<short>(side->y * GRID_SIZE + GRID_SIZE / 2 - hero->sizey() / 2));
+    }
+    for (int i = 0; i < 4; ++i)
+        ASSERT_NO_FATAL_FAILURE(walk.play("before"));
+    EXPECT_TRUE(walk.hold_until_moved(side->key, 40, 24, "walk")) << scene;
+    if (round_trip && !::testing::Test::HasFatalFailure())
+    {
+        // Off the arrival cell, then back onto the paired stair.
+        walk.hold(side->key, 6, "off");
+        EXPECT_TRUE(walk.hold_until_moved(side->back, 40, 24, "back")) << scene;
+    }
+    s->world().end = 0;
+    og::runtime::clear_local_transport_shadow(*og::runtime::current_game_session);
+}
+
+} // namespace mission_walk_rec
+
+TEST(GameLoop, zz_capture_mission_walks)
+{
+    ASSERT_NE(nullptr, getenv("OG_FX_CAPTURE_DIR")) << "capture tool needs an output directory";
+    const char* only = getenv("OG_FX_CAPTURE_ONLY");
+    const auto want = [&](const char* n) {
+        return only == nullptr || strcmp(only, n) == 0;
+    };
+    using og::mission::TransferKind;
+    if (want("mission_600_stair"))
+        mission_walk_rec::record("mission_600_stair", 600, TransferKind::Stair, true);
+    if (want("mission_601_hole"))
+        mission_walk_rec::record("mission_601_hole", 601, TransferKind::Fall, false);
+    if (want("mission_602_stair"))
+        mission_walk_rec::record("mission_602_stair", 602, TransferKind::Stair, true);
+    if (want("mission_603_hole"))
+        mission_walk_rec::record("mission_603_hole", 603, TransferKind::Fall, false);
+    if (want("mission_604_stair"))
+        mission_walk_rec::record("mission_604_stair", 604, TransferKind::Stair, true);
+    if (want("mission_604_hole"))
+        mission_walk_rec::record("mission_604_hole", 604, TransferKind::Fall, false);
+}
