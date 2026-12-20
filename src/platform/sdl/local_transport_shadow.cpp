@@ -1600,7 +1600,7 @@ int average_team_level(GameWorld& world, short team)
 // clear).
 bool place_stock_seat_walker(GameWorld& world, walker* w, short team)
 {
-    const auto put = [&world, w](GameWorld& level, short x, short y, int floor) {
+    const auto put = [&world, w](GameWorld& level, short x, short y, short floor) {
         w->set_floor(floor); // set_floor BEFORE setxy: the obmap is floor-keyed
         if (&level == &world)
             w->setxy(x, y);
