@@ -752,13 +752,14 @@ TEST_F(MissionExits, exits_land_on_the_same_tile_shifted_by_the_links_offset)
 TEST_F(MissionExits, an_arrival_outside_the_target_grid_is_refused)
 {
     GameWorld& lower = add_level(2);
-    stack(root(), lower, 30, 0);
+    stack(root(), lower, 25, 0);
     hold_open();
     walker* a = hero(root(), 15, 7);
     paint(root(), 15, 7, PIX_AIR);
 
     tick();
-    EXPECT_EQ(&root(), where(a)) << "(45, 7) is off the 40-wide level below: nothing is clear";
+    EXPECT_EQ(&root(), where(a))
+        << "(40, 7) is off the 40-wide level below: nothing is clear, though (39, 6) is ground";
     EXPECT_FALSE(a->dead()) << "it hovers";
     EXPECT_EQ(TransferOutcome::None, mission().last_outcome(a->entity_id())) << "nothing was queued";
 
@@ -768,6 +769,7 @@ TEST_F(MissionExits, an_arrival_outside_the_target_grid_is_refused)
     EXPECT_EQ(&root(), where(a)) << "a refused move waits six ticks";
     tick();
     EXPECT_EQ(&lower, where(a));
+    EXPECT_TRUE(on_cell(a, 15, 7));
 }
 
 // --- Who takes an exit ---------------------------------------------------------------------
