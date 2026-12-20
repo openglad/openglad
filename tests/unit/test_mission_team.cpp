@@ -282,7 +282,7 @@ TEST_F(MissionTeam, switch_character_crosses_to_another_level_when_the_own_level
         if (reverse)
             pi.held[static_cast<int>(InputAction::Shift)] = true;
         pi.held[static_cast<int>(InputAction::MoveRight)] = true;
-        (void)og::sim::sim_process_player_input(pi, control, root(), 0, 0, debounce, &tw.events);
+        (void)sim_process_player_input(pi, control, root(), 0, 0, debounce, &tw.events);
 
         EXPECT_EQ(b, control) << "the teammate in the interior takes the seat";
         EXPECT_EQ(0, b->user());
@@ -300,7 +300,7 @@ TEST_F(MissionTeam, switch_character_crosses_to_another_level_when_the_own_level
     b->set_user(-1);
     walker* control = a;
     SimInputDebounce debounce{};
-    (void)og::sim::sim_process_player_input(pressing(InputAction::SwitchChar), control, root(),
+    (void)sim_process_player_input(pressing(InputAction::SwitchChar), control, root(),
                                             0, 0, debounce, &tw.events);
     EXPECT_EQ(c, control) << "the seat's own level is searched first";
 }
@@ -320,11 +320,11 @@ TEST_F(MissionTeam, switch_character_with_nobody_in_any_level_keeps_the_hero)
 
     walker* control = a;
     SimInputDebounce debounce{};
-    (void)og::sim::sim_process_player_input(pressing(InputAction::SwitchChar), control, root(),
+    (void)sim_process_player_input(pressing(InputAction::SwitchChar), control, root(),
                                             0, 0, debounce, &tw.events);
     EXPECT_EQ(a, control);
     EXPECT_EQ(0, a->user()) << "the hero is taken back under the seat's keys";
-    EXPECT_EQ(nullptr, og::sim::sim_cycle_next_character_in_mission(
+    EXPECT_EQ(nullptr, sim_cycle_next_character_in_mission(
                            root(), a, false, [](const walker* w) { return w->team_num() == 7; }));
 }
 
@@ -344,8 +344,8 @@ TEST_F(MissionTeam, a_dead_heros_seat_takes_a_teammate_in_another_level)
     SimInputDebounce debounce{};
     PlayerInput pi;
     pi.held[static_cast<int>(InputAction::MoveRight)] = true;
-    const og::sim::SimInputResult result =
-        og::sim::sim_process_player_input(pi, control, root(), 0, 0, debounce, &tw.events);
+    const SimInputResult result =
+        sim_process_player_input(pi, control, root(), 0, 0, debounce, &tw.events);
 
     EXPECT_FALSE(result.endgame_requested) << "the team is not wiped";
     ASSERT_EQ(b, control) << "the teammate in the interior takes the seat";
