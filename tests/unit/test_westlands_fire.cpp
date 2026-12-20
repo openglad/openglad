@@ -510,12 +510,17 @@ TEST_F(WestlandsFireCamp, docket_mirrors_the_shipped_exit_graph)
         }
         LoadedWestlandsLevel lv(id);
         ASSERT_TRUE(lv.loaded) << "scen" << id;
-        for (const auto& uptr : lv.world().fxlist)
+        // The exits of every level of the mission (a mission of several
+        // levels may keep its way out in an interior level).
+        for (const GameWorld* level : og::mission::levels(lv.world()))
         {
-            const walker* fx = uptr.get();
-            if (fx != nullptr && fx->query_order() == Order::Treasure &&
-                fx->family() == FAMILY_EXIT)
-                shipped[id].insert(fx->stats()->level());
+            for (const auto& uptr : level->fxlist)
+            {
+                const walker* fx = uptr.get();
+                if (fx != nullptr && fx->query_order() == Order::Treasure &&
+                    fx->family() == FAMILY_EXIT)
+                    shipped[id].insert(fx->stats()->level());
+            }
         }
         const bool save_all =
             (lv.world().type & SCEN_TYPE_SAVE_ALL) != 0;
@@ -1935,7 +1940,8 @@ TEST_F(WestlandsFireCamp, the_ledger_opens_from_the_fire)
 // ---------------------------------------------------------------------------
 // var == 0 byte-identity: with every campaign var unset, the pack must be
 // perfectly inert on its consequence levels — same census, same entity
-// state, same rng_.state_ as a run with the fire pack unregistered.
+// state, same rng_.state_ as a run with the fire pack unregistered, in every
+// level of the mission.
 // ---------------------------------------------------------------------------
 
 struct EntitySnap
@@ -1944,7 +1950,7 @@ struct EntitySnap
     int family = 0;
     int team = 0;
     int dead = 0;
-    int floor = 0;
+    int level_id = 0;  // the level whose lists hold it
     int x = 0;
     int y = 0;
     int level = 0;
@@ -1953,7 +1959,7 @@ struct EntitySnap
 
     auto tie() const
     {
-        return std::tie(order, family, team, dead, floor, x, y, level, hp,
+        return std::tie(order, family, team, dead, level_id, x, y, level, hp,
                         name);
     }
     bool operator==(const EntitySnap& other) const
@@ -1964,18 +1970,18 @@ struct EntitySnap
 
 struct WorldSnap
 {
-    std::uint32_t rng_state = 0;
+    std::vector<std::uint32_t> rng_states;  // one per level, in mission order
     std::vector<EntitySnap> entities;
 };
 
-EntitySnap snap_entity(const walker* ob)
+EntitySnap snap_entity(const GameWorld& level, const walker* ob)
 {
     EntitySnap snap;
     snap.order = static_cast<int>(ob->query_order());
     snap.family = ob->family();
     snap.team = ob->team_num();
     snap.dead = ob->dead() ? 1 : 0;
-    snap.floor = ob->floor();
+    snap.level_id = level.id;
     snap.x = ob->xpos();
     snap.y = ob->ypos();
     snap.level = ob->stats()->level();
@@ -1991,13 +1997,16 @@ WorldSnap run_level(int id, std::uint32_t seed, int ticks)
     for (int t = 0; t < ticks; t++)
         lv.world().tick();
     WorldSnap snap;
-    snap.rng_state = lv.world().rng_.state_;
-    for (const auto& uptr : lv.world().oblist)
-        if (uptr != nullptr)
-            snap.entities.push_back(snap_entity(uptr.get()));
-    for (const auto& uptr : lv.world().fxlist)
-        if (uptr != nullptr)
-            snap.entities.push_back(snap_entity(uptr.get()));
+    for (const GameWorld* level : og::mission::levels(lv.world()))
+    {
+        snap.rng_states.push_back(level->rng_.state_);
+        for (const auto& uptr : level->oblist)
+            if (uptr != nullptr)
+                snap.entities.push_back(snap_entity(*level, uptr.get()));
+        for (const auto& uptr : level->fxlist)
+            if (uptr != nullptr)
+                snap.entities.push_back(snap_entity(*level, uptr.get()));
+    }
     return snap;
 }
 
@@ -2022,7 +2031,8 @@ static void check_var_zero_identity(const int id)
         ASSERT_NE(kFirePackId, ps.pack_id) << "baseline must be pack-less";
 
     const WorldSnap baseline = run_level(id, 42, 300);
-    EXPECT_EQ(baseline.rng_state, with_pack.rng_state)
+    ASSERT_FALSE(baseline.rng_states.empty()) << "scen" << id;
+    EXPECT_EQ(baseline.rng_states, with_pack.rng_states)
         << "scen" << id << ": the var==0 hook must not touch the RNG";
     ASSERT_EQ(baseline.entities.size(), with_pack.entities.size())
         << "scen" << id << ": census drift at var==0";
@@ -2047,34 +2057,43 @@ OG_VAR_ZERO_IDENTITY_TEST(26)
 // Taken paths: exact spawns, softening, drops, footing
 // ---------------------------------------------------------------------------
 
+// The nth living of that name in the mission (its levels in order).
 const walker* find_named(GameWorld& world, const std::string& name, int nth = 0)
 {
     int seen = 0;
-    for (const auto& uptr : world.oblist)
-    {
-        const walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Living &&
-            ob->stats()->name == name)
-        {
-            if (seen == nth)
-                return ob;
-            seen++;
-        }
-    }
-    return nullptr;
+    return og::mission::find_object(world, [&](const walker& ob) {
+        if (ob.query_order() != Order::Living || ob.stats()->name != name)
+            return false;
+        return seen++ == nth;
+    });
 }
 
 int count_team_livings(GameWorld& world, int team)
 {
     int count = 0;
-    for (const auto& uptr : world.oblist)
-    {
-        const walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Living &&
-            ob->team_num() == team && !ob->dead())
+    og::mission::for_each_object(world, [&count, team](walker& ob) {
+        if (ob.query_order() == Order::Living && ob.team_num() == team &&
+            !ob.dead())
             count++;
-    }
+    });
     return count;
+}
+
+// The number of the level whose lists hold `ob` (0 when none does).
+int level_id_of(const walker& ob)
+{
+    const GameWorld* level = og::mission::level_of(ob);
+    return level != nullptr ? level->id : 0;
+}
+
+// Can `ob`'s own level take its body where it stands?
+bool stands_on_its_ground(const walker* ob)
+{
+    GameWorld* level = og::mission::level_of(*ob);
+    return level != nullptr &&
+           level->query_grid_passable(static_cast<float>(ob->xpos()),
+                                      static_cast<float>(ob->ypos()),
+                                      const_cast<walker*>(ob));
 }
 
 bool notified(og::sim::SimEventLog& events, const std::string& needle)
@@ -2107,7 +2126,8 @@ TEST_F(WestlandsFireSim, watch_paid_musters_three_swords_at_the_gate)
     ASSERT_NE(nullptr, warden);
     EXPECT_EQ(0, warden->team_num());
     EXPECT_EQ(6, warden->stats()->level());
-    EXPECT_EQ(0, warden->floor());
+    EXPECT_EQ(15, level_id_of(*warden)) << "the Watch musters at the gate, "
+                                           "in the mission's entry level";
     EXPECT_EQ(39 * GRID_SIZE, warden->xpos());
     EXPECT_EQ(9 * GRID_SIZE, warden->ypos());
 
@@ -2121,18 +2141,14 @@ TEST_F(WestlandsFireSim, watch_paid_musters_three_swords_at_the_gate)
         ASSERT_NE(nullptr, watchman) << "Watchman " << i;
         EXPECT_EQ(0, watchman->team_num());
         EXPECT_EQ(5, watchman->stats()->level());
+        EXPECT_EQ(15, level_id_of(*watchman)) << "Watchman " << i;
         EXPECT_EQ(posts[i].x * GRID_SIZE, watchman->xpos());
         EXPECT_EQ(posts[i].y * GRID_SIZE, watchman->ypos());
         // Footing: the fixed tile must carry the ally's full footprint.
-        EXPECT_TRUE(lv.world().query_grid_passable(
-            static_cast<float>(watchman->xpos()),
-            static_cast<float>(watchman->ypos()),
-            const_cast<walker*>(watchman), watchman->floor()))
+        EXPECT_TRUE(stands_on_its_ground(watchman))
             << "Watchman " << i << " tile is not standable";
     }
-    EXPECT_TRUE(lv.world().query_grid_passable(
-        static_cast<float>(warden->xpos()), static_cast<float>(warden->ypos()),
-        const_cast<walker*>(warden), warden->floor()));
+    EXPECT_TRUE(stands_on_its_ground(warden));
     expect_no_script_errors(lv);
 }
 
@@ -2162,11 +2178,9 @@ TEST_F(WestlandsFireSim, counted_gold_raises_wraiths_on_the_river)
         EXPECT_EQ(banks[i].x * GRID_SIZE, wraith->xpos());
         EXPECT_EQ(banks[i].y * GRID_SIZE, wraith->ypos());
         EXPECT_FALSE(wraith->dead());
+        EXPECT_EQ(11, level_id_of(*wraith)) << "wraith " << i;
         // Ghosts fly: the open-water tile must be standable FOR A FLYER.
-        EXPECT_TRUE(lv.world().query_grid_passable(
-            static_cast<float>(wraith->xpos()),
-            static_cast<float>(wraith->ypos()),
-            const_cast<walker*>(wraiths[i]), wraith->floor()))
+        EXPECT_TRUE(stands_on_its_ground(wraith))
             << "wraith " << i << " tile refuses a flyer";
     }
 
@@ -2238,15 +2252,21 @@ TEST_F(WestlandsFireSim, soften_survives_a_missing_sneak)
     expect_no_script_errors(lv);
 }
 
-int treasures_at(GameWorld& world, int family, int floor, int tx, int ty)
+// The treasures of that family on tile (tx, ty) of level `level_id` of the
+// mission.
+int treasures_at(GameWorld& world, int family, int level_id, int tx, int ty)
 {
+    GameWorld* level = og::mission::level_by_id(world, level_id);
+    EXPECT_NE(nullptr, level) << "no level " << level_id << " in the mission";
+    if (level == nullptr)
+        return 0;
     int count = 0;
-    for (const auto& uptr : world.fxlist)
+    for (const auto& uptr : level->fxlist)
     {
         const walker* fx = uptr.get();
         if (fx != nullptr && fx->query_order() == Order::Treasure &&
-            fx->family() == family && fx->floor() == floor &&
-            fx->xpos() == tx * GRID_SIZE && fx->ypos() == ty * GRID_SIZE)
+            fx->family() == family && fx->xpos() == tx * GRID_SIZE &&
+            fx->ypos() == ty * GRID_SIZE)
             count++;
     }
     return count;
@@ -2254,25 +2274,27 @@ int treasures_at(GameWorld& world, int family, int floor, int tx, int ty)
 
 TEST_F(WestlandsFireSim, provisions_drop_on_every_hard_road_level)
 {
-    // The fixed drop clusters (lib/spawns.lua), and the tier each level is
-    // exercised at — every tier arm (1, 2, 3, and the >3 clamp) runs.
+    // The fixed drop clusters (lib/spawns.lua), the level of the mission
+    // each lands in, and the tier each mission is exercised at — every tier
+    // arm (1, 2, 3, and the >3 clamp) runs. The Deeping Wall's drop lies on
+    // its rampart, interior level 1151.
     const struct
     {
         int id;
         int tier;
-        int floor;
+        int level_id;
         int tiles[4][2];
     } drops[] = {
-        {13, 1, 0, {{76, 23}, {77, 23}, {76, 26}, {77, 26}}},
-        {14, 2, 0, {{29, 44}, {30, 44}, {29, 45}, {30, 45}}},
-        {15, 2, 1, {{36, 20}, {37, 20}, {36, 21}, {37, 21}}},
-        {16, 3, 0, {{46, 24}, {47, 24}, {46, 25}, {47, 25}}},
-        {17, 1, 0, {{43, 22}, {43, 23}, {43, 26}, {43, 27}}},
-        {19, 5, 0, {{12, 7}, {13, 7}, {12, 8}, {13, 8}}},  // clamps to 3
-        {20, 2, 0, {{16, 24}, {17, 24}, {16, 25}, {17, 25}}},
-        {21, 2, 0, {{11, 20}, {12, 20}, {11, 21}, {12, 21}}},
-        {22, 3, 0, {{27, 44}, {28, 44}, {31, 44}, {32, 44}}},
-        {23, 2, 0, {{4, 23}, {5, 23}, {4, 24}, {5, 24}}},
+        {13, 1, 13, {{76, 23}, {77, 23}, {76, 26}, {77, 26}}},
+        {14, 2, 14, {{29, 44}, {30, 44}, {29, 45}, {30, 45}}},
+        {15, 2, 1151, {{36, 20}, {37, 20}, {36, 21}, {37, 21}}},
+        {16, 3, 16, {{46, 24}, {47, 24}, {46, 25}, {47, 25}}},
+        {17, 1, 17, {{43, 22}, {43, 23}, {43, 26}, {43, 27}}},
+        {19, 5, 19, {{12, 7}, {13, 7}, {12, 8}, {13, 8}}},  // clamps to 3
+        {20, 2, 20, {{16, 24}, {17, 24}, {16, 25}, {17, 25}}},
+        {21, 2, 21, {{11, 20}, {12, 20}, {11, 21}, {12, 21}}},
+        {22, 3, 22, {{27, 44}, {28, 44}, {31, 44}, {32, 44}}},
+        {23, 2, 23, {{4, 23}, {5, 23}, {4, 24}, {5, 24}}},
     };
     for (const auto& d : drops)
     {
@@ -2285,26 +2307,27 @@ TEST_F(WestlandsFireSim, provisions_drop_on_every_hard_road_level)
         {
             const int expected = i < sticks ? 1 : 0;
             EXPECT_EQ(expected,
-                      treasures_at(lv.world(), FAMILY_DRUMSTICK, d.floor,
+                      treasures_at(lv.world(), FAMILY_DRUMSTICK, d.level_id,
                                    d.tiles[i][0], d.tiles[i][1]))
                 << "scen" << d.id << " drumstick slot " << i;
         }
         EXPECT_EQ(sticks >= 2 ? 1 : 0,
-                  treasures_at(lv.world(), FAMILY_MAGIC_POTION, d.floor,
+                  treasures_at(lv.world(), FAMILY_MAGIC_POTION, d.level_id,
                                d.tiles[3][0], d.tiles[3][1]))
             << "scen" << d.id << " potion slot";
         // Footing: every drop tile must be standable ground on the shipped
-        // grid — supplies in a wall feed nobody. Probe with a spawned
-        // ground walker at each tile.
-        walker* probe = lv.world().add_ob(Order::Living, FAMILY_SOLDIER);
+        // grid of its level — supplies in a wall feed nobody. Probe with a
+        // ground walker spawned in that level at each tile.
+        GameWorld* drop_level = og::mission::level_by_id(lv.world(), d.level_id);
+        ASSERT_NE(nullptr, drop_level) << "scen" << d.id;
+        og::mission::LevelScopeInMission in_drop_level(*drop_level);
+        walker* probe = drop_level->add_ob(Order::Living, FAMILY_SOLDIER);
         ASSERT_NE(nullptr, probe) << "scen" << d.id;
         probe->set_team_num(0);
-        probe->set_floor(static_cast<short>(d.floor));
         for (int i = 0; i < 4; i++)
-            EXPECT_TRUE(lv.world().query_grid_passable(
+            EXPECT_TRUE(drop_level->query_grid_passable(
                 static_cast<float>(d.tiles[i][0] * GRID_SIZE),
-                static_cast<float>(d.tiles[i][1] * GRID_SIZE), probe,
-                d.floor))
+                static_cast<float>(d.tiles[i][1] * GRID_SIZE), probe))
                 << "scen" << d.id << " drop tile " << i << " is not standable";
         probe->set_dead(1);
         expect_no_script_errors(lv);
@@ -2328,13 +2351,10 @@ TEST_F(WestlandsFireSim, the_pilgrim_waits_only_for_the_generous)
         EXPECT_EQ(0, pilgrim->team_num());
         EXPECT_EQ(FAMILY_ARCHMAGE, pilgrim->family());
         EXPECT_EQ(10, pilgrim->stats()->level());
-        EXPECT_EQ(0, pilgrim->floor());
+        EXPECT_EQ(26, level_id_of(*pilgrim));
         EXPECT_EQ(10 * GRID_SIZE, pilgrim->xpos());
         EXPECT_EQ(17 * GRID_SIZE, pilgrim->ypos());
-        EXPECT_TRUE(lv.world().query_grid_passable(
-            static_cast<float>(pilgrim->xpos()),
-            static_cast<float>(pilgrim->ypos()),
-            const_cast<walker*>(pilgrim), pilgrim->floor()))
+        EXPECT_TRUE(stands_on_its_ground(pilgrim))
             << "the quay tile is not standable";
         expect_no_script_errors(lv);
     }
@@ -2366,7 +2386,9 @@ TEST_F(WestlandsFireSim, the_pilgrim_waits_only_for_the_generous)
     }
 }
 
-// The merged scen15 hook runs both arms: allies AND drops together.
+// The merged scen15 hook runs both arms: allies AND drops together. It runs
+// for the mission's entry level (the gate and courtyard, where the Watch
+// musters) and reaches the rampart, interior level 1151, for the drop.
 TEST_F(WestlandsFireSim, deeping_wall_merges_wages_and_provisions)
 {
     LoadedWestlandsLevel lv(15, 42);
@@ -2376,11 +2398,19 @@ TEST_F(WestlandsFireSim, deeping_wall_merges_wages_and_provisions)
     const int before = count_team_livings(lv.world(), 0);
     lv.world().tick();
     EXPECT_EQ(before + 3, count_team_livings(lv.world(), 0));
-    EXPECT_NE(nullptr, find_named(lv.world(), "Wall-Warden"));
-    EXPECT_EQ(1, treasures_at(lv.world(), FAMILY_DRUMSTICK, 1, 36, 20));
-    EXPECT_EQ(1, treasures_at(lv.world(), FAMILY_DRUMSTICK, 1, 37, 20));
-    EXPECT_EQ(0, treasures_at(lv.world(), FAMILY_DRUMSTICK, 1, 36, 21));
-    EXPECT_EQ(1, treasures_at(lv.world(), FAMILY_MAGIC_POTION, 1, 37, 21));
+    const walker* warden = find_named(lv.world(), "Wall-Warden");
+    ASSERT_NE(nullptr, warden);
+    EXPECT_EQ(15, level_id_of(*warden));
+    EXPECT_EQ(1, treasures_at(lv.world(), FAMILY_DRUMSTICK, 1151, 36, 20));
+    EXPECT_EQ(1, treasures_at(lv.world(), FAMILY_DRUMSTICK, 1151, 37, 20));
+    EXPECT_EQ(0, treasures_at(lv.world(), FAMILY_DRUMSTICK, 1151, 36, 21));
+    EXPECT_EQ(1, treasures_at(lv.world(), FAMILY_MAGIC_POTION, 1151, 37, 21));
+    // Nothing of it lands on the same tiles of the entry level.
+    for (const int family : {FAMILY_DRUMSTICK, FAMILY_MAGIC_POTION})
+        for (const auto& [tx, ty] : {std::pair{36, 20}, std::pair{37, 20},
+                                     std::pair{36, 21}, std::pair{37, 21}})
+            EXPECT_EQ(0, treasures_at(lv.world(), family, 15, tx, ty))
+                << "family " << family << " at (" << tx << ", " << ty << ")";
     expect_no_script_errors(lv);
 }
 
