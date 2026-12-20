@@ -465,8 +465,11 @@ ships them in an embedded pack that mounts and unmounts with it.
   clean script error on next use, not UB.
 - `find_teleport_target()` is treasures-only and `do_bounce`/`set_do_bounce`
   are weapons-only; both error on any other order.
-- `set_floor` before `setxy` when placing on a non-default floor (obmap
-  re-buckets on every position change). `og.summon` already did both.
+- A walker has no `floor()`, `set_floor()` or `sizez()` any more, and the
+  terrain/placement probes take no floor argument: a call that passes one is
+  a script error. Another level of the mission is probed through
+  `og.in_level(id, fn, ...)`, and `w:send_to_level(id, x, y)` moves a walker
+  there.
 - Registering an empty hook table is a load error by design; a family with
   no family-specific hooks gets a comment-only chunk (see tower1.lua).
 - Instruction budget 5M per host entry, memory 32 MiB per VM — a runaway loop

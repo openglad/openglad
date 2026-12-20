@@ -4238,6 +4238,11 @@ int m_pass_door(lua_State* L)
     return 1;
 }
 
+// rule: A walker handle has no floor methods: floor(), set_floor(n) and sizez() went with the
+//   stacked floors a level could once hold, so an old pack that calls one stops at the call with
+//   a script error naming the method. A walker's level is w:level_id(); a move to another level
+//   is w:send_to_level(id, x, y).
+// tests: SemScriptEntity.a_pack_calling_a_removed_floor_method_stops_with_an_error_naming_it
 const luaL_Reg kWalkerMethods[] = {
     {"xpos", m_xpos}, {"ypos", m_ypos},
     {"sizex", m_sizex}, {"sizey", m_sizey},

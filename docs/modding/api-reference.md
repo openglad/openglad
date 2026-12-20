@@ -130,8 +130,8 @@ so an older pack still loads, and nothing reads them: a level has no floors.
 Two weapon keys make a weapon family act as standing scenery (the New
 Specials bone wall and war banner use both):
 
-- `blocks_placement = true`: no teleport or respawn puts a
-  walker on a live weapon of this family, exactly as for a door, tree or
+- `blocks_placement = true`: no teleport, respawn or move between levels
+  lands a walker on a live weapon of this family, exactly as for a door, tree or
   boulder. Allies still walk through it and enemy missiles still pass it
   about six probes in ten (the obmap's weapon-against-weapon miss roll).
 - `rally_radius = N` (pixels, default 0): while the New Specials setting is
@@ -654,6 +654,10 @@ handles), so for a live walker this is `og.level_id()`; inside
 `og.in_level` it is the number of that level. A walker no level holds
 answers the number of the level being run. (It is not `level`: `self.level`
 is the walker's experience level.)
+
+A walker has no `floor()`, `set_floor(n)` or `sizez()`: they went with the
+stacked floors a level could once hold. A pack that still calls one stops at
+the call with a script error that names the method.
 
 `send_to_level(level_id, x, y)` queues a move of the walker to pixel
 `(x, y)` of that level of the mission; the move is made at the end of the

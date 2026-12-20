@@ -147,11 +147,11 @@ protected:
 }  // namespace
 
 // og::sim::fearless is the walker's KIT_FEARLESS mark, or (setting on) a
-// friendly live rally weapon on its floor within the family's rally_radius.
+// friendly live rally weapon within the family's rally_radius.
 // Its two consumers: the flee walk at the end of yell_for_help (the yeller
 // still rallies its friends, it just does not run) and the s_force_fright
 // binding (the ghost's scare). Every arm of the banner rule is flipped once:
-// distance, team, floor, the banner's death and the setting itself.
+// distance, team, the banner's death and the setting itself.
 TEST_F(KitSeamsSmall, fearless_bit_and_rally_radius_block_the_flee_walk)
 {
     og::test::ScopedHookFailureGuard guard;

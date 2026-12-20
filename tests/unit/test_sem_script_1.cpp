@@ -1465,6 +1465,54 @@ TEST_F(SemScriptEntity, every_probe_refuses_the_floor_argument_it_no_longer_take
     EXPECT_LT(eaten_at, after_route);
 }
 
+// A walker handle has no floor methods any more: floor(), set_floor(n) and
+// sizez() went with the stacked floors a level could once hold. An old pack
+// that still calls one stops at the call with a script error that names the
+// method, and the line after the call never runs. The three names read as
+// nil, like any unknown field, and w:level_id() answers the walker's level.
+// Break: put `{"set_floor", m_set_busy}` back in kWalkerMethods (the
+// set_floor row runs to its end with no error, and the name reads as a
+// function).
+TEST_F(SemScriptEntity, a_pack_calling_a_removed_floor_method_stops_with_an_error_naming_it)
+{
+    TestGameWorld tw;
+    walker* self = tw.world().add_ob(Order::Living, FAMILY_SOLDIER);
+    ASSERT_NE(nullptr, self);
+    self->setxy(160, 160);
+
+    const std::pair<const char*, const char*> calls[] = {
+        {"floor", "self:floor()"},
+        {"set_floor", "self:set_floor(1)"},
+        {"sizez", "self:sizez()"},
+    };
+    for (const auto& [name, call] : calls) {
+        SCOPED_TRACE(name);
+        const std::string method = name;
+        register_do_special("    og.log('before', '" + method + "')\n"
+                            "    " + call + "\n"
+                            "    og.log('after', '" + method + "')\n");
+        EXPECT_FALSE(dispatch(self).has_value()) << "calling w:" << method << " is a script error";
+        ASSERT_FALSE(errors().empty());
+        EXPECT_NE(std::string::npos,
+                  last_error().find("attempt to call a nil value (method '" + method + "')"))
+            << last_error();
+        EXPECT_EQ((std::vector<std::string>{"before", method}), logged("before"))
+            << "the hook runs up to the call";
+        const auto& log = vm_log();
+        EXPECT_EQ(log.end(), std::find(log.begin(), log.end(), "after\t" + method))
+            << "nothing after the call runs";
+    }
+
+    run_clean("    og.log('names', tostring(self.floor), tostring(self.set_floor),\n"
+              "           tostring(self.sizez), self:level_id())\n",
+              self);
+    EXPECT_EQ((std::vector<std::string>{"names", "nil", "nil", "nil",
+                                        std::to_string(tw.world().id)}),
+              logged("names"))
+        << "the three names are unknown fields; w:level_id() names the walker's level: "
+        << last_error();
+}
+
 // ===========================================================================
 // Fixture 3: campaign hooks on the shared UI VM (no world).
 // ===========================================================================
