@@ -45,9 +45,10 @@
 #include <string>
 #include <vector>
 
-// The results screen's foe count and the HUD's pending-foe count (both
-// non-static for their tests).
+// The results screen's foe count, the HUD's team count and its pending-foe
+// count (non-static for their tests).
 int get_num_foes(LevelRuntimeData& level, short viewer_team);
+short remaining_team_in(const GameWorld& world, char myteam);
 void pending_hostile_wave_counts(const GameWorld& world, walker* viewer,
                                  short& pending, short& pending_respawn,
                                  std::uint32_t& next_wake_ticks);
@@ -897,7 +898,7 @@ TEST_F(MissionTeam, a_named_ally_death_in_the_entry_level_never_loses_when_a_pro
 // --- Counts over the mission --------------------------------------------------
 
 // The foe count covers every level: the HUD's count, asked of any level, the
-// results screen's count and the HUD's waiting foes.
+// results screen's count, the HUD's team count and its waiting foes.
 // Break: remaining_foes reading only the level it is asked of.
 TEST_F(MissionTeam, the_foe_count_covers_every_level_of_the_mission)
 {
@@ -918,6 +919,8 @@ TEST_F(MissionTeam, the_foe_count_covers_every_level_of_the_mission)
     EXPECT_EQ(3, root().remaining_foes(h));
     EXPECT_EQ(3, inner.remaining_foes(h));
     EXPECT_EQ(3, get_num_foes(tw.level, 0));
+    EXPECT_EQ(2, remaining_team_in(root(), 0)) << "the HUD's team count";
+    EXPECT_EQ(3, remaining_team_in(inner, 1));
     short pending = 0;
     short pending_respawn = 0;
     std::uint32_t next_wake = 0;

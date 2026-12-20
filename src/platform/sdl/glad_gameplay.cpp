@@ -426,13 +426,13 @@ short remaining_foes(screen* s, walker* myguy)
     return remaining_foes(s->level_runtime_data(), myguy);
 }
 
-// remaining_team returns # of livings left on team myteam.
-short remaining_team(screen* s, char myteam)
+// The count of remaining_team over a world: every level of a mission.
+// Non-static for its tests.
+short remaining_team_in(const GameWorld& world, char myteam)
 {
     short myfoes = 0;
 
-    // Every level of a mission.
-    og::mission::for_each_object(s->world(), [&myfoes, myteam](walker& w) {
+    og::mission::for_each_object(world, [&myfoes, myteam](walker& w) {
         if (!w.dead() &&
             (w.query_order() == Order::Living) &&
             (myteam == w.team_num()))
@@ -440,4 +440,10 @@ short remaining_team(screen* s, char myteam)
     });
 
     return myfoes;
+}
+
+// remaining_team returns # of livings left on team myteam.
+short remaining_team(screen* s, char myteam)
+{
+    return remaining_team_in(s->world(), myteam);
 }
