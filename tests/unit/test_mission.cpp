@@ -1706,7 +1706,7 @@ TEST_F(Mission, a_tower_floor_s_stack_keeps_its_floor_number)
     GameWorld& apart = add_level(5);
     ASSERT_NE(0, below.type & GameWorld::TYPE_TOWER) << "a member carries the tower bit";
     root().below_link = GameWorld::StackLink{2, 0, 0};
-    below.above_link = GameWorld::StackLink{root().id, 0, 0};
+    below.above_link = GameWorld::StackLink{static_cast<short>(root().id), 0, 0};
 
     EXPECT_EQ("F23: 2/2", floor_hud_label(root(), 0));
     EXPECT_EQ("F23: 1/2", floor_hud_label(below, 0))
