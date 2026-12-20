@@ -1372,6 +1372,7 @@ og_add_unit_group(og_unit_respawn FILES
 og_add_unit_group(og_unit_mission FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mission.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_exits.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_play.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_routes.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_team.cpp
 )
