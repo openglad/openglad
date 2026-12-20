@@ -211,7 +211,6 @@ struct ObjectRecord
     short x = 0;
     short y = 0;
     unsigned char team = 0;
-    char facing = 0;
     char command = 0;
     short level = 0;
     std::string name;
@@ -638,7 +637,6 @@ bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
         object.x = currentx;
         object.y = currenty;
         object.team = tempteam;
-        object.facing = tempfacing;
         object.command = tempcommand;
 
         if (version >= 7)
