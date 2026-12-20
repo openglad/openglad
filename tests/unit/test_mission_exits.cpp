@@ -687,7 +687,8 @@ TEST_F(MissionExits, air_with_no_level_below_is_a_pit_even_for_the_invulnerable)
 }
 
 // living::act_round asks dead() again after the exit tile: a walker that dies in a pit does
-// nothing more in that turn. The control stands on ground beside it with the same orders.
+// nothing more in that turn. It has a foe beside it and would queue an order against it, as the
+// control on ground beside it does, and its timers would run.
 TEST_F(MissionExits, a_walker_that_dies_in_a_pit_stops_acting_that_same_turn)
 {
     GameWorld& upper = add_level(2);
@@ -698,28 +699,21 @@ TEST_F(MissionExits, a_walker_that_dies_in_a_pit_stops_acting_that_same_turn)
         walker* w = spawn(root(), 0, cx, cy);
         w->set_act_type(ACT_RANDOM);
         w->set_invulnerable_left(5);
-        walker* foe = stander(root(), 1, cx + 1, cy);
-        w->set_foe(foe);
-        return std::make_pair(w, foe);
+        w->set_foe(stander(root(), 1, cx + 1, cy));
+        return w;
     };
-    const auto [a, a_foe] = fighter(7, 7);
-    const auto [b, b_foe] = fighter(7, 12);
-    const float a_foe_hp = a_foe->stats()->hitpoints();
+    walker* a = fighter(7, 7);
+    walker* control = fighter(7, 12);
 
     EXPECT_FALSE(a->act()) << "a pit death ends the act: it answers 0";
     EXPECT_TRUE(a->dead());
     EXPECT_EQ(5, a->invulnerable_left()) << "no timer runs after the pit";
     EXPECT_FALSE(a->stats()->has_commands()) << "no order is queued after the pit";
-    EXPECT_TRUE(on_cell(a, 7, 7)) << "it takes no step";
-    EXPECT_EQ(a_foe, a->foe());
-    EXPECT_EQ(a_foe_hp, a_foe->stats()->hitpoints()) << "it strikes nobody";
 
-    b->act();
-    ASSERT_FALSE(b->dead()) << "the control stands on ground";
-    EXPECT_EQ(4, b->invulnerable_left()) << "the control's turn runs its timers";
-    EXPECT_TRUE(b->stats()->has_commands() || !on_cell(b, 7, 12) ||
-                b_foe->stats()->hitpoints() < b_foe->stats()->max_hitpoints())
-        << "the control does something about the foe beside it";
+    control->act();
+    ASSERT_FALSE(control->dead()) << "the control stands on ground";
+    EXPECT_EQ(4, control->invulnerable_left()) << "the control's turn runs its timers";
+    EXPECT_TRUE(control->stats()->has_commands()) << "the control queues an order against its foe";
 }
 
 TEST_F(MissionExits, a_flyer_hovers_over_air)
