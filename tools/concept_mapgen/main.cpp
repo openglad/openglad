@@ -1,20 +1,24 @@
 /* Concept Playground campaign generator.
  *
  * Produces campaigns/concept/ (the source tree the build
- * composes into the dev-only builtin-dev/concept.glad): five small multi-floor scenarios
- * that show off the Z-axis feature (levels 600-604 — stacked floors joined by
- * Z-stairs, "air" holes you fall through, see-through "glass" floors, and
- * projectile arcs) plus one scripted boss arena, "The Ninefold Court" (605),
- * that shows off Lua level scripting: its fight logic ships INSIDE the .glad
+ * composes into the dev-only builtin-dev/concept.glad): five small missions of
+ * two levels each that show off stacked levels (600-604 — levels joined by
+ * stairs, "air" holes you fall through to the level below, see-through
+ * "glass" floors, and projectile arcs) plus one scripted boss arena, "The
+ * Ninefold Court" (605), that shows off Lua level scripting: its fight logic
+ * ships INSIDE the .glad
  * as the embedded pack packs/concept.showcase/scripts/court.lua
  * (hand-authored in the campaign dir's packs/ subtree, composed into the
  * archive by the build). The six epic multifloor war stories that once shipped
  * here as levels 605-610 moved to the "War of the Westlands" story campaign
  * (tools/westlands_mapgen, builtin/westlands.glad). SDL-free;
- * reuses the headless platform glue, mirrors tools/ctf_mapgen. Builds the v10
- * multi-floor scenario format (docs/z-axis-design.md), zips a campaign
- * package, mounts it, and self-checks every level by reloading it (the court
- * additionally runs one sim tick to prove the embedded script dispatches).
+ * reuses the headless platform glue, mirrors tools/ctf_mapgen. Builds each
+ * demo storey by storey (og::mapgen::StackDraft) and writes it as a mission
+ * (og::mapgen::finish_stack, docs/multi-level-design.md): the storey with the
+ * start marker is the entry level and keeps the demo's number, the other is
+ * its interior level 1000 + 10 * number + 1. Zips a campaign package, mounts
+ * it, and self-checks every mission by reloading it (the court additionally
+ * runs one sim tick to prove the embedded script dispatches).
  *
  * Usage: concept_mapgen [output-dir]   (default: campaigns/concept)
  *
@@ -34,6 +38,8 @@
 #include <openglad/gameplay/families/family_registries.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
+#include <openglad/gameplay/mapgen/builders.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/script/family_hooks.h>
 #include <openglad/gameplay/script/pack_scripts.h>
 #include <openglad/gameplay/script/script_host.h>
@@ -47,6 +53,7 @@
 #include <openglad/resources/io_common.h>
 #include <openglad/resources/level_data_hooks.h>
 #include <openglad/resources/level_file_io.h>
+#include <openglad/resources/mapgen/stack_files.h>
 #include <openglad/resources/save_data.h>
 
 #include "../campaign_export.h"
@@ -113,250 +120,138 @@ void fail(const std::string& message)
     ++g_errors;
 }
 
-// A grass field of (tw x th) tiles; PixieData owns the heap buffer.
-PixieData make_grid(int tw, int th, unsigned char fill)
+using og::mapgen::StackDraft;
+
+// An entity placed in a storey of the draft; a refusal fails the run.
+walker* put(StackDraft& d, Order order, int family, int team, int storey,
+            int tx, int ty)
 {
-    auto* buf = new unsigned char[static_cast<std::size_t>(tw) * static_cast<std::size_t>(th)];
-    std::fill(buf, buf + static_cast<std::size_t>(tw) * static_cast<std::size_t>(th), fill);
-    return PixieData(1, static_cast<unsigned char>(tw),
-                     static_cast<unsigned char>(th), buf);
-}
-
-void paint(PixieData& g, int tx, int ty, unsigned char tile)
-{
-    if (tx >= 0 && ty >= 0 && tx < g.w && ty < g.h)
-        g.data[static_cast<std::size_t>(tx + ty * g.w)] = tile;
-}
-
-// Fill a rectangle [tx0,tx1] x [ty0,ty1] (inclusive) with a tile.
-void paint_rect(PixieData& g, int tx0, int ty0, int tx1, int ty1, unsigned char tile)
-{
-    for (int y = ty0; y <= ty1; ++y)
-        for (int x = tx0; x <= tx1; ++x)
-            paint(g, x, y, tile);
-}
-
-} // namespace — the decor hook below gets external linkage on purpose
-
-// DECOR plane authoring hook (BASE + DECOR tile layering, .fss v11; mirrors
-// westlands_mapgen::paint_decor). No concept level places decor today — the
-// playground predates the decor plane and regenerates byte-identically — but
-// the hook keeps the three mapgens' authoring vocabulary uniform for future
-// levels. External linkage on purpose: an anonymous-namespace helper with no
-// caller would trip -Wunused-function.
-void paint_decor(GameWorld& w, int floor, int tx, int ty,
-                 unsigned char decor_id)
-{
-    PixieData& g = w.grid_for_floor(floor);
-    if (tx < 0 || ty < 0 || tx >= g.w || ty >= g.h)
-    {
-        fail(std::format("paint_decor: tile ({}, {}) outside floor {} grid",
-                         tx, ty, floor));
-        return;
-    }
-    const unsigned char base = g.data[static_cast<std::size_t>(tx + ty * g.w)];
-    if (decor_id >= DECOR_MAX || base == PIX_AIR || base == PIX_ZSTAIR_UP ||
-        base == PIX_ZSTAIR_DOWN || base == PIX_VOID1)
-    {
-        fail(std::format("paint_decor: decor {} rejected over base {} at "
-                         "({}, {}) floor {}", decor_id, base, tx, ty, floor));
-        return;
-    }
-    PixieData& dec = w.decor_for_floor(floor);
-    if (!dec.valid())
-    {
-        auto* buf = new unsigned char[static_cast<std::size_t>(g.w) * g.h];
-        std::fill(buf, buf + static_cast<std::size_t>(g.w) * g.h,
-                  static_cast<unsigned char>(DECOR_NONE));
-        dec = PixieData(1, static_cast<unsigned char>(g.w),
-                        static_cast<unsigned char>(g.h), buf);
-    }
-    dec.data[static_cast<std::size_t>(tx + ty * dec.w)] = decor_id;
-}
-
-namespace {
-
-walker* place(GameWorld& world, Order order, int family, int team, int floor,
-              int tx, int ty)
-{
-    walker* w = (order == Order::Treasure) ? world.add_fx_ob(order, family)
-                                           : world.add_ob(order, family);
+    walker* w = og::mapgen::place(d, order, family, team, storey, tx, ty);
     if (w == nullptr)
-    {
         fail(std::format("could not place order {} family {}",
                          static_cast<int>(order), family));
-        return nullptr;
-    }
-    w->set_floor(static_cast<short>(floor));
-    w->setxy(static_cast<short>(tx * GRID_SIZE), static_cast<short>(ty * GRID_SIZE));
-    w->set_team_num(static_cast<unsigned char>(team));
-    w->set_real_team_num(static_cast<unsigned char>(team));
     return w;
 }
 
-void save_level_files(GameWorld& world, int id, const char* title,
-                      const std::vector<std::string>& description)
+// DECOR plane authoring (BASE + DECOR tile layering, .fss v11); a refused
+// cell (outside the grid, over air, a stair or void) fails the run.
+void put_decor(StackDraft& d, int storey, int tx, int ty,
+               unsigned char decor_id)
 {
-    world.title = title;
-    world.par_value = 3;
-    world.time_bonus_limit = 4000;
-
-    og::data::LevelFileMetadata metadata;
-    metadata.grid_file = std::format("scen{:04d}", id);
-    metadata.generated = true; // provenance mark: this scen is tool output
-    for (const std::string& line : description)
-        metadata.description.push_back(line);
-
-    const std::string user = get_user_path();
-    const std::string fss = user + std::format("temp/scen/scen{}.fss", id);
-    og::data::LevelFileIoError err = og::data::LevelFileIoError::None;
-    if (!og::data::save_level_scenario_file(world, fss, metadata, &err))
-    {
-        fail(std::format("failed to write {}", fss));
-        return;
-    }
-    // Floor 0 grid, then extra floors by derived name "{grid}_f{N}".
-    const std::string base = user + "temp/pix/" + metadata.grid_file;
-    if (!write_pixie_png((base + ".png").c_str(), world.grid))
-        fail(std::format("failed to write {}.png", base));
-    for (int f = 1; f < world.floor_count(); ++f)
-    {
-        const std::string p = std::format("{}_f{}.png", base, f);
-        if (!write_pixie_png(p.c_str(), world.grid_for_floor(f)))
-            fail(std::format("failed to write {}", p));
-    }
-    // Decor planes by derived name "{grid}_d{N}" (including floor 0), for
-    // exactly the floors the .fss v11 payload flags as present (valid plane
-    // with a nonzero byte). No concept level places decor today, so this
-    // loop is a no-op that keeps the package byte-identical.
-    for (int f = 0; f < world.floor_count(); ++f)
-    {
-        const PixieData& dec = world.decor_for_floor(f);
-        if (!dec.valid())
-            continue;
-        const std::size_t cells =
-            static_cast<std::size_t>(dec.w) * static_cast<std::size_t>(dec.h);
-        bool nonzero = false;
-        for (std::size_t c = 0; c < cells && !nonzero; ++c)
-            nonzero = dec.data[c] != 0;
-        if (!nonzero)
-            continue;
-        const std::string p = std::format("{}_d{}.png", base, f);
-        if (!write_pixie_png(p.c_str(), dec))
-            fail(std::format("failed to write {}", p));
-    }
-    std::printf("concept_mapgen: built %d '%s' (%d floors)\n", id, title,
-                world.floor_count());
+    if (!og::mapgen::paint_decor(d, storey, tx, ty, decor_id))
+        fail(std::format("paint_decor: decor {} rejected at ({}, {}) storey {}",
+                         decor_id, tx, ty, storey));
 }
 
-// Common world bootstrap: a LevelRuntimeData with N floors all sized tw x th,
-// floor 0 filled grass; extra floors filled grass too (callers paint specials).
-void init_world(LevelRuntimeData& level, int floors, int tw, int th)
+// Makes the draft a mission and writes every level of it under temp/.
+void save_mission_files(StackDraft& d, int id, const char* title,
+                        const std::vector<std::string>& description)
 {
-    GameWorld& world = level.world();
-    world.grid = make_grid(tw, th, PIX_GRASS1);
-    world.pixmaxx = world.grid.w * GRID_SIZE;
-    world.pixmaxy = world.grid.h * GRID_SIZE;
-    world.mysmoother.set_target(world.grid);
-    if (floors > 1)
+    og::mapgen::StackHeader header;
+    header.title = title;
+    header.description = description;
+    header.par_value = 3;
+    header.time_bonus_limit = 4000;
+    std::string error;
+    const std::unique_ptr<GameWorld> root =
+        og::mapgen::finish_stack(d, id, header, &error);
+    if (root == nullptr)
     {
-        world.set_floor_count(floors);
-        for (int f = 1; f < floors; ++f)
-        {
-            world.grid_for_floor(f) = make_grid(tw, th, PIX_GRASS1);
-            world.smoother_for_floor(f).set_target(world.grid_for_floor(f));
-        }
+        fail(error);
+        return;
     }
+    std::printf("concept_mapgen: built %d '%s' (%d levels)\n", id, title,
+                og::mission::level_count(*root));
 }
 
 // --- The five demo levels. --------------------------------------------------
 
-// 600 STAIRS: floor 0 and floor 1 joined by a vertically-aligned Z-stair.
+// 600 STAIRS: two levels joined by a stair: the start below, the foe and the
+// exit up the stair.
 void build_stairs()
 {
     LevelRuntimeData level(600, true, &headless_level_data_hooks());
-    init_world(level, 2, 24, 18);
-    GameWorld& w = level.world();
-    const int sx = 12, sy = 9;
-    paint(w.grid, sx, sy, PIX_ZSTAIR_UP);            // floor 0 -> up
-    paint(w.grid_for_floor(1), sx, sy, PIX_ZSTAIR_DOWN); // floor 1 -> down
-    place(w, Order::Special, FAMILY_RESERVED_TEAM, 0, 0, 3, 3);   // player start, floor 0
-    place(w, Order::Living, FAMILY_ORC, 1, 1, 20, 14);     // foe waiting upstairs
-    place(w, Order::Treasure, FAMILY_EXIT, 0, 1, 20, 3);   // exit on floor 1
-    save_level_files(w, 600, "Stairs",
-                     {"Climb the stairs to the upper", "floor and reach the exit."});
+    StackDraft d(level.world());
+    og::mapgen::init_world(d, 2, 24, 18);
+    og::mapgen::stair_pair(d, 0, 12, 9);
+    put(d, Order::Special, FAMILY_RESERVED_TEAM, 0, 0, 3, 3);   // player start, below
+    put(d, Order::Living, FAMILY_ORC, 1, 1, 20, 14);     // foe waiting upstairs
+    put(d, Order::Treasure, FAMILY_EXIT, 0, 1, 20, 3);   // exit upstairs
+    save_mission_files(d, 600, "Stairs",
+                       {"Climb the stairs to the upper", "floor and reach the exit."});
 }
 
-// 601 MIND THE GAP: an "air" chasm on the upper floor that ground units must
-// path around (or fall through to floor 0); a flyer can cross straight over.
+// 601 MIND THE GAP: an "air" chasm in the upper level that ground units must
+// path around (or fall through to the level below); a flyer can cross
+// straight over.
 void build_mind_the_gap()
 {
     LevelRuntimeData level(601, true, &headless_level_data_hooks());
-    init_world(level, 2, 28, 18);
-    GameWorld& w = level.world();
-    // A horizontal air band across the upper floor with a walkable lip on the
+    StackDraft d(level.world());
+    og::mapgen::init_world(d, 2, 28, 18);
+    // A horizontal air band across the upper level with a walkable lip on the
     // right edge so ground pathing can route around it.
-    paint_rect(w.grid_for_floor(1), 4, 9, 22, 10, PIX_AIR);
-    place(w, Order::Special, FAMILY_RESERVED_TEAM, 0, 1, 4, 3);   // start above the gap
-    place(w, Order::Living, FAMILY_ELF, 1, 1, 4, 15);      // foe below the gap
-    place(w, Order::Treasure, FAMILY_EXIT, 0, 1, 22, 15);  // exit past the gap
-    place(w, Order::Treasure, FAMILY_FLIGHT_POTION, 0, 1, 6, 3); // fly over!
-    save_level_files(w, 601, "Mind the Gap",
-                     {"Path around the chasm, or grab",
-                      "flight to soar across it."});
+    og::mapgen::paint_rect(d.grid(1), 4, 9, 22, 10, PIX_AIR);
+    put(d, Order::Special, FAMILY_RESERVED_TEAM, 0, 1, 4, 3);   // start above the gap
+    put(d, Order::Living, FAMILY_ELF, 1, 1, 4, 15);      // foe across the gap
+    put(d, Order::Treasure, FAMILY_EXIT, 0, 1, 22, 15);  // exit past the gap
+    put(d, Order::Treasure, FAMILY_FLIGHT_POTION, 0, 1, 6, 3); // fly over!
+    save_mission_files(d, 601, "Mind the Gap",
+                       {"Path around the chasm, or grab",
+                        "flight to soar across it."});
 }
 
-// 602 GLASSHOUSE: a glass upper floor you walk on while seeing and dropping in
-// on foes on the floor below.
+// 602 GLASSHOUSE: a glass upper level you walk on while seeing and dropping
+// in on foes in the level below.
 void build_glasshouse()
 {
     LevelRuntimeData level(602, true, &headless_level_data_hooks());
-    init_world(level, 2, 22, 16);
-    GameWorld& w = level.world();
-    paint_rect(w.grid_for_floor(1), 6, 4, 15, 11, PIX_GLASS); // see-through floor
-    paint(w.grid_for_floor(1), 10, 8, PIX_ZSTAIR_DOWN);       // drop in on them
-    paint(w.grid, 10, 8, PIX_ZSTAIR_UP);
-    place(w, Order::Special, FAMILY_RESERVED_TEAM, 0, 1, 3, 3);   // start on glass floor
-    place(w, Order::Living, FAMILY_SKELETON, 1, 0, 10, 8); // foe below the glass
-    place(w, Order::Treasure, FAMILY_EXIT, 0, 0, 18, 12);  // exit on lower floor
-    save_level_files(w, 602, "Glasshouse",
-                     {"Spot the foe through the glass,", "then drop in to finish it."});
+    StackDraft d(level.world());
+    og::mapgen::init_world(d, 2, 22, 16);
+    og::mapgen::paint_rect(d.grid(1), 6, 4, 15, 11, PIX_GLASS); // see-through floor
+    og::mapgen::stair_pair(d, 0, 10, 8);                         // drop in on them
+    put(d, Order::Special, FAMILY_RESERVED_TEAM, 0, 1, 3, 3);   // start on the glass
+    put(d, Order::Living, FAMILY_SKELETON, 1, 0, 10, 8); // foe below the glass
+    put(d, Order::Treasure, FAMILY_EXIT, 0, 0, 18, 12);  // exit below
+    save_mission_files(d, 602, "Glasshouse",
+                       {"Spot the foe through the glass,", "then drop in to finish it."});
 }
 
-// 603 DROP ZONE: an open pit of air on the upper floor — walk in and fall.
+// 603 DROP ZONE: an open pit of air in the upper level — walk in and fall.
 void build_drop_zone()
 {
     LevelRuntimeData level(603, true, &headless_level_data_hooks());
-    init_world(level, 2, 22, 16);
-    GameWorld& w = level.world();
-    paint_rect(w.grid_for_floor(1), 8, 5, 13, 10, PIX_AIR); // the pit
-    place(w, Order::Special, FAMILY_RESERVED_TEAM, 0, 1, 3, 3);    // start up top
-    place(w, Order::Living, FAMILY_BARBARIAN, 1, 0, 10, 8); // foe at the bottom
-    place(w, Order::Treasure, FAMILY_EXIT, 0, 0, 18, 12);   // exit below
-    save_level_files(w, 603, "Drop Zone",
-                     {"Step into the pit and drop to", "the arena floor below."});
+    StackDraft d(level.world());
+    og::mapgen::init_world(d, 2, 22, 16);
+    og::mapgen::paint_rect(d.grid(1), 8, 5, 13, 10, PIX_AIR); // the pit
+    put(d, Order::Special, FAMILY_RESERVED_TEAM, 0, 1, 3, 3);    // start up top
+    put(d, Order::Living, FAMILY_BARBARIAN, 1, 0, 10, 8); // foe at the bottom
+    put(d, Order::Treasure, FAMILY_EXIT, 0, 0, 18, 12);   // exit below
+    save_mission_files(d, 603, "Drop Zone",
+                       {"Step into the pit and drop to", "the arena floor below."});
 }
 
 // 604 ARC RANGE: an open arena to show projectile arcs (knife/rock/fireball)
-// and a pit so projectiles can drop a floor.
+// and a pit so projectiles can drop to the level below.
 void build_arc_range()
 {
     LevelRuntimeData level(604, true, &headless_level_data_hooks());
-    init_world(level, 2, 30, 16);
-    GameWorld& w = level.world();
-    paint_rect(w.grid_for_floor(1), 14, 6, 16, 9, PIX_AIR); // a small pit mid-arena
-    paint(w.grid, 15, 12, PIX_ZSTAIR_UP);               // floor 0 -> climb back out of the pit
-    paint(w.grid_for_floor(1), 15, 12, PIX_ZSTAIR_DOWN); // floor 1 -> a second, deliberate way down
-    place(w, Order::Special, FAMILY_RESERVED_TEAM, 0, 1, 4, 8);        // player start (floor 1)
-    place(w, Order::Living, FAMILY_ARCHER, 1, 1, 26, 8);    // foe across the arena
-    place(w, Order::Living, FAMILY_SKELETON, 1, 0, 15, 8);  // foe under the pit
+    StackDraft d(level.world());
+    og::mapgen::init_world(d, 2, 30, 16);
+    og::mapgen::paint_rect(d.grid(1), 14, 6, 16, 9, PIX_AIR); // a small pit mid-arena
+    // Below: the stair climbs back out of the pit; above: a second,
+    // deliberate way down.
+    og::mapgen::stair_pair(d, 0, 15, 12);
+    put(d, Order::Special, FAMILY_RESERVED_TEAM, 0, 1, 4, 8);        // player start (above)
+    put(d, Order::Living, FAMILY_ARCHER, 1, 1, 26, 8);    // foe across the arena
+    put(d, Order::Living, FAMILY_SKELETON, 1, 0, 15, 8);  // foe under the pit
     // The demo tour ends at the scripted showcase: Arc Range chains into
     // The Ninefold Court (605), which loops home to 600.
-    walker* arc_exit = place(w, Order::Treasure, FAMILY_EXIT, 0, 1, 26, 3);
+    walker* arc_exit = put(d, Order::Treasure, FAMILY_EXIT, 0, 1, 26, 3);
     if (arc_exit != nullptr)
         arc_exit->stats()->set_level(605);
-    save_level_files(w, 604, "Arc Range",
-                     {"Watch thrown weapons arc — and", "drop through the pit below."});
+    save_mission_files(d, 604, "Arc Range",
+                       {"Watch thrown weapons arc — and", "drop through the pit below."});
 }
 
 // 605 THE NINEFOLD COURT: the Lua level-scripting showcase. A walled cobble
@@ -372,21 +267,22 @@ void build_arc_range()
 void build_ninefold_court()
 {
     LevelRuntimeData level(605, true, &headless_level_data_hooks());
-    init_world(level, 1, 30, 22);
-    GameWorld& w = level.world();
+    StackDraft d(level.world());
+    og::mapgen::init_world(d, 1, 30, 22);
+    PixieData& grid = d.grid(0);
 
     // The court: a one-tile wall ring around a cobbled floor, a two-tile
     // south gate, and a carpeted bench (dais) at the north end. A grass
     // apron surrounds the walls; the whole grid is autotiled below.
-    paint_rect(w.grid, 2, 2, 27, 19, PIX_WALL2);      // the wall ring
-    paint_rect(w.grid, 3, 3, 26, 18, PIX_COBBLE_1);   // the court floor
-    paint_rect(w.grid, 14, 19, 15, 19, PIX_COBBLE_1); // the south gate
-    paint_rect(w.grid, 12, 3, 17, 5, PIX_CARPET_M);   // the bench dais
+    og::mapgen::paint_rect(grid, 2, 2, 27, 19, PIX_WALL2);      // the wall ring
+    og::mapgen::paint_rect(grid, 3, 3, 26, 18, PIX_COBBLE_1);   // the court floor
+    og::mapgen::paint_rect(grid, 14, 19, 15, 19, PIX_COBBLE_1); // the south gate
+    og::mapgen::paint_rect(grid, 12, 3, 17, 5, PIX_CARPET_M);   // the bench dais
 
     // The Magistrate: ACT_GUARD + hold-post (npc_flags bit 1) keeps him ON
     // the bench raining spells instead of hunting at first sight (guard
     // wake policy); the ward itself is stamped by the pack script at load.
-    walker* boss = place(w, Order::Living, FAMILY_ARCHMAGE, 1, 0, 14, 4);
+    walker* boss = put(d, Order::Living, FAMILY_ARCHMAGE, 1, 0, 14, 4);
     if (boss != nullptr)
     {
         boss->stats()->set_level(8);
@@ -406,7 +302,7 @@ void build_ninefold_court()
     };
     for (const auto& p : pillars)
     {
-        walker* gen = place(w, Order::Generator, p.family, 1, 0, p.tx, p.ty);
+        walker* gen = put(d, Order::Generator, p.family, 1, 0, p.tx, p.ty);
         if (gen != nullptr)
             gen->stats()->set_level(2);
     }
@@ -419,12 +315,12 @@ void build_ninefold_court()
         {12, 17}, {14, 17}, {16, 17},
     };
     for (const auto& s : starts)
-        place(w, Order::Special, FAMILY_RESERVED_TEAM, 0, 0, s.tx, s.ty);
+        put(d, Order::Special, FAMILY_RESERVED_TEAM, 0, 0, s.tx, s.ty);
 
     // The exit waits OUTSIDE the south gate on the apron: the tour's loop
     // home to 600. An exit-bearing level never auto-ends, so the standard
     // finish is judge the court, then walk out the way you came in.
-    walker* court_exit = place(w, Order::Treasure, FAMILY_EXIT, 0, 0, 14, 20);
+    walker* court_exit = put(d, Order::Treasure, FAMILY_EXIT, 0, 0, 14, 20);
     if (court_exit != nullptr)
         court_exit->stats()->set_level(600);
 
@@ -433,24 +329,24 @@ void build_ninefold_court()
     // by the necromantic colleges. Braziers/torches block ground movement,
     // so every one sits on a wall tile or the dais back row, off all fight
     // lanes; the bones are non-blocking ambience.
-    paint_decor(w, 0, 12, 3, DECOR_BRAZIER);
-    paint_decor(w, 0, 17, 3, DECOR_BRAZIER);
+    put_decor(d, 0, 12, 3, DECOR_BRAZIER);
+    put_decor(d, 0, 17, 3, DECOR_BRAZIER);
     for (int tx : {6, 10, 14, 18, 22})
-        paint_decor(w, 0, tx, 2, DECOR_TORCH1);
+        put_decor(d, 0, tx, 2, DECOR_TORCH1);
     for (int tx : {6, 10, 18, 22}) // the gate columns stay bare
-        paint_decor(w, 0, tx, 19, DECOR_TORCH1);
-    paint_decor(w, 0, 7, 6, DECOR_BONES);
-    paint_decor(w, 0, 7, 16, DECOR_BONES);
+        put_decor(d, 0, tx, 19, DECOR_TORCH1);
+    put_decor(d, 0, 7, 6, DECOR_BONES);
+    put_decor(d, 0, 7, 16, DECOR_BONES);
 
     // Bake the autotiling (wall edges, cobble variants, carpet border) the
     // way westlands_mapgen does. Only the court smooths: the five demos are
     // plain fields, so their bytes cannot shift.
-    w.mysmoother.smooth();
+    og::mapgen::smooth_world(d);
 
-    save_level_files(w, 605, "The Ninefold Court",
-                     {"The Court's wards hold while its",
-                      "pillars stand. Fell all four,",
-                      "then judge the Magistrate."});
+    save_mission_files(d, 605, "The Ninefold Court",
+                       {"The Court's wards hold while its",
+                        "pillars stand. Fell all four,",
+                        "then judge the Magistrate."});
 }
 
 void write_campaign_yaml(const std::string& path)
@@ -465,8 +361,8 @@ void write_campaign_yaml(const std::string& path)
         << "contributors:    \n"
         << "\n"
         << "description:     |\n"
-        << "    A sampler of the Z-axis: stacked\n"
-        << "    floors and stairs, air holes you\n"
+        << "    A sampler of stacked levels:\n"
+        << "    stairs up and down, air holes you\n"
         << "    fall through, see-through glass\n"
         << "    floors, arcing projectiles — and\n"
         << "    a Lua-scripted boss court whose\n"
@@ -475,19 +371,19 @@ void write_campaign_yaml(const std::string& path)
         fail(std::format("cannot write {}", path));
 }
 
-// A 32x32 icon: two stacked floor bands with a stairway, in the engine palette.
+// A 32x32 icon: two stacked level bands with a stairway, in the engine palette.
 void write_icon(const std::string& path)
 {
     constexpr int kSize = 32;
-    PixieData icon = make_grid(kSize, kSize, 0);
-    auto put = [&](int x, int y, unsigned char c) { paint(icon, x, y, c); };
-    for (int x = 3; x < 29; ++x)            // lower floor band
-        for (int y = 20; y < 27; ++y) put(x, y, 5);
-    for (int x = 3; x < 29; ++x)            // upper floor band
-        for (int y = 6; y < 13; ++y) put(x, y, 10);
+    PixieData icon = og::mapgen::make_grid(kSize, kSize, 0);
+    auto dot = [&](int x, int y, unsigned char c) { og::mapgen::paint(icon, x, y, c); };
+    for (int x = 3; x < 29; ++x)            // lower level band
+        for (int y = 20; y < 27; ++y) dot(x, y, 5);
+    for (int x = 3; x < 29; ++x)            // upper level band
+        for (int y = 6; y < 13; ++y) dot(x, y, 10);
     for (int i = 0; i < 6; ++i)             // stairway
         for (int x = 14 + i; x < 18; ++x)
-            put(x, 19 - i, 88);
+            dot(x, 19 - i, 88);
     if (!write_pixie_png(path.c_str(), icon))
         fail(std::format("cannot write {}", path));
 }
@@ -495,10 +391,13 @@ void write_icon(const std::string& path)
 struct ExpectedLevel
 {
     int id;
-    int floors;
+    // The levels of the mission, the entry level (id) first, in the order
+    // the mission holds them.
+    std::vector<int> levels;
     const char* title;
     // Team-0 start markers (the player crew's authored formation) plus the
-    // placed team-0 allies (named heroes, defender generators).
+    // placed team-0 allies (named heroes, defender generators), over every
+    // level of the mission.
     int start_markers;
     int team0_livings;
     int team0_generators;
@@ -509,8 +408,8 @@ struct ExpectedLevel
     // Per-NPC v10 extras that must round-trip through the package.
     int delayed_spawns;
     int specials_disabled;
-    // When set, every floor boundary must have >= 1 aligned UP/DOWN stair pair
-    // (601/603 traverse floors by falling, so they opt out).
+    // When set, every stack link must have >= 1 aligned UP/DOWN stair pair
+    // (601/603 go down by falling, so they opt out).
     bool stairs_every_boundary;
 };
 
@@ -526,16 +425,15 @@ void self_check_level(const ExpectedLevel& ex)
         return;
     }
     GameWorld& world = level.world();
-    if (world.floor_count() != ex.floors)
-        fail(std::format("self-check scen{}: floor_count {} != expected {}",
-                         ex.id, world.floor_count(), ex.floors));
+    std::vector<int> levels;
+    for (int i = 0; i < og::mission::level_count(world); ++i)
+        levels.push_back(og::mission::level_at(world, i)->id);
+    if (levels != ex.levels)
+        fail(std::format("self-check scen{}: the mission holds {} levels, expected {}",
+                         ex.id, levels.size(), ex.levels.size()));
     if (world.title != ex.title)
         fail(std::format("self-check scen{}: title '{}' != '{}'", ex.id,
                          world.title, ex.title));
-    // Every floor grid must have loaded (extra-floor PNGs round-tripped).
-    for (int f = 0; f < world.floor_count(); ++f)
-        if (!world.grid_for_floor(f).valid())
-            fail(std::format("self-check scen{}: floor {} grid invalid", ex.id, f));
 
     for (const std::string& line : level.description)
         if (line.size() > kBriefingLineBudget)
@@ -552,28 +450,36 @@ void self_check_level(const ExpectedLevel& ex)
     int starts = 0;
     int delayed = 0;
     int no_specials = 0;
-    for (const auto& uptr : world.oblist)
+    for (int i = 0; i < og::mission::level_count(world); ++i)
     {
-        walker* ob = uptr.get();
-        if (ob == nullptr)
-            continue;
-        if (ob->spawn_delay() > 0)
-            ++delayed;
-        if (ob->specials_disabled())
-            ++no_specials;
-        const int team = ob->team_num();
-        if (team < 0 || team > MAX_TEAM)
-            continue;
-        if (ob->query_order() == Order::Living)
+        GameWorld& lv = *og::mission::level_at(world, i);
+        // Every level is one floor whose grid round-tripped.
+        if (lv.floor_count() != 1 || !lv.grid.valid())
+            fail(std::format("self-check scen{}: level {} is not one floor with a grid",
+                             ex.id, lv.id));
+        for (const auto& uptr : lv.oblist)
         {
-            ++livings[team];
-            ++total_livings;
+            walker* ob = uptr.get();
+            if (ob == nullptr)
+                continue;
+            if (ob->spawn_delay() > 0)
+                ++delayed;
+            if (ob->specials_disabled())
+                ++no_specials;
+            const int team = ob->team_num();
+            if (team < 0 || team > MAX_TEAM)
+                continue;
+            if (ob->query_order() == Order::Living)
+            {
+                ++livings[team];
+                ++total_livings;
+            }
+            else if (ob->query_order() == Order::Generator)
+                ++generators[team];
+            else if (ob->query_order() == Order::Special &&
+                     ob->family() == FAMILY_RESERVED_TEAM && team == 0)
+                ++starts;
         }
-        else if (ob->query_order() == Order::Generator)
-            ++generators[team];
-        else if (ob->query_order() == Order::Special &&
-                 ob->family() == FAMILY_RESERVED_TEAM && team == 0)
-            ++starts;
     }
     if (starts != ex.start_markers)
         fail(std::format("self-check scen{}: {} start markers, expected {}",
@@ -600,19 +506,19 @@ void self_check_level(const ExpectedLevel& ex)
                          "MAXOBS={} living cap", ex.id, total_livings, MAXOBS));
 
     // Decor plane audit (BASE + DECOR layering): a plane that round-tripped
-    // must match its floor grid's dims, carry only known decor ids, and
-    // never sit over air / Z-stair / void bases. (Concept levels ship no
-    // decor today; the audit guards future authoring.)
-    for (int f = 0; f < world.floor_count(); ++f)
+    // must match its level's grid dims, carry only known decor ids, and
+    // never sit over air / Z-stair / void bases.
+    for (int i = 0; i < og::mission::level_count(world); ++i)
     {
-        const PixieData& dec = world.decor_for_floor(f);
+        GameWorld& lv = *og::mission::level_at(world, i);
+        const PixieData& dec = lv.decor_for_floor(0);
         if (!dec.valid())
             continue;
-        const PixieData& g = world.grid_for_floor(f);
+        const PixieData& g = lv.grid;
         if (!g.valid() || dec.w != g.w || dec.h != g.h)
         {
-            fail(std::format("self-check scen{}: floor {} decor plane dims "
-                             "mismatch", ex.id, f));
+            fail(std::format("self-check scen{}: level {} decor plane dims "
+                             "mismatch", ex.id, lv.id));
             continue;
         }
         for (int ty = 0; ty < dec.h; ++ty)
@@ -620,77 +526,31 @@ void self_check_level(const ExpectedLevel& ex)
             {
                 const unsigned char d = dec.data[static_cast<std::size_t>(tx + ty * dec.w)];
                 if (d >= DECOR_MAX)
-                    fail(std::format("self-check scen{}: floor {} cell "
+                    fail(std::format("self-check scen{}: level {} cell "
                                      "({}, {}) decor id {} out of range",
-                                     ex.id, f, tx, ty, d));
+                                     ex.id, lv.id, tx, ty, d));
                 const unsigned char base_tile = g.data[static_cast<std::size_t>(tx + ty * g.w)];
                 if (d != DECOR_NONE &&
                     (base_tile == PIX_AIR || base_tile == PIX_ZSTAIR_UP ||
                      base_tile == PIX_ZSTAIR_DOWN || base_tile == PIX_VOID1))
                 {
-                    fail(std::format("self-check scen{}: floor {} cell "
+                    fail(std::format("self-check scen{}: level {} cell "
                                      "({}, {}) decor {} over air/stair/void",
-                                     ex.id, f, tx, ty, d));
+                                     ex.id, lv.id, tx, ty, d));
                 }
             }
     }
 
-    // Stair audit: each floor boundary reachable through at least one
-    // vertically-aligned UP/DOWN pair.
-    if (ex.stairs_every_boundary)
-    {
-        for (int f = 0; f + 1 < world.floor_count(); ++f)
-        {
-            const PixieData& lo = world.grid_for_floor(f);
-            const PixieData& hi = world.grid_for_floor(f + 1);
-            int pairs = 0;
-            const int cells = lo.w * lo.h;
-            for (int i = 0; i < cells; ++i)
-                if (lo.data[static_cast<std::size_t>(i)] == PIX_ZSTAIR_UP && hi.data[static_cast<std::size_t>(i)] == PIX_ZSTAIR_DOWN)
-                    ++pairs;
-            if (pairs < 1)
-                fail(std::format("self-check scen{}: no aligned stair pair on "
-                                 "floor boundary {}<->{}", ex.id, f, f + 1));
-        }
-    }
-
-    // Footing audit: every authored entity stands on a tile of its own floor
-    // that its own footprint can occupy, and no ground troop spawns over air.
-    auto check_footing = [&](walker* ob)
-    {
-        if (ob == nullptr)
-            return;
-        if (!world.query_grid_passable(static_cast<float>(ob->xpos()),
-                                       static_cast<float>(ob->ypos()), ob,
-                                       ob->floor()))
-        {
-            fail(std::format(
-                "self-check scen{}: order {} family {} at tile ({}, {}) floor "
-                "{} stands on impassable ground", ex.id,
-                static_cast<int>(ob->query_order()),
-                static_cast<int>(ob->family()),
-                ob->xpos() / GRID_SIZE, ob->ypos() / GRID_SIZE, ob->floor()));
-        }
-        if (ob->query_order() == Order::Living &&
-            !ob->stats()->query_bit_flags(BIT_FLYING))
-        {
-            const PixieData& g = world.grid_for_floor(ob->floor());
-            const int tx = (ob->xpos() + ob->sizex() / 2) / GRID_SIZE;
-            const int ty = (ob->ypos() + ob->sizey() / 2) / GRID_SIZE;
-            if (tx >= 0 && ty >= 0 && tx < g.w && ty < g.h &&
-                g.data[static_cast<std::size_t>(tx + ty * g.w)] == PIX_AIR)
-            {
-                fail(std::format(
-                    "self-check scen{}: ground unit family {} at tile ({}, {}) "
-                    "floor {} spawns over air", ex.id,
-                    static_cast<int>(ob->family()), tx, ty, ob->floor()));
-            }
-        }
-    };
-    for (const auto& uptr : world.oblist)
-        check_footing(uptr.get());
-    for (const auto& uptr : world.fxlist)
-        check_footing(uptr.get());
+    // Stair audit: each stack link reachable through at least one aligned
+    // UP/DOWN pair, and no stair sealed by an immobile post; footing audit:
+    // every authored entity stands on ground its own footprint can occupy,
+    // and no ground troop spawns over air.
+    std::vector<std::string> errors =
+        og::mapgen::audit_stairs(world, ex.stairs_every_boundary);
+    for (const std::string& e : og::mapgen::audit_footing(world))
+        errors.push_back(e);
+    for (const std::string& e : errors)
+        fail(std::format("self-check scen{}: {}", ex.id, e));
 }
 
 // The Ninefold Court's embedded pack must actually dispatch, not merely
@@ -840,15 +700,15 @@ int main(int argc, char* argv[])
         }
         else
         {
-            // {id, floors, title, starts, t0 liv/gen, t1 liv/gen, t2 liv/gen,
+            // {id, levels, title, starts, t0 liv/gen, t1 liv/gen, t2 liv/gen,
             //  delayed spawns, specials-disabled, stairs-every-boundary}
             const ExpectedLevel expectations[] = {
-                {600, 2, "Stairs", 1, 0, 0, 1, 0, 0, 0, 0, 0, true},
-                {601, 2, "Mind the Gap", 1, 0, 0, 1, 0, 0, 0, 0, 0, false},
-                {602, 2, "Glasshouse", 1, 0, 0, 1, 0, 0, 0, 0, 0, true},
-                {603, 2, "Drop Zone", 1, 0, 0, 1, 0, 0, 0, 0, 0, false},
-                {604, 2, "Arc Range", 1, 0, 0, 2, 0, 0, 0, 0, 0, true},
-                {605, 1, "The Ninefold Court", 8, 0, 0, 1, 4, 0, 0, 0, 0,
+                {600, {600, 7001}, "Stairs", 1, 0, 0, 1, 0, 0, 0, 0, 0, true},
+                {601, {601, 7011}, "Mind the Gap", 1, 0, 0, 1, 0, 0, 0, 0, 0, false},
+                {602, {602, 7021}, "Glasshouse", 1, 0, 0, 1, 0, 0, 0, 0, 0, true},
+                {603, {603, 7031}, "Drop Zone", 1, 0, 0, 1, 0, 0, 0, 0, 0, false},
+                {604, {604, 7041}, "Arc Range", 1, 0, 0, 2, 0, 0, 0, 0, 0, true},
+                {605, {605}, "The Ninefold Court", 8, 0, 0, 1, 4, 0, 0, 0, 0,
                  false},
             };
             for (const ExpectedLevel& e : expectations)

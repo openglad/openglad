@@ -431,8 +431,11 @@ TEST_F(MissionFiles, a_shipped_level_with_no_link_saves_to_the_bytes_it_shipped_
     og::test::ScopedPackStoreState pack_store_restore;
     restore_default_campaigns();
 
-    // Files the writer wrote before version 12, one for each version it still
-    // writes for a level with no stack link.
+    // Files the writer wrote before version 12, one for each version a
+    // shipped level with no stack link still has. (The concept campaign's
+    // levels of two floors were the shipped version-10 files; they are
+    // missions of one-floor levels now, and ConceptCampaignTest resaves
+    // those.)
     struct ShippedLevel
     {
         const char* campaign;
@@ -442,7 +445,6 @@ TEST_F(MissionFiles, a_shipped_level_with_no_link_saves_to_the_bytes_it_shipped_
     };
     constexpr ShippedLevel kShipped[] = {
         {"gladiator", 14, 9, "one floor, nothing newer"},
-        {"concept", 600, 10, "two floors"},
         {"concept", 605, 11, "one floor with decor"},
     };
     int resaved_id = 9741;

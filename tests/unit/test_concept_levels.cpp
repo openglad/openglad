@@ -3,11 +3,12 @@
 // levels (600-604 in builtin-dev/concept.glad) plus the scripted
 // boss arena "The Ninefold Court" (605) are loaded through the production
 // campaign-mount path and pinned against the authoring invariants
-// tools/concept_mapgen promises: floor counts and grid geometry, the start
-// markers, the seeded foes and pillar generators, briefing budgets, the
-// exit chain (600→…→604→605, with the court looping home to 600), aligned
-// Z-stair pairs on the boundaries that have them, and every authored
-// entity standing on ground its own footprint can occupy. The court's
+// tools/concept_mapgen promises: each demo a mission of two one-floor levels
+// (the entry level and its interior level 1000 + 10 * number + 1) and grid
+// geometry, the start markers, the seeded foes and pillar generators,
+// briefing budgets, the exit chain (600→…→604→605, with the court looping
+// home to 600), aligned stair pairs on the stack links that have them, and
+// every authored entity standing on ground its own footprint can occupy. The court's
 // embedded pack (packs/concept.showcase/scripts/court.lua
 // inside the .glad) is additionally pinned end to end: registered on
 // mount, and its ward/judgment/victory phases driven through real sim
@@ -23,6 +24,7 @@
 #include <openglad/core/constants.h>
 #include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/pixie_data.h>
 #include <openglad/gameplay/script/campaign_hooks.h>
 #include <openglad/gameplay/script/family_hooks.h>
@@ -37,10 +39,16 @@
 #include <openglad/resources/gparser.h>
 #include <openglad/resources/io_common.h>
 #include <openglad/resources/level_data_hooks.h>
+#include <openglad/resources/level_file_io.h>
+#include <openglad/resources/filesystem.h>
 #include <openglad/resources/save_data.h>
 
 #include "test_gameplay_context_scope.h"
 
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -139,18 +147,30 @@ struct LoadedConceptLevel
     GameWorld& world() { return level.world(); }
 };
 
+// A file on disk, outside the virtual file system.
+std::vector<std::uint8_t> read_disk_file(const std::string& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in),
+                                     std::istreambuf_iterator<char>());
+}
+
 struct ShippedDemoLevel
 {
     int id;
     const char* title;
-    int floors;
+    // The interior level of the demo's mission (0: the level is alone): the
+    // storey without the start marker, below the entry level (601-604) or
+    // above it (600).
+    int interior;
+    bool interior_below;
     int grid_w;
     int grid_h;
     int start_markers;    // the demos deploy one start; the court a full crew
-    int team1_livings;    // the seeded foes
+    int team1_livings;    // the seeded foes, over the whole mission
     int team1_generators; // the court's four warding pillars
     int exits;            // the exit that chains the tour onward
-    // 601/603 traverse their floors by falling, so they carry no stair pair.
+    // 601/603 go down by falling, so they carry no stair pair.
     bool stairs_every_boundary;
 };
 
@@ -158,13 +178,22 @@ struct ShippedDemoLevel
 // the demos are tiny, deliberate teaching levels, and the court is the
 // level-scripting showcase.
 constexpr ShippedDemoLevel kDemoLevels[] = {
-    {600, "Stairs", 2, 24, 18, 1, 1, 0, 1, true},
-    {601, "Mind the Gap", 2, 28, 18, 1, 1, 0, 1, false},
-    {602, "Glasshouse", 2, 22, 16, 1, 1, 0, 1, true},
-    {603, "Drop Zone", 2, 22, 16, 1, 1, 0, 1, false},
-    {604, "Arc Range", 2, 30, 16, 1, 2, 0, 1, true},
-    {605, "The Ninefold Court", 1, 30, 22, 8, 1, 4, 1, false},
+    {600, "Stairs", 7001, false, 24, 18, 1, 1, 0, 1, true},
+    {601, "Mind the Gap", 7011, true, 28, 18, 1, 1, 0, 1, false},
+    {602, "Glasshouse", 7021, true, 22, 16, 1, 1, 0, 1, true},
+    {603, "Drop Zone", 7031, true, 22, 16, 1, 1, 0, 1, false},
+    {604, "Arc Range", 7041, true, 30, 16, 1, 2, 0, 1, true},
+    {605, "The Ninefold Court", 0, false, 30, 22, 8, 1, 4, 1, false},
 };
+
+// The levels of a loaded mission, in the order it holds them.
+std::vector<GameWorld*> mission_levels(GameWorld& root)
+{
+    std::vector<GameWorld*> levels;
+    for (int i = 0; i < og::mission::level_count(root); ++i)
+        levels.push_back(og::mission::level_at(root, i));
+    return levels;
+}
 
 // SCENARIO INFORMATION dialog budget: at most 33 characters per line.
 constexpr std::size_t kBriefingLineBudget = 33;
@@ -184,13 +213,38 @@ TEST_F(ConceptCampaignTest, demo_levels_round_trip_the_authored_structure)
         EXPECT_TRUE(fx.level.generated)
             << "mapgen output carries the SCEN_TYPE_GENERATED provenance "
                "mark (metadata-side, never world.type)";
-        EXPECT_EQ(expected.floors, world.floor_count()) << "floor count";
-        EXPECT_EQ(expected.grid_w, static_cast<int>(world.grid.w));
-        EXPECT_EQ(expected.grid_h, static_cast<int>(world.grid.h));
-        for (int f = 0; f < world.floor_count(); ++f)
+        EXPECT_EQ(0, world.type & GameWorld::TYPE_INTERIOR) << "the entry level is listed";
+
+        // The mission: the entry level, then its interior level.
+        std::vector<int> ids;
+        for (GameWorld* level : mission_levels(world))
+            ids.push_back(level->id);
+        std::vector<int> expected_ids{expected.id};
+        if (expected.interior != 0)
+            expected_ids.push_back(expected.interior);
+        EXPECT_EQ(expected_ids, ids) << "the levels of the mission";
+        if (expected.interior != 0)
         {
-            EXPECT_TRUE(world.grid_for_floor(f).valid())
-                << "floor " << f << " grid must round-trip";
+            GameWorld& interior = *og::mission::level_at(world, 1);
+            EXPECT_NE(0, interior.type & GameWorld::TYPE_INTERIOR);
+            EXPECT_EQ(std::string(expected.title) + " (level 2)", interior.title);
+            GameWorld* const below = og::mission::level_below(world);
+            GameWorld* const above = og::mission::level_above(world);
+            EXPECT_EQ(expected.interior_below ? &interior : nullptr, below);
+            EXPECT_EQ(expected.interior_below ? nullptr : &interior, above);
+            const GameWorld::StackLink& link =
+                expected.interior_below ? world.below_link : world.above_link;
+            EXPECT_EQ(0, link.dx) << "the storeys lie square over each other";
+            EXPECT_EQ(0, link.dy);
+        }
+
+        for (GameWorld* level : mission_levels(world))
+        {
+            SCOPED_TRACE("level " + std::to_string(level->id));
+            EXPECT_EQ(1, level->floor_count()) << "a level is one floor";
+            EXPECT_TRUE(level->grid.valid()) << "the grid must round-trip";
+            EXPECT_EQ(expected.grid_w, static_cast<int>(level->grid.w));
+            EXPECT_EQ(expected.grid_h, static_cast<int>(level->grid.h));
         }
         EXPECT_FALSE(fx.level.description.empty()) << "teaching briefing";
         for (const std::string& line : fx.level.description)
@@ -202,36 +256,43 @@ TEST_F(ConceptCampaignTest, demo_levels_round_trip_the_authored_structure)
         int livings[MAX_TEAM + 1] = {};
         int generators[MAX_TEAM + 1] = {};
         int starts = 0;
-        for (const auto& uptr : world.oblist)
+        int entry_starts = 0;
+        int exits = 0;
+        for (GameWorld* level : mission_levels(world))
         {
-            walker* ob = uptr.get();
-            if (ob == nullptr)
-                continue;
-            const int team = ob->team_num() & 7;
-            if (ob->query_order() == Order::Living)
-                ++livings[team];
-            else if (ob->query_order() == Order::Generator)
-                ++generators[team];
-            else if (ob->query_order() == Order::Special &&
-                     ob->family() == FAMILY_RESERVED_TEAM && team == 0)
-                ++starts;
+            for (const auto& uptr : level->oblist)
+            {
+                walker* ob = uptr.get();
+                if (ob == nullptr)
+                    continue;
+                const int team = ob->team_num() & 7;
+                if (ob->query_order() == Order::Living)
+                    ++livings[team];
+                else if (ob->query_order() == Order::Generator)
+                    ++generators[team];
+                else if (ob->query_order() == Order::Special &&
+                         ob->family() == FAMILY_RESERVED_TEAM && team == 0)
+                {
+                    ++starts;
+                    entry_starts += (level == &world) ? 1 : 0;
+                }
+            }
+            for (const auto& uptr : level->fxlist)
+            {
+                walker* ob = uptr.get();
+                if (ob != nullptr && ob->query_order() == Order::Treasure &&
+                    ob->family() == FAMILY_EXIT)
+                {
+                    ++exits;
+                }
+            }
         }
         EXPECT_EQ(expected.start_markers, starts) << "the player starts";
+        EXPECT_EQ(starts, entry_starts) << "the start markers make the entry level";
         EXPECT_EQ(0, livings[0]) << "no placed team-0 livings in the tour";
         EXPECT_EQ(expected.team1_livings, livings[1]) << "the seeded foes";
         EXPECT_EQ(expected.team1_generators, generators[1])
             << "the court's warding pillars";
-
-        int exits = 0;
-        for (const auto& uptr : world.fxlist)
-        {
-            walker* ob = uptr.get();
-            if (ob != nullptr && ob->query_order() == Order::Treasure &&
-                ob->family() == FAMILY_EXIT)
-            {
-                ++exits;
-            }
-        }
         EXPECT_EQ(expected.exits, exits) << "the exit chains the tour onward";
     }
 }
@@ -276,31 +337,86 @@ TEST_F(ConceptCampaignTest, demo_levels_have_stairs_on_flagged_boundaries)
         SCOPED_TRACE("scen" + std::to_string(expected.id));
         LoadedConceptLevel fx(expected.id);
         ASSERT_TRUE(fx.loaded);
-        GameWorld& world = fx.world();
-        ASSERT_EQ(expected.floors, world.floor_count());
-
-        for (int f = 0; f + 1 < world.floor_count(); ++f)
+        int links = 0;
+        for (GameWorld* lo : mission_levels(fx.world()))
         {
-            const PixieData& lo = world.grid_for_floor(f);
-            const PixieData& hi = world.grid_for_floor(f + 1);
-            ASSERT_TRUE(lo.valid());
-            ASSERT_TRUE(hi.valid());
-            ASSERT_EQ(lo.w, hi.w);
-            ASSERT_EQ(lo.h, hi.h);
+            GameWorld* const hi = og::mission::level_above(*lo);
+            if (hi == nullptr)
+                continue;
+            ++links;
+            const PixieData& lg = lo->grid;
+            const PixieData& hg = hi->grid;
+            ASSERT_TRUE(lg.valid());
+            ASSERT_TRUE(hg.valid());
             int pairs = 0;
-            const int cells = lo.w * lo.h;
-            for (int i = 0; i < cells; ++i)
-            {
-                if (lo.data[static_cast<std::size_t>(i)] == PIX_ZSTAIR_UP &&
-                    hi.data[static_cast<std::size_t>(i)] == PIX_ZSTAIR_DOWN)
+            for (int ty = 0; ty < lg.h; ++ty)
+                for (int tx = 0; tx < lg.w; ++tx)
                 {
-                    ++pairs;
+                    const int hx = tx + lo->above_link.dx;
+                    const int hy = ty + lo->above_link.dy;
+                    if (hx < 0 || hy < 0 || hx >= hg.w || hy >= hg.h)
+                        continue;
+                    if (lg.data[static_cast<std::size_t>(tx + ty * lg.w)] == PIX_ZSTAIR_UP &&
+                        hg.data[static_cast<std::size_t>(hx + hy * hg.w)] == PIX_ZSTAIR_DOWN)
+                        ++pairs;
                 }
-            }
-            EXPECT_GE(pairs, 1) << "floor boundary " << f << "<->" << f + 1
+            EXPECT_GE(pairs, 1) << "the link " << lo->id << " -> " << hi->id
                                 << " needs an aligned UP/DOWN stair pair";
         }
+        EXPECT_EQ(1, links) << "the two levels are linked once";
     }
+}
+
+// Every level the campaign ships, the interior levels included, is a file
+// the level writer wrote: read back and saved again it comes out byte for
+// byte as shipped, its grid image too.
+TEST_F(ConceptCampaignTest, every_shipped_level_saves_to_the_bytes_it_shipped_with)
+{
+    const std::string user = get_user_path();
+    ASSERT_TRUE(og::resources::set_write_dir(user));
+    create_dir(user + "temp");
+    create_dir(user + "temp/scen");
+    create_dir(user + "temp/pix");
+    int resaved_id = 9761;
+    int levels = 0;
+    for (const ShippedDemoLevel& demo : kDemoLevels)
+        for (const int id : {demo.id, demo.interior})
+        {
+            if (id == 0)
+                continue;
+            SCOPED_TRACE("level " + std::to_string(id));
+            ++levels;
+            const std::string file = "scen" + std::to_string(id) + ".fss";
+            const std::vector<std::uint8_t> shipped =
+                og::resources::read_file(("scen/" + file).c_str());
+            ASSERT_GT(shipped.size(), 3u);
+            EXPECT_EQ(demo.id == 605 ? 11 : 12, shipped[3])
+                << "a level of a mission of two levels has its stack link";
+
+            LevelRuntimeData level(id, true, &concept_levels_hooks());
+            og::data::LevelFileMetadata metadata;
+            ASSERT_TRUE(og::data::load_level(file, level.world(), metadata));
+            EXPECT_EQ(og::data::level_grid_name(id), metadata.grid_file);
+            const std::vector<std::uint8_t> grid =
+                og::resources::read_file(("pix/" + metadata.grid_file + ".png").c_str());
+            ASSERT_FALSE(grid.empty());
+
+            // Saved under a scratch number into the write dir, beside (never
+            // over) the mounted campaign.
+            const std::string resaved = "scen" + std::to_string(resaved_id++) + ".fss";
+            ASSERT_TRUE(og::data::save_level(level.world(), resaved, metadata));
+            const std::string scen_path = user + "temp/scen/" + resaved;
+            const std::string pix_path = user + "temp/pix/" + metadata.grid_file;
+            const std::vector<std::uint8_t> written = read_disk_file(scen_path);
+            const std::vector<std::uint8_t> written_grid = read_disk_file(pix_path + ".png");
+            std::error_code ec;
+            std::filesystem::remove(scen_path, ec);
+            std::filesystem::remove(pix_path + ".png", ec);
+            std::filesystem::remove(pix_path + "_d0.png", ec);
+            EXPECT_EQ(shipped, written);
+            EXPECT_EQ(grid, written_grid);
+        }
+    EXPECT_EQ(11, levels) << "six entry levels and five interior levels";
 }
 
 TEST_F(ConceptCampaignTest, demo_level_entities_stand_on_passable_ground)
@@ -310,37 +426,39 @@ TEST_F(ConceptCampaignTest, demo_level_entities_stand_on_passable_ground)
         SCOPED_TRACE("scen" + std::to_string(expected.id));
         LoadedConceptLevel fx(expected.id);
         ASSERT_TRUE(fx.loaded);
-        GameWorld& world = fx.world();
-
-        auto check_footing = [&](walker* ob)
+        for (GameWorld* level : mission_levels(fx.world()))
         {
-            if (ob == nullptr)
-                return;
-            EXPECT_TRUE(world.query_grid_passable(
-                static_cast<float>(ob->xpos()),
-                static_cast<float>(ob->ypos()), ob, ob->floor()))
-                << "order " << static_cast<int>(ob->query_order())
-                << " family " << static_cast<int>(ob->family()) << " at tile ("
-                << ob->xpos() / GRID_SIZE << ", " << ob->ypos() / GRID_SIZE
-                << ") floor " << ob->floor() << " stands on impassable ground";
-            // Ground troops must not spawn hanging over an air hole.
-            if (ob->query_order() == Order::Living &&
-                !ob->stats()->query_bit_flags(BIT_FLYING))
+            GameWorld& world = *level;
+            auto check_footing = [&](walker* ob)
             {
-                const PixieData& g = world.grid_for_floor(ob->floor());
-                const int tx = (ob->xpos() + ob->sizex() / 2) / GRID_SIZE;
-                const int ty = (ob->ypos() + ob->sizey() / 2) / GRID_SIZE;
-                ASSERT_TRUE(tx >= 0 && ty >= 0 && tx < g.w && ty < g.h);
-                EXPECT_NE(PIX_AIR, g.data[static_cast<std::size_t>(tx + ty * g.w)])
-                    << "ground unit family " << static_cast<int>(ob->family())
-                    << " spawns over air at tile (" << tx << ", " << ty
-                    << ") floor " << ob->floor();
-            }
-        };
-        for (const auto& uptr : world.oblist)
-            check_footing(uptr.get());
-        for (const auto& uptr : world.fxlist)
-            check_footing(uptr.get());
+                if (ob == nullptr)
+                    return;
+                EXPECT_TRUE(world.query_grid_passable(
+                    static_cast<float>(ob->xpos()),
+                    static_cast<float>(ob->ypos()), ob, ob->floor()))
+                    << "order " << static_cast<int>(ob->query_order())
+                    << " family " << static_cast<int>(ob->family()) << " at tile ("
+                    << ob->xpos() / GRID_SIZE << ", " << ob->ypos() / GRID_SIZE
+                    << ") level " << world.id << " stands on impassable ground";
+                // Ground troops must not spawn hanging over an air hole.
+                if (ob->query_order() == Order::Living &&
+                    !ob->stats()->query_bit_flags(BIT_FLYING))
+                {
+                    const PixieData& g = world.grid;
+                    const int tx = (ob->xpos() + ob->sizex() / 2) / GRID_SIZE;
+                    const int ty = (ob->ypos() + ob->sizey() / 2) / GRID_SIZE;
+                    ASSERT_TRUE(tx >= 0 && ty >= 0 && tx < g.w && ty < g.h);
+                    EXPECT_NE(PIX_AIR, g.data[static_cast<std::size_t>(tx + ty * g.w)])
+                        << "ground unit family " << static_cast<int>(ob->family())
+                        << " spawns over air at tile (" << tx << ", " << ty
+                        << ") level " << world.id;
+                }
+            };
+            for (const auto& uptr : world.oblist)
+                check_footing(uptr.get());
+            for (const auto& uptr : world.fxlist)
+                check_footing(uptr.get());
+        }
     }
 }
 
@@ -605,6 +723,20 @@ int count_livings_named(GameWorld& world, const char* name)
     return found;
 }
 
+// Live livings of another team than the players'.
+int count_live_foes(GameWorld& world)
+{
+    int found = 0;
+    for (const auto& uptr : world.oblist)
+    {
+        walker* ob = uptr.get();
+        if (ob != nullptr && ob->dead() == 0 && ob->query_order() == Order::Living &&
+            ob->team_num() != 0)
+            ++found;
+    }
+    return found;
+}
+
 int count_text(const std::vector<std::string>& lines, const char* needle)
 {
     int found = 0;
@@ -657,7 +789,7 @@ void expect_no_script_errors(GameWorld& world)
 // gate, driven from a level hook on a real campaign level.
 //
 // Both halves of the fence are here. With the campaign var unset, Stairs is
-// stock: no rig, no notifications. That is not decoration -- campaigns/concept
+// stock: no rig, no notifications, the orc waiting in the level up the stair. That is not decoration -- campaigns/concept
 // is walked by tooling and by the rest of this file, and a rig that staged
 // itself unasked would change every one of those.
 TEST_F(ConceptCampaignTest, clinic_rig_heals_a_thin_pool_patient_through_the_engine)
@@ -682,6 +814,9 @@ TEST_F(ConceptCampaignTest, clinic_rig_heals_a_thin_pool_patient_through_the_eng
             << "the rig must announce nothing when it is not staged";
         EXPECT_EQ(0, count_text(lines, "Cleric healed"))
             << "and cast nothing";
+        GameWorld* upstairs = og::mission::level_by_id(fx.world(), 7001);
+        ASSERT_NE(nullptr, upstairs) << "Stairs' interior level, up the stair";
+        EXPECT_EQ(1, count_live_foes(*upstairs)) << "the orc waits upstairs";
         expect_no_script_errors(fx.world());
     }
 
@@ -700,6 +835,12 @@ TEST_F(ConceptCampaignTest, clinic_rig_heals_a_thin_pool_patient_through_the_eng
     ASSERT_NE(nullptr, patient) << "on_load stages a soldier named Patient";
     EXPECT_EQ(1, count_text(lines, "The clinic opens."))
         << "on_load announces itself exactly once";
+    GameWorld* upstairs = og::mission::level_by_id(fx.world(), 7001);
+    ASSERT_NE(nullptr, upstairs);
+    EXPECT_EQ(0, count_live_foes(*upstairs))
+        << "the clinic clears the orc out of the level up the stair, which the "
+           "entry level's hooks reach through og.in_level";
+    EXPECT_EQ(0, count_live_foes(fx.world()));
     EXPECT_EQ(4, static_cast<int>(clinic->stats()->level()))
         << "level 4 is what makes the heal exactly 20 (level*5)";
     EXPECT_FLOAT_EQ(120.0f, patient->stats()->max_hitpoints())
