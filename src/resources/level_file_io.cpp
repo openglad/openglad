@@ -1111,12 +1111,23 @@ std::string level_grid_name(int level_id)
 
 namespace {
 
-// Skim a .fss for its trailing floor_count byte without building a world.
-// Follows read_level_body's exact stream layout (grid name, versioned
-// header fields, object records, description lines, floor_count) but only
-// seeks; any short read = a torn/truncated file = nullopt. Kept next to the
-// writer/loader so the three stay in lockstep.
-std::optional<int> skim_fss_floor_count(const std::filesystem::path& fss_path)
+// What the tower's file walk reads of a level file's tail: its floor count
+// (an old multi-floor file's extra floors live in "{grid}_fN" planes) and the
+// two stack links a version-12 file carries.
+struct SkimmedLevel
+{
+    int floor_count = 1;
+    GameWorld::StackLink below;
+    GameWorld::StackLink above;
+};
+
+// Skim a .fss for its tail without building a world. Follows
+// read_level_body's exact stream layout (grid name, versioned header fields,
+// object records, description lines, floor_count, the decor flags, the stack
+// links) but only seeks; any short read = a torn/truncated file = nullopt,
+// and so is a version-12 file whose floor count is not 1 (the loader refuses
+// it). Kept next to the writer/loader so the three stay in lockstep.
+std::optional<SkimmedLevel> skim_level_tail(const std::filesystem::path& fss_path)
 {
     std::ifstream in(fss_path, std::ios::binary);
     if (!in)
@@ -1142,8 +1153,9 @@ std::optional<int> skim_fss_floor_count(const std::filesystem::path& fss_path)
     const int version = static_cast<int>(*version_byte);
     if (version < 2 || version > kScenarioVersion)
         return std::nullopt;
+    SkimmedLevel level;
     if (version < 10)
-        return 1; // pre-Z formats have no floor_count byte: always one floor
+        return level; // pre-Z formats have no floor_count byte: always one floor
 
     // Header: grid name 8; title 30 (v6+); type 1 (v5+); par 2 (v8+);
     // time bonus limit 2 (v9+). v10+ implies all of them.
@@ -1180,7 +1192,31 @@ std::optional<int> skim_fss_floor_count(const std::filesystem::path& fss_path)
     const auto floor_count = read_u8();
     if (!floor_count.has_value())
         return std::nullopt;
-    return std::max(1, static_cast<int>(*floor_count));
+    if (version >= 12 && *floor_count != 1)
+        return std::nullopt;
+    level.floor_count = std::max(1, static_cast<int>(*floor_count));
+
+    // v11: one decor flag per floor.
+    if (version >= 11)
+    {
+        for (int f = 0; f < level.floor_count; ++f)
+        {
+            if (!read_u8().has_value())
+                return std::nullopt;
+        }
+    }
+
+    // v12: the stack links, below then above, three i16s each.
+    if (version >= 12)
+    {
+        std::array<short, 6> links{};
+        if (!in.read(reinterpret_cast<char*>(links.data()),
+                     static_cast<std::streamsize>(sizeof(short) * links.size())))
+            return std::nullopt;
+        level.below = read_stack_link(links[0], links[1], links[2]);
+        level.above = read_stack_link(links[3], links[4], links[5]);
+    }
+    return level;
 }
 
 // A required file counts only when it exists AND is non-empty (a zero-byte
@@ -1191,6 +1227,93 @@ bool file_present_nonempty(const std::filesystem::path& path)
     std::error_code ec;
     return std::filesystem::is_regular_file(path, ec) &&
            std::filesystem::file_size(path, ec) > 0;
+}
+
+// A tower floor's files are its mission (docs/multi-level-design.md 3.5): the
+// floor's entry level and every level a stack link of a level of the set
+// names, each once, in the order found. `complete` holds when every one of
+// them has its whole required file set in user_path: a non-empty .fss that
+// skims whole, its non-empty grid PNG, and a "{grid}_fN" plane for every
+// extra floor an old multi-floor file declares. A torn set (truncated .fss,
+// missing or zero-byte member — e.g. interrupted IDBFS persistence) is not
+// complete, so the caller regenerates the whole floor from (seed, N) instead
+// of the loader refusing it or shipping an impassable void story. Decor
+// ("_dN") planes are deliberately NOT required: the writer skips empty
+// planes, so absence is ambiguous — the loader treats decor loss as cosmetic
+// and drops it with a log.
+struct TowerFloorSet
+{
+    std::vector<int> levels;
+    bool complete = true;
+};
+
+TowerFloorSet tower_floor_set(int id)
+{
+    namespace fs = std::filesystem;
+    const fs::path user(get_user_path());
+    TowerFloorSet set;
+    set.levels.push_back(id);
+    for (std::size_t at = 0; at < set.levels.size(); ++at)
+    {
+        const int level = set.levels[at];
+        const fs::path fss = user / "scen" / std::format("scen{}.fss", level);
+        const std::string grid = level_grid_name(level);
+        if (!file_present_nonempty(fss) ||
+            !file_present_nonempty(user / "pix" / (grid + ".png")))
+            set.complete = false;
+        const std::optional<SkimmedLevel> skimmed = skim_level_tail(fss);
+        if (!skimmed.has_value())
+        {
+            set.complete = false;
+            continue;
+        }
+        for (int f = 1; f < skimmed->floor_count; ++f)
+        {
+            if (!file_present_nonempty(user / "pix" /
+                                       std::format("{}_f{}.png", grid, f)))
+                set.complete = false;
+        }
+        for (const GameWorld::StackLink& link : {skimmed->below, skimmed->above})
+        {
+            if (link.present() &&
+                std::find(set.levels.begin(), set.levels.end(),
+                          link.level_id) == set.levels.end())
+                set.levels.push_back(link.level_id);
+        }
+    }
+    return set;
+}
+
+// Removes scen{level}.fss and its grid PNG with every plane derived from it
+// ("{grid}_fN" floor grids, "{grid}_dN" decor) from user_path. True when
+// anything was removed.
+bool remove_level_files(int level)
+{
+    namespace fs = std::filesystem;
+    const std::string user = get_user_path();
+    std::error_code ec;
+    bool removed_any = false;
+
+    if (fs::remove(fs::path(user) / "scen" / std::format("scen{}.fss", level), ec))
+        removed_any = true;
+
+    // A directory scan handles any floor count without baking a cap in here.
+    const std::string grid = level_grid_name(level);
+    const fs::path pix_dir = fs::path(user) / "pix";
+    std::error_code iter_ec;
+    for (const auto& entry : fs::directory_iterator(pix_dir, iter_ec))
+    {
+        const std::string name = entry.path().filename().string();
+        const bool base_grid = (name == grid + ".png");
+        const bool derived_plane =
+            (name.rfind(grid + "_f", 0) == 0 || name.rfind(grid + "_d", 0) == 0) &&
+            name.size() > 4 && name.compare(name.size() - 4, 4, ".png") == 0;
+        if (!base_grid && !derived_plane)
+            continue;
+        if (fs::remove(entry.path(), ec))
+            removed_any = true;
+    }
+    return removed_any;
 }
 
 } // namespace
@@ -1260,63 +1383,17 @@ bool save_level_to_user_dir(GameWorld& world,
 
 bool tower_floor_files_exist(int id)
 {
-    namespace fs = std::filesystem;
-    const std::string user = get_user_path();
-    const fs::path fss_path =
-        fs::path(user) / "scen" / std::format("scen{}.fss", id);
-    const fs::path pix_dir = fs::path(user) / "pix";
-    const std::string grid = level_grid_name(id);
-    if (!file_present_nonempty(fss_path) ||
-        !file_present_nonempty(pix_dir / (grid + ".png")))
-        return false;
-
-    // Torn-set detection: the .fss's floor_count byte implies a "{grid}_fN"
-    // plane per extra floor; a missing (or empty, or truncated-fss) member
-    // must read as ABSENT so ensure_floor_files regenerates the whole floor
-    // from (seed, N) instead of the loader shipping an impassable void
-    // story. Decor ("_dN") planes are deliberately NOT required: the writer
-    // skips empty planes, so absence is ambiguous — the loader treats decor
-    // loss as cosmetic and drops it with a log.
-    const std::optional<int> floor_count = skim_fss_floor_count(fss_path);
-    if (!floor_count.has_value())
-        return false;
-    for (int f = 1; f < *floor_count; ++f)
-    {
-        if (!file_present_nonempty(
-                pix_dir / std::format("{}_f{}.png", grid, f)))
-            return false;
-    }
-    return true;
+    return tower_floor_set(id).complete;
 }
 
 bool delete_tower_floor_files(int id)
 {
-    namespace fs = std::filesystem;
-    const std::string user = get_user_path();
-    std::error_code ec;
+    // The set is read before anything is removed: the entry's links name the
+    // levels above it.
+    const TowerFloorSet set = tower_floor_set(id);
     bool removed_any = false;
-
-    if (fs::remove(fs::path(user) / "scen" / std::format("scen{}.fss", id), ec))
-        removed_any = true;
-
-    // The base grid PNG plus every derived plane ("{grid}_fN" floor grids,
-    // "{grid}_dN" decor). A directory scan handles any floor count without
-    // baking a cap in here.
-    const std::string grid = level_grid_name(id);
-    const fs::path pix_dir = fs::path(user) / "pix";
-    std::error_code iter_ec;
-    for (const auto& entry : fs::directory_iterator(pix_dir, iter_ec))
-    {
-        const std::string name = entry.path().filename().string();
-        const bool base_grid = (name == grid + ".png");
-        const bool derived_plane =
-            (name.rfind(grid + "_f", 0) == 0 || name.rfind(grid + "_d", 0) == 0) &&
-            name.size() > 4 && name.compare(name.size() - 4, 4, ".png") == 0;
-        if (!base_grid && !derived_plane)
-            continue;
-        if (fs::remove(entry.path(), ec))
-            removed_any = true;
-    }
+    for (const int level : set.levels)
+        removed_any = remove_level_files(level) || removed_any;
     return removed_any;
 }
 

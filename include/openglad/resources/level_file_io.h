@@ -157,27 +157,33 @@ bool save_grid_file(const char* gridname, const PixieData& grid);
 // staging — no runtime repack/remount. Loads fall through the mounted
 // tower .glad miss (it carries only the Gate, ids >= 701 are never members)
 // to the appended user-path mount. Same payload/PNG writers as save_level,
-// so the v9/v10/v11 version cascade is preserved (multifloor floors emit
-// v10/v11 automatically). metadata.grid_file may be left empty: it defaults
-// to level_grid_name(id).
+// so the version cascade is preserved (a level with a stack link is written
+// as version 12). metadata.grid_file may be left empty: it defaults to
+// level_grid_name(id).
 bool save_level_to_user_dir(GameWorld& world,
                             int id,
                             const LevelFileMetadata& metadata,
                             LevelFileIoError* out_error = nullptr);
 
-// True when the level's COMPLETE required file set exists non-empty in
-// user_path: the .fss, the floor-0 grid PNG, and every "{grid}_fN" extra
-// floor plane the .fss's floor_count implies. A torn set (truncated .fss,
-// zero-byte or missing plane — e.g. interrupted IDBFS persistence) reads as
-// absent so the caller regenerates the whole floor from (seed, N). Decor
-// ("_dN") planes are not required: the writer skips empty ones, so absence
-// is ambiguous and the loader treats decor loss as cosmetic.
+// A tower floor's files are its mission (docs/multi-level-design.md 3.5): the
+// entry level `id` and every level its stack links reach, following the links
+// of each level found in turn. True when every one of them has its COMPLETE
+// required file set non-empty in user_path: the .fss, its grid PNG, and every
+// "{grid}_fN" extra floor plane an old multi-floor .fss's floor_count
+// implies. A torn set (a truncated .fss, a missing or zero-byte member file —
+// e.g. interrupted IDBFS persistence) reads as absent, so the caller
+// regenerates the whole floor from (seed, N). Decor ("_dN") planes are not
+// required: the writer skips empty ones, so absence is ambiguous and the
+// loader treats decor loss as cosmetic.
 bool tower_floor_files_exist(int id);
 
-// Remove scen{id}.fss plus every derived grid/decor PNG (level_grid_name(id)
-// and its "_f"/"_d" planes) for the id from user_path. Returns true when anything was removed — the
+// Removes the tower floor's files from user_path: for the entry level `id` and
+// every level its stack links reach (read before anything is removed),
+// scen<level>.fss plus every derived grid/decor PNG (level_grid_name(level)
+// and its "_f"/"_d" planes). Returns true when anything was removed — the
 // run-start prune loop `for (id = 701; delete_tower_floor_files(id); ++id)`
-// relies on the first missing floor returning false (floors are contiguous).
+// relies on the first missing floor returning false (floors are contiguous),
+// and takes every floor's upper storeys with it.
 bool delete_tower_floor_files(int id);
 
 // Read a scenario title from a .fss file with typed error reporting.

@@ -117,7 +117,8 @@ public:
         if (save.scen_num <= og::kTowerGateLevel)
         {
             // Fresh run at the Gate: new seed, prune stale floors (they are
-            // contiguous — stop at the first miss), prefetch floor 1. A
+            // contiguous — stop at the first miss; each floor's delete takes
+            // the levels of its upper stories with it), prefetch floor 1. A
             // failed floor-1 write VETOES the GO: the Gate would win into a
             // held cursor and the player would replay the Gate believing
             // it's Floor 1 — fail at GO time instead, where the picker can
