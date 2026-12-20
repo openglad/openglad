@@ -1,21 +1,24 @@
 /* Tower Climb floor generator — see tower_floor_gen.h and the tower-triple
  * spec §5.6 for the recipe this file implements:
  *
- *   (1) floor_seed + template pick by band weights; (2) init_world, band
- *   base, template carve; (3) stair pairs x2 per z-boundary (opposite
- *   quadrants) + smooth_world (scratch-world rng); (4) place_start x10 in
+ *   (1) floor_seed + template pick by band weights; (2) init_world (one
+ *   level per story), band base, template carve; (3) stair pairs x2 per
+ *   pair of stories (opposite quadrants) + smooth_world (the first story's
+ *   rng); (4) place_start x10 in
  *   the entry zone (lead marker FIRST); (5) rooms sorted by distance from
  *   entry, squads room-by-room (room guards ACT_GUARD, 25% roamers);
  *   (6) generators in a rear room, elites/boss in the far room / top story,
  *   turrets where the band allows; (7) treasure economy; (8) scatters;
  *   (9) exit on the top story, far quadrant, destination id+1, type =
  *   SCEN_TYPE_TOWER (| SCEN_TYPE_CAN_EXIT on open floors); (10) title
- *   "Floor {N}", band-voice briefing, par/limit; (11) audits with salted
- *   reroll x3 then the T0 fallback; (12) write to user_path (the caller).
+ *   "Floor {N}", band-voice briefing, par/limit, the stories made the
+ *   floor's mission (the first story its entry level); (11) audits with
+ *   salted reroll x3 then the T0 fallback; (12) write every level of the
+ *   mission to user_path (the caller).
  *
  * Layout disciplines that keep the audits green BY CONSTRUCTION:
  *  - multi-story full-ground templates repeat the SAME skeleton on every
- *    story, so stair pads always land in carved space on both floors;
+ *    story, so stair pads always land in carved space on both stories;
  *  - stair/entry/exit pads are force-painted ground before smoothing;
  *  - only the spire template (T4) authors PIX_AIR, as shrinking platforms
  *    whose every fall line drops exactly one story onto the platform below;
@@ -41,18 +44,23 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/mapgen/builders.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/resources/gloader.h>
 #include <openglad/resources/level_file_io.h>
+#include <openglad/resources/mapgen/stack_files.h>
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <format>
 #include <limits>
+#include <list>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace og::tower {
@@ -71,6 +79,7 @@ using og::mapgen::scatter_boulders;
 using og::mapgen::scatter_decor;
 using og::mapgen::scatter_litter;
 using og::mapgen::ScatterGround;
+using og::mapgen::StackDraft;
 using og::mapgen::stair_pair;
 
 // --- Deterministic streams. --------------------------------------------------
@@ -285,6 +294,19 @@ constexpr bool briefing_lines_fit_the_budget()
 static_assert(briefing_lines_fit_the_budget(),
               "a tower briefing line overflows kBriefingLineBudget");
 
+// A floor's stories above its first are numbered two to a floor
+// (storey_level), so no band builds more than three (the Bailey's boss floor
+// grows to two; the attempt-3 fallback keeps at most two).
+constexpr bool every_band_fits_two_stories_above_the_first()
+{
+    for (const BandSpec& band : kBands)
+        if (band.stories_max > 1 + kTowerUpperStoreys)
+            return false;
+    return true;
+}
+static_assert(every_band_fits_two_stories_above_the_first(),
+              "a band builds more stories than storey_level numbers");
+
 // Foe team assignments. Foes sit on team 2 (NOT team 1: the builder lib's
 // hold-post rule treats teams <= 1 as allied garrisons, and tower guards
 // must be wake-on-sight ambush posts — the tower has no allies). The rival
@@ -350,7 +372,7 @@ bool near_any_stair(const BuildPlan& plan, int tx, int ty, int margin)
 // A 2x2-standable spot inside `zone` on `story`, clear of stairs and other
 // entities. Hashed tries off the stream; false after 48 misses (the caller
 // simply places fewer — audits stay authoritative).
-bool find_spot(GameWorld& w, const BuildPlan& plan, SeedStream& s, int story,
+bool find_spot(const StackDraft& draft, const BuildPlan& plan, SeedStream& s, int story,
                const Rect& zone, int& out_tx, int& out_ty)
 {
     const int zw = zone.x1 - zone.x0 + 1;
@@ -361,15 +383,15 @@ bool find_spot(GameWorld& w, const BuildPlan& plan, SeedStream& s, int story,
     {
         const int tx = zone.x0 + s.range(0, zw - 2);
         const int ty = zone.y0 + s.range(0, zh - 2);
-        if (!cell_standable(w, story, tx, ty) ||
-            !cell_standable(w, story, tx + 1, ty) ||
-            !cell_standable(w, story, tx, ty + 1) ||
-            !cell_standable(w, story, tx + 1, ty + 1))
+        if (!cell_standable(draft, story, tx, ty) ||
+            !cell_standable(draft, story, tx + 1, ty) ||
+            !cell_standable(draft, story, tx, ty + 1) ||
+            !cell_standable(draft, story, tx + 1, ty + 1))
             continue;
         if (near_any_stair(plan, tx, ty, 2) || near_any_stair(plan, tx + 1, ty + 1, 2))
             continue;
-        if (og::mapgen::cell_near_entity(w, story, tx, ty, 0) ||
-            og::mapgen::cell_near_entity(w, story, tx + 1, ty + 1, 0))
+        if (og::mapgen::cell_near_entity(draft, story, tx, ty, 0) ||
+            og::mapgen::cell_near_entity(draft, story, tx + 1, ty + 1, 0))
             continue;
         out_tx = tx;
         out_ty = ty;
@@ -397,7 +419,7 @@ bool overlaps_stair_cross(const BuildPlan& plan, const walker* ob)
 // real footprint (query_grid_passable — the exact rule audit_footing
 // re-checks) and the footprint stays off every stair cross. nullptr after
 // the tries run out: the caller places fewer and the audits stay green.
-walker* place_validated(GameWorld& w, const BuildPlan& plan, SeedStream& s,
+walker* place_validated(StackDraft& draft, const BuildPlan& plan, SeedStream& s,
                         Order order, int family, int team, int story,
                         const Rect& zone, int level, bool guard = false)
 {
@@ -405,7 +427,7 @@ walker* place_validated(GameWorld& w, const BuildPlan& plan, SeedStream& s,
     {
         int tx = 0;
         int ty = 0;
-        if (!find_spot(w, plan, s, story, zone, tx, ty))
+        if (!find_spot(draft, plan, s, story, zone, tx, ty))
             return nullptr;
         walker* ob = nullptr;
         if (order == Order::Living)
@@ -413,24 +435,24 @@ walker* place_validated(GameWorld& w, const BuildPlan& plan, SeedStream& s,
             // explicit false preserves the pre-hold_post-parameter output
             // byte-identically (every tower placement is team 2/3, which
             // the old team<=1 inference never stamped either).
-            ob = place_living(w, family, team, story, tx, ty, level, guard,
+            ob = place_living(draft, family, team, story, tx, ty, level, guard,
                               /*hold_post=*/false);
         else if (order == Order::Generator)
-            ob = place_generator(w, family, team, story, tx, ty, level);
+            ob = place_generator(draft, family, team, story, tx, ty, level);
         else
         {
-            ob = place(w, order, family, team, story, tx, ty);
+            ob = place(draft, order, family, team, story, tx, ty);
             if (ob != nullptr)
                 ob->stats()->set_level(level);
         }
         if (ob == nullptr)
             return nullptr;
-        if (w.query_grid_passable(static_cast<float>(ob->xpos()),
-                                  static_cast<float>(ob->ypos()), ob,
-                                  story) &&
+        GameWorld& level_of_story = draft.storey(story);
+        if (level_of_story.query_grid_passable(static_cast<float>(ob->xpos()),
+                                               static_cast<float>(ob->ypos()), ob) &&
             !overlaps_stair_cross(plan, ob))
             return ob;
-        (void)w.remove_ob(ob);
+        (void)level_of_story.remove_ob(ob);
     }
     return nullptr;
 }
@@ -440,9 +462,9 @@ walker* place_validated(GameWorld& w, const BuildPlan& plan, SeedStream& s,
 // border (T4 upper stories: AIR outside the platform instead) and returns the
 // carved rooms.
 
-void border_walls(GameWorld& w, int story)
+void border_walls(StackDraft& draft, int story)
 {
-    PixieData& g = w.grid_for_floor(story);
+    PixieData& g = draft.grid(story);
     paint_rect(g, 0, 0, g.w - 1, 0, PIX_H_WALL1);
     paint_rect(g, 0, g.h - 1, g.w - 1, g.h - 1, PIX_H_WALL1);
     paint_rect(g, 0, 0, 0, g.h - 1, PIX_H_WALL1);
@@ -462,16 +484,16 @@ void quadrant_rooms(Layout& lay, int story, int tw, int th)
 
 // T0/T1: open halls / courtyards — quadrant zones, plus T1's wall clusters,
 // paths and lone trees on a spaced lattice (isolated obstacles can't seal).
-void carve_open(GameWorld& w, const BuildPlan& plan, Layout& lay,
+void carve_open(StackDraft& draft, const BuildPlan& plan, Layout& lay,
                 SeedStream& s, bool courtyard)
 {
     for (int f = 0; f < plan.stories; ++f)
     {
-        border_walls(w, f);
+        border_walls(draft, f);
         quadrant_rooms(lay, f, plan.tw, plan.th);
         if (!courtyard)
             continue;
-        PixieData& g = w.grid_for_floor(f);
+        PixieData& g = draft.grid(f);
         // Crossing paths (cosmetic, standable).
         paint_rect(g, 2, plan.th / 2, plan.tw - 3, plan.th / 2, PIX_PATH_1);
         paint_rect(g, plan.tw / 2, 2, plan.tw / 2, plan.th - 3, PIX_PATH_1);
@@ -494,7 +516,7 @@ void carve_open(GameWorld& w, const BuildPlan& plan, Layout& lay,
 // T2/T6: a wall grid of rooms with 2-tile doors punched in EVERY shared
 // edge (connected by construction). Multi-story: the SAME skeleton on every
 // story so stair pads always land in carved space on both floors.
-void carve_halls(GameWorld& w, const BuildPlan& plan, Layout& lay,
+void carve_halls(StackDraft& draft, const BuildPlan& plan, Layout& lay,
                  SeedStream& s, bool vault)
 {
     const int cols = s.range(2, 3);
@@ -514,8 +536,8 @@ void carve_halls(GameWorld& w, const BuildPlan& plan, Layout& lay,
 
     for (int f = 0; f < plan.stories; ++f)
     {
-        PixieData& g = w.grid_for_floor(f);
-        border_walls(w, f);
+        PixieData& g = draft.grid(f);
+        border_walls(draft, f);
         // Internal wall lines.
         for (int c = 1; c < cols; ++c)
             paint_rect(g, cell_x0(c), 1, cell_x0(c), plan.th - 2, PIX_H_WALL1);
@@ -562,7 +584,7 @@ void carve_halls(GameWorld& w, const BuildPlan& plan, Layout& lay,
 // T3: warren — the story is solid wall mass; chambers at fixed anchors are
 // opened and joined by 2-wide L-corridors whose elbows jitter off the
 // stream. Same skeleton on every story.
-void carve_warren(GameWorld& w, const BuildPlan& plan, Layout& lay,
+void carve_warren(StackDraft& draft, const BuildPlan& plan, Layout& lay,
                   SeedStream& s)
 {
     struct Anchor
@@ -586,7 +608,7 @@ void carve_warren(GameWorld& w, const BuildPlan& plan, Layout& lay,
 
     for (int f = 0; f < plan.stories; ++f)
     {
-        PixieData& g = w.grid_for_floor(f);
+        PixieData& g = draft.grid(f);
         paint_rect(g, 0, 0, plan.tw - 1, plan.th - 1, PIX_H_WALL1);
         auto open_rect = [&](int x0, int y0, int x1, int y1) {
             paint_rect(g, std::max(1, x0), std::max(1, y0),
@@ -660,16 +682,16 @@ constexpr bool spire_platforms_fit_every_band()
 static_assert(spire_platforms_fit_every_band(),
               "a spire story's platform shrank below 7x7 tiles");
 
-void carve_spire(GameWorld& w, const BuildPlan& plan, Layout& lay,
+void carve_spire(StackDraft& draft, const BuildPlan& plan, Layout& lay,
                  SeedStream& s, bool air_rings)
 {
     const int inset_step =
         spire_inset_step(plan.tw, plan.th, plan.stories);
-    border_walls(w, 0);
+    border_walls(draft, 0);
     quadrant_rooms(lay, 0, plan.tw, plan.th);
     for (int f = 1; f < plan.stories; ++f)
     {
-        PixieData& g = w.grid_for_floor(f);
+        PixieData& g = draft.grid(f);
         paint_rect(g, 0, 0, plan.tw - 1, plan.th - 1, PIX_AIR);
         const int in = inset_step * f;
         const Rect plat = {in, in, plan.tw - 1 - in, plan.th - 1 - in};
@@ -699,11 +721,11 @@ void carve_spire(GameWorld& w, const BuildPlan& plan, Layout& lay,
 
 // T5: moat — a lava (or water) ring around the center island with two
 // 2-wide bridges (W + E). Upper story, if any: a plain hall.
-void carve_moat(GameWorld& w, const BuildPlan& plan, Layout& lay,
+void carve_moat(StackDraft& draft, const BuildPlan& plan, Layout& lay,
                 SeedStream& s)
 {
-    border_walls(w, 0);
-    PixieData& g = w.grid_for_floor(0);
+    border_walls(draft, 0);
+    PixieData& g = draft.grid(0);
     const double cx = plan.tw / 2.0;
     const double cy = plan.th / 2.0;
     const double r0 = std::min(plan.tw, plan.th) / 4.0;
@@ -722,14 +744,14 @@ void carve_moat(GameWorld& w, const BuildPlan& plan, Layout& lay,
     lay.rooms.push_back({0, {2, icy + orr, plan.tw - 3, plan.th - 3}});
     for (int f = 1; f < plan.stories; ++f)
     {
-        border_walls(w, f);
+        border_walls(draft, f);
         quadrant_rooms(lay, f, plan.tw, plan.th);
     }
 }
 
 // Band dressing after the carve: water/lava pools at room centers (never
 // across doors), columns in the spires. Pool rooms are hash-picked.
-void dress_band(GameWorld& w, const BuildPlan& plan, Layout& lay,
+void dress_band(StackDraft& draft, const BuildPlan& plan, Layout& lay,
                 SeedStream& s)
 {
     if (plan.band_idx == 2 || plan.band_idx == 4)
@@ -744,7 +766,7 @@ void dress_band(GameWorld& w, const BuildPlan& plan, Layout& lay,
                 continue;
             const int px = room.r.cx();
             const int py = room.r.cy();
-            paint_rect(w.grid_for_floor(room.story), px - 1, py - 1, px + 1,
+            paint_rect(draft.grid(room.story), px - 1, py - 1, px + 1,
                        py, liquid);
         }
     }
@@ -755,7 +777,7 @@ void dress_band(GameWorld& w, const BuildPlan& plan, Layout& lay,
             for (int ly = room.r.y0 + 2; ly + 2 <= room.r.y1; ly += 4)
                 for (int lx = room.r.x0 + 2; lx + 2 <= room.r.x1; lx += 4)
                     if (s.chance_percent(30))
-                        paint(w.grid_for_floor(room.story), lx, ly,
+                        paint(draft.grid(room.story), lx, ly,
                               PIX_COLUMN1);
     }
     if (plan.band_idx == 1)
@@ -765,7 +787,7 @@ void dress_band(GameWorld& w, const BuildPlan& plan, Layout& lay,
         {
             const Room& room = lay.rooms.back();
             if (room.r.x1 - room.r.x0 >= 6 && room.r.y1 - room.r.y0 >= 6)
-                paint_rect(w.grid_for_floor(room.story), room.r.cx() - 2,
+                paint_rect(draft.grid(room.story), room.r.cx() - 2,
                            room.r.cy() - 2, room.r.cx() + 2, room.r.cy() + 2,
                            PIX_CARPET_M);
         }
@@ -774,17 +796,17 @@ void dress_band(GameWorld& w, const BuildPlan& plan, Layout& lay,
 
 // --- Pads, stairs, fall repair. -------------------------------------------------
 
-void force_ground_pad(GameWorld& w, int story, const Rect& r,
+void force_ground_pad(StackDraft& draft, int story, const Rect& r,
                       unsigned char tile)
 {
-    paint_rect(w.grid_for_floor(story), r.x0, r.y0, r.x1, r.y1, tile);
+    paint_rect(draft.grid(story), r.x0, r.y0, r.x1, r.y1, tile);
 }
 
 // Stair pads: pick the room on the UPPER story nearest the ideal quadrant
 // point, stamp 3x3 ground on both stories, stair_pair. Multi-story templates
 // repeat their skeleton per story, so the stamped pad is in carved space on
-// both floors by construction.
-void place_stairs(GameWorld& w, BuildPlan& plan, const Layout& lay)
+// both stories by construction.
+void place_stairs(StackDraft& draft, BuildPlan& plan, const Layout& lay)
 {
     for (int b = 0; b + 1 < plan.stories; ++b)
     {
@@ -840,9 +862,9 @@ void place_stairs(GameWorld& w, BuildPlan& plan, const Layout& lay)
                     break;
                 }
             const Rect pad = {ax - 1, ay - 1, ax + 1, ay + 1};
-            force_ground_pad(w, b, pad, plan.band->base_tile);
-            force_ground_pad(w, b + 1, pad, plan.band->base_tile);
-            stair_pair(w, b, ax, ay);
+            force_ground_pad(draft, b, pad, plan.band->base_tile);
+            force_ground_pad(draft, b + 1, pad, plan.band->base_tile);
+            stair_pair(draft, b, ax, ay);
             plan.stairs.push_back({b, ax, ay});
         }
     }
@@ -853,11 +875,11 @@ void place_stairs(GameWorld& w, BuildPlan& plan, const Layout& lay)
 // construction). Landings the dressing broke are re-grounded. Story 0 never
 // holds air (carve_spire paints PIX_AIR on stories >= 1 only), so every air
 // column bottoms out on a real landing cell.
-void repair_fall_landings(GameWorld& w, const BuildPlan& plan)
+void repair_fall_landings(StackDraft& draft, const BuildPlan& plan)
 {
     for (int f = 1; f < plan.stories; ++f)
     {
-        const PixieData& g = w.grid_for_floor(f);
+        const PixieData& g = draft.grid(f);
         for (int ty = 0; ty < g.h; ++ty)
             for (int tx = 0; tx < g.w; ++tx)
             {
@@ -867,16 +889,16 @@ void repair_fall_landings(GameWorld& w, const BuildPlan& plan)
                 for (int dy = -1; dy <= 1 && !entry; ++dy)
                     for (int dx = -1; dx <= 1 && !entry; ++dx)
                         if ((dx != 0 || dy != 0) &&
-                            cell_standable(w, f, tx + dx, ty + dy))
+                            cell_standable(draft, f, tx + dx, ty + dy))
                             entry = true;
                 if (!entry)
                     continue;
                 int lf = f - 1;
                 while (lf > 0 &&
-                       w.grid_for_floor(lf).data[static_cast<std::size_t>(tx + ty * g.w)] == PIX_AIR)
+                       draft.grid(lf).data[static_cast<std::size_t>(tx + ty * g.w)] == PIX_AIR)
                     --lf;
-                if (!cell_standable(w, lf, tx, ty))
-                    paint(w.grid_for_floor(lf), tx, ty, plan.band->base_tile);
+                if (!cell_standable(draft, lf, tx, ty))
+                    paint(draft.grid(lf), tx, ty, plan.band->base_tile);
             }
     }
 }
@@ -929,18 +951,17 @@ std::vector<FoePick> composition_for(const BandSpec& band, int floor_number,
 // The MAXOBS worst-case model (spec step 11): authored livings with slimes
 // counted twice (band-3 splitting), plus 8 spawned livings per generator at
 // generator_rate=400 (Frenzy). Budget <= 120 leaves 30 slots of headroom for
-// the crew and its summons under the engine's MAXOBS=150.
-int maxobs_worst_case(const GameWorld& w)
+// the crew and its summons under the engine's MAXOBS=150. Counted over every
+// story of the floor, as when the stories were the floors of one world.
+int maxobs_worst_case(const GameWorld& root)
 {
     int worst = 0;
-    for (const auto& uptr : w.oblist)
-    {
-        const walker* ob = uptr.get(); // add_ob never files a null
-        if (ob->query_order() == Order::Living)
-            worst += (ob->family() == FAMILY_SLIME) ? 2 : 1;
-        else if (ob->query_order() == Order::Generator)
+    og::mission::for_each_object(root, [&worst](walker& ob) {
+        if (ob.query_order() == Order::Living)
+            worst += (ob.family() == FAMILY_SLIME) ? 2 : 1;
+        else if (ob.query_order() == Order::Generator)
             worst += 8;
-    }
+    });
     return worst;
 }
 
@@ -948,34 +969,36 @@ constexpr int kMaxobsBudget = 120;
 
 // --- Audits (spec step 11). -------------------------------------------------------
 
-std::vector<std::string> run_audits(GameWorld& w, const BuildPlan& plan)
+// The audits walk the floor's mission: the stairs pair across the stories'
+// links, a fall line lands on the story below, the reachability walk climbs
+// the stairs.
+std::vector<std::string> run_audits(GameWorld& root)
 {
-    std::vector<std::string> errors = og::mapgen::audit_footing(w);
+    std::vector<std::string> errors = og::mapgen::audit_footing(root);
     {
-        auto e = og::mapgen::audit_stairs(w, /*require_every_boundary=*/true);
+        auto e = og::mapgen::audit_stairs(root, /*require_every_boundary=*/true);
         errors.insert(errors.end(), e.begin(), e.end());
     }
     {
-        auto e = og::mapgen::audit_fall_lines(w, /*max_fall_depth=*/4);
+        auto e = og::mapgen::audit_fall_lines(root, /*max_fall_depth=*/4);
         errors.insert(errors.end(), e.begin(), e.end());
     }
     // Reachability needs an installed GameplayContext (pathfinding + obmap),
     // and one is always installed by the time we get here: step (4)
     // place_start constructs walkers, and walker construction aborts without
     // a context (walker.cpp walker_rng), so a context-free call can never
-    // reach the audits. audit_reachability swap-restores current_game->world
-    // around its probe.
+    // reach the audits. audit_reachability hands current_game->world back
+    // as it found it after its probe.
     {
-        auto e = og::mapgen::audit_reachability(w);
+        auto e = og::mapgen::audit_reachability(root);
         errors.insert(errors.end(), e.begin(), e.end());
     }
-    const int worst = maxobs_worst_case(w);
+    const int worst = maxobs_worst_case(root);
     if (worst > kMaxobsBudget)
         errors.push_back(std::format(
             "maxobs: worst-case population {} exceeds the {} budget "
             "(Frenzy generators modeled at 8 spawns, slimes split 2x)",
             worst, kMaxobsBudget));
-    (void)plan;
     return errors;
 }
 
@@ -996,7 +1019,7 @@ TemplateId pick_template(const BandSpec& band, SeedStream& s)
     return T0_ARENA;
 }
 
-void place_squads(GameWorld& w, BuildPlan& plan, const Layout& lay,
+void place_squads(StackDraft& draft, BuildPlan& plan, const Layout& lay,
                   SeedStream& s)
 {
     const int f = plan.floor;
@@ -1049,7 +1072,7 @@ void place_squads(GameWorld& w, BuildPlan& plan, const Layout& lay,
             (roster.size() - next_foe + remaining_rooms - 1) / remaining_rooms;
         for (std::size_t k = 0; k < squad && next_foe < roster.size(); ++k)
         {
-            if (place_validated(w, plan, s, Order::Living, roster[next_foe],
+            if (place_validated(draft, plan, s, Order::Living, roster[next_foe],
                                 kFoeTeam, room.story, room.r, L,
                                 /*guard=*/true) == nullptr)
                 break;
@@ -1063,7 +1086,7 @@ void place_squads(GameWorld& w, BuildPlan& plan, const Layout& lay,
         for (int i = 0; i < p.count; ++i)
         {
             const int story = s.range(0, plan.stories - 1);
-            walker* ob = place_validated(w, plan, s, Order::Living, p.family,
+            walker* ob = place_validated(draft, plan, s, Order::Living, p.family,
                                          kFoeTeam, story, whole, L);
             if (ob != nullptr)
                 ob->set_act_type(ACT_RANDOM);
@@ -1078,7 +1101,7 @@ void place_squads(GameWorld& w, BuildPlan& plan, const Layout& lay,
             for (int i = 0; i < p.count; ++i)
             {
                 walker* ob =
-                    place_validated(w, plan, s, Order::Living, p.family,
+                    place_validated(draft, plan, s, Order::Living, p.family,
                                     kRaiderTeam, room.story, room.r, L);
                 if (ob != nullptr)
                     ob->set_act_type(ACT_RANDOM);
@@ -1092,7 +1115,7 @@ void place_squads(GameWorld& w, BuildPlan& plan, const Layout& lay,
     const Room& far_room = *order.back();
     for (int i = 0; i < elites; ++i)
     {
-        if (place_validated(w, plan, s, Order::Living, plan.band->boss_family,
+        if (place_validated(draft, plan, s, Order::Living, plan.band->boss_family,
                             kFoeTeam, far_room.story, far_room.r, L + 2,
                             /*guard=*/true) == nullptr)
             break;
@@ -1102,7 +1125,7 @@ void place_squads(GameWorld& w, BuildPlan& plan, const Layout& lay,
     // lap; the Summit boss brings a golem pair.
     if (boss_floor)
     {
-        walker* b = place_validated(w, plan, s, Order::Living,
+        walker* b = place_validated(draft, plan, s, Order::Living,
                                     plan.band->boss_family, kFoeTeam,
                                     far_room.story, far_room.r, L + 3,
                                     /*guard=*/true);
@@ -1110,7 +1133,7 @@ void place_squads(GameWorld& w, BuildPlan& plan, const Layout& lay,
             b->stats()->name = plan.band->boss_name;
         for (int k = 0; k < plan.lap; ++k)
         {
-            walker* e = place_validated(w, plan, s, Order::Living,
+            walker* e = place_validated(draft, plan, s, Order::Living,
                                         plan.band->boss_family, kFoeTeam,
                                         far_room.story, far_room.r, L + 2,
                                         /*guard=*/true);
@@ -1120,7 +1143,7 @@ void place_squads(GameWorld& w, BuildPlan& plan, const Layout& lay,
         }
         if (plan.band_idx == 5)
             for (int i = 0; i < 2; ++i)
-                (void)place_validated(w, plan, s, Order::Living, FAMILY_GOLEM,
+                (void)place_validated(draft, plan, s, Order::Living, FAMILY_GOLEM,
                                       kFoeTeam, far_room.story, far_room.r,
                                       L + 1, /*guard=*/true);
     }
@@ -1134,7 +1157,7 @@ void place_squads(GameWorld& w, BuildPlan& plan, const Layout& lay,
             continue;
         const int count = s.range(gs.count_min, gs.count_max);
         for (int i = 0; i < count; ++i)
-            if (place_validated(w, plan, s, Order::Generator, gs.family,
+            if (place_validated(draft, plan, s, Order::Generator, gs.family,
                                 kFoeTeam, gen_room.story, gen_room.r,
                                 L) == nullptr)
                 break;
@@ -1153,20 +1176,20 @@ void place_squads(GameWorld& w, BuildPlan& plan, const Layout& lay,
         const Rect clamped = {std::max(2, around.x0), std::max(2, around.y0),
                               std::min(plan.tw - 3, around.x1),
                               std::min(plan.th - 3, around.y1)};
-        if (place_validated(w, plan, s, Order::Living, FAMILY_TOWER1,
+        if (place_validated(draft, plan, s, Order::Living, FAMILY_TOWER1,
                             kFoeTeam, sc.lower_story + 1, clamped, L,
                             /*guard=*/true) != nullptr)
             --turrets;
     }
 }
 
-void place_treasures(GameWorld& w, BuildPlan& plan, const Layout& lay,
+void place_treasures(StackDraft& draft, BuildPlan& plan, const Layout& lay,
                      SeedStream& s)
 {
     const int f = plan.floor;
     const int L = foe_level_for_floor(f);
     auto drop = [&](int family, int story, const Rect& zone, int level) {
-        return place_validated(w, plan, s, Order::Treasure, family, 0, story,
+        return place_validated(draft, plan, s, Order::Treasure, family, 0, story,
                                zone, level);
     };
     // Route = rooms by distance from entry (recomputed cheaply here).
@@ -1224,7 +1247,7 @@ void place_treasures(GameWorld& w, BuildPlan& plan, const Layout& lay,
             drop(FAMILY_GOLD_BAR, vault.story, vault.r, L + 1);
         drop(FAMILY_INVULNERABLE_POTION, vault.story, vault.r, 1);
         for (int i = 0; i < 2; ++i)
-            (void)place_validated(w, plan, s, Order::Living,
+            (void)place_validated(draft, plan, s, Order::Living,
                                   plan.band->boss_family, kFoeTeam,
                                   vault.story, vault.r,
                                   foe_level_for_floor(f) + 1, /*guard=*/true);
@@ -1232,16 +1255,16 @@ void place_treasures(GameWorld& w, BuildPlan& plan, const Layout& lay,
 }
 
 // The lib scatters keep off the stair CELLS but not their 4-neighborhood
-// arrival cells; the stair audit protects the whole cross on both floors of
+// arrival cells; the stair audit protects the whole cross on both stories of
 // a pair. Sweep any blocking decor the dressing left there.
-void clear_stair_cross_blocking_decor(GameWorld& w, const BuildPlan& plan)
+void clear_stair_cross_blocking_decor(StackDraft& draft, const BuildPlan& plan)
 {
     static constexpr int kCross[5][2] = {
         {0, 0}, {0, -1}, {-1, 0}, {1, 0}, {0, 1}};
     for (const StairCell& sc : plan.stairs)
         for (const int pf : {sc.lower_story, sc.lower_story + 1})
         {
-            PixieData& dec = w.decor_for_floor(pf);
+            PixieData& dec = draft.storey(pf).decor;
             if (!dec.valid())
                 continue;
             for (const auto& off : kCross)
@@ -1256,27 +1279,27 @@ void clear_stair_cross_blocking_decor(GameWorld& w, const BuildPlan& plan)
         }
 }
 
-void scatter_dressing(GameWorld& w, const BuildPlan& plan)
+void scatter_dressing(StackDraft& draft, const BuildPlan& plan)
 {
     const std::uint32_t seed = plan.seed;
     for (int f = 0; f < plan.stories; ++f)
     {
-        scatter_litter(w, seed, f, 1, 1, plan.tw - 2, plan.th - 2, 41);
-        scatter_boulders(w, seed, f, 1, 1, plan.tw - 2, plan.th - 2, 37);
+        scatter_litter(draft, seed, f, 1, 1, plan.tw - 2, plan.th - 2, 41);
+        scatter_boulders(draft, seed, f, 1, 1, plan.tw - 2, plan.th - 2, 37);
         switch (plan.band_idx)
         {
             case 0:
-                scatter_decor(w, seed, f, 1, 1, plan.tw - 2, plan.th - 2, 23,
+                scatter_decor(draft, seed, f, 1, 1, plan.tw - 2, plan.th - 2, 23,
                               DECOR_PEBBLES, {ScatterGround::Grass});
-                scatter_decor(w, seed, f, 1, 1, plan.tw - 2, plan.th - 2, 29,
+                scatter_decor(draft, seed, f, 1, 1, plan.tw - 2, plan.th - 2, 29,
                               DECOR_SHRUB, {ScatterGround::Grass});
                 break;
             case 2:
-                scatter_decor(w, seed, f, 1, 1, plan.tw - 2, plan.th - 2, 19,
+                scatter_decor(draft, seed, f, 1, 1, plan.tw - 2, plan.th - 2, 19,
                               DECOR_BONES, {ScatterGround::DarkDirt});
                 break;
             case 5:
-                scatter_decor(w, seed, f, 1, 1, plan.tw - 2, plan.th - 2, 27,
+                scatter_decor(draft, seed, f, 1, 1, plan.tw - 2, plan.th - 2, 27,
                               DECOR_PEBBLES, {ScatterGround::Snow});
                 break;
             default:
@@ -1332,13 +1355,30 @@ int lap_for_floor(int floor_number)
     return (floor_number - 1) / 30;
 }
 
+// The numbers of the floors up to the last stay apart: no entry level number
+// is an interior level's, and no interior level of a floor runs into the band
+// reserved for the interior levels of imported files.
+static_assert(og::kTowerGateLevel + kTowerLastFloor == 9999 &&
+                  og::kTowerGateLevel + kTowerLastFloor < storey_level(1, 1),
+              "a tower entry level number runs into the interior levels");
+static_assert(storey_level(kTowerLastFloor, kTowerUpperStoreys) <
+                  kImportedInteriorLevelFirst,
+              "a tower interior level number runs into the reserved band");
+
+bool delete_upper_storey_files(int floor_number)
+{
+    bool removed_any = false;
+    for (int storey = 1; storey <= kTowerUpperStoreys; ++storey)
+        removed_any = og::data::delete_tower_floor_files(
+                          storey_level(floor_number, storey)) ||
+                      removed_any;
+    return removed_any;
+}
+
 // --- The build. -----------------------------------------------------------------------
 
-std::vector<std::string> build_tower_floor(GameWorld& world,
-                                           std::list<std::string>& description,
-                                           std::uint32_t run_seed,
-                                           int floor_number,
-                                           int attempt)
+TowerFloorBuild build_tower_floor(std::uint32_t run_seed, int floor_number,
+                                  int attempt)
 {
     BuildPlan plan;
     plan.floor = floor_number;
@@ -1351,10 +1391,12 @@ std::vector<std::string> build_tower_floor(GameWorld& world,
     plan.tw = plan.band->tw;
     plan.th = plan.band->th;
 
-    // (1) Streams + picks. The scratch world's own SimRandom (smoothing)
-    // reruns from the same seed too.
-    world.rng_.state_ = plan.seed;
-    wire_entity_services(world);
+    // (1) Streams + picks. The stories make their entities through the
+    // services' entity services, and their SimRandom (smoothing) reruns from
+    // the same seed too.
+    GameWorld services(plan.seed);
+    wire_entity_services(services);
+    StackDraft draft(services);
     SeedStream s(plan.seed, /*salt=*/7u);
 
     plan.stories = s.range(plan.band->stories_min, plan.band->stories_max);
@@ -1375,49 +1417,49 @@ std::vector<std::string> build_tower_floor(GameWorld& world,
             plan.ambush_posture = true;
     }
 
-    // (2) World bootstrap + band base + template carve.
-    og::mapgen::init_world(world, plan.stories, plan.tw, plan.th);
+    // (2) Story bootstrap (one level each) + band base + template carve.
+    og::mapgen::init_world(draft, plan.stories, plan.tw, plan.th);
     for (int f = 0; f < plan.stories; ++f)
-        paint_rect(world.grid_for_floor(f), 0, 0, plan.tw - 1, plan.th - 1,
+        paint_rect(draft.grid(f), 0, 0, plan.tw - 1, plan.th - 1,
                    plan.band->base_tile);
 
     Layout lay;
     switch (plan.tmpl)
     {
         case T0_ARENA:
-            carve_open(world, plan, lay, s, /*courtyard=*/false);
+            carve_open(draft, plan, lay, s, /*courtyard=*/false);
             break;
         case T1_COURTYARD:
-            carve_open(world, plan, lay, s, /*courtyard=*/true);
+            carve_open(draft, plan, lay, s, /*courtyard=*/true);
             break;
         case T2_HALLS:
-            carve_halls(world, plan, lay, s, /*vault=*/false);
+            carve_halls(draft, plan, lay, s, /*vault=*/false);
             break;
         case T3_WARREN:
-            carve_warren(world, plan, lay, s);
+            carve_warren(draft, plan, lay, s);
             break;
         case T4_SPIRE:
-            carve_spire(world, plan, lay, s,
+            carve_spire(draft, plan, lay, s,
                         /*air_rings=*/plan.band_idx == 3);
             break;
         case T5_MOAT:
-            carve_moat(world, plan, lay, s);
+            carve_moat(draft, plan, lay, s);
             break;
         case T6_VAULT:
-            carve_halls(world, plan, lay, s, /*vault=*/true);
+            carve_halls(draft, plan, lay, s, /*vault=*/true);
             break;
         default:
-            carve_open(world, plan, lay, s, /*courtyard=*/false);
+            carve_open(draft, plan, lay, s, /*courtyard=*/false);
             break;
     }
     if (attempt < 3) // the fallback arena stays undressed (audit-clean)
-        dress_band(world, plan, lay, s);
+        dress_band(draft, plan, lay, s);
 
     // Entry pad: story 0, SW, forced ground. Every template's story 0
     // either is full ground or (the warren) carves its entry chamber
     // overlapping this rect, so the pad always joins the walkable graph.
     plan.entry = {3, plan.th - 9, 14, plan.th - 4};
-    force_ground_pad(world, 0, plan.entry, plan.band->base_tile);
+    force_ground_pad(draft, 0, plan.entry, plan.band->base_tile);
     // Exit pad: derived from the top story's room nearest the NE ideal —
     // NOT a fixed rect: on a spire story a fixed NE pad would float in the
     // open air beyond the platform.
@@ -1444,29 +1486,29 @@ std::vector<std::string> build_tower_floor(GameWorld& world,
         plan.exit_pad = {std::max(rr.x0 + 1, rr.x1 - 4), rr.y0 + 1,
                          rr.x1 - 1, std::min(rr.y1 - 1, rr.y0 + 4)};
     }
-    force_ground_pad(world, top, plan.exit_pad, plan.band->base_tile);
+    force_ground_pad(draft, top, plan.exit_pad, plan.band->base_tile);
 
-    // (3) Stairs, then the genre smoother (scratch-world rng only), then the
-    // fall-landing repair over whatever the dressing did.
-    place_stairs(world, plan, lay);
-    og::mapgen::smooth_world(world);
-    repair_fall_landings(world, plan);
+    // (3) Stairs, then the genre smoother (the first story's rng only), then
+    // the fall-landing repair over whatever the dressing did.
+    place_stairs(draft, plan, lay);
+    og::mapgen::smooth_world(draft);
+    repair_fall_landings(draft, plan);
 
     // (4) Start markers: LEAD FIRST (deploy consumes markers in oblist
     // order), 2x2 footprints on a 2-tile grid inside the forced pad.
     for (int i = 0; i < 10; ++i)
-        place_start(world, 0, 4 + (i % 5) * 2, plan.th - 8 + (i / 5) * 2);
+        place_start(draft, 0, 4 + (i % 5) * 2, plan.th - 8 + (i / 5) * 2);
 
     // (5)(6) Squads, elites, boss, generators, turrets.
-    place_squads(world, plan, lay, s);
+    place_squads(draft, plan, lay, s);
 
     // (7) Treasure economy.
-    place_treasures(world, plan, lay, s);
+    place_treasures(draft, plan, lay, s);
 
     // (8) Scatter dressing (position-hash streams; entity/stair/fall-safe),
     // then sweep blocking decor off the stair-cross arrival cells.
-    scatter_dressing(world, plan);
-    clear_stair_cross_blocking_decor(world, plan);
+    scatter_dressing(draft, plan);
+    clear_stair_cross_blocking_decor(draft, plan);
 
     // (9) The exit: top story, far quadrant, destination id+1.
     {
@@ -1474,19 +1516,21 @@ std::vector<std::string> build_tower_floor(GameWorld& world,
         int ty = plan.exit_pad.cy();
         int fx = 0;
         int fy = 0;
-        if (find_spot(world, plan, s, top, plan.exit_pad, fx, fy))
+        if (find_spot(draft, plan, s, top, plan.exit_pad, fx, fy))
         {
             tx = fx;
             ty = fy;
         }
-        place_exit(world, top, tx, ty,
+        place_exit(draft, top, tx, ty,
                    og::kTowerGateLevel + floor_number + 1);
     }
-    world.type = static_cast<char>(
+    // (10) Identity, title, briefing, par/limit; the stories become the
+    // floor's mission: the first story (it holds every start marker) the
+    // entry level kTowerGateLevel + N, the stories above it interior levels
+    // (storey_level).
+    og::mapgen::StackHeader header;
+    header.type = static_cast<char>(
         SCEN_TYPE_TOWER | (plan.open_stairs ? SCEN_TYPE_CAN_EXIT : 0));
-
-    // (10) Identity, title, briefing, par/limit.
-    world.id = og::kTowerGateLevel + floor_number;
     // "Floor " + the longest int ("-2147483648", digits10 + 2 chars) fits
     // the .fss 30-char title field.
     static_assert(std::string_view("Floor ").size() +
@@ -1494,21 +1538,48 @@ std::vector<std::string> build_tower_floor(GameWorld& world,
                               std::numeric_limits<int>::digits10 + 2) <=
                       30,
                   "a tower floor title can overflow the 30-char field");
-    world.title = std::format("Floor {}", floor_number);
-    description.clear();
-    description.push_back(plan.band->briefing1);
+    header.title = std::format("Floor {}", floor_number);
+    TowerFloorBuild build;
+    build.description.push_back(plan.band->briefing1);
     if (plan.band->briefing2 != nullptr)
-        description.push_back(plan.band->briefing2);
+        build.description.push_back(plan.band->briefing2);
     if (plan.open_stairs)
-        description.push_back(kOpenStairsLine);
-    world.time_bonus_limit = static_cast<short>(
+        build.description.push_back(kOpenStairsLine);
+    header.time_bonus_limit = static_cast<short>(
         2600 + 300 * plan.stories + 12 * foe_count_for_floor(floor_number));
-    world.par_value =
+    header.par_value =
         static_cast<short>(4 + 2 * plan.band_idx + 3 * plan.lap);
+    build.root = og::mapgen::assemble_draft(
+        draft, og::kTowerGateLevel + floor_number,
+        [floor_number](int storey) { return storey_level(floor_number, storey); },
+        header);
 
     // (11) Audits.
-    return run_audits(world, plan);
+    build.audit_failures = run_audits(*build.root);
+    return build;
 }
+
+namespace {
+
+// Every level of the floor's mission, the entry level first with the floor's
+// briefing, each under its own number. False at the first level that could
+// not be written (`err` says why).
+bool write_floor(GameWorld& root, const std::list<std::string>& description,
+                 og::data::LevelFileIoError* err)
+{
+    for (int index = 0; index < og::mission::level_count(root); ++index)
+    {
+        GameWorld& level = *og::mission::level_at(root, index);
+        og::data::LevelFileMetadata metadata;
+        if (index == 0)
+            metadata.description = description;
+        if (!og::data::save_level_to_user_dir(level, level.id, metadata, err))
+            return false;
+    }
+    return true;
+}
+
+} // namespace
 
 TowerFloorReport generate_tower_floor_to_user_dir(std::uint32_t run_seed,
                                                   int floor_number)
@@ -1516,28 +1587,33 @@ TowerFloorReport generate_tower_floor_to_user_dir(std::uint32_t run_seed,
     TowerFloorReport report;
     report.floor_number = floor_number;
     report.run_seed = run_seed;
+    if (floor_number > kTowerLastFloor)
+    {
+        Log("tower_floor_gen: floor {} lies above the last floor {}; not "
+            "written\n",
+            floor_number, kTowerLastFloor);
+        return report;
+    }
     for (int attempt = 0; attempt < 4; ++attempt)
     {
-        GameWorld world(0);
-        std::list<std::string> description;
-        std::vector<std::string> failures =
-            build_tower_floor(world, description, run_seed, floor_number,
-                              attempt);
+        TowerFloorBuild build =
+            build_tower_floor(run_seed, floor_number, attempt);
         report.attempts = attempt + 1;
         report.used_fallback = (attempt == 3);
-        if (!failures.empty() && attempt < 3)
+        if (!build.audit_failures.empty() && attempt < 3)
         {
-            for (const std::string& e : failures)
+            for (const std::string& e : build.audit_failures)
                 Log("tower_floor_gen: floor {} attempt {}: {}\n",
                     floor_number, attempt + 1, e);
             continue; // salted reroll
         }
-        report.audit_failures = std::move(failures);
-        og::data::LevelFileMetadata metadata;
-        metadata.description = description;
+        report.audit_failures = std::move(build.audit_failures);
+        // The storeys an earlier build left go first: should the write fail
+        // part way, the new entry level must not link to one of them (it
+        // would read as a whole floor and never be generated again).
+        (void)delete_upper_storey_files(floor_number);
         og::data::LevelFileIoError err = og::data::LevelFileIoError::None;
-        report.written = og::data::save_level_to_user_dir(
-            world, og::kTowerGateLevel + floor_number, metadata, &err);
+        report.written = write_floor(*build.root, build.description, &err);
         if (!report.written)
             Log("tower_floor_gen: floor {} write failed (err {})\n",
                 floor_number, static_cast<int>(err));

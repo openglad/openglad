@@ -79,6 +79,18 @@ std::uint32_t draw_run_seed()
     return static_cast<std::uint32_t>(rd());
 }
 
+// Removes every file floor N of an earlier run may have left: its entry
+// level with every level the entry's stack links reach, and the levels
+// numbered as its upper storeys, which an entry level that is gone or torn
+// no longer names. True when anything was removed.
+bool delete_floor_files(int floor_number)
+{
+    const bool entry = og::data::delete_tower_floor_files(
+        og::kTowerGateLevel + floor_number);
+    const bool storeys = og::tower::delete_upper_storey_files(floor_number);
+    return entry || storeys;
+}
+
 // Regenerate floor N's files from (seed, N) unless they already exist.
 // True when the files are present afterwards.
 bool ensure_floor_files(std::uint32_t run_seed, int floor_number)
@@ -117,14 +129,15 @@ public:
         if (save.scen_num <= og::kTowerGateLevel)
         {
             // Fresh run at the Gate: new seed, prune stale floors (they are
-            // contiguous — stop at the first miss), prefetch floor 1. A
-            // failed floor-1 write VETOES the GO: the Gate would win into a
-            // held cursor and the player would replay the Gate believing
-            // it's Floor 1 — fail at GO time instead, where the picker can
-            // say so.
+            // contiguous — stop at the first floor that left nothing; each
+            // floor goes with the levels of its upper stories, even when its
+            // entry level is torn), prefetch floor 1. A failed floor-1 write
+            // VETOES the GO: the Gate would win into a held cursor and the
+            // player would replay the Gate believing it's Floor 1 — fail at
+            // GO time instead, where the picker can say so.
             save.tower_run_seed = draw_run_seed();
-            for (int id = og::kTowerFirstFloorLevel;
-                 og::data::delete_tower_floor_files(id); ++id)
+            for (int floor = og::kTowerFirstFloorLevel - og::kTowerGateLevel;
+                 delete_floor_files(floor); ++floor)
             {
             }
             if (!ensure_floor_files(save.tower_run_seed, 1))

@@ -38,6 +38,7 @@
  * (at your option) any later version.
  */
 #include <openglad/core/tower_constants.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/resources/level_file_io.h>
 #include <openglad/resources/mapgen/tower_floor_gen.h>
 
@@ -86,19 +87,17 @@ void prune_all_floors()
         (void)og::data::delete_tower_floor_files(id);
 }
 
-// The foes the generator placed: tower posts climb on teams 2/3 (never the
-// hold-post teams 0/1) — the same census test_tower_floor_gen.cpp pins.
+// The foes the generator placed, on every story of the floor (every level
+// of its mission): tower posts climb on teams 2/3 (never the hold-post teams
+// 0/1) — the same census test_tower_floor_gen.cpp pins.
 int placed_foes(GameWorld& world)
 {
     int n = 0;
-    for (const auto& uptr : world.oblist)
-    {
-        const walker* const w = uptr.get();
-        if (w != nullptr && !w->dead() &&
-            w->query_order() == Order::Living &&
-            (w->team_num() == 2 || w->team_num() == 3))
+    og::mission::for_each_object(world, [&n](walker& w) {
+        if (!w.dead() && w.query_order() == Order::Living &&
+            (w.team_num() == 2 || w.team_num() == 3))
             ++n;
-    }
+    });
     return n;
 }
 

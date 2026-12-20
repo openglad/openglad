@@ -9,7 +9,8 @@
  * search path and a shipped floor file would shadow — and freeze — every
  * generated run (a unit test on the zip member list enforces this too).
  * Generated floors are written at run time to <user_path>/scen + pix by
- * og::tower::generate_tower_floor_to_user_dir.
+ * og::tower::generate_tower_floor_to_user_dir (a floor of several stories
+ * as the levels of one mission).
  *
  * SDL-free; mirrors tools/concept_mapgen (headless platform glue, zips a
  * campaign package, mounts it, self-checks the level by reloading it).
@@ -30,6 +31,7 @@
 #include <openglad/core/util.h>
 #include <openglad/gameplay/families/family_registries.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/interface/level_runtime_data.h>
@@ -128,7 +130,6 @@ walker* place(GameWorld& world, Order order, int family, int team, int tx,
                          static_cast<int>(order), family));
         return nullptr;
     }
-    w->set_floor(0);
     w->setxy(static_cast<short>(tx * GRID_SIZE),
              static_cast<short>(ty * GRID_SIZE));
     w->set_team_num(static_cast<unsigned char>(team));
@@ -279,9 +280,9 @@ void self_check_gate()
         return;
     }
     GameWorld& world = level.world();
-    if (world.floor_count() != 1)
-        fail(std::format("self-check: Gate floor_count {} != 1",
-                         world.floor_count()));
+    if (og::mission::level_count(world) != 1 || og::mission::has_stack_link(world))
+        fail(std::format("self-check: the Gate must be one level, found a "
+                         "mission of {}", og::mission::level_count(world)));
     if (world.title != "The Gate")
         fail(std::format("self-check: title '{}' != 'The Gate'", world.title));
     if ((world.type & GameWorld::TYPE_TOWER) == 0)

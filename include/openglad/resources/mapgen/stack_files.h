@@ -15,6 +15,7 @@
  */
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -45,7 +46,17 @@ struct StackHeader
 };
 
 // Makes the draft's storeys a mission (og::mission::assemble_stack: the entry
-// takes `entry_number`, the k-th other storey
+// takes `entry_number`, the k-th other storey interior_number(k)) and gives
+// its levels what the header says: every level the type, the par and the time
+// limit, the entry level the title, the k-th interior level its own title
+// (StackHeader::title). Writes nothing. A draft of one storey comes back the
+// lone level it is. The draft is left with no storeys.
+[[nodiscard]] std::unique_ptr<GameWorld> assemble_draft(
+    StackDraft& draft, int entry_number,
+    const std::function<int(int)>& interior_number, const StackHeader& header);
+
+// Makes the draft's storeys a mission numbered the shipped way
+// (assemble_draft, the k-th interior level
 // shipped_interior_number(entry_number, k)) and writes every level, entry
 // first, the way the level editor saves one (og::data::save_level:
 // temp/scen/scen<N>.fss, temp/pix/<grid>.png and the decor plane beside it),
