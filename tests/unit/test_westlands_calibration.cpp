@@ -47,6 +47,8 @@
 #include <format>
 #include <iterator>
 #include <cstdlib>
+#include <map>
+#include <string>
 #include <vector>
 
 namespace {
@@ -157,6 +159,126 @@ void check_curve_partition(std::size_t partition)
     }
 }
 } // namespace
+
+// ---------------------------------------------------------------------------
+// The measured battle fields what the game fields. Every host scales the
+// walkers each level of a mission placed once after the load
+// (og::mission::scale_placed_walkers), so a foe asleep in an interior level
+// has its full hit points when the company walks in. The crew deploy of the
+// calibration battles must do the same, or every survivor count of a mission
+// of several levels is measured against a weaker host than the player meets.
+// ---------------------------------------------------------------------------
+namespace {
+
+struct PlacedStats
+{
+    int level_index = 0;
+    float max_hitpoints = 0.0f;
+    float hitpoints = 0.0f;
+    float damage = 0.0f;
+    float armor = 0.0f;
+};
+
+// Every live Living and generator of every level of `world`'s mission, by
+// entity id.
+std::map<std::uint32_t, PlacedStats> placed_stats(GameWorld& world)
+{
+    std::map<std::uint32_t, PlacedStats> out;
+    for (int index = 0; index < og::mission::level_count(world); ++index)
+    {
+        GameWorld* level = og::mission::level_at(world, index);
+        if (level == nullptr)
+            continue;
+        for (const auto& uptr : level->oblist)
+        {
+            const walker* w = uptr.get();
+            if (w == nullptr || w->dead() ||
+                (w->query_order() != Order::Living &&
+                 w->query_order() != Order::Generator))
+                continue;
+            out[w->entity_id()] = PlacedStats{
+                index, w->stats()->max_hitpoints(), w->stats()->hitpoints(),
+                w->damage(), w->stats()->armor()};
+        }
+    }
+    return out;
+}
+
+enum class Scaling
+{
+    None,     // as the file placed them
+    GameLoad, // the pass every host runs after a load
+    CrewDeploy, // the calibration battles' deploy
+};
+
+std::map<std::uint32_t, PlacedStats> mission_after(int level_id, Scaling how,
+                                                   int crew_level)
+{
+    westlands_fixture::LoadedWestlandsLevel fx(
+        level_id, 42u, westlands_fixture::calibration_settings());
+    EXPECT_TRUE(fx.loaded);
+    if (!fx.loaded)
+        return {};
+    GameWorld& world = fx.world();
+    if (how == Scaling::GameLoad)
+        og::mission::scale_placed_walkers(world);
+    std::map<std::uint32_t, PlacedStats> placed = placed_stats(world);
+    if (how == Scaling::CrewDeploy)
+    {
+        const std::vector<walker*> crew = westlands_fixture::deploy_crew(
+            fx.level, world, {FAMILY_SOLDIER, FAMILY_ELF}, crew_level);
+        EXPECT_EQ(2u, crew.size());
+        placed = placed_stats(world);
+        for (const walker* member : crew)
+            if (member != nullptr)
+                placed.erase(member->entity_id());
+    }
+    return placed;
+}
+
+} // namespace
+
+TEST_F(WestlandsCampaignTest, the_measured_company_meets_every_level_scaled_as_the_game_loads_it)
+{
+    int interior_walkers = 0;
+    int interior_raised = 0;
+    for (const CurveLevel& lvl : kCurve)
+    {
+        SCOPED_TRACE("scen" + std::to_string(lvl.level_id));
+        const auto as_placed = mission_after(lvl.level_id, Scaling::None, 0);
+        const auto game = mission_after(lvl.level_id, Scaling::GameLoad, 0);
+        const auto deployed =
+            mission_after(lvl.level_id, Scaling::CrewDeploy, lvl.crew_level);
+        ASSERT_FALSE(game.empty()) << "the mission fields no army";
+        ASSERT_EQ(game.size(), deployed.size())
+            << "the deploy changed which walkers the mission holds";
+        for (const auto& [id, want] : game)
+        {
+            SCOPED_TRACE("entity " + std::to_string(id) + " in level index " +
+                         std::to_string(want.level_index));
+            const auto got = deployed.find(id);
+            ASSERT_NE(deployed.end(), got);
+            EXPECT_EQ(want.level_index, got->second.level_index);
+            EXPECT_EQ(want.max_hitpoints, got->second.max_hitpoints);
+            EXPECT_EQ(want.hitpoints, got->second.hitpoints);
+            EXPECT_EQ(want.damage, got->second.damage);
+            EXPECT_EQ(want.armor, got->second.armor);
+            if (want.level_index == 0)
+                continue;
+            ++interior_walkers;
+            const auto raw = as_placed.find(id);
+            ASSERT_NE(as_placed.end(), raw);
+            if (want.max_hitpoints != raw->second.max_hitpoints)
+                ++interior_raised;
+        }
+    }
+    // The comparison reaches the sleeping levels and their walkers really
+    // take a level there: neither side of it is an unscaled world.
+    EXPECT_GT(interior_walkers, 0)
+        << "no mission of the curve places a walker in an interior level";
+    EXPECT_GT(interior_raised, 0)
+        << "the game's load scaled no walker of an interior level";
+}
 
 TEST_F(WestlandsCampaignTest, curve_levels_load_field_an_army_and_fight_at_600_ticks)
 {
