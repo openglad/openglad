@@ -270,8 +270,10 @@ end
 -- Lua may make, modes.md §4.9-D3, matching the C++ place_at_anchor
 -- fallback chain). In a mission an anchor may stand in another level than
 -- the walker: the walker is sent there unprobed (w:send_to_level), and the
--- move between levels finds it the nearest clear spot; in a lone level
--- every anchor is the walker's own and the probes are those of old.
+-- move between levels finds it the nearest clear spot; when nothing within
+-- four rings is clear the move is refused and the walker stays where it
+-- was (no flag-home fallback, no teleport). In a lone level every anchor is
+-- the walker's own and the probes are those of old.
 local function place_at_anchor(w, team, allow_teleport)
   local final_x = -1
   local final_y = 0

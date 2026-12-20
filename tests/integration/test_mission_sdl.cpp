@@ -202,15 +202,21 @@ std::string glide_traces()
     return out;
 }
 
-// The hit point bars one pane draws when it is drawn again.
+// The hit point bars one pane draws when it is drawn again. The traces before
+// it stay in the buffer, for a check of the whole walk.
 int bars_drawn(viewscreen& pane)
 {
-    trace_clear();
+    std::size_t from = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_trace_mutex);
+        from = g_trace_buffer.size();
+    }
     pane.redraw(&og::runtime::current_session->myscreen_->level_runtime_data(), false);
     std::lock_guard<std::mutex> lock(g_trace_mutex);
     int bars = 0;
-    for (const TraceEntry& entry : g_trace_buffer)
+    for (std::size_t i = from; i < g_trace_buffer.size(); ++i)
     {
+        const TraceEntry& entry = g_trace_buffer[i];
         if (entry.category == "hp_bar" && entry.message.rfind("draw ", 0) == 0)
             ++bars;
     }
@@ -574,13 +580,15 @@ TEST_F(SdlMission, a_tile_damaged_in_an_interior_level_is_damaged_there_on_the_d
 // second pane, whose hero stayed,
 // draws the entry level. A wounded foe sent up the stair after the hero is
 // drawn on the pane that shows the level above and not on the other, and on
-// both once the second hero has followed it up. No guy goes missing and no
-// damage number loses its owner on the way.
+// both once the second hero, set on the stair, has been carried up after it.
+// The foe strikes a hero there. No guy goes missing and no damage number
+// loses its owner on the way.
 // Breaks: the root's tick running the entry level alone (the move the stair
 // asks for is never applied); a pane drawing the entry level whatever level
 // holds its character (viewscreen::shown_level); the display reading a stair
 // step between levels only from the cell the walker was last seen on (the
-// pane cuts).
+// pane cuts); the display attaching a damage number to an owner of its entry
+// level only (the hit's number is dropped as having no owner).
 TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
 {
     live_game::build_save(&scr(), "gladiator", kEntry, 2,
@@ -615,11 +623,19 @@ TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
     // The first player walks onto the up stair from the cell beside it.
     put_on_cell(*server, authority, *hero, kStairUpX - 1, kStairUpY);
     ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    // The frames a hero walking from the cell beside the stair takes to
+    // reach it (measured): the stair carries it the tick its step gets there.
+    constexpr int kStepsOntoTheStair = 0;
+    // A damage number the display could not attach to its owner, latched
+    // before each clear of the traces and read at the end.
+    bool owner_lost = trace_contains("damage_numbers", "drop unknown owner");
     trace_clear();
     int frames = walk_right_until(
         st, 0, [&] { return og::mission::level_of(*hero) == &above; }, 20);
     ASSERT_FALSE(HasFatalFailure());
     ASSERT_EQ(&above, og::mission::level_of(*hero)) << "after " << frames << " frames";
+    EXPECT_EQ(kStepsOntoTheStair, frames)
+        << "the stair takes the hero the tick its step reaches it";
     EXPECT_EQ(std::make_pair(kStairUpX, kStairUpY), centre(*hero));
     EXPECT_TRUE(hero->stair_latched_on(kStairUpX, kStairUpY));
 
@@ -679,14 +695,30 @@ TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
         ++frames;
     }
     ASSERT_EQ(&above, og::mission::level_of(*other)) << "after " << frames << " frames";
+    EXPECT_LE(frames, 2) << "a seated hero set on the stair is carried at once";
     ASSERT_NO_FATAL_FAILURE(play_frame(st));
     EXPECT_EQ(og::mission::index_of(*shown_above), second->shown_level_);
     EXPECT_EQ(1, bars_drawn(*first));
     EXPECT_EQ(1, bars_drawn(*second)) << "both panes show the level above, and the foe in it";
 
+    // The foe strikes a hero in the level above; the hit's damage number
+    // reaches the display, which finds its owner in its own level above.
+    const auto struck = [&] {
+        return hero->stats()->hitpoints() < 30000.0f || other->stats()->hitpoints() < 30000.0f;
+    };
+    frames = 0;
+    while (!struck() && frames < 90)
+    {
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
+        ++frames;
+    }
+    ASSERT_TRUE(struck()) << "after " << frames << " frames";
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
+
     const std::string err = captured.take();
     EXPECT_EQ(std::string::npos, err.find("apply_snapshot: missing guy")) << err;
-    EXPECT_FALSE(trace_contains("damage_numbers", "drop unknown owner"));
+    owner_lost = owner_lost || trace_contains("damage_numbers", "drop unknown owner");
+    EXPECT_FALSE(owner_lost) << "a damage number lost its owner on the way";
 
     scr().world().end = 0;
     og::runtime::clear_local_transport_shadow(session);

@@ -10,6 +10,7 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/lobby_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/replay.h>
 #include <openglad/gameplay/respawn/respawn_state.h>
@@ -89,6 +90,21 @@ void set_hud_text(std::array<char, og::sim::kModeHudTextBytes>& dst,
 {
     dst.fill('\0');
     std::strncpy(dst.data(), text, dst.size() - 1);
+}
+
+// Makes the world the root of a mission of `count` more levels, empty, of
+// the default grid size and numbered after it, so that an anchor may name
+// any of the levels 1 to `count`.
+void give_levels(GameWorld& world, int count)
+{
+    for (int k = 1; k <= count; ++k)
+    {
+        auto level = std::make_unique<GameWorld>(static_cast<std::uint32_t>(k) * 977u);
+        level->clear();
+        level->create_new_grid();
+        level->id = static_cast<short>(world.id + k);
+        ASSERT_NE(nullptr, og::mission::make_root(world).add_level(std::move(level)));
+    }
 }
 
 // Fills every RespawnState field (full anchors and respawn queue), every
@@ -352,11 +368,14 @@ constexpr std::size_t kFirstCameraStyleOffset = 490;
 
 // --- Capture / serialize / apply round trip -------------------------------
 
+// Both ends are missions of six levels: the populated anchors name levels 1
+// to 5, and an apply keeps only an anchor of a level its mission holds.
 TEST(ModeSnapshot, full_state_survives_capture_serialize_apply_round_trip)
 {
     std::vector<std::uint8_t> bytes;
     {
         ModeWorld source;
+        ASSERT_NO_FATAL_FAILURE(give_levels(source.world(), 5));
         populate_full_mode_state(source.world());
         source.spawn_living(FAMILY_SOLDIER, 0, 160, 160);
 
@@ -378,7 +397,8 @@ TEST(ModeSnapshot, full_state_survives_capture_serialize_apply_round_trip)
     const og::sim::WorldSnapshot decoded =
         og::sim::deserialize_snapshot(bytes);
     ModeWorld target;
-    og::sim::apply_snapshot(target.world(), decoded);
+    ASSERT_NO_FATAL_FAILURE(give_levels(target.world(), 5));
+    ASSERT_TRUE(og::sim::apply_snapshot(target.world(), decoded));
     expect_snapshot_matches_world(decoded, target.world());
 }
 

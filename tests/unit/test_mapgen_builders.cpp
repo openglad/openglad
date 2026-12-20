@@ -615,6 +615,25 @@ TEST(MapgenAudits, stair_alignment_and_clearance)
     EXPECT_TRUE(audit_stairs(w, true).empty())
         << join_errors(audit_stairs(w, true));
 
+    // ...but not on the stair itself, on either floor: the stair would carry
+    // it off at once.
+    const short post_x = guard_post->xpos();
+    const short post_y = guard_post->ypos();
+    guard_post->setxy(post_x, static_cast<short>(post_y + GRID_SIZE));
+    EXPECT_TRUE(any_error_contains(
+        audit_stairs(w, true), "living family " + std::to_string(FAMILY_SOLDIER) +
+                                   " placed on stair cell (5, 5) floor 0 would be carried off it"))
+        << join_errors(audit_stairs(w, true));
+    walker* upstairs = place_living(w, FAMILY_SOLDIER, 2, 1, 5, 5, 1);
+    ASSERT_NE(upstairs, nullptr);
+    EXPECT_TRUE(any_error_contains(audit_stairs(w, true),
+                                   "placed on stair cell (5, 5) floor 1 would be carried off it"))
+        << join_errors(audit_stairs(w, true));
+    upstairs->set_dead(1);  // a corpse stays where it lies
+    guard_post->setxy(post_x, post_y);
+    EXPECT_TRUE(audit_stairs(w, true).empty())
+        << join_errors(audit_stairs(w, true));
+
     // Blocking decor on an arrival cell (either floor of the pair).
     ASSERT_TRUE(paint_decor(w, 1, 4, 5, DECOR_BOULDER_1));
     EXPECT_TRUE(any_error_contains(audit_stairs(w, true), "blocking decor"));
@@ -1650,6 +1669,16 @@ TEST(MapgenMissionAudits, the_audits_follow_a_links_offset_and_name_levels)
     const std::vector<std::string> cut_off = audit_reachability(upper);
     ASSERT_EQ(1u, cut_off.size()) << join_errors(cut_off);
     EXPECT_NE(std::string::npos, cut_off.front().find("at tile (1, 8) level 51 is unreachable"));
+
+    // A living placed on the lower level's stair, which leads up to the
+    // upper level, is carried off it at once.
+    {
+        CurrentWorld at(lower);
+        ASSERT_NE(nullptr, place_living(lower, FAMILY_SOLDIER, 2, 0, 3, 5, 1));
+    }
+    EXPECT_TRUE(any_error_contains(audit_stairs(upper, true),
+                                   "placed on stair cell (3, 5) level 51 would be carried off it"))
+        << join_errors(audit_stairs(upper, true));
 }
 
 TEST(MapgenMissionAudits, the_walk_goes_through_an_exit_pad_into_another_level)

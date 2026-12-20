@@ -20,6 +20,7 @@
 
 #include <openglad/core/constants.h>
 #include <openglad/core/order.h>
+#include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
@@ -1285,5 +1286,54 @@ TEST_F(MissionScripts, lineup_places_a_walker_at_an_anchor_in_another_level)
     EXPECT_EQ(&second, og::mission::level_of(*runner)) << "moved with the next tick's moves";
     EXPECT_EQ(160, runner->xpos());
     EXPECT_EQ(160, runner->ypos());
+    EXPECT_TRUE(root().scripts().host().errors().empty()) << vm_errors();
+}
+
+// The placement cannot probe an anchor of another level (the walker's handle
+// reads as gone there), so it answers true once the move is queued. When
+// nothing within four rings of that anchor is clear, the move is refused with
+// the next tick's moves and the walker stays where it was: no ring walk and no
+// teleport follow, even for a placement that allows the teleport.
+// Break: a refused move between levels of a script retried, or the walker set
+// on the anchor's spot in its own level.
+TEST_F(MissionScripts, a_refused_move_to_an_anchor_in_another_level_leaves_the_walker_where_it_was)
+{
+    og::test::mount_core_pack();
+    walker* runner = spawn(root(), 1, 400, 400);
+    runner->set_act_type(ACT_CONTROL);  // it stands where it is put
+    GameWorld& second = add_level(2);
+    std::fill(second.grid.data.get(),
+              second.grid.data.get() + static_cast<std::size_t>(second.grid.w) * second.grid.h,
+              static_cast<unsigned char>(PIX_WALL2));
+    spawn(second, 1, 160, 160, Order::Special, FAMILY_RESERVED_TEAM);
+    og::sim::respawn_scan_anchors(root());
+    ASSERT_EQ(1, root().respawn.anchor_count[1]);
+    lua("local lineup = og.use('core:lineup')\n"
+        "local done = false\n"
+        "og.register_level_hooks(1, {\n"
+        "  on_tick = function(level, tick)\n"
+        "    if done then return end\n"
+        "    done = true\n"
+        "    local obs = og.oblist()\n"
+        "    local w = nil\n"
+        "    for i = 1, #obs do\n"
+        "      if obs[i]:xpos() == 400 and obs[i]:ypos() == 400 then w = obs[i] end\n"
+        "    end\n"
+        "    og.log('sent', lineup.place_at_anchor(w, 1, 20, true), w:xpos(), w:ypos(),\n"
+        "           w:level_id())\n"
+        "  end,\n"
+        "})\n");
+
+    dispatch_entry_tick();
+    EXPECT_TRUE(contains(vm_log(), "sent\ttrue\t400\t400\t1")) << join(vm_log()) << vm_errors();
+
+    tick();
+    EXPECT_EQ(og::mission::TransferOutcome::Refused,
+              mission().last_outcome(runner->entity_id()));
+    EXPECT_EQ(&root(), og::mission::level_of(*runner)) << "the move was refused";
+    EXPECT_EQ(400, runner->xpos());
+    EXPECT_EQ(400, runner->ypos());
+    tick(8);
+    EXPECT_EQ(&root(), og::mission::level_of(*runner)) << "and never tried again";
     EXPECT_TRUE(root().scripts().host().errors().empty()) << vm_errors();
 }

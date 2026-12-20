@@ -231,8 +231,9 @@ under its own scope, before the first tick (`og::mission::scale_placed_walkers`,
 used by the SDL game, the headless server, the replay runner and the text
 client). A foe in an interior level has the same hit points at the first tick
 as the same foe in the entry level. In the local game the authority loads the
-mission itself and takes only the entry level from the display's first
-snapshot, so its session takes the display session's difficulty.
+mission itself and the display's first keyframe then seeds every level of it,
+so the authority's foes have the display's hit points whatever difficulty the
+authority's own session holds.
 
 ### 4.3 Clocks, random numbers, ids
 

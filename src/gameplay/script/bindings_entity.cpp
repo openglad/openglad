@@ -3886,14 +3886,23 @@ int og_respawn_anchor(lua_State* L)
         script_raise(L, "og.respawn_anchor: index %d out of range "
                         "[0, %d]",
                      static_cast<int>(i), count - 1);
+    const GameWorld* const level =
+        og::mission::level_at(*world, world->respawn.anchor_level[team][i]);
+    // rule: An anchor answers the number of the level of the mission its start marker stands in;
+    //   an anchor whose level index names no level of the mission is a script error (the scan
+    //   and a snapshot's apply keep none such, so only a world written by hand holds one).
+    // tests: ModeBindings.respawn_anchors_read_back_and_validate
+    // tests: ModeBindings.an_anchor_naming_no_level_of_the_mission_is_a_script_error
+    if (level == nullptr)
+        script_raise(L, "og.respawn_anchor: anchor %d of team %d names level index %d, "
+                        "which the mission does not hold",
+                     static_cast<int>(i), static_cast<int>(team),
+                     static_cast<int>(world->respawn.anchor_level[team][i]));
     lua_pushinteger(L, static_cast<lua_Integer>(
                            world->respawn.anchor_x[team][i]));
     lua_pushinteger(L, static_cast<lua_Integer>(
                            world->respawn.anchor_y[team][i]));
-    // The anchor's level index was recorded from this mission's own levels
-    // (respawn_scan_anchors), so it names one of them.
-    lua_pushinteger(L, static_cast<lua_Integer>(
-                           og::mission::level_at(*world, world->respawn.anchor_level[team][i])->id));
+    lua_pushinteger(L, static_cast<lua_Integer>(level->id));
     return 3;
 }
 

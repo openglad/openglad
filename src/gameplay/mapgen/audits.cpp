@@ -386,6 +386,35 @@ std::vector<std::string> audit_stairs(GameWorld& world,
                 }
             }
     }
+
+    // A stair carries any walker whose centre stands on it and that did not
+    // arrive by it, so a living placed on a stair that leads to another plane
+    // is carried off as soon as it acts and never stands where the level put
+    // it (it also takes the landing of whoever comes the other way). No
+    // living, roaming or posted, may be placed on such a stair.
+    for (const Plane& plane : planes)
+    {
+        for (const auto& uptr : plane.world->oblist)
+        {
+            walker* const ob = uptr.get();
+            if (ob == nullptr || ob->dead() || ob->floor() != plane.floor ||
+                ob->query_order() != Order::Living)
+                continue;
+            const int tx = (ob->xpos() + ob->sizex() / 2) / GRID_SIZE;
+            const int ty = (ob->ypos() + ob->sizey() / 2) / GRID_SIZE;
+            if (!plane.in_grid(tx, ty))
+                continue;
+            const unsigned char t = plane.tile(tx, ty);
+            if ((t == PIX_ZSTAIR_UP && plane.above >= 0) ||
+                (t == PIX_ZSTAIR_DOWN && plane.below >= 0))
+            {
+                errors.push_back(std::format(
+                    "stairs: living family {} placed on stair cell ({}, {}) {} "
+                    "would be carried off it",
+                    static_cast<int>(ob->family()), tx, ty, plane.name()));
+            }
+        }
+    }
     return errors;
 }
 

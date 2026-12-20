@@ -2851,22 +2851,28 @@ void capture_mode_state(const GameWorld& world, og::sim::WorldSnapshot& snapshot
 // Constructing a fresh respawn state zeroes everything past the carried
 // counts, mirroring capture normalization; counts are clamped and mode text
 // NUL-terminated so a hand-crafted snapshot cannot overflow or smuggle
-// unterminated text into the HUD renderers.
+// unterminated text into the HUD renderers. An anchor whose level index
+// names no level of the world's mission is dropped, as a record of such a
+// level is: the anchors after it close up, so every anchor the world keeps
+// stands in one of its levels.
 void apply_mode_state(GameWorld& world, const og::sim::WorldSnapshot& snapshot)
 {
     og::sim::RespawnState respawn;
     respawn.respawn_ticks = snapshot.respawn.respawn_ticks;
     respawn.respawn_serial = snapshot.respawn.respawn_serial;
+    const int levels = og::mission::level_count(world);
     for (int team = 0; team < 4; ++team)
     {
-        respawn.anchor_count[team] = std::min<std::uint8_t>(
-            snapshot.respawn.anchor_count[team],
-            og::sim::kRespawnMaxAnchorsPerTeam);
-        for (int i = 0; i < respawn.anchor_count[team]; ++i)
+        const int carried = std::min<int>(snapshot.respawn.anchor_count[team],
+                                          og::sim::kRespawnMaxAnchorsPerTeam);
+        for (int i = 0; i < carried; ++i)
         {
-            respawn.anchor_x[team][i] = snapshot.respawn.anchor_x[team][i];
-            respawn.anchor_y[team][i] = snapshot.respawn.anchor_y[team][i];
-            respawn.anchor_level[team][i] = snapshot.respawn.anchor_level[team][i];
+            if (snapshot.respawn.anchor_level[team][i] >= levels)
+                continue;
+            const int kept = respawn.anchor_count[team]++;
+            respawn.anchor_x[team][kept] = snapshot.respawn.anchor_x[team][i];
+            respawn.anchor_y[team][kept] = snapshot.respawn.anchor_y[team][i];
+            respawn.anchor_level[team][kept] = snapshot.respawn.anchor_level[team][i];
         }
     }
     respawn.respawn_queue.assign(

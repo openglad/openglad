@@ -1300,9 +1300,13 @@ og.set_entity_hooks(ent, { on_death = function(ent) ... end })
   anchor of its own level with `setxy` after an `og.spawn_spot_clear`
   probe; an anchor in another level is reached with
   `w:send_to_level(level_id, x, y)`, which moves the walker at the end of
-  the tick and finds it the nearest clear spot there. The shipped modes'
-  placement (`core:lineup`'s `place_at_anchor`, and CTF's) does exactly
-  that.
+  the tick and finds it the nearest clear spot there. That anchor cannot be
+  probed first (the walker's handle reads as gone inside another level), so
+  when nothing within four rings of it is clear the move is refused and the
+  walker stays where it was. The shipped modes' placement (`core:lineup`'s
+  `place_at_anchor`, and CTF's) does exactly that: it answers `true` once
+  the move is queued, and a refused move is followed by no ring walk and no
+  teleport.
 - An exact-level registration shadows a wildcard (`-1`) one **per hook kind**.
 - In a mission of several levels, `on_load`, `on_tick`, `on_entity_death`,
   `on_entity_spawn` and `on_damage` belong to each level: they are looked up

@@ -743,9 +743,11 @@ local function place_at_anchor(w, team, cursor_slot, allow_teleport)
         -- rule: In a mission an anchor whose start marker stands in another level than the walker
         --   is taken unprobed: the walker is sent there (w:send_to_level, moved with the other
         --   moves between levels, whose landing search finds the nearest clear spot), and the
-        --   placement answers what the send answers. An anchor of the walker's own level is probed
-        --   as in a lone level.
+        --   placement answers what the send answers. A move the landing refuses (nothing clear
+        --   within four rings) leaves the walker where it was: no ring walk and no teleport
+        --   follow. An anchor of the walker's own level is probed as in a lone level.
         -- tests: MissionScripts.lineup_places_a_walker_at_an_anchor_in_another_level
+        -- tests: MissionScripts.a_refused_move_to_an_anchor_in_another_level_leaves_the_walker_where_it_was
         if level ~= here then
           return w:send_to_level(level, ax, ay)
         end

@@ -1236,16 +1236,28 @@ std::optional<LevelMove> level_move(GameWorld& level, const FloorTrack& prev, sh
 	                 &it->level->smoother_for_floor(prev.floor)};
 }
 
-// Did a walker that stood on cell (cx, cy) of the level it left, and now
-// stands over (or under) cell (ax, ay) of it, take a stair? Between two levels
-// of a mission the stair is taken at the start of the walker's act, and a
-// player's hero steps onto it in the same tick (its input walks it first), so
-// no frame shows it on the stair: the stair is a cell next to the one it was
-// last seen on, and the landing search put it no further than its rings from
-// that stair. (A faller left beside air, not a stair.)
+// Did a walker that was last seen on cell (cx, cy) of the level it left, and
+// now stands over (or under) cell (ax, ay) of it, take a stair? Between two
+// levels of a mission an exit tile is taken at the start of the walker's act,
+// and a player's hero steps onto it in the same tick (its input walks it
+// first), so no frame shows it on the stair or the air it took: that tile is
+// the cell it was last seen on or one next to it. A move lands on the spot
+// over or under the tile it took, unless the landing search nudged it, so:
+// * under the level left's stair, it came by that stair;
+// * under air of the level left on or next to the cell it was last seen on,
+//   it fell through that air, even where a stair lies beside the same cell
+//   (a walkway's edge);
+// * else the landing was nudged: it came by a stair next to the cell it was
+//   last seen on when the stair's landing search (its rings) reaches from
+//   that stair to where it stands.
 bool took_stair_between_levels(smoother& left, std::int32_t cx, std::int32_t cy,
                                std::int32_t ax, std::int32_t ay)
 {
+	const std::int32_t under = left.query_genre_x_y(ax, ay);
+	if (under == TYPE_ZSTAIRS)
+		return true;
+	if (under == TYPE_AIR && std::abs(ax - cx) <= 1 && std::abs(ay - cy) <= 1)
+		return false;
 	for (std::int32_t sy = cy - 1; sy <= cy + 1; ++sy)
 		for (std::int32_t sx = cx - 1; sx <= cx + 1; ++sx)
 			if (std::abs(sx - ax) <= GameWorld::kStairLandingRings &&
