@@ -22,35 +22,42 @@ local FAM_GHOST = og.family_id("living", "core:ghost")
 local FAM_DRUMSTICK = og.family_id("treasure", "core:drumstick")
 local FAM_MAGIC_POTION = og.family_id("treasure", "core:magic_potion")
 
--- One spawned living, mirroring the mode packs' bot recipe (level via
--- s_set_level + set_difficulty) and the mapgen placement order (floor
--- before setxy — the obmap keying rule).
-local function spawn_living(family, team, level, name, floor, x, y)
+-- One spawned living in the level being run, mirroring the mode packs'
+-- bot recipe (level via s_set_level + set_difficulty).
+local function make_living(family, team, level, name, x, y)
   local ally = og.add_ob("living", family)
   if ally == nil then
-    return nil
+    return
   end
   ally:set_team_num(team)
   ally:set_real_team_num(team)
   ally:s_set_level(level)
   ally:set_difficulty(level)
   ally:s_set_name(name)
-  ally:set_floor(floor)
   ally:setxy(x * C.GRID_SIZE, y * C.GRID_SIZE)
-  return ally
 end
 
--- One dropped treasure (fx list, like every placed bar and drumstick).
-local function drop_treasure(family, floor, x, y)
+-- One dropped treasure in the level being run (fx list, like every placed
+-- bar and drumstick).
+local function make_treasure(family, x, y)
   local item = og.add_fx_ob("treasure", family)
   if item == nil then
-    return nil
+    return
   end
   item:set_team_num(0)
   item:set_real_team_num(0)
-  item:set_floor(floor)
   item:setxy(x * C.GRID_SIZE, y * C.GRID_SIZE)
-  return item
+end
+
+-- The two above, made in the level of the mission numbered level_id (a
+-- sleeping interior level stays asleep). No handle comes back: a handle
+-- belongs to the level it was made in.
+local function spawn_living(level_id, family, team, level, name, x, y)
+  og.in_level(level_id, make_living, family, team, level, name, x, y)
+end
+
+local function drop_treasure(level_id, family, x, y)
+  og.in_level(level_id, make_treasure, family, x, y)
 end
 
 -- Level 15: the paid Watch sends three swords to the gate.
@@ -61,8 +68,8 @@ local function watch_allies()
   local posts = spawns.WATCH
   for i = 1, #posts do
     local post = posts[i]
-    spawn_living(FAM_SOLDIER, 0, post.level, post.name, post.floor, post.x,
-                 post.y)
+    spawn_living(post.level_id, FAM_SOLDIER, 0, post.level, post.name,
+                 post.x, post.y)
   end
   og.emit_notification("The Watch remembers its wages.", 80)
 end
@@ -75,14 +82,17 @@ local function wraith_pursuit()
   local posts = spawns.WRAITHS
   for i = 1, #posts do
     local post = posts[i]
-    spawn_living(FAM_GHOST, 2, spawns.WRAITH_LEVEL, spawns.WRAITH_NAME,
-                 post.floor, post.x, post.y)
+    spawn_living(post.level_id, FAM_GHOST, 2, spawns.WRAITH_LEVEL,
+                 spawns.WRAITH_NAME, post.x, post.y)
   end
   og.emit_notification("Something pale keeps pace on the water.", 80)
 end
 
 -- Levels 13-17 and 19-23: the pack-train delivers beside the lead start
--- marker — one drumstick per tier, the physic potion from tier two.
+-- marker — one drumstick per tier, the physic potion from tier two. The
+-- Deeping Wall's drop lands on its rampart, interior level 1151, from the
+-- entry level's on_load, so it lies there from the mission's first tick,
+-- as it did when the whole wall was one level.
 local function provisions_drop(level)
   if og.campaign_var("provisions") == 0 then
     return
@@ -90,11 +100,11 @@ local function provisions_drop(level)
   local tier = og.min(og.campaign_var("provisions"), 3)
   local spot = spawns.PROVISIONS[level]
   for i = 1, tier do
-    drop_treasure(FAM_DRUMSTICK, spot.floor, spot.tiles[i][1],
+    drop_treasure(spot.level_id, FAM_DRUMSTICK, spot.tiles[i][1],
                   spot.tiles[i][2])
   end
   if tier >= 2 then
-    drop_treasure(FAM_MAGIC_POTION, spot.floor, spot.tiles[4][1],
+    drop_treasure(spot.level_id, FAM_MAGIC_POTION, spot.tiles[4][1],
                   spot.tiles[4][2])
   end
 end
@@ -143,15 +153,18 @@ local function pilgrim_on_quay()
     return
   end
   local post = spawns.PILGRIM
-  spawn_living(FAM_ARCHMAGE, 0, spawns.PILGRIM_LEVEL, spawns.PILGRIM_NAME,
-               post.floor, post.x, post.y)
+  spawn_living(post.level_id, FAM_ARCHMAGE, 0, spawns.PILGRIM_LEVEL,
+               spawns.PILGRIM_NAME, post.x, post.y)
   og.emit_notification("A grey figure waits upon the quay.", 80)
 end
 
 -- ---------------------------------------------------------------------------
 -- Registration: explicit per-id hooks, never id -1. Level-hook slots are
 -- last-wins per (level, hook), so 15 and 21 merge their two consequences
--- into one on_load each; every helper re-guards its own var.
+-- into one on_load each; every helper re-guards its own var. Each id is a
+-- mission's own number, so its hook runs for the mission's entry level, on
+-- the mission's first tick; a consequence that lands in an interior level
+-- (the Deeping Wall's rampart drop) reaches it with og.in_level from there.
 -- ---------------------------------------------------------------------------
 
 local function on_load_15(level)
