@@ -694,6 +694,12 @@ void hand_settings(const GameWorld& root, GameWorld& member)
 
 void for_each_level(GameWorld& world, const std::function<void(GameWorld&)>& fn)
 {
+    // plumbing: a world with no mission is run as it is, without a scope
+    if (mission_of(world) == nullptr)
+    {
+        fn(world);
+        return;
+    }
     // plumbing: every level in index order, each under its scope
     for (int index = 0; index < level_count(world); ++index)
     {

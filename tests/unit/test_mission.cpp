@@ -876,6 +876,12 @@ TEST_F(Mission, a_possessed_host_carries_its_hidden_rider)
     // The hidden rider is no host: moving it carries nobody.
     ASSERT_TRUE(og::mission::move_now(*rider, root(), 64, 64));
     EXPECT_TRUE(in_list(member.oblist, host));
+
+    // A link that names a visible walker, not linked back, is no ride.
+    walker* bystander = spawn(member, 1, 300, 300);
+    host->set_possess_link(bystander->entity_id());
+    ASSERT_TRUE(og::mission::move_now(*host, root(), 96, 64));
+    EXPECT_TRUE(in_list(member.oblist, bystander));
 }
 
 TEST_F(Mission, move_now_moves_at_once_and_refuses_a_walker_outside_the_mission)
@@ -1107,6 +1113,12 @@ TEST_F(Mission, free_functions_answer_for_a_lone_world_as_a_mission_of_one)
     std::vector<int> visited;
     og::mission::for_each_level(lone, [&visited](GameWorld& level) { visited.push_back(level.id); });
     EXPECT_EQ(std::vector<int>{1}, visited);
+
+    // A world with no mission is run as it is: the installed world stays.
+    GameWorld elsewhere(3u);
+    GameWorld* seen = nullptr;
+    og::mission::for_each_level(elsewhere, [&seen](GameWorld&) { seen = current_game->world; });
+    EXPECT_EQ(&root(), seen);
 }
 
 TEST_F(Mission, free_functions_answer_across_the_levels_of_a_mission)
