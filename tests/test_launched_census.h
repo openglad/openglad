@@ -17,6 +17,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/interface/screen.h>
@@ -122,16 +123,14 @@ inline void census_launched_world_here(LaunchedCensus& out)
         return;
     walker* hero = nullptr;
     {
-        for (const auto& uptr : scr->world().oblist) {
-            walker* const w = uptr.get();
-            if (w == nullptr || w->dead() ||
-                w->query_order() != Order::Living)
-            {
-                continue;
-            }
+        // Every level of a mission (a lone world: its own list).
+        og::mission::for_each_object(scr->world(), [&out, &hero](walker& ob) {
+            walker* const w = &ob;
+            if (w->dead() || w->query_order() != Order::Living)
+                return;
             const int team = static_cast<int>(w->team_num());
             if (team < 0 || team >= 4)
-                continue;
+                return;
             LaunchedTeamCensus& tc =
                 out.teams[static_cast<std::size_t>(team)];
             ++tc.livings;
@@ -149,7 +148,7 @@ inline void census_launched_world_here(LaunchedCensus& out)
                     tc.squad_f += walker_f(*w);
                 }
             }
-        }
+        });
         for (const LaunchedTeamCensus& tc : out.teams) {
             if (tc.guy_f > 0 && (out.reference == 0 ||
                                  tc.guy_f < out.reference))

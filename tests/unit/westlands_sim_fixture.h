@@ -345,17 +345,15 @@ struct CurveBattle
 };
 
 // Every living that is not on the crew's team: the garrisons and ambush
-// posts the level fields against it (asleep wave spawns included).
+// posts the level fields against it (asleep wave spawns included), over
+// every level of a mission (a lone world: its own list).
 inline int host_count(GameWorld& world)
 {
     int n = 0;
-    for (const auto& uptr : world.oblist)
-    {
-        const walker* const w = uptr.get();
-        if (w != nullptr && !w->dead() &&
-            w->query_order() == Order::Living && w->team_num() != 0)
+    og::mission::for_each_object(world, [&n](walker& w) {
+        if (!w.dead() && w.query_order() == Order::Living && w.team_num() != 0)
             ++n;
-    }
+    });
     return n;
 }
 
