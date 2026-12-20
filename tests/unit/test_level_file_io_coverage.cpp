@@ -477,6 +477,42 @@ TEST_F(LevelFileIoCoverage, object_factory_failure_is_an_exact_parse_failure)
     EXPECT_FALSE(world.grid.valid());
 }
 
+// The same failure in an old file of two floors: the object is made in its
+// floor's level, and the load stops there, with no mission made. The grids
+// are there, so the object alone fails it.
+TEST_F(LevelFileIoCoverage, object_factory_failure_in_a_file_of_two_floors_is_an_exact_parse_failure)
+{
+    const fs::path scenario = user_ / "scen/lfio_object_failure_floors.fss";
+    const fs::path base = user_ / "pix/lfbad2.png";
+    const fs::path upper = user_ / "pix/lfbad2_f1.png";
+    ScopedFilesAbsent files({scenario, base, upper});
+    ASSERT_TRUE(files.ready());
+    GameWorld source(32);
+    source.create_new_grid();
+    ASSERT_TRUE(write_pixie_png(base.string().c_str(), source.grid));
+    ASSERT_TRUE(write_pixie_png(upper.string().c_str(), source.grid));
+    std::vector<std::uint8_t> bytes = {'F', 'S', 'S', 10};
+    const std::vector<std::uint8_t> body = level_body(10, "lfbad2", 2, true);
+    bytes.insert(bytes.end(), body.begin(), body.end());
+    ASSERT_TRUE(write_bytes(scenario, bytes));
+
+    GameWorld world(33);
+    LevelFileMetadata metadata;
+    LevelFileIoError err = LevelFileIoError::None;
+    EXPECT_FALSE(og::data::load_level("lfio_object_failure_floors.fss", world, metadata, &err));
+    EXPECT_EQ(LevelFileIoError::ParseFailed, err);
+    EXPECT_EQ(nullptr, world.mission());
+    EXPECT_TRUE(world.oblist.empty());
+
+    // Control: the same file with no object loads as two levels.
+    const std::vector<std::uint8_t> empty_body = level_body(10, "lfbad2", 2);
+    bytes.resize(4);
+    bytes.insert(bytes.end(), empty_body.begin(), empty_body.end());
+    ASSERT_TRUE(write_bytes(scenario, bytes));
+    EXPECT_TRUE(og::data::load_level("lfio_object_failure_floors.fss", world, metadata, &err));
+    EXPECT_EQ(2, og::mission::level_count(world));
+}
+
 TEST_F(LevelFileIoCoverage, tower_skim_rejects_every_torn_record_shape)
 {
     int next_id = 9201;
