@@ -9022,7 +9022,7 @@ inline constexpr FactPredicate kFacts_mage_bot_heartburst_fixes_scen99[] = {
     // rng_drift: each explosion is compute_base_damage's roll on 83, 78.44 + rng(9) against no armour, so the rule allows exactly 78 to 86 a tower and the band is 130 less those values; commit d758bcb17
 };
 inline constexpr Mutation kMut_mage_bot_heartburst_fixes_scen99 = {
-    "src/gameplay/living.cpp", 582,
+    "src/gameplay/living.cpp", 583,
     "(current_special() > 4 && og::sim::session_gameplay_fixes() == 0)",
     "(current_special() > 4)",
     "Folds every roll of 5 back to slot 1 again even with the setting on, so the HEARTBURST never comes (slot 1 refuses with three foes in reach): no explosion strikes, a tower is whole or killed by a fireball (each strikes for hundreds), and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 4400, 5200) fails."
@@ -10862,7 +10862,7 @@ inline constexpr FactPredicate kFacts_soldier_bot_refused_roll_acts_scen99[] = {
         "consequence: the classic bot walks toward the player between rolls and idles on each refused roll"),
 };
 inline constexpr Mutation kMut_soldier_bot_refused_roll_acts_scen99 = {
-    "src/gameplay/living.cpp", 563,
+    "src/gameplay/living.cpp", 564,
     "rng_.next(5) ) //1 in 5 to do our special",
     "rng_.next(1) ) //1 in 5 to do our special",
     "The special coin always comes up, so every act is a refused roll and the classic bot never moves from (120,120): WalkerPositionMoved(FAMILY_SOLDIER, 152, 152) fails."
@@ -10873,7 +10873,7 @@ inline constexpr FactPredicate kFacts_soldier_bot_refused_roll_acts_fixes_scen99
         "consequence: with the setting on a refused roll takes the bot's ordinary act, so it walks further than the classic one"),
 };
 inline constexpr Mutation kMut_soldier_bot_refused_roll_acts_fixes_scen99 = {
-    "src/gameplay/living.cpp", 614,
+    "src/gameplay/living.cpp", 615,
     "if (og::sim::session_gameplay_fixes() == 0)",
     "if (true)",
     "Ends the act on every refused roll as the classic game does, so the bot idles like the classic one and stops short of (160,160): WalkerPositionMoved(FAMILY_SOLDIER, 160, 160) fails."
@@ -10909,7 +10909,7 @@ inline constexpr FactPredicate kFacts_orc_stale_shove_scen99[] = {
         "consequence: the classic stale shove draws one more rng(3) each act; on this seed the parted stream gives the orc a HOWL (one sound)"),
 };
 inline constexpr Mutation kMut_orc_stale_shove_scen99 = {
-    "src/gameplay/living.cpp", 815,
+    "src/gameplay/living.cpp", 816,
     "shove(collide_ob(), x, y);",
     "(void)0;",
     "Drops every walk shove, real and stale, so the orc never draws the shove rolls and its stream never reaches the HOWL: EventKindExactly(play_sound, 1) reads 0.",
@@ -10924,7 +10924,7 @@ inline constexpr FactPredicate kFacts_orc_stale_shove_fixes_scen99[] = {
         "consequence: the orc stays pressed against the tower at x 248; the classic orc drifts west to x 227"),
 };
 inline constexpr Mutation kMut_orc_stale_shove_fixes_scen99 = {
-    "src/gameplay/living.cpp", 806,
+    "src/gameplay/living.cpp", 807,
     "|| og::sim::step_meets(*this, x, y, *collide_ob())))",
     "|| true))",
     "Shoves collide_ob whatever the step met, as the classic walk does, so the stale shove of the tree-stopped fallback returns with its rng(3): on the parted stream the orc drifts to (212, 140), so WalkerPositionMoved(FAMILY_ORC, 248, 128) fails (no HOWL comes on that stream either: its four sounds are the tower's arrows)."
@@ -11451,7 +11451,7 @@ inline constexpr FactPredicate kFacts_elemental_struck_short_pool_fixes_scen99[]
         "consequence: with the setting on the hit responses draw nothing, and on the fixed stream the orc below the elemental takes its two blows, at ticks 39 and 40 (25.35 + rng(5) on its 28: 28 and 28), and nothing else: 84 of its 140 at the end"),
 };
 inline constexpr Mutation kMut_elemental_struck_short_pool_fixes_scen99 = {
-    "src/gameplay/living.cpp", 948,
+    "src/gameplay/living.cpp", 949,
     "stats_->magicpoints() < og::sim::cast_cost(*this, static_cast<int>(current_special()), shifter_down() != 0))",
     "false)",
     "The price test never refuses, so the hit response draws rng(3) for the unpaid STARBURST again at the orcs' blows: on the parted stream that orc ends at 85 hp, so WalkerHpRangeAtFinalTick(FAMILY_ORC, 8400, 8400) fails.",
@@ -11623,7 +11623,7 @@ inline constexpr FactPredicate kFacts_elf_forest_haste_scen99[] = {
     pred::EventKindExactly(/*notification*/2, 1),
 };
 inline constexpr Mutation kMut_elf_forest_haste_scen99 = {
-    "src/gameplay/living.cpp", 374,
+    "src/gameplay/living.cpp", 375,
     "(og::sim::session_gameplay_fixes() != 0 ? normal_stepsize() : stepsize())",
     "(og::sim::session_gameplay_fixes() == 0 ? normal_stepsize() : stepsize())",
     "With the setting off the forest step is taken off the normal step, as fix AG does, so the haste never compounds: the elf walks 39 px to (517, 39) and WalkerPositionMoved(FAMILY_ELF, 487, 69) fails on y."
@@ -11637,7 +11637,7 @@ inline constexpr FactPredicate kFacts_elf_forest_haste_fixes_scen99[] = {
     pred::EventKindExactly(/*notification*/2, 1),
 };
 inline constexpr Mutation kMut_elf_forest_haste_fixes_scen99 = {
-    "src/gameplay/living.cpp", 374,
+    "src/gameplay/living.cpp", 375,
     "(og::sim::session_gameplay_fixes() != 0 ? normal_stepsize() : stepsize())",
     "(og::sim::session_gameplay_fixes() == 0 ? normal_stepsize() : stepsize())",
     "With the setting on the forest step is taken off the carried step again, as the classic game does, so the haste compounds: the elf walks 69 px to (487, 69) and WalkerPositionMoved(FAMILY_ELF, 517, 39) fails on x."
@@ -12692,7 +12692,7 @@ inline constexpr FactPredicate kFacts_orc_bot_bumps_door_scen99[] = {
         "consequence: the classic bump swings at the door the orc walks into, and on this seed the swing's blow lands on it and clangs on tick 2; nothing else sounds by tick 10"),
 };
 inline constexpr Mutation kMut_orc_bot_bumps_door_scen99 = {
-    "src/gameplay/living.cpp", 1200,
+    "src/gameplay/living.cpp", 1201,
     "return og::sim::session_gameplay_fixes() != 0 && is_bot() && body->is_door() &&",
     "return og::sim::session_gameplay_fixes() == 0 && is_bot() && body->is_door() &&",
     "A bot leaves a door alone with the setting off too, as Gameplay Fixes BF has it with the setting on: the classic orc's bump starts no swing at the door and nothing clangs, so EventKindExactly(play_sound, 1) reads 0."
@@ -12707,7 +12707,7 @@ inline constexpr FactPredicate kFacts_orc_bot_bumps_door_fixes_scen99[] = {
         "consequence: with the setting on a bot that walks into an enemy door starts no swing at it: no blow lands on the door and nothing clangs"),
 };
 inline constexpr Mutation kMut_orc_bot_bumps_door_fixes_scen99 = {
-    "src/gameplay/living.cpp", 874,
+    "src/gameplay/living.cpp", 875,
     "&& !ob->dead() && !dead() && !leaves_a_door_alone(ob))",
     "&& !ob->dead() && !dead())",
     "The bump swings at a door again, as before Gameplay Fixes BF: the orc's swing at the door it walks into lands on tick 2 and clangs, so EventKindExactly(play_sound, 0) reads 1."
@@ -13267,7 +13267,7 @@ inline constexpr FactPredicate kFacts_orc_bots_shove_at_door_fence_fixes_scen99[
         "consequence: with the setting on the shove of a bot ally at the fence is refused (a door it cannot open meets its step), so each bot keeps its own ATTACK order at the fence and neither reaches the soldier by tick 150"),
 };
 inline constexpr Mutation kMut_orc_bots_shove_at_door_fence_fixes_scen99 = {
-    "src/gameplay/living.cpp", 713,
+    "src/gameplay/living.cpp", 714,
     "if (current_game->world->step_refused(",
     "if (!current_game->world->query_grid_passable(",
     "The shove asks the terrain alone again, as before Gameplay Fixes BI: the captain at the fence is shoved along it with its orders replaced, gets round the fence's end and strikes the soldier, so WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 94 hp."
@@ -14544,7 +14544,7 @@ inline constexpr FactPredicate kFacts_archer_bot_random_act_keeps_door_fixes_sce
         "consequence: with the setting on the archer keeps the door it holds through its random act's one-in-80 on tick 41: the act goes on with the door as its foe, and its arrow leaves on tick 45 and is the one arrow in flight"),
 };
 inline constexpr Mutation kMut_archer_bot_random_act_keeps_door_fixes_scen99 = {
-    "src/gameplay/living.cpp", 1075,
+    "src/gameplay/living.cpp", 1076,
     "if ((!current_game->world->rng_.next(80) && !stats_->keep_asked_of(*this)) || (!foe()))",
     "if ((!current_game->world->rng_.next(80)) || (!foe()))",
     "The random act no longer keeps a held door: on tick 41 its one-in-80 searches afresh (the cloaked seat's rolls) and finds no foe it gets at; no arrow leaves by the end of tick 45, so WeaponFamilyCount(FAMILY_ARROW, 1, 1) reads 0."
