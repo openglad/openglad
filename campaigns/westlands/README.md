@@ -13,7 +13,7 @@ stacks of levels joined by stairs (docs/multi-level-design.md): the level
 the crew enters keeps the mission's number (`scen<N>.fss`, grid
 `scen<NNNN>.png`), and its interior levels are numbered
 `1000 + 10 * N + k` (`scen1061.fss` is the first interior level of mission
-6). The other thirteen missions are one level each.
+6). The other twelve missions are one level each.
 
 This file is repo documentation: `scripts/make_glad.py` excludes README.md
 from the composed `.glad` archive.

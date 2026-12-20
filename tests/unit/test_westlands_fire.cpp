@@ -2272,12 +2272,26 @@ int treasures_at(GameWorld& world, int family, int level_id, int tx, int ty)
     return count;
 }
 
+// The first team-0 start marker of the mission's entry level, in list
+// order: where the company's lead stands (og::team_start hands the entry
+// level's markers out first, in that order). Null when it has none.
+const walker* lead_start_marker(GameWorld& world)
+{
+    for (const auto& uptr : world.oblist)
+    {
+        const walker* ob = uptr.get();
+        if (westlands_fixture::is_crew_start_marker(ob) && ob->team_num() == 0)
+            return ob;
+    }
+    return nullptr;
+}
+
 TEST_F(WestlandsFireSim, provisions_drop_on_every_hard_road_level)
 {
     // The fixed drop clusters (lib/spawns.lua), the level of the mission
     // each lands in, and the tier each mission is exercised at — every tier
-    // arm (1, 2, 3, and the >3 clamp) runs. The Deeping Wall's drop lies on
-    // its rampart, interior level 1151.
+    // arm (1, 2, 3, and the >3 clamp) runs. Every cluster lies in the
+    // mission's entry level, beside its lead start marker.
     const struct
     {
         int id;
@@ -2287,7 +2301,7 @@ TEST_F(WestlandsFireSim, provisions_drop_on_every_hard_road_level)
     } drops[] = {
         {13, 1, 13, {{76, 23}, {77, 23}, {76, 26}, {77, 26}}},
         {14, 2, 14, {{29, 44}, {30, 44}, {29, 45}, {30, 45}}},
-        {15, 2, 1151, {{36, 20}, {37, 20}, {36, 21}, {37, 21}}},
+        {15, 2, 15, {{35, 14}, {36, 14}, {35, 15}, {36, 15}}},
         {16, 3, 16, {{46, 24}, {47, 24}, {46, 25}, {47, 25}}},
         {17, 1, 17, {{43, 22}, {43, 23}, {43, 26}, {43, 27}}},
         {19, 5, 19, {{12, 7}, {13, 7}, {12, 8}, {13, 8}}},  // clamps to 3
@@ -2300,6 +2314,29 @@ TEST_F(WestlandsFireSim, provisions_drop_on_every_hard_road_level)
     {
         LoadedWestlandsLevel lv(d.id, 42);
         ASSERT_TRUE(lv.loaded) << "scen" << d.id;
+        // The pack-train delivers where the company stands from the first
+        // tick: the entry level, within five tiles of the 2x2 footprint of
+        // its lead start marker (the White City's lies by the Ranger-King,
+        // five tiles east of the breach). A drop in a sleeping interior
+        // level, or across the map, is a purchase the player never sees.
+        EXPECT_EQ(d.id, d.level_id)
+            << "scen" << d.id << ": the drop lies outside the entry level";
+        const walker* lead = lead_start_marker(lv.world());
+        ASSERT_NE(nullptr, lead) << "scen" << d.id << " has no lead marker";
+        const int lead_x = lead->xpos() / GRID_SIZE;
+        const int lead_y = lead->ypos() / GRID_SIZE;
+        for (int i = 0; i < 4; i++)
+        {
+            const int dx = std::max({lead_x - d.tiles[i][0], 0,
+                                     d.tiles[i][0] - (lead_x + 1)});
+            const int dy = std::max({lead_y - d.tiles[i][1], 0,
+                                     d.tiles[i][1] - (lead_y + 1)});
+            EXPECT_LE(std::max(dx, dy), 5)
+                << "scen" << d.id << " drop tile " << i << " ("
+                << d.tiles[i][0] << ", " << d.tiles[i][1]
+                << ") is not beside the lead marker at (" << lead_x << ", "
+                << lead_y << ")";
+        }
         lv.world().campaign_vars.emplace_back("provisions", d.tier);
         lv.world().tick();
         const int sticks = std::min(d.tier, 3);
@@ -2386,9 +2423,23 @@ TEST_F(WestlandsFireSim, the_pilgrim_waits_only_for_the_generous)
     }
 }
 
+// Every treasure of that family in level `level_id` of the mission.
+int treasures_in(GameWorld& world, int family, int level_id)
+{
+    GameWorld* level = og::mission::level_by_id(world, level_id);
+    EXPECT_NE(nullptr, level) << "no level " << level_id << " in the mission";
+    if (level == nullptr)
+        return 0;
+    return static_cast<int>(std::count_if(
+        level->fxlist.begin(), level->fxlist.end(), [family](const auto& uptr) {
+            return uptr != nullptr && uptr->query_order() == Order::Treasure &&
+                   uptr->family() == family;
+        }));
+}
+
 // The merged scen15 hook runs both arms: allies AND drops together. It runs
 // for the mission's entry level (the gate and courtyard, where the Watch
-// musters) and reaches the rampart, interior level 1151, for the drop.
+// musters and the company stands) and drops the provisions there too.
 TEST_F(WestlandsFireSim, deeping_wall_merges_wages_and_provisions)
 {
     LoadedWestlandsLevel lv(15, 42);
@@ -2396,21 +2447,22 @@ TEST_F(WestlandsFireSim, deeping_wall_merges_wages_and_provisions)
     lv.world().campaign_vars.emplace_back("watch_paid", 1);
     lv.world().campaign_vars.emplace_back("provisions", 2);
     const int before = count_team_livings(lv.world(), 0);
+    const int rampart_sticks = treasures_in(lv.world(), FAMILY_DRUMSTICK, 1151);
+    const int rampart_potions =
+        treasures_in(lv.world(), FAMILY_MAGIC_POTION, 1151);
     lv.world().tick();
     EXPECT_EQ(before + 3, count_team_livings(lv.world(), 0));
     const walker* warden = find_named(lv.world(), "Wall-Warden");
     ASSERT_NE(nullptr, warden);
     EXPECT_EQ(15, level_id_of(*warden));
-    EXPECT_EQ(1, treasures_at(lv.world(), FAMILY_DRUMSTICK, 1151, 36, 20));
-    EXPECT_EQ(1, treasures_at(lv.world(), FAMILY_DRUMSTICK, 1151, 37, 20));
-    EXPECT_EQ(0, treasures_at(lv.world(), FAMILY_DRUMSTICK, 1151, 36, 21));
-    EXPECT_EQ(1, treasures_at(lv.world(), FAMILY_MAGIC_POTION, 1151, 37, 21));
-    // Nothing of it lands on the same tiles of the entry level.
-    for (const int family : {FAMILY_DRUMSTICK, FAMILY_MAGIC_POTION})
-        for (const auto& [tx, ty] : {std::pair{36, 20}, std::pair{37, 20},
-                                     std::pair{36, 21}, std::pair{37, 21}})
-            EXPECT_EQ(0, treasures_at(lv.world(), family, 15, tx, ty))
-                << "family " << family << " at (" << tx << ", " << ty << ")";
+    EXPECT_EQ(1, treasures_at(lv.world(), FAMILY_DRUMSTICK, 15, 35, 14));
+    EXPECT_EQ(1, treasures_at(lv.world(), FAMILY_DRUMSTICK, 15, 36, 14));
+    EXPECT_EQ(0, treasures_at(lv.world(), FAMILY_DRUMSTICK, 15, 35, 15));
+    EXPECT_EQ(1, treasures_at(lv.world(), FAMILY_MAGIC_POTION, 15, 36, 15));
+    // Nothing of it lands on the rampart, the sleeping level above.
+    EXPECT_EQ(rampart_sticks, treasures_in(lv.world(), FAMILY_DRUMSTICK, 1151));
+    EXPECT_EQ(rampart_potions,
+              treasures_in(lv.world(), FAMILY_MAGIC_POTION, 1151));
     expect_no_script_errors(lv);
 }
 

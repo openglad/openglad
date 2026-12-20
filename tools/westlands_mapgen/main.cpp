@@ -253,7 +253,7 @@ namespace {
 // The Westlands scatters keep their own linear cell hashes rather than the
 // seeded og::mapgen scatters: every shipped level's bytes were laid down by
 // these, and the shared ones would move every boulder, bone and shrub of
-// all 26 missions.
+// all 25 missions.
 void scatter_base_tiles(Stack& w, int storey, int tx0, int ty0, int tx1,
                         int ty1, int modulus,
                         const unsigned char (&variants)[4])

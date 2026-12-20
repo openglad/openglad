@@ -89,10 +89,8 @@ local function wraith_pursuit()
 end
 
 -- Levels 13-17 and 19-23: the pack-train delivers beside the lead start
--- marker — one drumstick per tier, the physic potion from tier two. The
--- Deeping Wall's drop lands on its rampart, interior level 1151, from the
--- entry level's on_load, so it lies there from the mission's first tick,
--- as it did when the whole wall was one level.
+-- marker of the mission's entry level, where the company stands from the
+-- first tick — one drumstick per tier, the physic potion from tier two.
 local function provisions_drop(level)
   if og.campaign_var("provisions") == 0 then
     return
@@ -163,8 +161,8 @@ end
 -- last-wins per (level, hook), so 15 and 21 merge their two consequences
 -- into one on_load each; every helper re-guards its own var. Each id is a
 -- mission's own number, so its hook runs for the mission's entry level, on
--- the mission's first tick; a consequence that lands in an interior level
--- (the Deeping Wall's rampart drop) reaches it with og.in_level from there.
+-- the mission's first tick; every consequence lands in the level its row
+-- names (lib/spawns.lua), through og.in_level, today always the entry level.
 -- ---------------------------------------------------------------------------
 
 local function on_load_15(level)

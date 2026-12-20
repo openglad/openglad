@@ -238,9 +238,12 @@ void build_under_the_mountain(const LevelDataHooks& hooks)
 // 7 THE FROZEN WALL (OPTIONAL — the northern plea, reached from 4; the exit
 // rejoins the main road at 5 The High Pass): the wall IS the arena — storey 0
 // at its base (wild north, farm villages south), storey 1 the brazier-lit
-// interior galleries, storey 2 the open-sky top ribbon. The player's crew
-// mans the Watch posts; the Wild (team 2) climbs from the north via the end
-// stairs. Reward-flavored: the Watch's pay chest and stores are theirs.
+// interior galleries, storey 2 the open-sky top ribbon, each a level of the
+// mission. The player's crew enters on the top (the entry level), at the
+// Watch posts. The Wild (team 2) waits at the wall's foot, in a level that
+// sleeps until someone of the Watch or the company goes down into it; from
+// then on it climbs from the north via the end stairs. Reward-flavored: the
+// Watch's pay chest and stores are theirs.
 void build_frozen_wall(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(7, true, &hooks);
@@ -305,8 +308,10 @@ void build_frozen_wall(const LevelDataHooks& hooks)
     stair_pair(w, 1, 4, 20);  // and up again: 1 -> 2
     stair_pair(w, 1, 75, 20);
 
-    // The Watch is yours: the champion's door lead in the gallery, the
-    // patrol rooms, then every post along the wind-scoured top.
+    // The Watch is yours: the champion's door in the gallery, the patrol
+    // rooms, and every post along the wind-scoured top. A company takes the
+    // top's posts first (the entry level's markers, in the order placed
+    // there), then the gallery's.
     place_start(w, 1, 48, 20);
     place_start(w, 1, 15, 20); // gallery patrol posts
     place_start(w, 1, 35, 21);

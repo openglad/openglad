@@ -32,15 +32,15 @@ M.WRAITHS = {
 M.WRAITH_LEVEL = 6
 M.WRAITH_NAME = "Gold-Wraith"
 
--- The pack-train's drop tiles, one cluster per hard-road mission, beside
--- the crew's lead start post (the Deeping Wall's lies on the rampart, its
--- interior level 1151, where the crew's lead stood when the wall was one
--- level): slots 1-3 take one drumstick per provision tier, slot 4 the
--- tier-2 magic potion.
+-- The pack-train's drop tiles, one cluster per hard-road mission, in its
+-- entry level beside the lead start marker there (the first team-0 marker,
+-- where the company's lead stands): slots 1-3 take one drumstick per
+-- provision tier, slot 4 the tier-2 magic potion. The Deeping Wall's lies
+-- in the courtyard, north-west of the lead's marker at (36,16).
 M.PROVISIONS = {
   [13] = { level_id = 13, tiles = { { 76, 23 }, { 77, 23 }, { 76, 26 }, { 77, 26 } } },
   [14] = { level_id = 14, tiles = { { 29, 44 }, { 30, 44 }, { 29, 45 }, { 30, 45 } } },
-  [15] = { level_id = 1151, tiles = { { 36, 20 }, { 37, 20 }, { 36, 21 }, { 37, 21 } } },
+  [15] = { level_id = 15, tiles = { { 35, 14 }, { 36, 14 }, { 35, 15 }, { 36, 15 } } },
   [16] = { level_id = 16, tiles = { { 46, 24 }, { 47, 24 }, { 46, 25 }, { 47, 25 } } },
   [17] = { level_id = 17, tiles = { { 43, 22 }, { 43, 23 }, { 43, 26 }, { 43, 27 } } },
   [19] = { level_id = 19, tiles = { { 12, 7 }, { 13, 7 }, { 12, 8 }, { 13, 8 } } },
