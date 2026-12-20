@@ -824,6 +824,41 @@ TEST(MissionNet, damage_numbers_and_hit_flashes_of_an_interior_level_reach_the_m
     EXPECT_FALSE(foe->hurt_flash()) << "and cleared the flash";
 }
 
+// A client with no world of its own (a seat in the background) keeps every
+// level in its baseline: a walker's level, and each level's clock and awake
+// flag, as the server's deltas name them.
+// Break: apply_delta not merging the levels' tail.
+TEST(MissionNet, a_client_with_no_world_keeps_every_level_in_its_baseline)
+{
+    MissionSide host({2});
+    walker* hero = host.living(0, 0, 160, 160);
+    walker* scout = host.living(0, 0, 200, 160);
+    host.living(0, 1, 560, 560); // a foe far off: the level goes on, deltas flow
+    Link link(host, nullptr);
+    link.bind(hero);
+    link.sync();
+
+    host.run([&] { ASSERT_TRUE(og::mission::move_now(*scout, host.level(1), 320, 320)); });
+    for (int i = 0; i < 3; ++i)
+    {
+        link.step();
+        ASSERT_EQ("delta", link.broadcast());
+    }
+    const std::optional<WorldSnapshot>& baseline = link.client().baseline();
+    ASSERT_TRUE(baseline.has_value());
+    ASSERT_EQ(1u, baseline->members.size());
+    EXPECT_TRUE(baseline->members[0].awake);
+    EXPECT_EQ(host.level(1).level_tick_count(), baseline->members[0].level_tick_count);
+    ASSERT_EQ(2u, host.level(1).level_tick_count());
+    EXPECT_EQ(host.level(1).rng_.state_, baseline->members[0].rng_state);
+    const auto record = std::find_if(baseline->oblist.begin(), baseline->oblist.end(),
+                                     [id = scout->entity_id()](const og::sim::EntitySnapshot& r) {
+                                         return r.entity_id == id;
+                                     });
+    ASSERT_NE(baseline->oblist.end(), record);
+    EXPECT_EQ(1u, record->level_index);
+}
+
 // A seat whose player dropped keeps running its last input on a hero in an
 // interior level, in that level.
 // Break: process_disconnected_players without its LevelScopeInMission.
