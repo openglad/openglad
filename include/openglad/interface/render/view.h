@@ -154,8 +154,11 @@ class viewscreen
 		                       Sint32 camera_floor_override = -1);
 		// The level this pane shows (docs/multi-level-design.md section 11),
 		// out of `world`, the world it is drawn from: the level that holds
-		// its character; with none, while it holds its camera on a lost
-		// one, the level it drew last; else `world` itself.
+		// its character, or for a dead hero about to respawn the level of
+		// the spot it will stand up at; with no character, while it holds
+		// its camera on a lost one, the level it drew last; else `world`
+		// itself. redraw draws this level, and the sounds, the minimap, the
+		// mode beacons and the team list follow it.
 		[[nodiscard]] GameWorld& shown_level(GameWorld& world) const;
 		// Per-floor presentation for one pass of the redraw floor loop.
 		struct FloorPassParams {

@@ -1076,6 +1076,79 @@ TEST(PlatformHeadless, text_queries_name_the_level_of_a_mission)
     EXPECT_EQ("", og::ui::text_protocol_testing_query(world, "quit"));
 }
 
+// The census counts and lists every level of a mission: the foes and the
+// hero who stand in a member level are in the team counts, the named list
+// and the crew, each record with the index of its level ("level_index": a
+// crew record's "level" is its character's experience). A lone level prints
+// exactly what it always printed, with no level field.
+TEST(PlatformHeadless, text_census_counts_and_lists_every_level_of_a_mission)
+{
+    TestGameWorld tw;
+    GameWorld& world = tw.world();
+    walker* const homer = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    ASSERT_NE(nullptr, homer);
+    homer->stats()->name = "Homer";
+    homer->set_team_num(0);
+    const auto hp_of = [](const walker* w) {
+        std::ostringstream os;
+        os << w->stats()->hitpoints();
+        return os.str();
+    };
+
+    const std::string lone = og::ui::text_protocol_testing_query(world, "census");
+    EXPECT_EQ("{\"cmd\":\"census\",\"tick\":" + std::to_string(world.tick_count_) +
+                  ",\"team_counts\":[1,0,0,0,0,0,0,0],\"dormant_counts\":[0,0,0,0,0,0,0,0],"
+                  "\"named\":[{\"name\":\"Homer\",\"team\":0,\"hp\":" + hp_of(homer) +
+                  ",\"dead\":false}],\"crew\":[]}\n",
+              lone)
+        << "a lone level's census is what it always was";
+
+    world.id = 1;
+    auto made = std::make_unique<GameWorld>(5u);
+    made->clear();
+    made->create_new_grid();
+    made->id = 2;
+    GameWorld* const cellar = og::mission::make_root(world).add_level(std::move(made));
+    ASSERT_NE(nullptr, cellar);
+    walker* wanda = nullptr;
+    {
+        og::mission::MissionLevelScope in_cellar(*cellar);
+        wanda = cellar->add_ob(Order::Living, FAMILY_SOLDIER);
+        ASSERT_NE(nullptr, wanda);
+        wanda->set_team_num(0);
+        wanda->stats()->name = "Wanda";
+        auto character = std::make_unique<guy>(FAMILY_SOLDIER);
+        character->name = "Wanda";
+        character->level = 4;
+        wanda->set_owned_myguy(std::move(character));
+        for (int i = 0; i < 3; ++i)
+        {
+            walker* const foe = cellar->add_ob(Order::Living, FAMILY_ORC);
+            ASSERT_NE(nullptr, foe);
+            foe->set_team_num(1);
+            if (i == 2)
+                foe->set_dormant(true);
+        }
+    }
+
+    const std::string census = og::ui::text_protocol_testing_query(world, "census");
+    EXPECT_NE(std::string::npos,
+              census.find("\"team_counts\":[2,2,0,0,0,0,0,0],\"dormant_counts\":[0,1,0,0,0,0,0,0]"))
+        << "the cellar's hero and foes are counted: " << census;
+    EXPECT_NE(std::string::npos,
+              census.find("\"named\":[{\"name\":\"Homer\",\"team\":0,\"hp\":" + hp_of(homer) +
+                          ",\"dead\":false,\"level_index\":0},{\"name\":\"Wanda\",\"team\":0,"
+                          "\"hp\":" + hp_of(wanda) + ",\"dead\":false,\"level_index\":1}]"))
+        << census;
+    EXPECT_NE(std::string::npos,
+              census.find("\"crew\":[{\"name\":\"Wanda\",\"family\":" +
+                          std::to_string(static_cast<int>(FAMILY_SOLDIER)) +
+                          ",\"level\":4,\"hp\":" + hp_of(wanda) + ",\"max_hp\":"))
+        << census;
+    EXPECT_NE(std::string::npos, census.find(",\"dead\":false,\"level_index\":1}]}"))
+        << "the crew record names the cellar: " << census;
+}
+
 // The scripted-mode observability block, byte-pinned (the json_ctf literal
 // pin's twin). The emitter reads only ModeState, so a hand-built world pins
 // the exact JSON shape all headless harnesses will parse.

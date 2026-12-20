@@ -128,16 +128,11 @@ walker* sanitize_radar_control(viewscreen* view, LevelRuntimeData& level)
 }
 
 // The level the minimap shows (docs/multi-level-design.md section 11): the
-// camera's, the level that holds the pane's character; the session's world
-// on a lone world and with no character.
+// level its pane shows (viewscreen::shown_level); the session's world for a
+// minimap with no pane.
 GameWorld& radar_level(const viewscreen* view, LevelRuntimeData& data)
 {
-    GameWorld& world = data.world();
-    walker* const control = (view != nullptr) ? view->control : nullptr;
-    if (og::mission::level_count(world) <= 1 || control == nullptr ||
-        !og::mission::tracks(world, control))
-        return world;
-    return og::mission::level_holding(world, control);
+    return (view != nullptr) ? view->shown_level(data.world()) : data.world();
 }
 
 // Which floor's terrain (and blips) the radar should show: the level

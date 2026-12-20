@@ -56,9 +56,6 @@ std::string followed_name(const walker* w)
     return og::ui::family_display_name(w->family());
 }
 
-// True when this entity id sits in an active scripted-mode beacon slot
-// (og.set_beacon): its glyph renders bold so the beacon target (the Mutant,
-// the ball carrier) stands out in the terminal.
 // The followed walker, found in any level of the session's mission (its
 // object lists), and the level that holds it: the level the terminal draws
 // (docs/multi-level-design.md section 11). With no followed walker, the
@@ -83,6 +80,9 @@ FollowedLevel find_followed(const GameWorld& world, std::uint32_t followed_id)
             &og::mission::level_holding(const_cast<GameWorld&>(world), followed)};
 }
 
+// True when this entity id sits in an active scripted-mode beacon slot
+// (og.set_beacon): its glyph renders bold so the beacon target (the Mutant,
+// the ball carrier) stands out in the terminal.
 bool is_mode_beacon_entity(const GameWorld& world, std::uint32_t id)
 {
     if (id == 0 || !(world.type & GameWorld::TYPE_SCRIPTED) ||

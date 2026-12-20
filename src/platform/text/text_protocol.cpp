@@ -254,7 +254,17 @@ static void cmd_state(const GameWorld& world)
     std::cout.flush();
 }
 
-static void json_census_named(std::ostream& os, const walker* w, bool& first)
+// A census record's place: in a mission of several levels the index of the
+// level that holds the walker (the key is not "level": a crew record's
+// "level" is its character's experience level); nothing on a lone level.
+static void json_census_place(std::ostream& os, int level_index)
+{
+    if (level_index >= 0)
+        os << ",\"level_index\":" << level_index;
+}
+
+static void json_census_named(std::ostream& os, const walker* w,
+                              int level_index, bool& first)
 {
     if (w == nullptr || w->query_order() != Order::Living)
         return;
@@ -266,8 +276,9 @@ static void json_census_named(std::ostream& os, const walker* w, bool& first)
     json_string(os, w->stats()->name);
     os << ",\"team\":" << static_cast<int>(w->team_num())
        << ",\"hp\":" << w->stats()->hitpoints()
-       << ",\"dead\":" << (w->dead() ? "true" : "false")
-       << "}";
+       << ",\"dead\":" << (w->dead() ? "true" : "false");
+    json_census_place(os, level_index);
+    os << "}";
 }
 
 // Balance-playtest snapshot: per-team alive/dormant Living counts, every
@@ -275,20 +286,26 @@ static void json_census_named(std::ostream& os, const walker* w, bool& first)
 // npc_flags bit2 "protected" present, SAVE_ALL narrows to flagged walkers
 // only, but the census still reports all named heroes -- including dead
 // ones swept to dead_list), and the spawned crew (myguy-bearing walkers,
-// whose corpses persist in oblist).
+// whose corpses persist in oblist). Every level of the mission is counted
+// and listed, in index order, each named and crew record with the index of
+// its level; a lone level prints what it always printed.
 static void cmd_census(GameWorld& world)
 {
+    const std::vector<const GameWorld*> levels = og::mission::levels(world);
+    const bool mission = levels.size() > 1;
     int alive[8] = {};
     int dormant[8] = {};
-    for (const auto& uptr : world.oblist) {
-        const walker* w = uptr.get();
-        if (w == nullptr || w->dead() || w->query_order() != Order::Living)
-            continue;
-        const int team = w->team_num() & 7;
-        if (w->dormant())
-            dormant[team]++;
-        else
-            alive[team]++;
+    for (const GameWorld* level : levels) {
+        for (const auto& uptr : level->oblist) {
+            const walker* w = uptr.get();
+            if (w == nullptr || w->dead() || w->query_order() != Order::Living)
+                continue;
+            const int team = w->team_num() & 7;
+            if (w->dormant())
+                dormant[team]++;
+            else
+                alive[team]++;
+        }
     }
 
     std::ostringstream os;
@@ -305,26 +322,32 @@ static void cmd_census(GameWorld& world)
     }
     os << "],\"named\":[";
     bool first = true;
-    for (const auto& uptr : world.oblist)
-        json_census_named(os, uptr.get(), first);
-    for (const auto& uptr : world.dead_list)
-        json_census_named(os, uptr.get(), first);
+    for (std::size_t index = 0; index < levels.size(); ++index) {
+        const int place = mission ? static_cast<int>(index) : -1;
+        for (const auto& uptr : levels[index]->oblist)
+            json_census_named(os, uptr.get(), place, first);
+        for (const auto& uptr : levels[index]->dead_list)
+            json_census_named(os, uptr.get(), place, first);
+    }
     os << "],\"crew\":[";
     first = true;
-    for (const auto& uptr : world.oblist) {
-        const walker* w = uptr.get();
-        if (w == nullptr || w->myguy == nullptr)
-            continue;
-        if (!first) os << ",";
-        first = false;
-        os << "{\"name\":";
-        json_string(os, w->myguy->name);
-        os << ",\"family\":" << static_cast<int>(w->family())
-           << ",\"level\":" << static_cast<int>(w->myguy->level)
-           << ",\"hp\":" << (w->stats() ? w->stats()->hitpoints() : 0)
-           << ",\"max_hp\":" << (w->stats() ? w->stats()->max_hitpoints() : 0)
-           << ",\"dead\":" << (w->dead() ? "true" : "false")
-           << "}";
+    for (std::size_t index = 0; index < levels.size(); ++index) {
+        for (const auto& uptr : levels[index]->oblist) {
+            const walker* w = uptr.get();
+            if (w == nullptr || w->myguy == nullptr)
+                continue;
+            if (!first) os << ",";
+            first = false;
+            os << "{\"name\":";
+            json_string(os, w->myguy->name);
+            os << ",\"family\":" << static_cast<int>(w->family())
+               << ",\"level\":" << static_cast<int>(w->myguy->level)
+               << ",\"hp\":" << (w->stats() ? w->stats()->hitpoints() : 0)
+               << ",\"max_hp\":" << (w->stats() ? w->stats()->max_hitpoints() : 0)
+               << ",\"dead\":" << (w->dead() ? "true" : "false");
+            json_census_place(os, mission ? static_cast<int>(index) : -1);
+            os << "}";
+        }
     }
     os << "]}";
     std::cout << os.str() << "\n";

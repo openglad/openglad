@@ -505,21 +505,28 @@ static float floor_glide_z_at(Sint32 i, Sint32 n, float from_eff, float to,
 	return to - (to - from_eff) * inv * inv * inv;
 }
 
-// The ONE floor trigger for both redraw overloads: assigns current_floor_
-// exactly as the old inline expression did, and starts / retargets /
-// advances the render-only floor-glide dolly around it. Every suppression
-// rung and every unclassified (Teleport/Unknown) change snaps — i.e. is
-// byte-identical to the pre-glide behavior.
 GameWorld& viewscreen::shown_level(GameWorld& world) const
 {
 	if (control != nullptr && og::mission::tracks(world, control))
-		return og::mission::level_holding(world, control);
+	{
+		// A dead hero about to respawn is shown the level of the spot it
+		// will stand up at; any other character, the level that holds it.
+		const std::optional<ClassicRespawnCameraFocus> respawn_focus =
+		    classic_respawn_camera_focus(og::mission::root_of(world), control);
+		return respawn_focus.has_value() ? *respawn_focus->level
+		                                 : og::mission::level_holding(world, control);
+	}
 	// A held camera keeps the level it showed: the dead character's body
 	// may already be gone from its lists.
 	GameWorld* const held = camera_hold_ ? og::mission::level_at(world, shown_level_) : nullptr;
 	return (held != nullptr) ? *held : world;
 }
 
+// The ONE floor trigger for both redraw overloads: assigns current_floor_
+// exactly as the old inline expression did, and starts / retargets /
+// advances the render-only floor-glide dolly around it. Every suppression
+// rung and every unclassified (Teleport/Unknown) change snaps — i.e. is
+// byte-identical to the pre-glide behavior.
 void viewscreen::update_floor_glide(GameWorld& vworld, walker* controlob,
                                     Sint32 camera_floor_override)
 {
@@ -794,9 +801,9 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 	    classic_respawn_camera_focus(root, controlob);
 	// The level this pane draws (docs/multi-level-design.md section 11): the
 	// one that holds its character, or the level of the spot a dead hero is
-	// about to respawn at.
-	GameWorld& vworld = respawn_focus.has_value() ? *respawn_focus->level
-	                                              : shown_level(data->world());
+	// about to respawn at (shown_level, the one rule every reader of the
+	// pane's level asks).
+	GameWorld& vworld = shown_level(data->world());
 	shown_level_ = og::mission::index_of(vworld);
 	// The level editor edits one level at a time: it draws that level's own
 	// floors.
@@ -1968,8 +1975,9 @@ void viewscreen::view_team(short left, short top, short right, short bottom,
 
 	text_down+=6;
     
-    // Build the list of characters: the level the pane shows first, then
-    // the mission's other levels in their order (a lone world is one level).
+    // Build the list of characters
+    // The level the pane shows comes first, then the mission's other levels
+    // in their order (a lone world is one level).
     std::list<walker*> ls;
 	GameWorld& world = active_screen()->world();
 	GameWorld& pane_level = shown_level(world);
