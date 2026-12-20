@@ -33,7 +33,8 @@ class StackDraft;
 struct StackHeader
 {
     // The entry level's title; the k-th interior level's is "<title> (level
-    // k+1)".
+    // k+1)", the title cut short when the whole would not fit the 30 bytes
+    // of a level file's title field.
     std::string title;
     // The entry level's briefing; an interior level has none.
     std::vector<std::string> description;

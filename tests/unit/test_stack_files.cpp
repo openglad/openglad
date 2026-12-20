@@ -194,6 +194,36 @@ TEST_F(StackFiles, a_draft_is_written_as_the_mission_the_loader_reads_back)
     remove_written({640, 7401, 7402});
 }
 
+TEST_F(StackFiles, a_long_title_gives_up_its_end_to_an_interior_levels_number)
+{
+    // A title that fills the level file's 30-byte title field.
+    const std::string title = "Thirty Characters Of Long Name";
+    ASSERT_EQ(30u, title.size());
+
+    TestGameWorld tw(650);
+    StackDraft d(tw.world());
+    init_world(d, 2, 8, 8);
+    place_start(d, 0, 1, 1);
+    std::unique_ptr<GameWorld> root = finish_stack(d, 650, titled(title.c_str()));
+    ASSERT_NE(nullptr, root);
+    ASSERT_EQ(2, og::mission::level_count(*root));
+    EXPECT_EQ(title, root->title) << "the entry keeps its title whole";
+    EXPECT_EQ("Thirty Characters Of (level 2)", og::mission::level_at(*root, 1)->title);
+
+    // The files hold the titles the mission was made with.
+    TestGameWorld loaded(650);
+    og::data::LevelFileMetadata metadata;
+    og::data::MissionLoadReport report;
+    ASSERT_TRUE(og::data::load_mission(650, loaded.world(), metadata, &report))
+        << static_cast<int>(report.error) << " at " << report.level_id;
+    ASSERT_EQ(2, og::mission::level_count(loaded.world()));
+    EXPECT_EQ(title, og::mission::level_at(loaded.world(), 0)->title);
+    EXPECT_EQ(og::mission::level_at(*root, 1)->title,
+              og::mission::level_at(loaded.world(), 1)->title);
+
+    remove_written({650, shipped_interior_number(650, 1)});
+}
+
 TEST_F(StackFiles, a_draft_of_one_storey_writes_the_bytes_the_level_editor_saves)
 {
     TestGameWorld tw(9301);

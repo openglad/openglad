@@ -1166,6 +1166,46 @@ TEST(MapgenSpawnExits, z_stair_edge_joins_the_floors)
         << join_errors(without_stair);
 }
 
+// A lead marker or a generator on a floor the world does not have: the crew
+// on such a marker reaches nothing, so every spawn exit of a generator on
+// open ground is cut off from it; a generator on such a floor is named for
+// it. Neither is looked for past the world's floors.
+TEST(MapgenSpawnExits, a_marker_or_a_generator_on_a_floor_the_world_does_not_have)
+{
+    GameWorld w(40u);
+    init_world(w, 1, 16, 12);
+    wire_entity_services(w);
+    place_start(w, 1, 2, 2);
+    walker* const marker = w.oblist.back().get();
+    walker* const gen = place_generator(w, FAMILY_TENT, 3, 0, 8, 6, 2);
+    ASSERT_NE(nullptr, gen);
+    GameWorld* const ambient_world = current_game->world;
+
+    const auto lost_marker = audit_generator_spawn_exits(w);
+    current_game->world = ambient_world;
+    ASSERT_EQ(1u, lost_marker.size()) << join_errors(lost_marker);
+    EXPECT_TRUE(any_error_contains(
+        lost_marker, std::format("generator family {} at tile (8, 6) floor 0: every spawn exit "
+                                 "is cut off from the lead start marker",
+                                 static_cast<int>(FAMILY_TENT))))
+        << join_errors(lost_marker);
+
+    // The marker on the world's floor: the same map is clean.
+    marker->set_floor(0);
+    const auto found = audit_generator_spawn_exits(w);
+    current_game->world = ambient_world;
+    EXPECT_TRUE(found.empty()) << join_errors(found);
+
+    gen->set_floor(2);
+    const auto lost_generator = audit_generator_spawn_exits(w);
+    current_game->world = ambient_world;
+    ASSERT_EQ(1u, lost_generator.size()) << join_errors(lost_generator);
+    EXPECT_EQ(std::format("spawn exits: generator family {} at tile (8, 6) floor 2: it stands on "
+                          "a floor its level does not have",
+                          static_cast<int>(FAMILY_TENT)),
+              lost_generator.front());
+}
+
 // The spawn-exit audit treats another generator's BODY as solid: a
 // generator walled in on three sides whose only open side is filled by a
 // neighbouring generator has no usable exit and is reported. Without the
@@ -1646,6 +1686,51 @@ TEST(MapgenMissionAudits, the_walk_goes_through_an_exit_pad_into_another_level)
     ASSERT_EQ(1u, reach.size()) << join_errors(reach);
     EXPECT_NE(std::string::npos, reach.front().find("at tile (1, 1) level 51 is unreachable"))
         << join_errors(reach);
+}
+
+TEST(MapgenMissionAudits, the_spawn_exits_are_judged_through_an_exit_pad_as_the_walk_goes)
+{
+    HandMission m = hand_mission(0);
+    GameWorld& entry = *m.root;
+    GameWorld& other = *m.lower;
+    // No stairs: only the pad leads from the entry to the other level, where
+    // a tent stands on open ground.
+    {
+        CurrentWorld at(entry);
+        place_start(entry, 0, 1, 1);
+        place_exit(entry, 0, 8, 6, 51);
+    }
+    walker* gen = nullptr;
+    {
+        CurrentWorld at(other);
+        gen = place_generator(other, FAMILY_TENT, 3, 0, 2, 2, 2);
+    }
+    ASSERT_NE(nullptr, gen);
+    const std::vector<EntityRow> entry_before = entity_rows(entry);
+    const std::vector<EntityRow> other_before = entity_rows(other);
+    GameWorld* const ambient = current_game->world;
+
+    const std::vector<std::string> reach = audit_reachability(entry);
+    EXPECT_TRUE(reach.empty()) << join_errors(reach);
+    const std::vector<std::string> spawns = audit_generator_spawn_exits(entry);
+    EXPECT_TRUE(spawns.empty()) << "the spawns walk to the pad and through it: "
+                                << join_errors(spawns);
+    EXPECT_EQ(ambient, current_game->world);
+    EXPECT_EQ(entry_before, entity_rows(entry));
+    EXPECT_EQ(other_before, entity_rows(other));
+
+    // A pad out of the mission: neither audit gets into the other level.
+    entry.fxlist.back()->stats()->set_level(77);
+    const std::vector<std::string> unentered = audit_reachability(entry);
+    ASSERT_EQ(1u, unentered.size()) << join_errors(unentered);
+    EXPECT_NE(std::string::npos, unentered.front().find("at tile (2, 2) level 51 is unreachable"))
+        << join_errors(unentered);
+    const std::vector<std::string> cut_off = audit_generator_spawn_exits(entry);
+    ASSERT_EQ(1u, cut_off.size()) << join_errors(cut_off);
+    EXPECT_NE(std::string::npos,
+              cut_off.front().find("at tile (2, 2) level 51: every spawn exit is cut off "
+                                   "from the lead start marker"))
+        << join_errors(cut_off);
 }
 
 TEST(MapgenMissionAudits, a_probe_that_cannot_be_made_in_a_level_fails_the_walk_and_leaves_the_mission_as_found)

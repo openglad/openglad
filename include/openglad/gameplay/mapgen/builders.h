@@ -290,7 +290,12 @@ struct SpawnExit
 // Spawn-egress audit: for every live generator, classify the eight positions
 // above. A position is USABLE when the spawn's own body fits there (terrain
 // plus the durable obstructions below) and CONNECTED when a ground route
-// runs from it to the crew's lead start marker. Three failures:
+// runs from it to the crew's lead start marker (up and down stairs, and in a
+// mission through the exit pads into its other levels, as the reachability
+// walk goes; a lead marker on a floor the world does not have reaches
+// nothing). A generator on a floor the world does not have is reported as
+// such ("it stands on a floor its level does not have"). Three failures of
+// the eight:
 //   * "no usable spawn exit" -- all eight blocked, so nothing is ever born
 //     and the generator is dead scenery;
 //   * "every spawn exit is cut off from the lead start marker" -- spawns

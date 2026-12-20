@@ -453,10 +453,9 @@ void self_check_level(const ExpectedLevel& ex)
     for (int i = 0; i < og::mission::level_count(world); ++i)
     {
         GameWorld& lv = *og::mission::level_at(world, i);
-        // Every level is one floor whose grid round-tripped.
-        if (lv.floor_count() != 1 || !lv.grid.valid())
-            fail(std::format("self-check scen{}: level {} is not one floor with a grid",
-                             ex.id, lv.id));
+        // Every level's grid round-tripped.
+        if (!lv.grid.valid())
+            fail(std::format("self-check scen{}: level {} has no grid", ex.id, lv.id));
         for (const auto& uptr : lv.oblist)
         {
             walker* ob = uptr.get();
@@ -511,7 +510,7 @@ void self_check_level(const ExpectedLevel& ex)
     for (int i = 0; i < og::mission::level_count(world); ++i)
     {
         GameWorld& lv = *og::mission::level_at(world, i);
-        const PixieData& dec = lv.decor_for_floor(0);
+        const PixieData& dec = lv.decor;
         if (!dec.valid())
             continue;
         const PixieData& g = lv.grid;

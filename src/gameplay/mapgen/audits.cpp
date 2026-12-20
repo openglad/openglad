@@ -169,6 +169,35 @@ walker* lead_marker(GameWorld& world)
     return nullptr;
 }
 
+// A door of a mission: an exit pad that leads into another level of the
+// mission (og::mission::door_leads_in), with the tile a walker coming through
+// it lands on there (og::mission::pad_arrival; `mover` sets the size it is
+// centred for).
+struct Door
+{
+    const walker* pad = nullptr;
+    GameWorld* target = nullptr;
+    int land_tx = 0;
+    int land_ty = 0;
+};
+
+// The doors of `level`, in effects-list order. A lone world has none.
+std::vector<Door> doors_of(GameWorld& level, const walker& mover)
+{
+    std::vector<Door> doors;
+    for (const auto& uptr : level.fxlist)
+    {
+        const walker* pad = uptr.get();
+        if (pad->query_order() != Order::Treasure || pad->family() != FAMILY_EXIT ||
+            !og::mission::door_leads_in(level, *pad))
+            continue;
+        GameWorld& target = *og::mission::level_by_id(level, pad->stats()->level());
+        const auto [ax, ay] = og::mission::pad_arrival(level, target, mover);
+        doors.push_back(Door{pad, &target, ax / GRID_SIZE, ay / GRID_SIZE});
+    }
+    return doors;
+}
+
 } // namespace
 
 // Footing audit: every authored entity stands on a tile of its own floor
@@ -592,23 +621,16 @@ std::vector<std::string> audit_mission_reachability(GameWorld& root, walker& lea
                 }
             // A pad the walk gets to that leads to another level of the
             // mission takes it where a walker coming through lands.
-            for (const auto& uptr : level.fxlist)
+            for (const Door& door : doors_of(level, *probe))
             {
-                walker* pad = uptr.get();
-                if (pad->query_order() != Order::Treasure || pad->family() != FAMILY_EXIT ||
-                    !og::mission::door_leads_in(level, *pad))
-                    continue;
-                GameWorld& target = *og::mission::level_by_id(level, pad->stats()->level());
-                const auto [ax, ay] = og::mission::pad_arrival(level, target, *probe);
-                const int to = og::mission::index_of(target);
-                const int lx = ax / GRID_SIZE;
-                const int ly = ay / GRID_SIZE;
+                const int to = og::mission::index_of(*door.target);
                 if (std::find(spots[static_cast<std::size_t>(to)].begin(),
                               spots[static_cast<std::size_t>(to)].end(),
-                              std::make_pair(lx, ly)) != spots[static_cast<std::size_t>(to)].end())
+                              std::make_pair(door.land_tx, door.land_ty)) !=
+                    spots[static_cast<std::size_t>(to)].end())
                     continue;
-                if (reaches(index, pad->xpos(), pad->ypos()))
-                    found = add_spot(to, lx, ly) || found;
+                if (reaches(index, door.pad->xpos(), door.pad->ypos()))
+                    found = add_spot(to, door.land_tx, door.land_ty) || found;
             }
         }
     }
@@ -774,18 +796,24 @@ bool spawn_body_fits(const Plane& plane, int index,
 }
 
 // 8-connected flood from the lead marker's tile over the tiles the spawn can
-// stand on, with the engine's no-corner-cutting rule and its positional
-// Z-stair edges (along each plane's link, at its offset). Returns a reached
-// mask per plane, (ty, tx)-indexed.
+// stand on, with the engine's no-corner-cutting rule, its positional Z-stair
+// edges (along each plane's link, at its offset) and, in a mission, its doors
+// (a pad's tile leads to its landing in the other level, as the reachability
+// walk takes it). A lead marker on a floor that is no plane (start_plane -1)
+// floods nothing. Returns a reached mask per plane, (ty, tx)-indexed.
 std::vector<std::vector<char>> flood_spawn_reach(
     const std::vector<Plane>& planes, const std::vector<GeneratorBox>& bodies,
     walker* probe, int start_plane, int start_tx, int start_ty)
 {
     std::vector<std::vector<char>> seen;
+    std::vector<std::vector<Door>> doors;
     for (const Plane& plane : planes)
+    {
         seen.emplace_back(static_cast<std::size_t>(plane.grid().w) *
                               static_cast<std::size_t>(plane.grid().h),
                           0);
+        doors.push_back(doors_of(*plane.world, *probe));
+    }
     auto index = [&](int p, int tx, int ty) {
         return static_cast<std::size_t>(ty * planes[static_cast<std::size_t>(p)].grid().w + tx);
     };
@@ -797,7 +825,8 @@ std::vector<std::vector<char>> flood_spawn_reach(
                                                 probe, plane.floor) &&
                !tile_body_blocked(bodies, p, tx, ty);
     };
-    if (!planes[static_cast<std::size_t>(start_plane)].in_grid(start_tx, start_ty))
+    if (start_plane < 0 ||
+        !planes[static_cast<std::size_t>(start_plane)].in_grid(start_tx, start_ty))
         return seen;
 
     // The marker cell is seeded unconditionally: the crew stands there by
@@ -854,6 +883,20 @@ std::vector<std::vector<char>> flood_spawn_reach(
             seen[static_cast<std::size_t>(np)][index(np, nx, ny)] = 1;
             stack.push_back({np, nx, ny});
         }
+        // A door on this tile: its landing is seeded as the marker cell is
+        // (the engine puts whoever comes through there), the way the
+        // reachability walk adds it as a spot.
+        for (const Door& door : doors[static_cast<std::size_t>(p)])
+        {
+            if (door.pad->xpos() / GRID_SIZE != tx || door.pad->ypos() / GRID_SIZE != ty)
+                continue;
+            const int dp = plane_index(planes, *door.target, 0);
+            if (dp < 0 || !planes[static_cast<std::size_t>(dp)].in_grid(door.land_tx, door.land_ty) ||
+                seen[static_cast<std::size_t>(dp)][index(dp, door.land_tx, door.land_ty)] != 0)
+                continue;
+            seen[static_cast<std::size_t>(dp)][index(dp, door.land_tx, door.land_ty)] = 1;
+            stack.push_back({dp, door.land_tx, door.land_ty});
+        }
     }
     return seen;
 }
@@ -898,6 +941,18 @@ std::vector<std::string> audit_generator_spawn_exits(GameWorld& world)
     {
         walker* gen = generators[g];
         const int gen_plane = bodies[g].plane;
+        if (gen_plane < 0)
+        {
+            // A generator on a floor its world does not have (a level of a
+            // mission has one) stands on no map, and none of its spawns can
+            // be judged.
+            errors.push_back(std::format(
+                "spawn exits: generator family {} at tile ({}, {}) {}: it stands "
+                "on a floor its level does not have",
+                static_cast<int>(gen->family()), gen->xpos() / GRID_SIZE,
+                gen->ypos() / GRID_SIZE, plane_name(*gen->owning_world(), gen->floor())));
+            continue;
+        }
         const Plane& plane = planes[static_cast<std::size_t>(gen_plane)];
         og::mission::MissionLevelScope in_level(*plane.world);
         // Probe the family this generator actually pours out (walker.cpp

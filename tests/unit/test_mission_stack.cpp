@@ -224,6 +224,16 @@ TEST_F(MissionStack, every_entity_of_an_assembled_mission_has_an_id_of_its_own)
     }
     EXPECT_EQ(walkers.size(), ids.size()) << "no two entities of the mission share an id";
 
+    // An entity's statistics name the entity itself as their controller, by
+    // pointer and by its new id.
+    for (walker* w : walkers)
+    {
+        EXPECT_EQ(w, w->stats()->controller());
+        EXPECT_EQ(w->entity_id(), w->stats()->controller_id())
+            << "family " << static_cast<int>(w->family()) << " in level "
+            << w->owning_world()->id;
+    }
+
     for (int i = 0; i < og::mission::level_count(*root); ++i)
     {
         GameWorld& level = *og::mission::level_at(*root, i);
@@ -236,6 +246,17 @@ TEST_F(MissionStack, every_entity_of_an_assembled_mission_has_an_id_of_its_own)
             EXPECT_TRUE(level.removed_entity_ids().empty())
                 << "an adopted level's old removed ids name nothing of the mission";
         }
+        // The reconciling of pointers and ids every snapshot capture makes
+        // keeps every controller: a controller whose id named another entity
+        // would be dropped, and its walker would take no more orders.
+        for (GameWorld::EntityList* list : {&level.oblist, &level.fxlist, &level.weaplist})
+            for (const auto& uptr : *list)
+            {
+                uptr->sync_ids_from_pointers();
+                EXPECT_EQ(uptr.get(), uptr->stats()->controller())
+                    << "family " << static_cast<int>(uptr->family()) << " in level " << level.id;
+                EXPECT_EQ(uptr->entity_id(), uptr->stats()->controller_id());
+            }
     }
 
     // An entity made afterwards in any level draws a fresh id from the root.

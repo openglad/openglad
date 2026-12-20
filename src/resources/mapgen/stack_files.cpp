@@ -14,9 +14,19 @@
 #include <openglad/gameplay/mission.h>
 #include <openglad/resources/level_file_io.h>
 
+#include <cstddef>
 #include <format>
+#include <string>
 
 namespace og::mapgen {
+
+namespace {
+
+// The bytes a level file's title field holds (og::data::save_level cuts a
+// longer title there).
+constexpr std::size_t kTitleBytes = 30;
+
+} // namespace
 
 int shipped_interior_number(int entry_number, int k) noexcept
 {
@@ -53,7 +63,11 @@ std::unique_ptr<GameWorld> finish_stack(StackDraft& draft, int entry_number,
         else
         {
             const int k = level.id - shipped_interior_number(entry_number, 0);
-            level.title = std::format("{} (level {})", header.title, k + 1);
+            // The number is what tells the interior levels apart: a long
+            // entry title gives up its end to it, so that the file's title
+            // field holds all of it.
+            const std::string suffix = std::format(" (level {})", k + 1);
+            level.title = header.title.substr(0, kTitleBytes - suffix.size()) + suffix;
         }
         const std::string file = std::format("scen{}.fss", level.id);
         if (!og::data::save_level(level, file, metadata))

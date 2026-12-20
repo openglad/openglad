@@ -219,23 +219,8 @@ void Mission::adopt_level(std::unique_ptr<GameWorld> level)
 {
     GameWorld& member = *level;
     bind_member(member);
-    // rule: A level that joins a mission with its content already in it (a stack made into a
-    //   mission) gives every entity a new id from the root's counter, in list order (objects,
-    //   effects, weapons, the dead), so ids stay unique across the mission; the ids it removed
-    //   before are forgotten.
-    // tests: MissionStack.every_entity_of_an_assembled_mission_has_an_id_of_its_own
-    for (GameWorld::EntityList* list :
-         {&member.oblist, &member.fxlist, &member.weaplist, &member.dead_list})
-    {
-        // plumbing: every entity of the list, in order
-        for (auto& uptr : *list)
-        {
-            uptr->set_entity_id(0);
-            member.assign_entity_id(*uptr);
-        }
-    }
-    member.rebuild_id_index();
-    member.clear_removed_entity_ids();
+    // A level of this mission now: its entities draw their new ids from the root's counter.
+    member.renumber_entities();
     members_.push_back(std::move(level));
 }
 

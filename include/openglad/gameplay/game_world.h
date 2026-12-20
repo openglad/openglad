@@ -947,6 +947,12 @@ private:
     void remove_from_id_index(const walker* entity);
     void invalidate_entity_tracking();
     void rebuild_id_index();
+    // A level that joins a mission with its content already in it
+    // (og::mission::Mission::adopt_level): every entity takes a new id from
+    // the counter assign_entity_id draws from, the links an entity holds to
+    // itself follow the new id, the id index is rebuilt and the removed-id
+    // log emptied.
+    void renumber_entities();
 
     std::uint32_t level_tick_count_ = 0;
     int last_level_id_ = -1;

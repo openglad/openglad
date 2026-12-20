@@ -241,7 +241,12 @@ TEST_F(ConceptCampaignTest, demo_levels_round_trip_the_authored_structure)
         for (GameWorld* level : mission_levels(world))
         {
             SCOPED_TRACE("level " + std::to_string(level->id));
-            EXPECT_EQ(1, level->floor_count()) << "a level is one floor";
+            // A level is one map: no image of a second map ships beside its
+            // grid (the old two-storey demos carried one, <grid>_f1.png).
+            const std::string grid = og::data::level_grid_name(level->id);
+            EXPECT_TRUE(og::resources::exists(("pix/" + grid + ".png").c_str()));
+            EXPECT_FALSE(og::resources::exists(("pix/" + grid + "_f1.png").c_str()))
+                << "pix/" << grid << "_f1.png ships";
             EXPECT_TRUE(level->grid.valid()) << "the grid must round-trip";
             EXPECT_EQ(expected.grid_w, static_cast<int>(level->grid.w));
             EXPECT_EQ(expected.grid_h, static_cast<int>(level->grid.h));
@@ -435,7 +440,7 @@ TEST_F(ConceptCampaignTest, demo_level_entities_stand_on_passable_ground)
                     return;
                 EXPECT_TRUE(world.query_grid_passable(
                     static_cast<float>(ob->xpos()),
-                    static_cast<float>(ob->ypos()), ob, ob->floor()))
+                    static_cast<float>(ob->ypos()), ob))
                     << "order " << static_cast<int>(ob->query_order())
                     << " family " << static_cast<int>(ob->family()) << " at tile ("
                     << ob->xpos() / GRID_SIZE << ", " << ob->ypos() / GRID_SIZE
