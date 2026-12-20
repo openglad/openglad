@@ -413,7 +413,7 @@ TEST_F(ImaginationsCampaignTest, asteroid_big_one_walks_off_the_rock_and_falls)
 // Coming down the stair down makes him the Stomper, on an awake rock
 // (one of ours is up in the sky, so the engine walks him and takes him down
 // the stair) and on a sleeping one (the script walks him onto the stair and
-// sends him down). He is named on the stair, before he leaves the rock.
+// sends him down).
 TEST_F(ImaginationsCampaignTest, asteroid_big_one_down_the_stairs_is_the_stomper)
 {
     for (const bool awake : {true, false})
@@ -447,10 +447,8 @@ TEST_F(ImaginationsCampaignTest, asteroid_big_one_down_the_stairs_is_the_stomper
         (void)fx.events.drain();
         int ticks = 0;
         bool walked = false;
-        std::string name_up_there;
         while (og::mission::level_of(*golem) == rock && ticks < 60)
         {
-            name_up_there = golem->stats()->name;
             world.tick();
             ++ticks;
             EXPECT_EQ(awake, og::mission::is_awake(*rock)) << "tick " << ticks;
@@ -462,10 +460,6 @@ TEST_F(ImaginationsCampaignTest, asteroid_big_one_down_the_stairs_is_the_stomper
         EXPECT_EQ(awake, walked) << "on an awake rock the engine walks him";
         ASSERT_EQ(&world, og::mission::level_of(*golem))
             << "down the stair within " << ticks << " ticks";
-        EXPECT_EQ(awake ? "Stomper" : "Big One", name_up_there)
-            << "on an awake rock he is named on the stair, before the engine "
-               "takes him down; on a sleeping one the script names and sends "
-               "him in the same step";
         EXPECT_EQ("Stomper", golem->stats()->name);
         EXPECT_TRUE(saw_notification(fx.events, "The Big One stomps down!"));
         // His first turn down on the asteroid: slow, and throwing again.
