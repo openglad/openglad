@@ -1362,6 +1362,12 @@ og_add_unit_group(og_unit_respawn FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_classic_respawn.cpp
 )
 
+# A mission of several levels (og::mission): the mission's tick, the
+# hand-over of its state between levels, moves between levels and waking.
+og_add_unit_group(og_unit_mission FILES
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission.cpp
+)
+
 og_add_unit_group(og_unit_mode FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mode_bindings.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mode_snapshot.cpp

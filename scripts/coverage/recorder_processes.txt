@@ -64,6 +64,7 @@ og_unit_imaginations
 og_unit_imaginations_asteroid
 og_unit_kits
 og_unit_mapgen
+og_unit_mission
 og_unit_mode
 og_unit_network
 og_unit_modes
