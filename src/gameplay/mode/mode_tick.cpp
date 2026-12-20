@@ -12,6 +12,7 @@
 
 #include <openglad/core/constants.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/respawn/respawn_state.h>
 #include <openglad/gameplay/script/family_hooks.h>
 #include <openglad/gameplay/walker.h>
@@ -86,39 +87,21 @@ std::uint8_t authored_team_mask(const GameWorld& world)
     // consumes for player placement, and the mask must not depend on how
     // many seats deployed (same rule as the respawn anchor scan).
     std::uint8_t mask = 0;
-    // rule: The level's authored teams are the teams 0-3 that have a team start marker placed,
-    //   counting markers already consumed (dead) by player placement, so the mask never depends on
-    //   how many seats deployed.
+    // Every level of the mission, in index order.
+    // rule: The level's authored teams are the teams 0-3 that have a team start marker placed in
+    //   any level of the mission, counting markers already consumed (dead) by player placement, so
+    //   the mask never depends on how many seats deployed.
     // tests: ModeBindings.team_masks_follow_markers_and_requested_count
     // tests: ModeBindings.matched_troops_request_feeds_no_mask
     // tests: SemWorld.the_authored_team_mask_counts_consumed_markers_and_only_markers
-    for (const auto& uptr : world.oblist)
-    {
-        walker* w = uptr.get();
-        // rule: The level's authored teams are the teams 0-3 that have a team start marker placed,
-        //   counting markers already consumed (dead) by player placement, so the mask never depends
-        //   on how many seats deployed.
-        // tests: ModeBindings.team_masks_follow_markers_and_requested_count
-        // tests: ModeBindings.matched_troops_request_feeds_no_mask
-        // tests: SemWorld.the_authored_team_mask_counts_consumed_markers_and_only_markers
-        if (w == nullptr || w->query_order() != Order::Special ||
-            w->family() != FAMILY_RESERVED_TEAM)
-        {
-            continue;
-        }
-        const unsigned char team = w->team_num();
-        // rule: The level's authored teams are the teams 0-3 that have a team start marker placed,
-        //   counting markers already consumed (dead) by player placement, so the mask never depends
-        //   on how many seats deployed.
-        // tests: ModeBindings.team_masks_follow_markers_and_requested_count
-        // tests: ModeBindings.matched_troops_request_feeds_no_mask
-        // tests: SemWorld.the_authored_team_mask_counts_consumed_markers_and_only_markers
+    // tests: MissionNet.the_authored_team_mask_counts_the_start_markers_of_every_level
+    og::mission::for_each_object(world, [&mask](walker& w) {
+        if (w.query_order() != Order::Special || w.family() != FAMILY_RESERVED_TEAM)
+            return;
+        const unsigned char team = w.team_num();
         if (team < SCORE_TEAM_COUNT)
-        {
-            mask = static_cast<std::uint8_t>(
-                mask | (1u << static_cast<unsigned>(team)));
-        }
-    }
+            mask = static_cast<std::uint8_t>(mask | (1u << static_cast<unsigned>(team)));
+    });
     return mask;
 }
 

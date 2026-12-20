@@ -27,6 +27,7 @@
 #include <openglad/gameplay/input_action.h>
 #include <openglad/gameplay/input_state.h>
 #include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/net_constants.h>
 #include <openglad/gameplay/net_transport_inprocess.h>
 #include <openglad/gameplay/obmap.h>
@@ -729,6 +730,29 @@ TEST(MissionNet, a_dropped_seats_hero_in_an_interior_level_walks_in_that_level)
     EXPECT_EQ(&host.level(1), og::mission::level_of(*hero));
     EXPECT_TRUE(on_map(host.level(1), hero));
     EXPECT_FALSE(on_map(host.level(0), hero));
+}
+
+// The teams a level offers in the lobby are those with a start marker in any
+// level of its mission.
+// Break: authored_team_mask reading the entry level only.
+TEST(MissionNet, the_authored_team_mask_counts_the_start_markers_of_every_level)
+{
+    MissionSide side({2, 3});
+    const auto marker = [&side](int index, unsigned char team) {
+        return side.run([&] {
+            GameWorld& in = side.level(index);
+            MissionLevelScope in_level(in);
+            walker* m = in.add_ob(Order::Special, FAMILY_RESERVED_TEAM);
+            EXPECT_NE(nullptr, m);
+            m->set_team_num(team);
+            return m;
+        });
+    };
+    marker(0, 0);
+    marker(2, 3)->set_dead(1);
+    marker(1, 5);
+    EXPECT_EQ(0b1001, og::sim::authored_team_mask(side.root()))
+        << "team 3's consumed marker in level 3 counts; team 5 is no score team";
 }
 
 // --- Replay -------------------------------------------------------------------------
