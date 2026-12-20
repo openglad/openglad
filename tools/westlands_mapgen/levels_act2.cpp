@@ -157,9 +157,15 @@ void build_under_the_mountain(const LevelDataHooks& hooks)
     static constexpr int gallery_skeletons[10][2] = {
         {9, 9},   {17, 13}, {25, 9},  {33, 13}, {41, 9},
         {49, 13}, {13, 25}, {29, 25}, {45, 25}, {29, 35}};
+    // (Eased when the descent became a mission of three levels: the gallery
+    // is a level of its own that sleeps until the company comes down the
+    // hall's stair into it, and its watch meets the company there as it
+    // arrives. The curve-4 company's forty-seed average fell from 6.45 to
+    // 3.80 survivors. The watch sheds a level, 2/3 -> 1/2, four of it at
+    // level 1 and six at 2: 6.78.)
     for (int i = 0; i < 10; ++i)
         place_living(w, FAMILY_SKELETON, 2, 1, gallery_skeletons[i][0],
-                     gallery_skeletons[i][1], 2 + (i % 2));
+                     gallery_skeletons[i][1], (i % 3 == 0) ? 1 : 2);
     // The deep den at lvl 3, not the shipped 5 (E6): its skeletons ROAM up
     // the stairs forever, and with the full gallery watch restored above,
     // the shipped-hot trickle grinds an entry-power lvl-4 crew to nothing
@@ -497,9 +503,9 @@ void build_bridge_of_shadow(const LevelDataHooks& hooks)
     // head above the Grey Wizard it must fell.)
     // (Eased when the bridge became a mission of two levels, the cavern
     // below a level of its own that sleeps until someone comes down into
-    // it: the curve-5 company's forty-seed average fell from 2.73 to 1.20
-    // survivors. The sixteen skeletons of the files shed a level, 2 -> 1:
-    // 2.25.)
+    // it: the curve-5 company's forty-seed average fell from 2.73 to 1.43
+    // survivors. The sixteen skeletons of the files shed a level, 2 -> 1,
+    // and so do the cavern's four slimes below: 2.48.)
     for (int i = 0; i < 8; ++i)
     {
         place_living(w, FAMILY_SKELETON, 2, 1, 45 + i * 2, 19, 1);
@@ -518,11 +524,12 @@ void build_bridge_of_shadow(const LevelDataHooks& hooks)
     // bridge — it does not wander off to hunt the backfield.
     place_living(w, FAMILY_FIREELEMENTAL, 2, 1, 38, 20, 8, true);
 
-    // Storey 0: slimes wandering among the fallen.
-    place_living(w, FAMILY_SLIME, 2, 0, 15, 10, 2);
-    place_living(w, FAMILY_SLIME, 2, 0, 40, 8, 2);
-    place_living(w, FAMILY_SLIME, 2, 0, 25, 30, 2);
-    place_living(w, FAMILY_SLIME, 2, 0, 51, 32, 2);
+    // Storey 0: slimes wandering among the fallen (level 2 -> 1 with the
+    // files above).
+    place_living(w, FAMILY_SLIME, 2, 0, 15, 10, 1);
+    place_living(w, FAMILY_SLIME, 2, 0, 40, 8, 1);
+    place_living(w, FAMILY_SLIME, 2, 0, 25, 30, 1);
+    place_living(w, FAMILY_SLIME, 2, 0, 51, 32, 1);
 
     // The east landing leads out of the dark, on to the Golden Wood.
     place_exit(w, 1, 66, 23, 10);
