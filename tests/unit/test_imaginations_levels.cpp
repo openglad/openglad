@@ -86,9 +86,11 @@ TEST_F(ImaginationsCampaignTest, levels_round_trip_the_authored_structure)
             EXPECT_EQ(i > 0, (lv.type & GameWorld::TYPE_INTERIOR) != 0)
                 << "level " << lv.id;
             if (i > 0)
+            {
                 EXPECT_EQ(expected.title + std::string(" (level ") +
                               std::to_string(i + 1) + ")",
                           lv.title);
+            }
         }
         ASSERT_EQ(expected.levels, numbers);
         ASSERT_FALSE(fx.level.description.empty())
