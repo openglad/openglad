@@ -710,9 +710,9 @@ public:
     // Gives each level of the mission named in `numbers` its new number and
     // rewrites the stack links and exit pads of the mission that name it.
     void renumber_levels(const std::map<int, int>& numbers);
-    // Writes every level of the mission into the unpacked package under the
-    // grid name of its number, after deleting the files of the levels taken
-    // out (a number they freed may be a new level's).
+    // Deletes the files of the levels taken out from the unpacked package,
+    // then writes every level of the mission into it under the grid name of
+    // its number.
     bool write_mission();
 
     // Latch for warn_if_generated: the (campaign id, level id) already
@@ -992,6 +992,7 @@ std::list<std::string>& LevelEditorData::edited_description()
 void LevelEditorData::go_to_level(GameWorld& target)
 {
     eds().current_level = og::mission::index_of(target);
+    TRACE("editor", "edit_level %d", eds().current_level);
     // A selection holds the objects of the level it was made in.
     selection.clear();
     rect_selecting = false;

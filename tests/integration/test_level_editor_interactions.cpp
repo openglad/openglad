@@ -1759,6 +1759,14 @@ TEST(LevelEditorInteractions, page_keys_add_step_through_and_remove_the_levels_o
 
     const int injector_result = run_editor_with_key_script(std::move(script));
 
+    // The level the editor moved to after each key, in order.
+    std::vector<std::string> edited_levels;
+    {
+        std::lock_guard<std::mutex> lock(g_trace_mutex);
+        for (const auto& entry : g_trace_buffer)
+            if (entry.category == "editor" && entry.message.starts_with("edit_level "))
+                edited_levels.push_back(entry.message);
+    }
     LevelRuntimeData* level = level_editor_testing_level();
     ASSERT_NE(nullptr, level) << "the editor must have run at least once";
     GameWorld& entry = level->world();
@@ -1768,6 +1776,16 @@ TEST(LevelEditorInteractions, page_keys_add_step_through_and_remove_the_levels_o
     GameWorld* const upper = og::mission::level_above(entry);
 
     EXPECT_EQ(0, injector_result);
+    // The normalizing removals move the editor only on a level that came
+    // with a stack; the five keys after them are the ones asserted.
+    ASSERT_GE(edited_levels.size(), 5u);
+    edited_levels.erase(edited_levels.begin(),
+                        edited_levels.end() - 5);
+    EXPECT_EQ((std::vector<std::string>{"edit_level 1", "edit_level 2", "edit_level 1",
+                                        "edit_level 2", "edit_level 1"}),
+              edited_levels)
+        << "each add moves the editor onto the new level, Page Down and Page Up step "
+           "one level, and taking out the level it stood on moves it down one";
     EXPECT_EQ(2, level_count_after)
         << "twelve refused removals, two adds and one removal leave two levels";
     EXPECT_EQ(1, current_level_after)
