@@ -681,13 +681,7 @@ class walker : public og::sim::SimEntity
 		// with nobody to fight in its own level. Null unless it was chosen in
 		// the level the walker stands in; a foe or a leader ends it.
 		// Server-only, never replicated.
-		[[nodiscard]] const og::mission::Way* way() const noexcept
-		{
-			// rule: A way holds only in the level it was chosen in: once its walker stands in
-			//   another level it has none.
-			// tests: MissionRoutes.a_way_ends_when_its_walker_arrives_in_another_level
-			return (way_.level != nullptr && way_.level == owning_world()) ? &way_ : nullptr;
-		}
+		[[nodiscard]] const og::mission::Way* way() const noexcept;
 		void set_way(const og::mission::Way& way) noexcept { way_ = way; }
 		void drop_way() noexcept { way_ = og::mission::Way{}; }
 

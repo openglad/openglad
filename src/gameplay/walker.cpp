@@ -356,6 +356,14 @@ void walker::set_owner(walker* target)
 	mark_dirty(og::dirty::BIT_OWNER_ID);
 }
 
+const og::mission::Way* walker::way() const noexcept
+{
+	// rule: A way holds only in the level it was chosen in: once its walker stands in another
+	//   level it has none.
+	// tests: MissionRoutes.a_way_ends_when_its_walker_arrives_in_another_level
+	return (way_.level != nullptr && way_.level == owning_world()) ? &way_ : nullptr;
+}
+
 void walker::set_collide_ob(walker* target)
 {
 	collide_ob_ = target;
