@@ -253,9 +253,6 @@ W_GET_INT(xpos)
 W_GET_INT(ypos)
 W_GET_INT(sizex)
 W_GET_INT(sizey)
-W_GET_INT(sizez)
-W_GET_INT(floor)
-W_SET_INT(floor, short)
 W_GET_FLT(worldx)
 W_GET_FLT(worldy)
 W_GET_FLT(worldz)
@@ -1000,7 +997,7 @@ int s_force_fright(lua_State* L)
     const auto info2 = static_cast<std::int32_t>(luaL_checkinteger(L, 4));
     // rule: A scare (ghost fright) forces a flee walk onto its victim unless the victim is
     //   fearless: it wears the KIT_FEARLESS mark, or (New Specials on) stands within a friendly
-    //   live war banner's rally radius on its floor; a rallied walker holds its ground and its
+    //   live war banner's rally radius in its level; a rallied walker holds its ground and its
     //   order queue is untouched.
     // tests: KitSeamsSmall.fearless_bit_and_rally_radius_block_the_flee_walk
     // tests: KitGhost.wail_spares_a_fearless_foe
@@ -1272,7 +1269,7 @@ int og_summon_configured(lua_State* L)
     return 1;
 }
 
-// og.find_near_foe(self) returns the first foe its floor's spiral meets, else the nearest foe (a flyer on a level with floors: the nearest on its floor if any). The searcher's floor-specific obmap spiral falls back to the nearest foe when it finds none or leaves the map, and that fallback answers a flyer on a level with floors the nearest foe on its own floor when there is one.
+// og.find_near_foe(self) returns the first foe the searcher's obmap spiral meets, else the nearest foe of its level: the spiral falls back to the nearest-foe scan when it finds none or leaves the map.
 int og_find_near_foe(lua_State* L)
 {
     GameWorld* world = world_arg(L);
@@ -1366,30 +1363,30 @@ int og_oblist(lua_State* L)
     return 1;
 }
 
-// The floor og.query_passable and og.query_object_passable answer for (#465).
-int own_probe_floor(lua_State* L, walker* w, lua_Integer floor, const char* fn)
+// The probes that took a trailing floor argument while a level could hold
+// stacked floors. Each answers for the level being run; a call that still
+// passes the floor (any value at `floor_arg`, nil included) is a script error
+// raised before the probe reads or changes anything.
+void refuse_floor_argument(lua_State* L, int floor_arg, const char* fn)
 {
-    const int own = static_cast<int>(w->floor());
-    // rule: A loud passability probe (terrain and bodies) answers only for the prober's own floor:
-    //   a script may name that floor; naming another is a script error, because the bodies half
-    //   reads only the prober's floor and its collision route would eat, open or swing there.
-    // tests: SemScriptEntity.a_loud_passability_probe_refuses_a_floor_not_the_probers
-    // tests: ScriptBindingPropsTest.an_explicit_floor_probes_that_floor_not_the_probers
-    if (floor != own)
-        script_raise(L, "%s: floor %d is not the prober's floor %d (probe another floor with "
-                        "og.spawn_spot_clear or og.query_grid_passable)",
-                     fn, static_cast<int>(floor), own);
-    return own;
+    // rule: A probe called with the floor argument it no longer takes is a script error that names
+    //   the removed argument, raised before the probe reads or changes anything; another level of
+    //   the mission is probed with og.in_level.
+    // tests: SemScriptEntity.every_probe_refuses_the_floor_argument_it_no_longer_takes
+    if (lua_gettop(L) >= floor_arg)
+        script_raise(L, "%s: the floor argument is gone (a level has no floors; probe another "
+                        "level with og.in_level)",
+                     fn);
 }
 
 int og_query_passable(lua_State* L)
 {
+    refuse_floor_argument(L, 4, "og.query_passable");
     GameWorld* world = world_arg(L);
     const float x = static_cast<float>(luaL_checknumber(L, 1));
     const float y = static_cast<float>(luaL_checknumber(L, 2));
     walker* w = resolve_walker(L, 3, /*required=*/true);
-    const lua_Integer floor = luaL_optinteger(L, 4, w->floor());
-    const bool ok = world->query_passable(x, y, w, own_probe_floor(L, w, floor, "og.query_passable"));
+    const bool ok = world->query_passable(x, y, w);
     // plumbing: bool -> Lua boolean conversions of C++ answers (setxy, can_approach_weapon_range,
     //   attack, death, teleport, teleport_ranged, seat_driven, is_friendly, animate, collide,
     //   has_guy (myguy != nullptr), query_bit_flags != 0, has_commands, query_*_passable results,
@@ -1400,20 +1397,12 @@ int og_query_passable(lua_State* L)
 
 int og_query_grid_passable(lua_State* L)
 {
+    refuse_floor_argument(L, 4, "og.query_grid_passable");
     GameWorld* world = world_arg(L);
     const float x = static_cast<float>(luaL_checknumber(L, 1));
     const float y = static_cast<float>(luaL_checknumber(L, 2));
     walker* w = resolve_walker(L, 3, /*required=*/true);
-    bool ok;
-    // rule: A passability probe answers for the prober's own floor unless the script names a floor,
-    //   so a pack planning a jump or summon onto another floor can ask about that floor's terrain
-    //   without moving anything there first.
-    // tests: ScriptBindingPropsTest.an_explicit_floor_probes_that_floor_not_the_probers
-    if (lua_isnoneornil(L, 4))
-        ok = world->query_grid_passable(x, y, w);
-    else
-        ok = world->query_grid_passable(
-            x, y, w, static_cast<int>(luaL_checkinteger(L, 4)));
+    const bool ok = world->query_grid_passable(x, y, w);
     // plumbing: bool -> Lua boolean conversions of C++ answers (setxy, can_approach_weapon_range,
     //   attack, death, teleport, teleport_ranged, seat_driven, is_friendly, animate, collide,
     //   has_guy (myguy != nullptr), query_bit_flags != 0, has_commands, query_*_passable results,
@@ -1424,13 +1413,12 @@ int og_query_grid_passable(lua_State* L)
 
 int og_query_object_passable(lua_State* L)
 {
+    refuse_floor_argument(L, 4, "og.query_object_passable");
     GameWorld* world = world_arg(L);
     const float x = static_cast<float>(luaL_checknumber(L, 1));
     const float y = static_cast<float>(luaL_checknumber(L, 2));
     walker* w = resolve_walker(L, 3, /*required=*/true);
-    const lua_Integer floor = luaL_optinteger(L, 4, w->floor());
-    const bool ok = world->query_object_passable(
-        x, y, w, own_probe_floor(L, w, floor, "og.query_object_passable"));
+    const bool ok = world->query_object_passable(x, y, w);
     // plumbing: bool -> Lua boolean conversions of C++ answers (setxy, can_approach_weapon_range,
     //   attack, death, teleport, teleport_ranged, seat_driven, is_friendly, animate, collide,
     //   has_guy (myguy != nullptr), query_bit_flags != 0, has_commands, query_*_passable results,
@@ -1439,33 +1427,22 @@ int og_query_object_passable(lua_State* L)
     return 1;
 }
 
-// og.query_genre(tile_x, tile_y [, floor]) → int — the smoother's terrain
-// genre for a TILE coordinate (the passable queries above all take pixels;
+// og.query_genre(tile_x, tile_y) → int — the smoother's terrain genre of the
+// level being run for a TILE coordinate (the passable queries above all take pixels;
 // this one does not, because smoother::query_genre_x_y does not). Compare
 // against og.C.TYPE_*. The core door's orientation check is the only sim
 // caller that reaches terrain by genre rather than by passability; see
 // packs/core/lib/weapon_door.lua. query_genre_x_y is total —
-// out-of-range tiles report TYPE_GRASS — so there is no nil case.
+// out-of-range tiles report TYPE_GRASS — so there is no nil case. A door
+// dying in an interior level reads the tile above it in its own level (#457),
+// because that level is the one being run while it dies.
 int og_query_genre(lua_State* L)
 {
+    refuse_floor_argument(L, 3, "og.query_genre");
     GameWorld* world = world_arg(L);
     const auto tx = static_cast<std::int32_t>(luaL_checkinteger(L, 1));
     const auto ty = static_cast<std::int32_t>(luaL_checkinteger(L, 2));
-    // rule: A terrain-genre lookup by tile reads the default-floor terrain unless the script names
-    //   a floor; out-of-range tiles read as grass. Its only sim caller is the door, which names its
-    //   own floor (#457): a door facing is chosen by whether the tile above it on that floor is a
-    //   wall (wall above -> the opened door faces right, else the door's own facing is set up). On
-    //   one floor the named floor 0 is the default-floor terrain, so nothing changes there.
-    // tests: SemScriptEntity.a_terrain_lookup_reads_floor_zero_unless_a_floor_is_named
-    // tests: SemScriptEntity.classic_a_door_with_no_wall_above_turns_itself_up_not_the_opening
-    // tests: PackLuaWeaponDoor.a_door_under_a_wall_opens_sideways
-    // tests: SemScriptEntity.a_door_upstairs_reads_the_wall_above_it_on_its_own_floor
-    smoother& sm =
-        lua_isnoneornil(L, 3)
-            ? world->mysmoother
-            : world->smoother_for_floor(
-                  static_cast<int>(luaL_checkinteger(L, 3)));
-    lua_pushinteger(L, static_cast<lua_Integer>(sm.query_genre_x_y(tx, ty)));
+    lua_pushinteger(L, static_cast<lua_Integer>(world->mysmoother.query_genre_x_y(tx, ty)));
     return 1;
 }
 
@@ -3919,48 +3896,34 @@ int og_respawn_anchor(lua_State* L)
     return 3;
 }
 
-// og.spawn_spot_clear(ent, x, y [, floor]) — the eat-free placement probe
-// (NEVER og.query_passable: its obmap route dispatches eat_me, so a probe
-// could eat a drumstick or pick up a flag). floor omitted probes the
-// walker's own grid floor; floor given is the floor-explicit variant.
+// og.spawn_spot_clear(ent, x, y) — the eat-free placement probe of the
+// level being run (NEVER og.query_passable: its obmap route dispatches
+// eat_me, so a probe could eat a drumstick or pick up a flag). The placement
+// rule (could the walker stand at x,y without eating, picking up or touching
+// anything there) is og::sim::respawn_spot_clear's.
 int og_spawn_spot_clear(lua_State* L)
 {
+    refuse_floor_argument(L, 4, "og.spawn_spot_clear");
     GameWorld* world = world_arg(L);
     walker* w = resolve_walker(L, 1, /*required=*/true);
     const short x = static_cast<short>(luaL_checkinteger(L, 2));
     const short y = static_cast<short>(luaL_checkinteger(L, 3));
-    int floor = -1;
-    // rule: The placement probe answers whether a walker could stand at x,y (own floor, or an
-    //   explicit floor) without eating, picking up or touching anything there.
-    // tests: ModeBindings.spawn_spot_clear_probes_without_eating
-    // tests: SemScriptMode.the_spawn_spot_probe_eats_nothing_on_the_spot
-    // tests: SemScriptMode.the_spawn_spot_probe_answers_for_the_floor_it_names
-    if (!lua_isnoneornil(L, 4))
-        floor = static_cast<int>(luaL_checkinteger(L, 4));
     lua_pushboolean(
-        L, og::sim::respawn_spot_clear(*world, w, x, y, floor) ? 1 : 0);
+        L, og::sim::respawn_spot_clear(*world, w, x, y, -1) ? 1 : 0);
     return 1;
 }
 
-// og.scrub_corpse_stain(x, y [, floor]) — preserve pending-respawn STAIN
-// drops (player or AI); otherwise kill fresh STAIN/LIFE_GEM drops at a
-// corpse position (its top-left) so a permanent body cannot be resurrected
-// or farm gem score. floor omitted scrubs every floor.
+// og.scrub_corpse_stain(x, y) — preserve pending-respawn STAIN drops (player
+// or AI); otherwise kill fresh STAIN/LIFE_GEM drops at a corpse position (its
+// top-left) in the level being run, so a permanent body cannot be resurrected
+// or farm gem score. Another level's drops at the same spot are left alone.
 int og_scrub_corpse_stain(lua_State* L)
 {
+    refuse_floor_argument(L, 3, "og.scrub_corpse_stain");
     GameWorld* world = world_arg(L);
     const short x = static_cast<short>(luaL_checkinteger(L, 1));
     const short y = static_cast<short>(luaL_checkinteger(L, 2));
-    int floor = -1;
-    // rule: Scrubbing a permanent corpse kills fresh STAIN/LIFE_GEM drops at its position (on one
-    //   floor, or every floor when omitted) unless a respawn is pending for them, so a permanent
-    //   body cannot be raised or farmed.
-    // tests: ModeBindings.scrub_corpse_stain_kills_nearby_drops
-    // tests: SemScriptMode.a_stain_scrub_with_no_floor_kills_drops_on_every_floor
-    // tests: SemScriptMode.a_stain_scrub_on_a_named_floor_spares_other_floors
-    if (!lua_isnoneornil(L, 3))
-        floor = static_cast<int>(luaL_checkinteger(L, 3));
-    og::sim::respawn_scrub_stains_at(*world, x, y, floor);
+    og::sim::respawn_scrub_stains_at(*world, x, y, -1);
     return 0;
 }
 
@@ -4027,7 +3990,7 @@ void push_walker_list(lua_State* L, const std::vector<walker*>& list)
 }
 
 // og.blood_in_reach(self) → array — every stain og.find_nearest_blood would
-// consider (squared centre distance under 800) on self's floor, nearest
+// consider (squared centre distance under 800) in self's level, nearest
 // first, ties in fxlist order. Draw-free.
 int og_blood_in_reach(lua_State* L)
 {
@@ -4037,8 +4000,8 @@ int og_blood_in_reach(lua_State* L)
     return 1;
 }
 
-// og.quiet_passable(x, y, ent) → boolean — og.query_passable's answer on
-// ent's floor, asked quietly: no draw, no treasure eaten, no door opened, no
+// og.quiet_passable(x, y, ent) → boolean — og.query_passable's answer in
+// ent's level, asked quietly: no draw, no treasure eaten, no door opened, no
 // collide(). The probe a script uses; og.query_passable is the walker's own
 // step and keeps every side effect.
 int og_quiet_passable(lua_State* L)
@@ -4050,29 +4013,31 @@ int og_quiet_passable(lua_State* L)
     // rule: A script's passability probe answers what the walker's own step would, with no side
     //   effects (no treasure eaten, no door opened, no collide, no draw).
     // tests: QuietProbe.the_lua_doors_answer_what_the_engine_answers
-    lua_pushboolean(L, world->query_passable(x, y, w, w->floor(), /*quiet=*/true) ? 1 : 0);
+    lua_pushboolean(L, world->query_passable(x, y, w, 0, /*quiet=*/true) ? 1 : 0);
     return 1;
 }
 
-// og.body_spot_near(order, family, x, y, floor, radius) → x, y | nil — the
-// first spot within radius px of (x, y) where a body of that family fits
-// (og::sim::body_spot_near: the corner, then the eight-way ring r = 1 ..
-// radius), probed with a detached body: no entity, no draw, nothing eaten.
+// og.body_spot_near(order, family, x, y, radius) → x, y | nil — the first
+// spot within radius px of (x, y) in the level being run where a body of
+// that family fits (og::sim::body_spot_near: the corner, then the eight-way
+// ring r = 1 .. radius), probed with a detached body: no entity, no draw,
+// nothing eaten. A sixth argument (the floor this probe used to take) is a
+// script error.
 int og_body_spot_near(lua_State* L)
 {
+    refuse_floor_argument(L, 6, "og.body_spot_near");
     GameWorld* world = world_arg(L);
     const Order order = order_from_string(L, 1);
     const auto family = static_cast<std::int32_t>(luaL_checkinteger(L, 2));
     const short x = static_cast<short>(luaL_checkinteger(L, 3));
     const short y = static_cast<short>(luaL_checkinteger(L, 4));
-    const int floor = static_cast<int>(luaL_checkinteger(L, 5));
-    const int radius = static_cast<int>(luaL_checkinteger(L, 6));
+    const int radius = static_cast<int>(luaL_checkinteger(L, 5));
     short out_x = 0;
     short out_y = 0;
     // rule: Finding a spot for a raised/summoned body tries the corner then the eight-way ring out
     //   to the radius and answers nil when no spot fits.
     // tests: QuietProbe.the_lua_doors_answer_what_the_engine_answers
-    if (!og::sim::body_spot_near(*world, order, family, x, y, floor, radius,
+    if (!og::sim::body_spot_near(*world, order, family, x, y, 0, radius,
                                  out_x, out_y))
     {
         lua_pushnil(L);
@@ -4270,8 +4235,7 @@ int m_pass_door(lua_State* L)
 
 const luaL_Reg kWalkerMethods[] = {
     {"xpos", m_xpos}, {"ypos", m_ypos},
-    {"sizex", m_sizex}, {"sizey", m_sizey}, {"sizez", m_sizez},
-    {"floor", m_floor}, {"set_floor", m_set_floor},
+    {"sizex", m_sizex}, {"sizey", m_sizey},
     {"send_to_level", m_send_to_level}, {"level_id", m_level_id},
     {"worldx", m_worldx}, {"worldy", m_worldy}, {"worldz", m_worldz},
     {"team_num", m_team_num}, {"set_team_num", m_set_team_num},

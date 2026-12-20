@@ -14,8 +14,6 @@ og.family("weapon", {
   init_ani_type = 0,
   vz = 0.7,
   gravity = 0.09,
-  sizez = 0,
-  can_drop_floors = true,
   sprite = og.NIL,
   glyph = "*",
   glyph_ascii = "*",

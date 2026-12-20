@@ -327,12 +327,12 @@ walker* hand_bolt(TestGameWorld& tw, walker* ghost, walker* foe, int hops)
 
 // The bolt's own exits and choices. It flies at a foe up and to the left
 // (both homing arms), reads a hero's constitution for the resist, never
-// forks with no hops left, never forks to a generator or across floors, and
-// fades without a fright when its foe dies or hides on the way.
+// forks with no hops left, never forks to a generator, and fades without a
+// fright when its foe dies or hides on the way.
 //
-// Perturbation: is_fork_target's floor test deleted in the staged
-// effect_wail.lua. RED: "never across floors" (the floor-1 orc frightened),
-// 2 bolts made, not 1, then 3 not 2.
+// Perturbation: is_fork_target's order test deleted in the staged
+// effect_wail.lua. RED: "never to a generator" (a bolt forks to the tent),
+// 2 bolts made, not 1.
 TEST(KitGhost, wail_bolt_homes_forks_only_where_it_may_and_fades)
 {
     og::test::ScopedHookFailureGuard guard;
@@ -351,9 +351,9 @@ TEST(KitGhost, wail_bolt_homes_forks_only_where_it_may_and_fades)
         EXPECT_NE(before, tw.world().rng_.state_) << "its constitution was rolled";
     }
     {
-        // Floor, order and hop limits: the struck orc has a generator and an
-        // orc on floor 1 beside it, and a second orc in reach; a bolt with
-        // no hops left frightens and stops.
+        // Order and hop limits: the struck orc has a generator beside it,
+        // and a second orc in reach; a bolt with no hops left frightens and
+        // stops.
         TestGameWorld tw;
         tw.world().new_specials = 1;
         walker* ghost = add_ghost(tw, 10, 100.0f, 100, 100);
@@ -362,14 +362,10 @@ TEST(KitGhost, wail_bolt_homes_forks_only_where_it_may_and_fades)
         ASSERT_NE(nullptr, tent);
         tent->set_team_num(kFoeTeam);
         tent->setxy(170, 100);
-        walker* upstairs = add_living(tw, FAMILY_ORC, kFoeTeam, 150, 120, 1, 140.0f);
-        upstairs->set_floor(1);
         ASSERT_TRUE(cast(ghost, 1, true).ok);
         run_wails(tw);
         EXPECT_TRUE(a->stats()->has_commands());
-        EXPECT_FALSE(upstairs->stats()->has_commands()) << "never across floors";
-        EXPECT_EQ(1, ever_made(tw, Order::FX, wail_family()))
-            << "never across floors, never to a generator";
+        EXPECT_EQ(1, ever_made(tw, Order::FX, wail_family())) << "never to a generator";
 
         walker* b = add_living(tw, FAMILY_ORC, kFoeTeam, 200, 140, 1, 140.0f);
         walker* c = add_living(tw, FAMILY_ORC, kFoeTeam, 230, 140, 1, 140.0f);

@@ -62,7 +62,6 @@ local function split_on_death(self, offspring_family)
   if not child then
     return true
   end
-  child:set_floor(self:floor())  -- split child stays on our floor
   child.team = self.team
   child.level = self.level
   child:set_difficulty(self.level)
@@ -126,7 +125,6 @@ local function slime_on_ani_complete(self)
   if not child then
     return true
   end
-  child:set_floor(self:floor())  -- split child stays on our floor
   child:setxy(self:xpos() + 12, self:ypos() - 12)
   -- Transfer stats/etc. across to new guy ..
   self:transfer_stats(child)

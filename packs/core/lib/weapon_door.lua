@@ -14,21 +14,21 @@ local function on_death(self)
     return false
   end
   opened:set_ani_type(C.ANI_DOOR_OPEN)
-  opened:set_floor(self:floor())  -- opened door stays on its floor
   opened:setxy(self:xpos(), self:ypos())
   opened.level = self.level
   opened.team = self.team
   -- What way are we 'facing'? A wall above us picks FACE_RIGHT.
-  -- (og.query_genre reads the door's own floor's smoother; on a one-floor
-  -- level that is the C++ `current_game->world->mysmoother` this replaces;
-  -- the tile conversion is og.div — C trunc.)
-  -- rule: A broken door is replaced by an opening-door effect on its spot (same floor, level,
-  --   team); with a wall directly above the door on its own floor the effect faces right (a
-  --   vertical door), otherwise — verbatim classic quirk — FACE_UP is written onto the dead DOOR
-  --   and the effect keeps its spawn facing (down).
-  -- tests: WeapBehavior.weap_death_door, SemScriptEntity.a_door_upstairs_reads_the_wall_above_it_on_its_own_floor
+  -- (og.query_genre reads the smoother of the level being run, the door's
+  -- own: the C++ `current_game->world->mysmoother` this replaces; the tile
+  -- conversion is og.div — C trunc.)
+  -- rule: A broken door is replaced by an opening-door effect on its spot (same experience level
+  --   and team); with a wall directly above the door, in the mission level it stands in, the
+  --   effect faces right (a vertical door), otherwise — verbatim classic quirk — FACE_UP is
+  --   written onto the dead DOOR and the effect keeps its spawn facing (down).
+  -- tests: WeapBehavior.weap_death_door
+  -- tests: SemScriptEntity.a_door_in_an_interior_level_reads_the_wall_above_it_in_its_own_level
   if og.query_genre(og.div(self:xpos(), C.GRID_SIZE),
-                    og.div(self:ypos(), C.GRID_SIZE) - 1, self:floor()) == C.TYPE_WALL then
+                    og.div(self:ypos(), C.GRID_SIZE) - 1) == C.TYPE_WALL then
     opened:set_curdir(C.FACE_RIGHT)
   else
     -- Kept verbatim: the original writes SELF's facing here, not the new

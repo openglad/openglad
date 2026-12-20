@@ -162,7 +162,6 @@ TEST_F(KitSeamsSmall, fearless_bit_and_rally_radius_block_the_flee_walk)
     ASSERT_GE(banner_id, 22);
     TestGameWorld tw;
     GameWorld& world = tw.world();
-    world.set_floor_count(2);
     world.new_specials = 1;
 
     walker* hero = add_living(tw, FAMILY_SOLDIER, 0, 160, 160);
@@ -205,10 +204,6 @@ TEST_F(KitSeamsSmall, fearless_bit_and_rally_radius_block_the_flee_walk)
     EXPECT_FALSE(og::sim::fearless(*hero)) << "a banner of another team";
     EXPECT_TRUE(og::sim::fearless(*foe));
     banner->set_team_num(0);
-
-    banner->set_floor(1);
-    EXPECT_FALSE(og::sim::fearless(*hero)) << "a banner on another floor";
-    banner->set_floor(0);
 
     world.new_specials = 0;
     EXPECT_FALSE(og::sim::fearless(*hero))

@@ -938,102 +938,6 @@ TEST_F(ScriptBindingPropsTest, family_flag_answers_each_flag_from_the_descriptor
 }
 
 // ---------------------------------------------------------------------------
-// The floor-explicit passability probes
-// ---------------------------------------------------------------------------
-
-// A pack that plans a jump or a summon onto ANOTHER floor has to be able to
-// ask about that floor without moving anything there first. The optional
-// fourth argument is that ask, and the point is that it does not answer for
-// the prober's own floor: floor 1 below carries a wall where floor 0 is open,
-// so a probe that dropped the argument would report "clear" for a spot that
-// would wall the summon in.
-//
-// The two loud probes that also meet bodies (og.query_passable and
-// og.query_object_passable) take the prober's OWN floor only (#465): their
-// bodies half reads the prober's floor (obmap's floor band keys off
-// ob->floor()), so naming another floor is a script error
-// (SemScriptEntity.a_loud_passability_probe_refuses_a_floor_not_the_probers),
-// and naming the prober's own floor is the no-floor answer. Their arms here
-// pin exactly that; og.query_grid_passable is the probe for floor 1's terrain.
-TEST_F(ScriptBindingPropsTest, an_explicit_floor_probes_that_floor_not_the_probers)
-{
-    TestGameWorld tw;
-    GameWorld& w = tw.world();
-    w.set_floor_count(2);
-    ASSERT_EQ(2, w.floor_count());
-
-    // Floor 1: grass everywhere but one wall cell, at the grid cell the
-    // prober's own floor leaves open.
-    constexpr int kTileX = 6;
-    constexpr int kTileY = 6;
-    const int gw = w.grid.w;
-    const int gh = w.grid.h;
-    ASSERT_GT(gw, kTileX);
-    ASSERT_GT(gh, kTileY);
-    auto* buf = new unsigned char[static_cast<std::size_t>(gw) *
-                                  static_cast<std::size_t>(gh)];
-    std::fill(buf, buf + static_cast<std::size_t>(gw) *
-                             static_cast<std::size_t>(gh),
-              static_cast<unsigned char>(PIX_GRASS1));
-    buf[kTileX + kTileY * gw] = static_cast<unsigned char>(PIX_H_WALL1);
-    w.grid_for_floor(1) = PixieData(1, static_cast<unsigned char>(gw),
-                                    static_cast<unsigned char>(gh), buf);
-    w.smoother_for_floor(1).set_target(w.grid_for_floor(1));
-
-    constexpr int kProbeX = kTileX * GRID_SIZE;
-    constexpr int kProbeY = kTileY * GRID_SIZE;
-    walker* self = w.add_ob(Order::Living, FAMILY_SOLDIER);
-    ASSERT_NE(nullptr, self);
-    self->set_floor(0);
-    self->setxy(16, 16);
-
-    // A blocker on the prober's OWN floor, well away from the wall cell, for
-    // the object arm's blocked half.
-    constexpr int kBlockedX = 10 * GRID_SIZE;
-    constexpr int kBlockedY = 10 * GRID_SIZE;
-    walker* blocker = w.add_ob(Order::Living, FAMILY_SOLDIER);
-    ASSERT_NE(nullptr, blocker);
-    blocker->set_floor(0);
-    blocker->setxy(kBlockedX, kBlockedY);
-
-    // The C++ answers this test's Lua must reproduce exactly.
-    ASSERT_TRUE(w.query_grid_passable(kProbeX, kProbeY, self));
-    ASSERT_FALSE(w.query_grid_passable(kProbeX, kProbeY, self, 1));
-    ASSERT_TRUE(w.query_grid_passable(kProbeX, kProbeY, self, 0));
-    ASSERT_TRUE(w.query_passable(kProbeX, kProbeY, self));
-    ASSERT_FALSE(w.query_passable(kProbeX, kProbeY, self, 1));
-    ASSERT_TRUE(w.query_passable(kProbeX, kProbeY, self, 0));
-    ASSERT_TRUE(w.query_object_passable(kProbeX, kProbeY, self, 0));
-    ASSERT_FALSE(w.query_object_passable(kBlockedX, kBlockedY, self, 0));
-
-    const std::string probe = std::to_string(kProbeX) + ", " +
-                              std::to_string(kProbeY) + ", self";
-    const std::string blocked = std::to_string(kBlockedX) + ", " +
-                                std::to_string(kBlockedY) + ", self";
-    expect_ran_clean(run_do_special(
-        "    local function b(v) return v and 1 or 0 end\n"
-        "    og.log('grid', b(og.query_grid_passable(" + probe + ")),\n"
-        "           b(og.query_grid_passable(" + probe + ", 1)),\n"
-        "           b(og.query_grid_passable(" + probe + ", 0)))\n"
-        "    og.log('both', b(og.query_passable(" + probe + ")),\n"
-        "           b(og.query_passable(" + probe + ", 0)))\n"
-        "    og.log('object', b(og.query_object_passable(" + probe + ", 0)),\n"
-        "           b(og.query_object_passable(" + blocked + ", 0)))\n",
-        self));
-
-    // The grid triple is: the prober's own floor (open), floor 1 (walled),
-    // floor 0 named explicitly (open again — so the middle answer is the
-    // argument talking and not a probe that simply broke).
-    const std::vector<std::string>& log =
-        og::script::active_world_scripts().host().log();
-    ASSERT_EQ(3u, log.size());
-    EXPECT_EQ("grid\t1\t0\t1", log[0]);
-    EXPECT_EQ("both\t1\t1", log[1])
-        << "own floor, then the own floor named: the same answer";
-    EXPECT_EQ("object\t1\t0", log[2]);
-}
-
-// ---------------------------------------------------------------------------
 // New Specials kit verbs (bindings_kit.cpp). Each answer is read back in C++
 // against the engine function the binding wraps.
 // ---------------------------------------------------------------------------
@@ -1054,16 +958,15 @@ std::vector<std::string> logged()
 
 }  // namespace
 
-// og.swap_places(a, b): the two walkers trade positions and floors and both
-// stay in the collision table. It probes nothing, so a drumstick lying on
+// og.swap_places(a, b): the two walkers trade positions and both stay in
+// the collision table. It probes nothing, so a drumstick lying on
 // the spot a walker swaps onto is NOT eaten (a query_passable probe would
 // have eaten it). It refuses, moving nobody, for the same walker twice and
 // for a hidden walker.
-TEST_F(ScriptBindingPropsTest, kit_swap_places_trades_spots_and_floors_and_eats_nothing)
+TEST_F(ScriptBindingPropsTest, kit_swap_places_trades_spots_and_eats_nothing)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    w.set_floor_count(2);
     walker* self = w.add_ob(Order::Living, FAMILY_SOLDIER);
     walker* other = w.add_ob(Order::Living, FAMILY_ORC);
     walker* food = w.add_ob(Order::Treasure, FAMILY_DRUMSTICK);
@@ -1071,9 +974,7 @@ TEST_F(ScriptBindingPropsTest, kit_swap_places_trades_spots_and_floors_and_eats_
     ASSERT_NE(nullptr, other);
     ASSERT_NE(nullptr, food);
     self->setxy(64, 64);
-    other->set_floor(1);
     other->setxy(192, 96);
-    food->set_floor(1);
     food->setxy(192, 96);
     other->set_team_num(1);
     self->stats()->set_hitpoints(5.0f);
@@ -1090,10 +991,8 @@ TEST_F(ScriptBindingPropsTest, kit_swap_places_trades_spots_and_floors_and_eats_
     EXPECT_EQ("swap\t1", log[1]);
     EXPECT_EQ(192, self->xpos());
     EXPECT_EQ(96, self->ypos());
-    EXPECT_EQ(1, self->floor());
     EXPECT_EQ(64, other->xpos());
     EXPECT_EQ(64, other->ypos());
-    EXPECT_EQ(0, other->floor());
     EXPECT_EQ(1u, obmap_entries(w, self));
     EXPECT_EQ(1u, obmap_entries(w, other));
     EXPECT_FALSE(food->dead()) << "the swap must not eat what lies underfoot";
@@ -1113,13 +1012,11 @@ TEST_F(ScriptBindingPropsTest, kit_swap_places_trades_spots_and_floors_and_eats_
 }
 
 // og.line_clear(a, b): GameWorld::clear_sight_line — a wall cell between
-// the two walkers blocks it, an open row does not, and walkers on different
-// floors never see each other.
-TEST_F(ScriptBindingPropsTest, kit_line_clear_is_blocked_by_a_wall_and_by_floors)
+// the two walkers blocks it, an open row does not.
+TEST_F(ScriptBindingPropsTest, kit_line_clear_is_blocked_by_a_wall)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    w.set_floor_count(2);
     const int gw = w.grid.w;
     const int gh = w.grid.h;
     ASSERT_GT(gw, 12);
@@ -1130,58 +1027,51 @@ TEST_F(ScriptBindingPropsTest, kit_line_clear_is_blocked_by_a_wall_and_by_floors
                              static_cast<std::size_t>(gh),
               static_cast<unsigned char>(PIX_GRASS1));
     buf[6 + 2 * gw] = static_cast<unsigned char>(PIX_H_WALL1);  // row 2 only
-    w.grid_for_floor(0) = PixieData(1, static_cast<unsigned char>(gw),
-                                    static_cast<unsigned char>(gh), buf);
+    w.grid = PixieData(1, static_cast<unsigned char>(gw),
+                       static_cast<unsigned char>(gh), buf);
 
     walker* self = w.add_ob(Order::Living, FAMILY_SOLDIER);
     walker* walled = w.add_ob(Order::Living, FAMILY_SOLDIER);
     walker* open = w.add_ob(Order::Living, FAMILY_SOLDIER);
-    walker* upstairs = w.add_ob(Order::Living, FAMILY_SOLDIER);
     ASSERT_NE(nullptr, self);
     ASSERT_NE(nullptr, walled);
     ASSERT_NE(nullptr, open);
-    ASSERT_NE(nullptr, upstairs);
     // Cell centres: row 2 crosses the wall at column 6, row 6 is open.
     self->setxy(2 * GRID_SIZE, 2 * GRID_SIZE);
     walled->setxy(10 * GRID_SIZE, 2 * GRID_SIZE);
     open->setxy(2 * GRID_SIZE, 6 * GRID_SIZE);
-    upstairs->set_floor(1);
-    upstairs->setxy(2 * GRID_SIZE, 4 * GRID_SIZE);
     ASSERT_FALSE(w.clear_sight_line(self, walled));
     ASSERT_TRUE(w.clear_sight_line(self, open));
 
     self->set_foe(walled);
     self->set_leader(open);
-    walled->set_foe(upstairs);
     expect_ran_clean(run_do_special(
         "    local function b(v) return v and 1 or 0 end\n"
-        "    local walled = self:foe()\n"
-        "    og.log('line', b(og.line_clear(self, walled)),\n"
-        "           b(og.line_clear(self, self:leader())),\n"
-        "           b(og.line_clear(self, walled:foe())))\n",
+        "    og.log('line', b(og.line_clear(self, self:foe())),\n"
+        "           b(og.line_clear(self, self:leader())))\n",
         self));
     const std::vector<std::string> log = logged();
     ASSERT_EQ(1u, log.size());
-    EXPECT_EQ("line\t0\t1\t0", log[0]);
+    EXPECT_EQ("line\t0\t1", log[0]);
 }
 
-// og.map_size() answers the world's pixel bounds and its floor count.
-TEST_F(ScriptBindingPropsTest, kit_map_size_answers_pixel_bounds_and_floors)
+// og.map_size() answers the pixel bounds of the level being run, and only
+// those: a level has no floors, so there is no third result.
+TEST_F(ScriptBindingPropsTest, kit_map_size_answers_pixel_bounds)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    w.set_floor_count(3);
     w.pixmaxx = 1234;
     w.pixmaxy = 567;
     walker* self = w.add_ob(Order::Living, FAMILY_SOLDIER);
     ASSERT_NE(nullptr, self);
     expect_ran_clean(run_do_special(
-        "    local x, y, floors = og.map_size()\n"
-        "    og.log('size', x, y, floors)\n",
+        "    local x, y = og.map_size()\n"
+        "    og.log('size', x, y, select('#', og.map_size()))\n",
         self));
     const std::vector<std::string> log = logged();
     ASSERT_EQ(1u, log.size());
-    EXPECT_EQ("size\t1234\t567\t3", log[0]);
+    EXPECT_EQ("size\t1234\t567\t2", log[0]);
 }
 
 // og.rejoin_obmap(ent) puts a walker a kit took out of the collision table

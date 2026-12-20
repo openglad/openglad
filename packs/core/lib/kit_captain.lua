@@ -92,7 +92,7 @@ function M.ring_spot(mover, anchor, near_x, near_y)
     -- tests: KitCaptain.hook_reels_a_foe_in_from_the_west
     -- tests: KitCaptain.reel_never_hauls_a_foe_past_the_captain
     -- tests: SemGatesProbe.a_reeled_foe_takes_the_first_clockwise_of_two_equally_near_ring_spots
-    if closer and og.spawn_spot_clear(mover, x, y, anchor:floor()) then
+    if closer and og.spawn_spot_clear(mover, x, y) then
       best_x = x
       best_y = y
       best_d = d
@@ -166,9 +166,9 @@ local function live_grunts(self)
   return #own_grunts(self)
 end
 
--- A blood stain the captain stands on (within the squared reach), on its
--- floor, or nil (find_nearest_blood answers only the captain's floor and is
--- team-blind; the bot gates' library adds the reach).
+-- A blood stain the captain stands on (within the squared reach), or nil
+-- (find_nearest_blood is team-blind; the bot gates' library adds the
+-- reach).
 local function corpse_underfoot(self, reach_sq)
   return G.corpse_underfoot(self, reach_sq)
 end
@@ -283,7 +283,7 @@ end
 local function war_banner(self)
   local t = og.tuning(self)
   local corpse = corpse_underfoot(self, t.banner_plant_sq)
-  -- rule: WAR BANNER needs a corpse under the captain (his floor, within reach) and uses it up;
+  -- rule: WAR BANNER needs a corpse under the captain (within reach) and uses it up;
   --   planting a second strikes his first quietly and turns his marching grunts to the new banner.
   -- tests: KitCaptain.banner_needs_a_corpse_and_consumes_it
   -- tests: KitCaptain.second_banner_strikes_the_first_quietly
@@ -304,7 +304,6 @@ local function war_banner(self)
   banner:set_owner(self)
   banner.team = self.team
   banner.level = self.level
-  banner:set_floor(corpse:floor())
   banner:center_on(corpse)
   banner.damage = 0
   banner.max_hp = t.banner_hp_base + self.level * t.banner_hp_per_level
@@ -314,7 +313,7 @@ local function war_banner(self)
   -- The fallen one's head goes on the pole: the corpse is used up.
   corpse.dead = 1
   corpse:death()
-  -- rule: WAR BANNER needs a corpse under the captain (his floor, within reach) and uses it up.
+  -- rule: WAR BANNER needs a corpse under the captain (within reach) and uses it up.
   --   Here: `old`.
   -- tests: KitCaptain.banner_needs_a_corpse_and_consumes_it
   -- tests: KitCaptain.second_banner_strikes_the_first_quietly
@@ -332,7 +331,7 @@ local function war_banner(self)
     local cx = banner:xpos() + og.div(banner:sizex(), 2)
     local cy = banner:ypos() + og.div(banner:sizey(), 2)
     local grunts = own_grunts(self)
-    -- rule: WAR BANNER needs a corpse under the captain (his floor, within reach) and uses it up.
+    -- rule: WAR BANNER needs a corpse under the captain (within reach) and uses it up.
     --   Here: `for i = 1, #grunts`.
     -- tests: KitCaptain.banner_needs_a_corpse_and_consumes_it
     -- tests: KitCaptain.second_banner_strikes_the_first_quietly
@@ -563,21 +562,21 @@ local KNIFE_LOS = 7
 -- fan flies along facing_index (curdir first, as knife_fan throws it), not
 -- along the fire heading G.fan_faces reads.
 local function foes_in_fan(self)
-  local foes = G.living_foes(self, FAN_GATE_SCAN, true)
+  local foes = G.living_foes(self, FAN_GATE_SCAN)
   local facing = facing_index(self)
   local n = 0
-  -- rule: The knife fan's foes are living foes on its floor on its three lines (along facing_index,
-  --   curdir first) and inside a knife's flight.
+  -- rule: The knife fan's foes are living foes on its three lines (along facing_index, curdir
+  --   first) and inside a knife's flight.
   -- tests: GameplayFixesBots.captain_fan_wants_two_foes_on_its_three_lines
   -- tests: SemLibsCaptainGates.a_bot_captain_counts_no_foe_past_the_knives_flight
   for i = 1, #foes do
-    -- rule: The knife fan's foes are living foes on its floor on its three lines (along
-    --   facing_index, curdir first) and inside a knife's flight.
+    -- rule: The knife fan's foes are living foes on its three lines (along facing_index, curdir
+    --   first) and inside a knife's flight.
     -- tests: GameplayFixesBots.captain_fan_wants_two_foes_on_its_three_lines
     -- tests: SemLibsCaptainGates.a_bot_captain_counts_no_foe_past_the_knives_flight
     if G.fan_covers(self, facing, foes[i]) then
-      -- rule: The knife fan's foes are living foes on its floor on its three lines (along
-      --   facing_index, curdir first) and inside a knife's flight.
+      -- rule: The knife fan's foes are living foes on its three lines (along facing_index, curdir
+      --   first) and inside a knife's flight.
       -- tests: GameplayFixesBots.captain_fan_wants_two_foes_on_its_three_lines
       -- tests: SemLibsCaptainGates.a_bot_captain_counts_no_foe_past_the_knives_flight
       if G.in_flight(self, foes[i], KNIFE_STEP, KNIFE_LOS) then
@@ -603,7 +602,7 @@ function M.ai_hook(self)
   if og.match_setting("new_specials") == 0 then
     return true
   end
-  if G.foes_within(self, 1, HOOK_GATE_RANGE, true) then
+  if G.foes_within(self, 1, HOOK_GATE_RANGE) then
     -- rule: A bot captain hooks (shift 0) a living foe within the blade's 60 px reach when no blade
     --   is out and he can pay 40. Here: `not live_blade`.
     -- tests: KitCaptain.ai_hook_fires_when_a_foe_is_near_and_fans_into_a_crowd
@@ -637,7 +636,7 @@ end
 -- grunt is left and he can pay.
 function M.ai_banner(self)
   -- rule: A bot captain plants a banner (shift 0) on a corpse with two or more living friends within
-  --   96 on his floor, a living foe within 120 and no banner of his standing; else calls the warband
+  --   96, a living foe within 120 and no banner of his standing; else calls the warband
   --   (shift 1) when two living foes press within 120, no grunt of his lives, and he can pay
   --   WARBAND's 120; else holds.
   -- tests: KitCaptain.ai_banner_plants_among_friends_and_calls_the_warband_when_pressed
@@ -645,21 +644,20 @@ function M.ai_banner(self)
   -- tests: KitCaptain.bot_captain_calls_the_warband_only_when_it_can_pay
   -- tests: GameplayFixesBots.captain_banner_wants_a_foe_near_the_flag
   -- tests: SemLibsCaptainGates.a_bot_captain_counts_no_tent_among_the_friends_round_a_banner
-  -- tests: SemLibsCaptainGates.a_bot_captain_counts_no_friend_on_another_floor_round_a_banner
   if og.match_setting("new_specials") == 0 then
     return true
   end
-  local allies = #G.on_floor(og.find_friends_in_range("ob", 96, self), self:floor())
+  local allies = #og.find_friends_in_range("ob", 96, self)
   local plant = allies >= 2 and corpse_underfoot(self, 1024) ~= nil
   if plant then
     -- The flag heals, holds and frightens where a fight is.
-    plant = G.foes_within(self, 1, 120, true)
+    plant = G.foes_within(self, 1, 120)
   end
   if plant and not live_banner(self) then
     self:set_shifter_down(0)
     return true
   end
-  local pressed = G.foes_within(self, 2, 120, true)
+  local pressed = G.foes_within(self, 2, 120)
   if pressed and live_grunts(self) == 0
       and G.can_pay(self, 4, true) then
     self:set_shifter_down(1)

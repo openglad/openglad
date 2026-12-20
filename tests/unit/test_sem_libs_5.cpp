@@ -150,7 +150,6 @@ walker* plant_banner(TestGameWorld& tw)
         return nullptr;
     stain->set_team_num(kThem);
     stain->set_dead(0);
-    stain->set_floor(captain->floor());
     stain->center_on(captain);
     stain->stats()->set_old_family(FAMILY_SOLDIER);
     stain->stats()->set_level(3);
@@ -167,42 +166,33 @@ walker* plant_banner(TestGameWorld& tw)
 
 // ------------------------------------------------------- weapon_banner.lua
 
-// weapon_banner.lua:15. A pulse heals every ally in banner_radius on the
-// banner's own floor by banner_regen (1), capped at max hp; an ally standing
-// at the same x/y one floor up gets nothing. (New Specials: the captain who
-// plants the banner exists only with the setting on; the setting-off twin,
-// no banner at all, is KitCaptain.captain_has_no_specials_when_off.)
-TEST(SemLibsBanner, a_banner_heals_only_the_allies_on_its_own_floor)
+// weapon_banner.lua:15. A pulse heals every ally in banner_radius by
+// banner_regen (1), capped at max hp. (New Specials: the captain who plants
+// the banner exists only with the setting on; the setting-off twin, no
+// banner at all, is KitCaptain.captain_has_no_specials_when_off.)
+TEST(SemLibsBanner, a_banner_heals_its_allies_capped_at_max_hp)
 {
     og::test::ScopedHookFailureGuard guard;
     TestGameWorld tw;
     open_field(tw);
-    tw.world().set_floor_count(2);
     tw.world().new_specials = 1;
     walker* banner = plant_banner(tw);
     ASSERT_NE(nullptr, banner);
-    ASSERT_EQ(0, banner->floor());
-    walker* below = add_living(tw, FAMILY_ELF, kUs, 240, 200);
-    walker* above = add_living(tw, FAMILY_ELF, kUs, 240, 200);
+    walker* hurt = add_living(tw, FAMILY_ELF, kUs, 240, 200);
     walker* full = add_living(tw, FAMILY_ELF, kUs, 220, 220);
-    ASSERT_TRUE(below && above && full);
-    above->set_floor(1);
-    below->stats()->set_hitpoints(100.0f);
-    above->stats()->set_hitpoints(100.0f);
+    ASSERT_TRUE(hurt && full);
+    hurt->stats()->set_hitpoints(100.0f);
 
     tw.world().tick_count_ = 808;  // 808 % banner_pulse (8) == 0
     banner->act();
-    EXPECT_FLOAT_EQ(101.0f, below->stats()->hitpoints())
-        << "arm: ally in radius, same floor -> hp + banner_regen";
-    EXPECT_FLOAT_EQ(100.0f, above->stats()->hitpoints())
-        << "arm: ally in radius, other floor -> hp unchanged";
+    EXPECT_FLOAT_EQ(101.0f, hurt->stats()->hitpoints())
+        << "arm: ally in radius -> hp + banner_regen";
     EXPECT_FLOAT_EQ(200.0f, full->stats()->hitpoints())
-        << "arm: same floor, already at max -> clamped at max";
+        << "arm: already at max -> clamped at max";
     EXPECT_EQ(0u, guard.count()) << guard.message();
 }
 
-// weapon_banner.lua, the fright's generator and fearless arms (the floor arm
-// is the test below). A pulse frightens a LIVING foe weaker than the banner;
+// weapon_banner.lua, the fright's generator and fearless arms. A pulse frightens a LIVING foe weaker than the banner;
 // a weak foe generator is not frightened (the order gate), and a weak foe
 // standing inside its OWN side's banner's rally_radius holds (the
 // s_force_fright binding skips a fearless walker), while its twin outside
@@ -252,48 +242,6 @@ TEST(SemLibsBanner, a_banner_frightens_no_generator_and_no_foe_rallied_by_its_ow
     EXPECT_EQ(COMMAND_WALK, run->commandtype);
     EXPECT_EQ(sign_of(loose->xpos() - banner->xpos()), run->com1);
     EXPECT_EQ(1, run->com2) << "away from the banner (south)";
-    EXPECT_EQ(0u, guard.count()) << guard.message();
-}
-
-// #475. The banner's aura stays on its own floor: it heals only the allies
-// there (the test above), and it frightens only the weaker living foes
-// there. Two level-3 foes (the banner is level 10) at the same spot 40 px
-// south of the banner, one on its floor and one a floor up, their orders
-// cleared: on the pulse at tick 808 the one on the banner's floor is sent
-// walking away (south), and the one upstairs is given no order.
-//
-// RED (the floor test dropped, `if w:floor() == self:floor() then` -> `if
-// true then` in weapon_banner.lua pulse): Expected equality of these
-// values: nullptr Which is: NULL front_command(above) Which is: 0x...
-TEST(SemLibsBanner, a_banner_frightens_only_the_weaker_foes_on_its_own_floor)
-{
-    og::test::ScopedHookFailureGuard guard;
-    TestGameWorld tw;
-    open_field(tw);
-    tw.world().set_floor_count(2);
-    tw.world().new_specials = 1;
-    walker* banner = plant_banner(tw);
-    ASSERT_NE(nullptr, banner);
-    ASSERT_EQ(0, banner->floor());
-    ASSERT_EQ(10, banner->stats()->level());
-    walker* below = add_living(tw, FAMILY_SOLDIER, kThem, 200, 240, 3);
-    walker* above = add_living(tw, FAMILY_SOLDIER, kThem, 200, 240, 3);
-    ASSERT_TRUE(below && above);
-    above->set_floor(1);
-    below->stats()->clear_command();
-    above->stats()->clear_command();
-    ASSERT_FALSE(og::sim::fearless(*below)) << "staging: no rally near";
-    ASSERT_FALSE(og::sim::fearless(*above)) << "staging: no rally near";
-    ASSERT_LE(banner->distance_to_ob(above), 96) << "staging: in reach but for the floor";
-
-    tw.world().tick_count_ = 808;  // 808 % banner_pulse (8) == 0
-    banner->act();
-    const command* run = front_command(below);
-    ASSERT_NE(nullptr, run) << "arm: weak foe on the banner's floor -> frightened";
-    EXPECT_EQ(COMMAND_WALK, run->commandtype);
-    EXPECT_EQ(1, run->com2) << "away from the banner (south)";
-    EXPECT_EQ(nullptr, front_command(above))
-        << "arm: weak foe a floor up -> no order";
     EXPECT_EQ(0u, guard.count()) << guard.message();
 }
 
@@ -1321,10 +1269,9 @@ TEST_F(SemLineupStage, a_siteless_member_with_eight_unsafe_landings_stays_on_the
 // (walker_specials.cpp, #471).
 // When every teleport fails the member is not moved from where it was
 // spawned, (0,0). A random TELEPORT tests every cell it tries and gives up
-// only after 64 tries per cell per floor; a try draws x then y from the sim
-// stream (and a floor too on a stacked level). The lineup teleports a
-// member up to eight times. On a fully walled map no try lands, so the
-// squad makes members x 8 x 64 x cells x floors tries and two or three
+// only after 64 tries per cell; a try draws x then y from the sim stream.
+// The lineup teleports a member up to eight times. On a fully walled map no
+// try lands, so the squad makes members x 8 x 64 x cells tries and two
 // draws each. The control is the same map with clear cells: the cell a
 // teleport tries last before it gives up is tested too, so a member whose
 // first teleport finds its only clear cell on that try lands there (a loop
@@ -1341,17 +1288,14 @@ TEST_F(SemLineupStage, a_siteless_member_whose_teleports_all_fail_stays_where_it
         fx.fill(1, og::sim::kFillStrong);
     };
     const auto tries_a_teleport = [](GameWorld& w) {
-        return std::int64_t{64} * w.grid.w * w.grid.h * w.floor_count();
+        return std::int64_t{64} * w.grid.w * w.grid.h;
     };
-    const auto draws_a_try = [](GameWorld& w) {
-        return std::int64_t{w.floor_count() > 1 ? 3 : 2};
-    };
+    constexpr std::int64_t kDrawsATry = 2;  // x, then y
 
     {
         LineupWorld fx;
         wall_everything(fx);
         const std::int64_t tries = tries_a_teleport(fx.world());
-        const std::int64_t per_try = draws_a_try(fx.world());
         ScriptedDraws draws({}, 3);  // every landing tile (3,3): a wall
         {
             ScopedSimRandom scope(&draws);
@@ -1360,11 +1304,11 @@ TEST_F(SemLineupStage, a_siteless_member_whose_teleports_all_fail_stays_where_it
         EXPECT_EQ((std::vector<Cell>{{0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}}),
                   cells_of(squad_on(fx.world(), 1)))
             << "arm: all eight teleports fail -> member not moved";
-        EXPECT_EQ(kMembers * kTeleportsAMember * tries * per_try,
+        EXPECT_EQ(kMembers * kTeleportsAMember * tries * kDrawsATry,
                   static_cast<std::int64_t>(draws.calls))
-            << "every teleport gives up after 64 tries per cell per floor ("
-            << tries << " tries on this " << fx.world().grid.w << " x "
-            << fx.world().grid.h << " x " << fx.world().floor_count() << " map)";
+            << "every teleport gives up after 64 tries per cell (" << tries
+            << " tries on this " << fx.world().grid.w << " x " << fx.world().grid.h
+            << " map)";
         EXPECT_EQ(0, draws.out_of_range);
         EXPECT_TRUE(fx.world().scripts().host().errors().empty());
     }
@@ -1375,7 +1319,6 @@ TEST_F(SemLineupStage, a_siteless_member_whose_teleports_all_fail_stays_where_it
     {
         LineupWorld fx;
         wall_everything(fx);
-        ASSERT_EQ(1, fx.world().floor_count()) << "landings() scripts (x, y) pairs";
         paint_tile(fx.world(), 20, 20, PIX_GRASS1);
         for (const auto& [tx, ty] : kSafeTail)
             paint_tile(fx.world(), tx, ty, PIX_GRASS1);

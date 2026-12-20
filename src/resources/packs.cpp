@@ -921,10 +921,6 @@ bool install_weapon(const og::data::ClasspackWeaponEntry& e, int id,
         d.init_vz = *e.vz;
     if (e.gravity)
         d.gravity = *e.gravity;
-    if (e.sizez)
-        d.init_sizez = static_cast<short>(*e.sizez);
-    if (e.can_drop_floors)
-        d.can_drop_floors = *e.can_drop_floors;
     if (e.hp)
         d.hp = *e.hp;
     if (e.sprite.present)

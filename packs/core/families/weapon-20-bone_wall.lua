@@ -19,8 +19,6 @@ og.family("weapon", {
   init_ani_type = 1,
   vz = 0,
   gravity = 0,
-  sizez = 0,
-  can_drop_floors = false,
   hp = 40,
   sprite = "bonewall.png",
   glyph = "▒",

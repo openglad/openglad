@@ -830,15 +830,11 @@ TEST(ModeBindings, spawn_spot_clear_probes_without_eating)
     fx.run_on_load(
         "    local w = og.oblist()[1]\n"
         "    og.log('open', og.spawn_spot_clear(w, 224, 224) and 1 or 0)\n"
-        "    og.log('blocked', og.spawn_spot_clear(w, 320, 320) and 1 or 0)\n"
-        "    og.log('floored',\n"
-        "           og.spawn_spot_clear(w, 224, 224, 0) and 1 or 0)\n");
+        "    og.log('blocked', og.spawn_spot_clear(w, 320, 320) and 1 or 0)\n");
     EXPECT_TRUE(fx.logged("open\t1"))
         << "a loose weapon and a drop are not spawn blockers: "
         << fx.script_errors();
     EXPECT_TRUE(fx.logged("blocked\t0")) << fx.script_errors();
-    EXPECT_TRUE(fx.logged("floored\t1"))
-        << "the floor-explicit arm answers the same: " << fx.script_errors();
 
     // run_on_load ticked the world; pointers taken before it are not
     // guaranteed to survive, so re-find by entity id rather than reading the
@@ -866,10 +862,9 @@ TEST(ModeBindings, scrub_corpse_stain_kills_nearby_drops)
     stain->setxy(160, 160);
     far_stain->setxy(400, 400);
     fx.run_on_load(
-        "    og.scrub_corpse_stain(160, 160)\n"
-        "    og.scrub_corpse_stain(96, 96, 3)\n");
+        "    og.scrub_corpse_stain(160, 160)\n");
     EXPECT_TRUE(stain->dead());
-    // Different position (and the floor-3 call misses everything on 0).
+    // Different position.
     EXPECT_FALSE(far_stain->dead());
 }
 

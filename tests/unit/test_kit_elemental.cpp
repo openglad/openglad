@@ -815,7 +815,7 @@ TEST(KitElemental, dying_while_immolating_still_fires_the_parting_starburst)
 // Level 7 on a foe 100 px away: 70 MP; the rain marker sits on the foe and
 // a fire explosion lands every sixth tick of sixty (ten strikes), each
 // within 40 px of the spot, each the caster's own magical blast of
-// 8 + 2 x level. A foe out of range, or on another floor, is no target.
+// 8 + 2 x level. A foe out of range is no target.
 // Perturbation (staged kit tuning rain_cadence = 999): one strike, at the
 // end -> red. Perturbation (staged kit tuning rain_cadence = 6 -> 5, the
 // old cadence): a strike on the fifth tick and twelve in all -> red.
@@ -869,12 +869,6 @@ TEST(KitElemental, meteor_rain_strikes_the_target_area_every_six_ticks)
     EXPECT_FALSE(far.ok);
     EXPECT_EQ("NO TARGET IN RANGE", far.reason);
     EXPECT_FLOAT_EQ(930.0f, mp(e));
-    // In range but on another floor: no target either.
-    place(foe, 200, 100);
-    foe->set_floor(1);
-    const Cast upstairs = cast(e);
-    EXPECT_FALSE(upstairs.ok);
-    EXPECT_EQ("NO TARGET IN RANGE", upstairs.reason);
     EXPECT_TRUE(markers(w).empty());
     EXPECT_EQ(0u, guard.count()) << guard.message();
 }

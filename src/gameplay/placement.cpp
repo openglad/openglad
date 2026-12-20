@@ -44,7 +44,7 @@ bool swap_places(GameWorld& world, walker& a, walker& b)
     // rule: Two different walkers that are alive, awake and visible trade positions and floors
     //   (nothing underfoot is eaten, both stay indexed once); a walker cannot swap with itself or
     //   with a dead, dormant or hidden walker.
-    // tests: ScriptBindingPropsTest.kit_swap_places_trades_spots_and_floors_and_eats_nothing
+    // tests: ScriptBindingPropsTest.kit_swap_places_trades_spots_and_eats_nothing
     // tests: SemPlacement.a_dead_or_dormant_walker_never_swaps_places
     if (&a == &b || !swappable(a) || !swappable(b))
         return false;

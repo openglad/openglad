@@ -105,7 +105,6 @@ local function summon_faerie(self)
   end
   faerie:set_owner(self)
   faerie.team = self.team
-  faerie:set_floor(bolt:floor())  -- faerie stays on the caster's floor
   faerie:setxy(bolt:xpos(), bolt:ypos())
   faerie.lifetime = og.combat.druid_faerie_lifetime(self.level)
   bolt.dead = 1
@@ -270,7 +269,7 @@ local function check_special_ai(self)
     -- GROW TREE: a tree between the druid and a foe closing on it: the
     -- nearest living foe faced, within 60 px, not yet at blows (a foe
     -- touching blocks the bolt the tree grows from), the bolt's pad clear.
-    local f = G.nearest_living_foe(self, 60, true)
+    local f = G.nearest_living_foe(self, 60)
     -- rule: Gameplay Fixes: GROW TREE pays only between the druid and a living foe closing on it, the
     --   bolt's pad clear by the strict question (fix BH: no enemy door, grown tree or shot in flight on it).
     -- tests: GameplayFixesBots.druid_tree_wants_a_faced_foe_closing_but_not_touching, GameplayFixesBots.druid_tree_refuses_a_pad_on_a_wall
@@ -302,7 +301,7 @@ local function check_special_ai(self)
     -- tests: GameplayFixesBots.druid_faerie_wants_a_foe_near_and_no_faerie_out
     -- tests: GameplayFixesBots.druid_faerie_refuses_a_pad_on_a_foe, GameplayFixesBots.druid_faerie_wants_room_where_the_bolt_stands
     -- tests: parity:druid_bot_faerie_alone_fixes_scen99, parity:druid_bot_faerie_room_fixes_scen99
-    return G.foes_within(self, 1, 130, false) and G.summon_pad_clear(self, "living", LIVING_FAERIE)
+    return G.foes_within(self, 1, 130) and G.summon_pad_clear(self, "living", LIVING_FAERIE)
   elseif slot == 3 then  -- rule: Gameplay Fixes: a druid bot never casts REVEAL (it only changes a
     --   viewscreen's radar).
     -- tests: GameplayFixesBots.druid_reveal_is_never_cast_by_a_bot

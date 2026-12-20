@@ -60,7 +60,6 @@ walker* stain_under(GameWorld& world, walker* w)
         return nullptr;
     s->set_team_num(kFoes);
     s->set_dead(0);
-    s->set_floor(w->floor());
     s->center_on(w);
     s->stats()->set_old_family(FAMILY_SOLDIER);
     s->stats()->set_level(3);

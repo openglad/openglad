@@ -51,13 +51,12 @@ local function on_act(self)
     probe:set_owner(owner)
     probe.team = self.team
     probe:set_death_called(1)  -- the probe must not spawn its own knife_back
-    probe:set_floor(self:floor())  -- collision probe on our floor
     probe:setworldxy(self:worldx(), self:worldy())
     -- xd/yd may be the float stepsize: the probe point sums in C float.
     -- query_object_passable draws (obmap miss roll), and attack draws too.
     -- rule: A returning knife still cuts whatever it passes through on the way home: an object in
-    --   its next step is struck at the knife's damage (by a throwaway probe knife on its floor and
-    --   team), and each strike quarters the knife's remaining damage.
+    --   its next step is struck at the knife's damage (by a throwaway probe knife of its team), and
+    --   each strike quarters the knife's remaining damage.
     -- tests: SemKnifeBack.a_returning_knife_cuts_what_it_passes_and_quarters_its_damage
     if not og.query_object_passable(og.fadd(self:xpos(), xd),
                                     og.fadd(self:ypos(), yd), probe) then

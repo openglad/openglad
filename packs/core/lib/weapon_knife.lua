@@ -20,8 +20,8 @@ local function on_death(self)
     return false  -- no special handling (C++: owner_fd == nullptr)
   end
   -- rule: A knife thrown by a family with a returning weapon (the soldier) comes back: on death it
-  --   spawns a knife_back fx owned by the thrower, centred on the knife, on its floor, with its
-  --   velocity, stepsize and damage, playing the attack animation. Other families' knives just
+  --   spawns a knife_back fx owned by the thrower, centred on the knife, with its velocity,
+  --   stepsize and damage, playing the attack animation. Other families' knives just
   --   drop. Quirk: a knife whose thrower died is re-owned by itself (family byte 0 ==
   --   FAMILY_SOLDIER), so an orphaned knife always returns, owned by the dead knife.
   -- tests: WeapBehavior.weap_death_knife_soldier_owner, WeapBehavior.weap_death_knife_non_soldier
@@ -36,8 +36,6 @@ local function on_death(self)
     return true
   end
   gf.made_by(blade, self:owner(), self)  -- with the setting on it wears the knife's colour, and its probes copy it (Gameplay Fixes AZ)
-  -- Return flight starts on the knife's floor.
-  blade:set_floor(self:floor())
   blade:center_on(self)
   blade:set_lastx(self:lastx())
   blade:set_lasty(self:lasty())

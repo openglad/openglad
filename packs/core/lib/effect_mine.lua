@@ -12,16 +12,13 @@ local FX_CLOUD = assert(og.family_id("fx", "core:cloud"))
 -- trips() decides; this range only keeps the scan short.
 local TRIP_SCAN = 128
 
--- A foe walks onto the mine: alive, on the mine's floor, on its feet (a
--- flier floats over), and overlapping the mine's box.
+-- A foe walks onto the mine: alive, on its feet (a flier floats over), and
+-- overlapping the mine's box.
 local function trips(self, foe)
-  -- rule: A thief's mine is set off only by a foe on its floor who is on its feet: a flying family
-  --   or a walker under a flight potion floats over it.
+  -- rule: A thief's mine is set off only by a foe who is on its feet: a flying family or a walker
+  --   under a flight potion floats over it.
   -- tests: KitThief.flying_foe_does_not_trip_a_mine
   -- tests: KitThief.mine_detonates_under_a_foe_not_an_ally
-  if foe:floor() ~= self:floor() then
-    return false
-  end
   if foe:s_query_bit_flags(C.BIT_FLYING) then
     return false
   end
@@ -87,7 +84,6 @@ local function leave_puff(self, t)
   end
   puff:set_owner(self:owner())
   puff.team = self.team
-  puff:set_floor(self:floor())
   puff:center_on(self)
   puff:set_ignore(1)
   puff.lifetime = t.mine_puff_ticks
@@ -120,7 +116,7 @@ local function light_neighbours(self, t)
   end
 end
 
--- on_death: the bomb's own blast (owner, level, damage, floor, centre), then
+-- on_death: the bomb's own blast (owner, level, damage, centre), then
 -- the chain and the puff. A mine that ran out of time (hp < 0) just goes.
 local function on_death(self)
   -- rule: An expired mine (hp < 0) leaves without a blast, chain or puff.

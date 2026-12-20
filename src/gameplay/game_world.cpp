@@ -1758,7 +1758,7 @@ bool sight_opaque_tile(unsigned char tile)
     //   keeps the classic always-face behaviour). Used by clear_sight_line (below) for the guard
     //   facing gate.
     // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
-    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
+    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
     // tests: GuardFacing.guard_does_not_pivot_to_face_foe_through_tree_band
     // tests: GuardFacing.guard_faces_foe_across_water
     // tests: SemWorld.crowns_walls_and_arrow_walls_block_sight
@@ -1798,7 +1798,7 @@ bool GameWorld::clear_sight_line(const walker* from, const walker* to)
     //   their centre cells; only the cells strictly between the endpoints are tested (each walker's
     //   own cell never blocks), an opaque tile (above) or a step off the grid breaks the line, and
     //   a world with no grid never occludes.
-    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
+    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
     // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
     // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
     // tests: SemWorld.walkers_in_the_same_or_adjacent_cells_always_see_each_other
@@ -1808,7 +1808,7 @@ bool GameWorld::clear_sight_line(const walker* from, const walker* to)
     const PixieData& fg = grid_for_floor(from->floor());
     // rule: Two walkers see each other only on the same floor, along a cell-Bresenham line between
     //   their centre cells. Here: `!fg.valid()`.
-    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
+    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
     // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
     // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
     // tests: SemWorld.walkers_in_the_same_or_adjacent_cells_always_see_each_other
@@ -1849,7 +1849,7 @@ bool GameWorld::clear_sight_line(const walker* from, const walker* to)
         }
         // rule: Two walkers see each other only on the same floor, along a cell-Bresenham line
         //   between their centre cells. Here: `endpoint reached`.
-        // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
+        // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
         // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
         // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
         // tests: SemWorld.walkers_in_the_same_or_adjacent_cells_always_see_each_other
@@ -1857,7 +1857,7 @@ bool GameWorld::clear_sight_line(const walker* from, const walker* to)
             break;
         // rule: Two walkers see each other only on the same floor, along a cell-Bresenham line
         //   between their centre cells. Here: `off-grid cell`.
-        // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
+        // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
         // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
         // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
         // tests: SemWorld.walkers_in_the_same_or_adjacent_cells_always_see_each_other
@@ -1865,7 +1865,7 @@ bool GameWorld::clear_sight_line(const walker* from, const walker* to)
             return false;
         // rule: Two walkers see each other only on the same floor, along a cell-Bresenham line
         //   between their centre cells. Here: `sight_opaque_tile(cell)`.
-        // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
+        // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
         // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
         // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
         // tests: SemWorld.walkers_in_the_same_or_adjacent_cells_always_see_each_other
@@ -2120,7 +2120,6 @@ walker* GameWorld::find_nearest_blood(walker* who)
         // tests: LevelDataCoverage.level_data_round14_find_helper_exclusion_branches
         // tests: SemWorld.the_corpse_finder_reaches_only_under_squared_distance_800
         // tests: SemWorld.the_corpse_finder_reaches_only_a_stain_on_the_finders_floor
-        // tests: SemOrc.an_orc_on_a_balcony_cannot_eat_the_corpse_below
         if (w && w->query_order() == Order::Treasure &&
             w->family() == FAMILY_STAIN && !w->dead() && w->floor() == who->floor())
         {
@@ -2131,7 +2130,6 @@ walker* GameWorld::find_nearest_blood(walker* who)
             // tests: QuietProbe.find_blood_in_reach_walks_the_finders_stains_nearest_first
             // tests: LevelDataCoverage.level_data_round14_find_helper_exclusion_branches
             // tests: SemWorld.the_corpse_finder_reaches_only_under_squared_distance_800
-            // tests: SemCleric.classic_a_raise_never_reaches_a_corpse_on_another_floor
             if (newdistance < distance)
             {
                 distance = newdistance;

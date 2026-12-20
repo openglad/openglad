@@ -485,7 +485,6 @@ TEST(GameplayFixesClericRaise, reporter_elf_against_a_wall_is_raised_with_the_se
             EXPECT_EQ(want.x, risen[0]->xpos());
             EXPECT_EQ(want.y, risen[0]->ypos());
             EXPECT_EQ(0, risen[0]->team_num());
-            EXPECT_EQ(0, risen[0]->floor()) << "the stain's floor";
         }
     }
     EXPECT_EQ(0u, guard.count()) << guard.message();

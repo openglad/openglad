@@ -38,7 +38,7 @@ local function fixed_scare(self)
   --   level 8); the classic foe search still runs for its draws and SCARE is cast unshifted.
   -- tests: GameplayFixesBots.ghost_scare_wants_a_living_foe_inside_the_scare_radius
   -- tests: SemGhost.a_fixed_scare_gate_says_yes_and_casts_unshifted
-  return G.foes_within(self, 1, og.scare_radius(self.level), true)
+  return G.foes_within(self, 1, og.scare_radius(self.level))
 end
 
 local function do_special(self)

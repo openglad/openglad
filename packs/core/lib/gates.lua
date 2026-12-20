@@ -49,29 +49,20 @@ end
 
 -- The living foes within range px (Manhattan between top-left corners, the
 -- finder's own compare; it already skips the dead, the dormant and the
--- hidden), on the caster's floor when floor_only. A generator is never one.
-function M.living_foes(self, range, floor_only)
+-- hidden). A generator is never one.
+function M.living_foes(self, range)
   local found = og.find_foes_in_range("ob", range, self)
   local out = {}
-  local floor = self:floor()
   -- rule: A bot gate's 'foes' are living bodies only (a generator the finder counts as a foe is
-  --   never one), within the finder's Manhattan range between top-left corners (inclusive), and,
-  --   when asked, only those on the caster's own floor.
+  --   never one), within the finder's Manhattan range between top-left corners (inclusive).
   -- tests: BotGatesLib.living_foes_skips_generators
   for i = 1, #found do
     local w = found[i]
     -- rule: A bot gate's 'foes' are living bodies only (a generator the finder counts as a foe is
-    --   never one), within the finder's Manhattan range between top-left corners (inclusive), and,
-    --   when asked, only those on the caster's own floor.
+    --   never one), within the finder's Manhattan range between top-left corners (inclusive).
     -- tests: BotGatesLib.living_foes_skips_generators
     if w:order() == C.ORDER_LIVING then
-      -- rule: A bot gate's 'foes' are living bodies only (a generator the finder counts as a foe is
-      --   never one), within the finder's Manhattan range between top-left corners (inclusive),
-      --   and, when asked, only those on the caster's own floor.
-      -- tests: BotGatesLib.living_foes_skips_generators
-      if not floor_only or w:floor() == floor then
-        out[#out + 1] = w
-      end
+      out[#out + 1] = w
     end
   end
   return out
@@ -83,8 +74,8 @@ end
 --   counts. Contrast below (targets_within), which counts generators.
 -- tests: BotGatesLib.targets_within_counts_a_generator
 -- tests: BotGatesLib.allies_hurt_ally_and_ally_at_blows
-function M.foes_within(self, n, range, floor_only)
-  return #M.living_foes(self, range, floor_only) >= n
+function M.foes_within(self, n, range)
+  return #M.living_foes(self, range) >= n
 end
 
 -- "At least n bodies the finder counts as foes", generators included: for a
@@ -101,8 +92,8 @@ end
 
 -- The nearest living foe within range, a tie to list order; never assigns
 -- self.foe (that is the classic acquisition's job, and it draws).
-function M.nearest_living_foe(self, range, floor_only)
-  local foes = M.living_foes(self, range, floor_only)
+function M.nearest_living_foe(self, range)
+  local foes = M.living_foes(self, range)
   local best = nil
   local best_dist = 0
   -- rule: The nearest living foe in range is the one at the smallest finder distance; a tie goes to
@@ -167,7 +158,7 @@ end
 
 -- The living foes at blows with the caster.
 function M.foes_at_blows(self)
-  local foes = M.living_foes(self, M.BLOW_SCAN, false)
+  local foes = M.living_foes(self, M.BLOW_SCAN)
   local out = {}
   -- rule: The foes at blows with the caster are the living foes within a blow on both axes; a
   --   friend at blows is not one.
@@ -189,7 +180,7 @@ end
 -- cue; the body of the former mage.lua freeze_wanted.
 function M.allies_fight(self)
   local allies = M.allies(self, M.FAR)
-  local foes = M.living_foes(self, M.FAR, false)
+  local foes = M.living_foes(self, M.FAR)
   local engaged = 0
   local hurt = false
   -- rule: The allies' fight (FREEZE TIME's cue): count each living foe at blows with any ally other
@@ -226,7 +217,7 @@ end
 -- and that foe, or nil.
 function M.ally_at_blows(self, range)
   local allies = M.allies(self, range)
-  local foes = M.living_foes(self, range + M.BLOW_SCAN, false)
+  local foes = M.living_foes(self, range + M.BLOW_SCAN)
   -- rule: An ally within range that has a living foe at blows with it: the first such ally
   --   (ally-major list order) and that foe, else nil.
   -- tests: BotGatesLib.allies_hurt_ally_and_ally_at_blows
@@ -249,7 +240,7 @@ end
 -- The living foes within range that are hunting the caster (their foe is
 -- self); the first of them, or nil, from hunted_by.
 function M.hunters(self, range)
-  local foes = M.living_foes(self, range, false)
+  local foes = M.living_foes(self, range)
   local out = {}
   -- rule: The foes hunting the caster are the living foes in range whose current foe is the caster;
   --   hunted_by answers the first in list order.
@@ -435,7 +426,7 @@ end
 -- not: at least two living foes in its flight (each along its own heading),
 -- or exactly one the caster does not face.
 function M.ring_pays(self, step, los, los_add)
-  local foes = M.living_foes(self, M.RING_SCAN, false)
+  local foes = M.living_foes(self, M.RING_SCAN)
   local in_ring, unfaced = 0, false
   -- rule: A ring cast (one bolt on all eight headings) pays over a single bolt only when two or
   --   more living foes are in its flight, or exactly one that the caster does not already face.
@@ -558,13 +549,12 @@ function M.owned_phantom(self)
   return nil
 end
 
--- The stain find_nearest_blood returns (only ever on the caster's floor), by the meal's
--- compare: squared centre distance (the finder never answers beyond about 28 px of centre).
+-- The stain find_nearest_blood returns, by the meal's compare: squared centre distance (the
+-- finder never answers beyond about 28 px of centre).
 function M.corpse_underfoot(self, reach_sq)
   local blood = og.find_nearest_blood(self)
-  -- rule: A corpse is underfoot when the nearest blood stain on the caster's floor (the finder
-  --   answers no other floor and never beyond ~28 px of centre) is within the squared centre
-  --   distance asked (inclusive).
+  -- rule: A corpse is underfoot when the nearest blood stain (the finder never answers beyond
+  --   ~28 px of centre) is within the squared centre distance asked (inclusive).
   -- tests: BotGatesLib.corpse_underfoot_is_capped_by_the_finder
   if not blood then
     return nil
@@ -612,7 +602,7 @@ end
 function M.ahead_blocked_by_foe(self, reach)
   local d = self:curdir()
   -- rule: A foe blocks the caster's front when its box meets the caster's box moved one pixel along
-  --   curdir (DISARM's probe), same floor, within reach; a caster parked on the curdir -1 sentinel
+  --   curdir (DISARM's probe), within reach; a caster parked on the curdir -1 sentinel
   --   (after FIRE ARROWS / WHIRLWIND) has no front.
   -- tests: BotGatesLib.ahead_blocked_by_foe_mirrors_collide
   if d < 0 or d > 7 then
@@ -621,7 +611,7 @@ function M.ahead_blocked_by_foe(self, reach)
   local ax = self:xpos() + STEP_X[d] + 1
   local ay = self:ypos() + STEP_Y[d] + 1
   local aw, ah = self:sizex() - 2, self:sizey() - 2
-  return foe_meeting(M.living_foes(self, reach, true), ax, ay, aw, ah)
+  return foe_meeting(M.living_foes(self, reach), ax, ay, aw, ah)
 end
 
 -- The living foe a rush along the caster's heading runs into. CHARGE
@@ -655,7 +645,7 @@ function M.rush_strikes(self, steps)
   end
   local span = og.max(og.max(ux, -ux), og.max(uy, -uy))
   local run = og.trunc(og.fmul(steps * span, step))
-  local foes = M.living_foes(self, 2 * run + M.BLOW_SCAN, true)
+  local foes = M.living_foes(self, 2 * run + M.BLOW_SCAN)
   local aw, ah = self:sizex() - 2, self:sizey() - 2
   for k = 1, steps do
     local ax = self:xpos() + og.trunc(og.fmul(ux * k, step)) + 1
@@ -788,25 +778,6 @@ function M.with_classic(classic, fixed)
     end
     return fixed(self, classic_answer)
   end
-end
-
--- The walkers of `list` that stand on `floor`, in list order, as a new
--- array. The finders are floor-blind by design; a rule whose cast acts on
--- one floor asks this of what they found. Nothing is drawn.
-function M.on_floor(list, floor)
-  local out = {}
-  -- rule: on_floor keeps, in list order, the walkers of a list that stand on the floor asked, and
-  --   only those; it draws nothing.
-  -- tests: BotGatesLib.on_floor_keeps_only_the_floor_asked_in_list_order
-  for i = 1, #list do
-    -- rule: on_floor keeps, in list order, the walkers of a list that stand on the floor asked, and
-    --   only those; it draws nothing.
-    -- tests: BotGatesLib.on_floor_keeps_only_the_floor_asked_in_list_order
-    if list[i]:floor() == floor then
-      out[#out + 1] = list[i]
-    end
-  end
-  return out
 end
 
 return M

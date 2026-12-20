@@ -20,7 +20,7 @@ local function touches_water(ball, px, py)
   local wet = false
   for ty = tile_top, tile_bottom do
     for tx = tile_left, tile_right do
-      if og.query_genre(tx, ty, ball:floor()) == C.TYPE_WATER then
+      if og.query_genre(tx, ty) == C.TYPE_WATER then
         wet = true
       end
     end

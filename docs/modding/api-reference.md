@@ -123,16 +123,20 @@ or without art of the pack's own, and for the door (`core:door`, wire id 18)
 it is every door's hit points on both settings of Gameplay Fixes; with none
 declared a door has 5,000, or 7,500 with the setting on (Gameplay Fixes BN).
 
+A weapon declaration may still carry `sizez` and `can_drop_floors`, the
+height keys of the stacked floors a level could once hold. They are accepted
+so an older pack still loads, and nothing reads them: a level has no floors.
+
 Two weapon keys make a weapon family act as standing scenery (the New
 Specials bone wall and war banner use both):
 
-- `blocks_placement = true`: no teleport, respawn or floor landing puts a
+- `blocks_placement = true`: no teleport or respawn puts a
   walker on a live weapon of this family, exactly as for a door, tree or
   boulder. Allies still walk through it and enemy missiles still pass it
   about six probes in ten (the obmap's weapon-against-weapon miss roll).
 - `rally_radius = N` (pixels, default 0): while the New Specials setting is
-  on, every walker friendly to a live weapon of this family, on its floor
-  and within `N` pixels of it, never flees (`og.fearless`). `N` may not be
+  on, every walker friendly to a live weapon of this family and within `N`
+  pixels of it never flees (`og.fearless`). `N` may not be
   negative.
 
 `radar_landmark` and `radar_ping` are independent presentation fields.
@@ -635,10 +639,10 @@ unknown walker field '...'`). Unknown reads still answer `nil`.
 `worldx worldy worldz lastx lasty stepsize damage fire_frequency busy
 speed_bonus`.
 
-### Position, size, floor
+### Position, size, level
 
-`xpos()` `ypos()` `sizex()` `sizey()` `sizez()` `worldx()` `worldy()`
-`worldz()` `floor()` / `set_floor(v)` `setxy(x,y) → bool`
+`xpos()` `ypos()` `sizex()` `sizey()` `worldx()` `worldy()`
+`worldz()` `setxy(x,y) → bool`
 `setworldxy(x,y)` `center_on(other)` `distance_to_ob(other) → int`
 `distance_to_ob_center(other) → int` `spaces_clear() → int`
 `facing(x,y) → int` `level_id() → int`
@@ -664,9 +668,7 @@ for a walker that already has a move queued this tick (the first one wins). A
 number that names no level of the mission is a script error, and so is an
 `x` or a `y` outside -32768..32767.
 
-Positions are pixels, not tiles; `og.C.GRID_SIZE` converts. Set the floor
-*before* `setxy` when placing an entity on a non-default floor (the obmap
-keying rule).
+Positions are pixels, not tiles; `og.C.GRID_SIZE` converts.
 
 ### Movement, facing, animation
 
@@ -935,9 +937,9 @@ which accepts either a guy handle or a walker.
 
 | Function | Result |
 |---|---|
-| `og.find_near_foe(self)` | Handle or `nil`. First foe met by the searcher's floor-specific obmap spiral; nearest foe if the spiral finds none or leaves the map, and for a flyer on a level with floors the nearest foe on its own floor when there is one (#512). |
-| `og.find_nearest_blood(self)` | Handle or `nil`: the nearest live blood stain on `self`'s floor whose squared centre distance from `self` is under 800 (about 28 px). A stain on another floor is never answered. Draw-free. |
-| `og.blood_in_reach(self)` | Array — every stain `og.find_nearest_blood` would consider (a live stain whose squared centre distance from `self` is under 800, about 28 px), on `self`'s floor, nearest first; equal distances keep fx-list order. Draw-free. |
+| `og.find_near_foe(self)` | Handle or `nil`. First foe met by the searcher's obmap spiral; nearest foe if the spiral finds none or leaves the map. |
+| `og.find_nearest_blood(self)` | Handle or `nil`: the nearest live blood stain whose squared centre distance from `self` is under 800 (about 28 px). Draw-free. |
+| `og.blood_in_reach(self)` | Array — every stain `og.find_nearest_blood` would consider (a live stain whose squared centre distance from `self` is under 800, about 28 px), nearest first; equal distances keep fx-list order. Draw-free. |
 | `og.foes_in_range(self, range)` | Array — the `for_each_foe_in_range` traversal. |
 | `og.find_foes_in_range(list, range, self)` | Array, count. |
 | `og.find_friends_in_range(list, range, self)` | Array, count. Other live friendly Living actors in range; excludes `self`. |
@@ -956,33 +958,37 @@ order; walk them with `for i = 1, #t` (there is no `pairs`).
 
 ### Terrain
 
-`og.query_passable(x, y, self [, floor])`,
-`og.query_grid_passable(...)`, `og.query_object_passable(...)` — all
-`→ bool`, all take pixel coordinates. `og.query_object_passable` **draws from
-the RNG** through the obmap miss roll. `og.query_grid_passable` reads the
-terrain of any floor it names. `og.query_passable` and
-`og.query_object_passable` also meet bodies, which they can find only on
-`self`'s floor, so their optional `floor` must be `self`'s own (any other is
-a script error); probe another floor with `og.spawn_spot_clear(ent, x, y,
-floor)` (bodies and terrain) or `og.query_grid_passable` (terrain).
+`og.query_passable(x, y, self)`, `og.query_grid_passable(x, y, self)`,
+`og.query_object_passable(x, y, self)` — all `→ bool`, all take pixel
+coordinates. `og.query_object_passable` **draws from the RNG** through the
+obmap miss roll.
 
-`og.spawn_spot_clear(ent, x, y [, floor]) → bool` is the placement probe:
+Every probe in this section answers for the level being run; probe another
+level of the mission inside `og.in_level`. A level has no floors, so none of
+them takes a floor: a call that still passes the floor argument these probes
+once took (a fourth argument to the three above and to
+`og.spawn_spot_clear`, a third to `og.query_genre` and
+`og.scrub_corpse_stain`, a sixth to `og.body_spot_near`) is a script error
+that names the probe, whatever the value, `nil` included, and the probe
+reads and changes nothing.
+
+`og.spawn_spot_clear(ent, x, y) → bool` is the placement probe:
 can `ent` stand at pixel `(x, y)`? It eats nothing and opens nothing (never
 use `og.query_passable` to probe: its collision route can eat a drumstick or
-pick up a flag). Without `floor` it probes `ent`'s own floor.
+pick up a flag).
 
 The same rule (never `og.query_passable` for a probe) has three more probes,
 each draw-free and eat-free:
 
-- `og.quiet_passable(x, y, ent) → bool` is `og.query_passable`'s answer on
-  `ent`'s floor, asked quietly: no obmap miss roll (an enemy weapon in flight
+- `og.quiet_passable(x, y, ent) → bool` is `og.query_passable`'s answer,
+  asked quietly: no obmap miss roll (an enemy weapon in flight
   passes), no arrow-slit roll (the slit passes a weapon), no treasure eaten,
   no door opened (a door still blocks), no `collide()`. Ask it for a spot
   `ent`'s own box would step to.
-- `og.body_spot_near(order, family, x, y, floor, radius) → x, y | nil` asks
+- `og.body_spot_near(order, family, x, y, radius) → x, y | nil` asks
   where a body that does not exist yet would fit: a detached body of that
   family (its own box and flags) is put through the `og.spawn_spot_clear`
-  rule on `floor`, and never onto a delayed spawn. It tries `(x, y)`, then
+  rule, and never onto a delayed spawn. It tries `(x, y)`, then
   for `r = 1 .. radius` the eight offsets `(-r,0) (r,0) (0,-r) (0,r) (-r,-r)
   (r,-r) (-r,r) (r,r)`, and answers the first that fits. `family` is a byte
   (`og.family_id`); `nil` for a family the loader cannot make (no family of
@@ -998,18 +1004,16 @@ each draw-free and eat-free:
   weapon stands: the cast's own question with the summoned body, never the
   caster's.
 
-`og.scrub_corpse_stain(x, y [, floor])` removes the fresh stain and life gem
+`og.scrub_corpse_stain(x, y)` removes the fresh stain and life gem
 dropped at a corpse's top-left corner, so the body cannot be raised again or
 farmed for gem score; a stain a pending respawn is waiting on is kept.
-Without `floor` it scrubs every floor.
 
-`og.query_genre(tile_x, tile_y [, floor]) → int` asks what the terrain *is*
+`og.query_genre(tile_x, tile_y) → int` asks what the terrain *is*
 rather than whether it can be walked on — compare the result against
 `og.C.TYPE_*` (`TYPE_WALL`, `TYPE_WATER`, `TYPE_TREES`, …). It is the one
 terrain call that takes **tile** coordinates, because the smoother it reads
 does; divide pixels by `og.C.GRID_SIZE` first. Out-of-range tiles report
-`TYPE_GRASS`, so there is no nil case. Omitting `floor` reads the
-default-floor smoother. Open-water tiles and the water-dominant
+`TYPE_GRASS`, so there is no nil case. Open-water tiles and the water-dominant
 `PIX_WATERGRASS_*` shoreline variants report `TYPE_WATER`; the inverse,
 grass-dominant `PIX_GRASSWATER_*` corner variants report `TYPE_GRASS`.
 Marsh remains the distinct `TYPE_MARSH`.
@@ -1153,10 +1157,10 @@ All are RNG-free.
 |---|---|
 | `og.possess(rider, host, ticks)` | `true`, or `false, reason`. The rider enters the host for `ticks` ticks (0 = for good, at most 32767): the rider hides and follows the host, the host fights on the rider's team, and a seat that drove the rider now drives the host. Reasons: `CANNOT POSSESS` (rider and host the same walker, either not a living, or the rider dead, hidden, dormant, already linked or charmed), `NO HOST IN REACH` (host dead, hidden or dormant), `ALREADY POSSESSED`, `UNDEAD RESIST`, `HERO RESISTS` (a seat drives the host), `HOST IS CHARMED`. A rider a script marks dead without its `death()` ends the ride at the host's next act: the host goes home, the rider's body stays hidden. A ride that ends with the rider dead, either way, sends a seat that drove the host to the dead rider, so the player is handed the next hero as after any death. |
 | `og.release_possession(ent)` | Ends the possession from either side and answers the rider, or `nil` when `ent` was not in one. |
-| `og.fearless(ent) → bool` | The walker never flees: it carries `KIT_FEARLESS`, or (setting on) it stands within a friendly live weapon's `rally_radius` on its floor. |
-| `og.map_size()` | `pixmaxx, pixmaxy, floor_count` (every floor shares the pixel footprint). |
-| `og.line_clear(a, b) → bool` | No wall between the two walkers' centres; `false` across floors. |
-| `og.swap_places(a, b) → bool` | The two walkers trade position and floor. Probes nothing (nothing underfoot is eaten); `false`, nothing moved, for a dead, dormant or hidden walker or the same walker twice. |
+| `og.fearless(ent) → bool` | The walker never flees: it carries `KIT_FEARLESS`, or (setting on) it stands within a friendly live weapon's `rally_radius`. |
+| `og.map_size()` | `pixmaxx, pixmaxy` of the level being run. |
+| `og.line_clear(a, b) → bool` | No wall between the two walkers' centres. |
+| `og.swap_places(a, b) → bool` | The two walkers trade position. Probes nothing (nothing underfoot is eaten); `false`, nothing moved, for a dead, dormant or hidden walker or the same walker twice. |
 | `og.rejoin_obmap(ent)` | Puts a walker a kit took out of the collision table back at its current spot (never a dead, dormant, hidden or ignored one). |
 | `og.timer_seconds(ticks)` | Whole seconds, rounded to the nearest: the HUD's countdown rule (`og::sim::timer_seconds`), for a refusal that names the seconds left. |
 

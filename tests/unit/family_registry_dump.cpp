@@ -315,8 +315,6 @@ void dump_weapons(std::string& out)
               number(static_cast<long long>(fd->init_ani_type)));
         field(out, "init_vz", real(fd->init_vz));
         field(out, "gravity", real(fd->gravity));
-        field(out, "init_sizez", number(fd->init_sizez));
-        field(out, "can_drop_floors", yes_no(fd->can_drop_floors));
         field(out, "pix_filename", quoted(fd->pix_filename));
         dump_anims(out, fd->anim_table, fd->anim_row_count);
         dump_glyph(out, fd->glyph);

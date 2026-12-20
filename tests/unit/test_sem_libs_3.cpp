@@ -194,7 +194,6 @@ walker* add_stain(TestGameWorld& tw, walker* under)
         return nullptr;
     stain->set_team_num(kThem);
     stain->set_dead(0);
-    stain->set_floor(under->floor());
     stain->center_on(under);
     stain->stats()->set_old_family(FAMILY_SOLDIER);
     stain->stats()->set_level(3);
@@ -743,15 +742,13 @@ TEST(SemLibsCaptain, a_knife_fan_point_blank_strikes_the_body_on_its_pad_and_thr
 }
 
 // kit_captain.lua:212 war_banner, the first plant's sound and spot. The
-// three refusals (no corpse, a corpse on another floor, a corpse out of
-// reach) roar nothing; the plant roars once and stands the banner on the
-// corpse's centre.
+// two refusals (no corpse, a corpse out of reach) roar nothing; the plant
+// roars once and stands the banner on the corpse's centre.
 TEST(SemLibsCaptain, planting_a_war_banner_roars_once_and_stands_it_on_the_corpse)
 {
     og::test::ScopedHookFailureGuard guard;
     TestGameWorld tw;
     cap::field(tw);
-    tw.world().set_floor_count(2);
     walker* captain = cap::add_captain(tw, 200, 200);
     ASSERT_NE(nullptr, captain);
 
@@ -760,11 +757,6 @@ TEST(SemLibsCaptain, planting_a_war_banner_roars_once_and_stands_it_on_the_corps
     EXPECT_EQ(0, count_sound(tw.events, SOUND_ROAR)) << "no corpse: silent";
     walker* stain = cap::add_stain(tw, captain);
     ASSERT_NE(nullptr, stain);
-    stain->set_floor(1);
-    c = cast(captain, 4, false);
-    EXPECT_EQ("NO CORPSE TO PLANT ON", c.reason);
-    EXPECT_EQ(0, count_sound(tw.events, SOUND_ROAR)) << "other floor: silent";
-    stain->set_floor(0);
     stain->setxy(stain->xpos() + 20, stain->ypos() + 20);
     c = cast(captain, 4, false);
     EXPECT_EQ("NO CORPSE TO PLANT ON", c.reason);
@@ -973,8 +965,7 @@ TEST_F(SemLibsCaptainGates, a_bot_captain_counts_no_foe_past_the_knives_flight)
     EXPECT_EQ(1, captain->shifter_down()) << "the fan";
 }
 
-// kit_captain.lua M.ai_banner, the tents arm (the floor arm is the test
-// below). og.find_friends_in_range counts living friends only, so two
+// kit_captain.lua M.ai_banner, the tents arm. og.find_friends_in_range counts living friends only, so two
 // friendly tents within 96 are no friends around: with a corpse
 // underfoot, a foe at 100 and no banner the plant is not chosen, and with
 // one foe nothing presses for the warband either: false, no shift. Two
@@ -1014,48 +1005,6 @@ TEST_F(SemLibsCaptainGates, a_bot_captain_counts_no_tent_among_the_friends_round
     EXPECT_EQ(0, captain->shifter_down());
 }
 
-// #475. The plant rule counts the friends round the captain on his own
-// floor, where the banner will stand and its aura reaches. A corpse at his
-// feet and a living foe 100 px off on his floor; two living allies within
-// 96 px one floor up are no friends around: the plant is not chosen, and
-// with one foe nothing presses for the warband: false, no shift. The same
-// two allies on his floor: the plant (shift 0).
-//
-// RED (the floor filter dropped, `local allies = #G.on_floor(og.find_
-// friends_in_range("ob", 96, self), self:floor())` -> `local _, allies =
-// og.find_friends_in_range("ob", 96, self)`): Value of: kit_gate(captain, 4)
-// Actual: true Expected: false "two allies one floor up are no friends
-// around"; Expected equality of these values: 9 captain->shifter_down()
-// Which is: 0.
-TEST_F(SemLibsCaptainGates, a_bot_captain_counts_no_friend_on_another_floor_round_a_banner)
-{
-    world().set_floor_count(2);
-    living* captain = body(add(FAMILY_BIG_ORC, 1, 200, 200, 10, 200.0f), 16, 16);
-    ASSERT_NE(nullptr, captain);
-    walker* s = world().add_fx_ob(Order::Treasure, FAMILY_STAIN);
-    ASSERT_NE(nullptr, s);
-    s->set_team_num(2);
-    s->set_dead(0);
-    s->center_on(captain);
-    s->stats()->set_old_family(FAMILY_SOLDIER);
-    s->stats()->set_level(3);
-    ASSERT_NE(nullptr, body(add(FAMILY_SOLDIER, 2, 300, 200, 1), 16, 16));  // 100
-    living* a1 = body(add(FAMILY_SOLDIER, 1, 240, 200, 1), 16, 16);
-    living* a2 = body(add(FAMILY_SOLDIER, 1, 200, 240, 1), 16, 16);
-    ASSERT_TRUE(a1 && a2);
-    a1->set_floor(1);
-    a2->set_floor(1);
-    captain->set_shifter_down(9);
-    EXPECT_FALSE(kit_gate(captain, 4)) << "two allies one floor up are no friends around";
-    EXPECT_EQ(9, captain->shifter_down()) << "no shift written";
-
-    a1->set_floor(0);
-    a2->set_floor(0);
-    captain->set_shifter_down(9);
-    EXPECT_TRUE(kit_gate(captain, 4)) << "the same two on his floor: the plant";
-    EXPECT_EQ(0, captain->shifter_down());
-}
-
 // ===========================================================================
 // kit_elemental.lua
 // ===========================================================================
@@ -1092,36 +1041,6 @@ TEST(SemLibsElemental, ending_immolate_on_an_elemental_that_is_not_burning_chang
                   static_cast<std::uint32_t>(e->kit_state()))
             << "burning: only the channel bit goes";
     }
-    EXPECT_EQ(0u, guard.count()) << guard.message();
-}
-
-// kit_elemental.lua:81 ember_underfoot, the other-floor arm: an ember of
-// the elemental's own on the spot under its feet but on another floor is
-// no ember underfoot, so the next drop lays a new one, on the elemental's
-// floor, at the bottom centre of its box.
-TEST(SemLibsElemental, a_burning_elementals_own_ember_on_another_floor_does_not_count_as_underfoot)
-{
-    og::test::ScopedHookFailureGuard guard;
-    elem::ElementalWorld w(1);
-    w.world().set_floor_count(2);
-    living* e = elem::add_elemental(w, 4, 10000.0f, 2);
-    ASSERT_NE(nullptr, e);
-    ASSERT_TRUE(cast(e, 2, false).ok);
-    walker* marker = elem::markers(w).at(0);
-    for (int t = 1; t <= 4; ++t)
-        ASSERT_TRUE(marker->act());
-    auto lit = elem::embers(w);
-    ASSERT_EQ(1u, lit.size()) << "the first drop on the fourth tick";
-    walker* first = lit[0];
-    first->set_floor(1);
-    for (int t = 5; t <= 8; ++t)
-        ASSERT_TRUE(marker->act());
-    lit = elem::embers(w);
-    ASSERT_EQ(2u, lit.size()) << "the ember upstairs is not under its feet";
-    walker* second = lit[0] == first ? lit[1] : lit[0];
-    EXPECT_EQ(0, second->floor()) << "the new one on the elemental's floor";
-    EXPECT_EQ(e->xpos() + (e->sizex() - second->sizex()) / 2, second->xpos());
-    EXPECT_EQ(e->ypos() + e->sizey(), second->ypos() + second->sizey());
     EXPECT_EQ(0u, guard.count()) << guard.message();
 }
 
@@ -1173,7 +1092,7 @@ TEST(SemLibsElemental, a_rekindle_heal_plays_one_heal_sound_and_the_refusal_none
 }
 
 // kit_elemental.lua M.ai_meteor, the friendly-tent arm (the enemy-tent
-// cluster and the other-floor arms are the tests below).
+// cluster arm is the test below).
 // og.find_friends_in_range counts living friends only, so a friendly tent
 // inside the strike box does not hold the rain: two clustered foes, a team-0
 // tent 30 px below the target -> true. A living ally on the same spot holds
@@ -1202,67 +1121,12 @@ TEST(SemLibsElemental, a_friendly_tent_in_the_strike_box_does_not_hold_a_bot_met
     EXPECT_EQ(0u, guard.count()) << guard.message();
 }
 
-// #487, the ally arm. The rain falls only on its own floor (rain_target and
-// the marker take the target's floor, which is the caster's), so an ally on
-// another floor is never under it. Two clustered foes on floor 0 and an ally
-// 30 px below the target one floor up: the rule says yes. The same ally on
-// floor 0 holds the rain.
-//
-// RED (the ally scan's floor filter dropped, `G.on_floor(og.find_friends_in_
-// range(...), self:floor())` -> the raw list): Value of: elem::gate(bot)
-// Actual: false Expected: true "an ally one floor up is not under the rain".
-TEST(SemLibsElemental, a_bot_meteor_rain_is_not_held_by_an_ally_on_another_floor)
-{
-    og::test::ScopedHookFailureGuard guard;
-    elem::ElementalWorld w(1);
-    w.world().set_floor_count(2);
-    living* bot = elem::add_elemental(w, 7, 200.0f, 3);
-    ASSERT_NE(nullptr, bot);
-    living* foe = elem::add_living(w, FAMILY_SOLDIER, 1, 220, 100);
-    living* second = elem::add_living(w, FAMILY_SOLDIER, 1, 250, 100);
-    living* ally = elem::add_living(w, FAMILY_SOLDIER, 0, 220, 130);
-    ASSERT_TRUE(foe && second && ally);
-    ally->set_floor(1);
-    bot->set_foe(foe);
-    EXPECT_TRUE(elem::gate(bot)) << "an ally one floor up is not under the rain";
-    ally->set_floor(0);
-    bot->set_foe(foe);
-    EXPECT_FALSE(elem::gate(bot)) << "the same ally on the rain's floor holds it";
-    EXPECT_EQ(0u, guard.count()) << guard.message();
-}
-
-// #487, the cluster's floor. A second foe 30 px from the target but one
-// floor up is no part of the cluster the rain can strike: the lone target is
-// not worth a rain. The same foe on the target's floor makes the cluster.
-//
-// RED (the cluster scan's floor test dropped, `G.living_foes(self, ..., true)`
-// -> `G.living_foes(self, ..., false)`): Value of: elem::gate(bot) Actual:
-// true Expected: false "the second foe is one floor up".
-TEST(SemLibsElemental, a_bot_meteor_rain_counts_no_foe_on_another_floor_in_its_cluster)
-{
-    og::test::ScopedHookFailureGuard guard;
-    elem::ElementalWorld w(1);
-    w.world().set_floor_count(2);
-    living* bot = elem::add_elemental(w, 7, 200.0f, 3);
-    ASSERT_NE(nullptr, bot);
-    living* foe = elem::add_living(w, FAMILY_SOLDIER, 1, 220, 100);
-    living* second = elem::add_living(w, FAMILY_SOLDIER, 1, 250, 100);
-    ASSERT_TRUE(foe && second);
-    second->set_floor(1);
-    bot->set_foe(foe);
-    EXPECT_FALSE(elem::gate(bot)) << "the second foe is one floor up";
-    second->set_floor(0);
-    bot->set_foe(foe);
-    EXPECT_TRUE(elem::gate(bot)) << "two foes on the rain's floor";
-    EXPECT_EQ(0u, guard.count()) << guard.message();
-}
-
 // #487, the tent. A bot rule's foes are living bodies (G.living_foes): an
 // enemy tent 20 px from the target is no second foe of a cluster, as it is
 // none for any other kit rule. A second living foe beside it makes one.
 //
 // RED (the cluster counted with the raw finder again, `G.living_foes(self,
-// RAIN_GATE_RANGE + RAIN_GATE_CLUSTER, true)` -> `og.find_foes_in_range("ob",
+// RAIN_GATE_RANGE + RAIN_GATE_CLUSTER)` -> `og.find_foes_in_range("ob",
 // RAIN_GATE_RANGE + RAIN_GATE_CLUSTER, self)`): Value of: elem::gate(bot)
 // Actual: true Expected: false "a tent is no second foe".
 TEST(SemLibsElemental, a_bot_meteor_rain_counts_no_enemy_tent_in_its_cluster)
@@ -1287,98 +1151,9 @@ TEST(SemLibsElemental, a_bot_meteor_rain_counts_no_enemy_tent_in_its_cluster)
     EXPECT_EQ(0u, guard.count()) << guard.message();
 }
 
-// #487, the held foe's floor. The cast rains only on a foe on the caster's
-// floor (rain_target), so it would pass over a held foe one floor up and
-// rain on someone else, round whom the ally box was never asked: the rule
-// holds instead. The held foe one floor up, two living foes on the caster's
-// floor 20 and 30 px from it (a cluster the rule would count without the
-// hold): no, and the held foe is kept. The held foe on the caster's floor:
-// yes.
-//
-// RED (the hold dropped, `if target:floor() ~= self:floor() then` -> `if
-// false then`): Value of: elem::gate(bot) Actual: true Expected: false "the
-// held foe is one floor up".
-TEST(SemLibsElemental, a_bot_meteor_rain_holds_for_a_foe_on_another_floor)
-{
-    og::test::ScopedHookFailureGuard guard;
-    elem::ElementalWorld w(1);
-    w.world().set_floor_count(2);
-    living* bot = elem::add_elemental(w, 7, 200.0f, 3);
-    ASSERT_NE(nullptr, bot);
-    living* foe = elem::add_living(w, FAMILY_SOLDIER, 1, 220, 100);
-    living* near1 = elem::add_living(w, FAMILY_SOLDIER, 1, 240, 100);
-    living* near2 = elem::add_living(w, FAMILY_SOLDIER, 1, 250, 100);
-    ASSERT_TRUE(foe && near1 && near2);
-    foe->set_floor(1);
-    bot->set_foe(foe);
-    EXPECT_FALSE(elem::gate(bot)) << "the held foe is one floor up";
-    EXPECT_EQ(foe, bot->foe()) << "the held foe is kept";
-    foe->set_floor(0);
-    bot->set_foe(foe);
-    EXPECT_TRUE(elem::gate(bot)) << "the held foe on the caster's floor";
-    EXPECT_EQ(0u, guard.count()) << guard.message();
-}
-
 // ===========================================================================
 // kit_faerie.lua
 // ===========================================================================
-
-// kit_faerie.lua:81 hasten_partner, the other-floor arm: the nearer ally
-// (24 px) on another floor is skipped and the farther one (36 px) on the
-// faerie's floor is hastened.
-TEST(SemLibsFaerie, hasten_skips_an_ally_on_another_floor)
-{
-    og::test::ScopedHookFailureGuard guard;
-    TestGameWorld tw;
-    tw.world().set_floor_count(2);
-    tw.world().new_specials = 1;
-    living* f = faerie::add_faerie(tw, 7, 200.0f, 160, 160);
-    living* near = faerie::add_living(tw, FAMILY_SOLDIER, 1, 184, 160);   // 24
-    living* other = faerie::add_living(tw, FAMILY_SOLDIER, 1, 160, 196);  // 36
-    ASSERT_TRUE(f && near && other);
-    near->set_floor(1);
-    const Cast c = cast(f, 3, false);
-    ASSERT_TRUE(c.ok) << c.reason;
-    EXPECT_EQ(0, near->speed_bonus_left()) << "upstairs: skipped";
-    EXPECT_EQ(150, other->speed_bonus_left()) << "the ally on her floor";
-    EXPECT_EQ(0u, guard.count()) << guard.message();
-}
-
-// kit_faerie.lua:101 wish_stain, the other-floor arm: the nearest friendly
-// stain (40 px) on another floor is never raised; the next one on her
-// floor (100 px) is. With both upstairs: NO FALLEN ALLY NEARBY, free.
-TEST(SemLibsFaerie, wish_never_raises_a_fallen_ally_on_another_floor)
-{
-    og::test::ScopedHookFailureGuard guard;
-    for (const bool both_up : {false, true}) {
-        SCOPED_TRACE(both_up ? "both stains upstairs" : "the near stain upstairs");
-        TestGameWorld tw;
-        tw.world().set_floor_count(2);
-        tw.world().new_specials = 1;
-        living* f = faerie::add_faerie(tw, 10, 300.0f, 160, 160);
-        walker* near = faerie::add_stain(tw, 1, 200, 160);  // 40
-        walker* far = faerie::add_stain(tw, 1, 260, 160);   // 100
-        ASSERT_TRUE(f && near && far);
-        near->set_floor(1);
-        if (both_up)
-            far->set_floor(1);
-        const Cast c = cast(f, 4, false);
-        if (!both_up) {
-            ASSERT_TRUE(c.ok) << c.reason;
-            EXPECT_FALSE(near->dead()) << "the stain upstairs stays";
-            EXPECT_TRUE(far->dead()) << "the one on her floor is used";
-            EXPECT_NE(nullptr, faerie::living_at(tw, 260, 160));
-            EXPECT_EQ(nullptr, faerie::living_at(tw, 200, 160));
-        } else {
-            EXPECT_FALSE(c.ok);
-            EXPECT_EQ("NO FALLEN ALLY NEARBY", c.reason);
-            EXPECT_FLOAT_EQ(300.0f, f->stats()->magicpoints());
-            EXPECT_FALSE(near->dead());
-            EXPECT_FALSE(far->dead());
-        }
-    }
-    EXPECT_EQ(0u, guard.count()) << guard.message();
-}
 
 // kit_faerie.lua:133 heal_party, the whole-ally arm: an ally at full health
 // in the radius gets no heal and no number; the hurt ones each get one
@@ -1467,29 +1242,6 @@ TEST(SemLibsFaerie, a_glimmer_hands_back_a_fractional_aim_truncated_toward_zero)
     EXPECT_FLOAT_EQ(2.0f, f->lastx()) << "idle: lastx 2.83 truncates to 2";
     EXPECT_FLOAT_EQ(-2.0f, f->lasty()) << "idle: lasty -2.83 truncates to -2";
     EXPECT_FLOAT_EQ(60.0f, f->stats()->magicpoints()) << "GLIMMER's 40";
-    EXPECT_EQ(0u, guard.count()) << guard.message();
-}
-
-// kit_faerie.lua:354 M.ai_blink, the other-floor arm (triaged a test gap:
-// the cornered check asks foes_within with floor_only false, like the
-// other flee gates). A hurt bot faerie whose only foe within 30 px stands
-// on another floor blinks (true, shift 0).
-TEST(SemLibsFaerie, a_hurt_bot_faerie_blinks_from_a_foe_within_30_on_another_floor)
-{
-    og::test::ScopedHookFailureGuard guard;
-    TestGameWorld tw;
-    tw.world().set_floor_count(2);
-    tw.world().new_specials = 1;
-    living* f = faerie::add_faerie(tw, 1, 52.0f, 160, 160);
-    living* foe = faerie::add_living(tw, FAMILY_SOLDIER, 0, 136, 160);  // 24
-    ASSERT_TRUE(f && foe);
-    foe->set_floor(1);
-    faerie::set_hp(f, 30.0f, 75.0f);
-    f->set_current_special(1);
-    f->set_shifter_down(7);
-    EXPECT_TRUE(og::test::check_special_ai(*get_family_descriptor(FAMILY_FAERIE), f))
-        << "a foe within 30 on any floor corners her";
-    EXPECT_EQ(0, f->shifter_down()) << "BLINK";
     EXPECT_EQ(0u, guard.count()) << guard.message();
 }
 

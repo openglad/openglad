@@ -148,7 +148,7 @@ end
 -- bigger volleys want a second living foe in flight anywhere around.
 -- Draw-free: finders and positions only.
 local function volley(self, count_needed, los_num)
-  local foe = G.nearest_living_foe(self, 320, false)
+  local foe = G.nearest_living_foe(self, 320)
   -- rule: Gameplay Fixes bot elf: a volley needs its nearest living foe (within 320 px) faced along
   --   the elf's heading and inside the rock's flight (step 5 x range 8, multiplied by los_num/2 for
   --   bouncing volleys).
@@ -167,7 +167,7 @@ local function volley(self, count_needed, los_num)
   if count_needed < 2 then
     return true
   end
-  local foes = G.living_foes(self, 320, false)
+  local foes = G.living_foes(self, 320)
   local n = 0
   -- rule: LOTS OF ROCKS / MEGA ROCKS (bot, fixes on) want at least two living foes inside the
   --   volley's flight from the elf, in any direction (only the nearest must be faced).

@@ -292,7 +292,7 @@ local function raise_skeleton(self)
   local blood, reason, sx, sy = nearby_corpse(self, og.tuning(self).raise_skeleton_range, LIVING_SKELETON)
   -- rule: RAISE UNDEAD needs a raisable corpse within 60 px (nearby_corpse); otherwise refused free
   --   with the corpse reason. On success a skeleton of the cleric's team, level rand0(cleric
-  --   level)+1 (difficulty-scaled), owned by the cleric, rises at the spot (on the stain's floor),
+  --   level)+1 (difficulty-scaled), owned by the cleric, rises at the spot,
   --   the stain is consumed, and a hero gains exp.
   -- tests: GameplayFixesClericRaise.refusals_spend_nothing_on_both_values
   -- tests: PackLuaCleric.corpse_refusals_distinguish_absence_blockage_and_range
@@ -310,7 +310,6 @@ local function raise_skeleton(self)
   alive.team = self.team
   alive.level = og.rand0(self.level) + 1
   alive:set_difficulty(alive.level)
-  alive:set_floor(blood:floor())  -- rise at the bloodstain's floor
   alive:setxy(sx, sy)
   alive:set_owner(self)
   blood:set_dead(1)
@@ -354,7 +353,6 @@ local function raise_ghost(self)
   alive.level = og.rand0(self.level) + 1
   gf.scale_summon(alive, self)  -- the difficulty; with Gameplay Fixes on, on the cleric's team first
   alive.team = self.team
-  alive:set_floor(blood:floor())  -- rise at the bloodstain's floor
   alive:setxy(sx, sy)
   alive:set_owner(self)
   blood:set_dead(1)
@@ -383,7 +381,7 @@ local function resurrect(self)
   -- rule: RESURRECT on a friendly corpse restores the dead walker's old family with its transferred
   --   stats at half max health on the corpse's team (heal effect shows the half); on a foe's corpse
   --   it raises a ghost for the cleric's team instead (lifetime 200, level rand0(L)+1, owned).
-  --   Either way it rises on the stain's floor at the spot and the stain is consumed.
+  --   Either way it rises at the spot and the stain is consumed.
   -- tests: FamilyCleric.r11_resurrect_friendly_and_hostile_paths
   -- tests: PackLuaCleric.resurrecting_a_friendly_corpse_restores_its_family
   -- tests: parity:cleric_resurrect_friendly_scen99
@@ -461,7 +459,6 @@ local function resurrect(self)
     alive:set_difficulty(alive.level)
     alive:set_owner(self)
   end
-  alive:set_floor(blood:floor())  -- return at the bloodstain's floor
   alive:setxy(sx --[[@as number]], sy --[[@as number]])  -- a stain always comes with its spot
   blood:set_dead(1)
   -- rule: A hero gains the 'resurrect' exp reward for either resurrect arm; bots do not.
@@ -499,12 +496,12 @@ local function heal_or_mace_wanted(self, t)
     return false
   end
   -- rule: The fixed bot maces (shifter 1) only when not busy, with no mace of its own already out
-  --   and a living foe within 48 px (twice the 24 px orbit) on its floor.
+  --   and a living foe within 48 px (twice the 24 px orbit).
   -- tests: GameplayFixesBots.cleric_mace_wants_a_foe_at_its_orbit_and_no_mace_out
   -- tests: GameplayFixesBots.cleric_mace_waits_while_busy_with_the_setting_on
   -- tests: parity:cleric_bot_mace_alone_fixes_scen99
   if not lc.is_busy(self) and G.owned(self, C.ORDER_FX, FX_MAGIC_SHIELD) == 0
-      and G.foes_within(self, 1, 48, true) then
+      and G.foes_within(self, 1, 48) then
     self:set_shifter_down(1)
     return true
   end
@@ -620,7 +617,7 @@ local function check_special_ai(self)
         if corpses.raise_spot(self, range, body) == nil then
           return false
         end
-        return G.foes_within(self, 1, 130, false)
+        return G.foes_within(self, 1, 130)
       end
     elseif slot == 4 then  -- rule: Gameplay Fixes bot RESURRECT wants the nearest raisable corpse
       --   within 30 px to be friendly (a foe's stain is RAISE GHOST's job at a third of the price).

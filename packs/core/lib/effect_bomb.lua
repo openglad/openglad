@@ -55,13 +55,12 @@ local function bomb_on_death(self)
   blast.hp = 0
   blast.level = self:owner().level
   blast.ani_type = C.ANI_EXPLODE
-  blast:set_floor(self:floor())  -- detonate on the bomb's floor
   blast:center_on(self)
   blast.damage = self:damage()
   return true
 end
 
--- explosion_on_death: the blast proper. Everything in range on our floor is
+-- explosion_on_death: the blast proper. Everything in range is
 -- shoved away from the centre and struck — the owner at quarter damage,
 -- allies at half, everyone else in full.
 local function explosion_on_death(self)
@@ -89,25 +88,19 @@ local function explosion_on_death(self)
     return false
   end
 
-  -- plumbing: iterates the floor-blind finder's result; rules below
+  -- plumbing: iterates the finder's result; rules below
   for i = 1, #nearby do
     local w = nearby[i]
-    -- An explosion never blasts through solid floors: only same-floor
-    -- walkers take damage. find_in_range is deliberately floor-blind,
-    -- so the damage loop filters instead.
-    -- rule: A blast shoves and strikes only live walkers, weapons and generators on its own floor:
-    --   treasure and effects are never blown about, the dead are left alone, and nothing on another
-    --   floor is touched. A 'magical' blast (skip_exit > 0) never touches its own owner at all: no
-    --   shove, no quarter damage.
+    -- rule: A blast shoves and strikes only live walkers, weapons and generators: treasure and
+    --   effects are never blown about and the dead are left alone. A 'magical' blast
+    --   (skip_exit > 0) never touches its own owner at all: no shove, no quarter damage.
     -- tests: EffectMorePaths.effect_death_explosion_shoves_nearby_targets
     -- tests: PackLuaExplosion.a_blast_throws_even_an_invulnerable_bystander_clear
-    -- tests: ZAxisFxFloor.explosion_damage_never_crosses_floors
-    -- tests: SemLibsBomb.a_blast_leaves_other_floors_treasure_effects_and_the_dead_alone
+    -- tests: SemLibsBomb.a_blast_leaves_treasure_effects_and_the_dead_alone
     -- tests: PackLuaExplosion.a_skip_exit_blast_leaves_its_owner_alone_entirely
     -- tests: PackLuaExplosion.a_blast_softens_but_does_not_spare_its_own_side
     -- tests: parity:effect_bomb_bystander_scen99
     if w and w:dead() == 0
-        and w:floor() == self:floor()
         and w:order() ~= C.ORDER_TREASURE
         and w:order() ~= C.ORDER_FX
         and (self:skip_exit() == 0

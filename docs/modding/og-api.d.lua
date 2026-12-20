@@ -106,7 +106,6 @@
 ---@field fire_pad_answer fun(self: og.Walker, weapon_family: integer?, weapons_block: any): string # walker:fire_pad_answer([weapon_family [, weapons_block]]) → "clear" | "terrain" | "body" | "weapon" | "none" — what that pad holds (walker::fire_pad_answer):...
 ---@field fire_pad_clear fun(self: og.Walker, weapon_family: integer?, weapons_block: any): boolean # walker:fire_pad_clear([weapon_family [, weapons_block]]) → boolean — would fire() launch this living's weapon (the current one, or weapon_family) instead of...
 ---@field flight_left fun(self: og.Walker): integer
----@field floor fun(self: og.Walker): integer
 ---@field foe og.Walker?|fun(self: og.Walker): og.Walker? # write-through property: `self.foe = v` runs m_set_foe; reads answer the method (method-first)
 ---@field g_armor fun(self: og.Walker): integer
 ---@field g_constitution fun(self: og.Walker): integer
@@ -236,7 +235,6 @@
 ---@field set_do_bounce fun(self: og.Walker, value: integer)
 ---@field set_fire_frequency fun(self: og.Walker, value: number)
 ---@field set_flight_left fun(self: og.Walker, value: integer)
----@field set_floor fun(self: og.Walker, value: integer)
 ---@field set_foe fun(self: og.Walker, value: og.Walker?)
 ---@field set_frame fun(self: og.Walker, value: integer): integer
 ---@field set_hidden fun(self: og.Walker, value: any) # walker:set_hidden(0|1|boolean)
@@ -270,7 +268,6 @@
 ---@field sides_friendly fun(self: og.Walker, other: og.Walker): boolean # walker:sides_friendly(w) is walker:is_friendly(w) without its dead test.
 ---@field sizex fun(self: og.Walker): integer
 ---@field sizey fun(self: og.Walker): integer
----@field sizez fun(self: og.Walker): integer
 ---@field skip_exit fun(self: og.Walker): integer
 ---@field spaces_clear fun(self: og.Walker): integer
 ---@field special fun(self: og.Walker): boolean, string?
@@ -710,8 +707,8 @@
 ---@field apply_level_up fun(self: og.Guy|og.Walker, diff: integer, arg3: integer, arg4: integer, arg5: integer, arg6: integer, arg7: integer)
 ---@field authored_team_mask fun(): integer # og.authored_team_mask() — bitmask of teams with authored start markers (dead ones included; the versus-map team domain).
 ---@field award_score fun(team: integer, points: integer) # og.award_score(team, points) — the treasure families' score credit: bump GameWorld::m_score and emit ScoreChange with the same payload.
----@field blood_in_reach fun(entity: og.Walker): og.Walker[] # og.blood_in_reach(self) → array — every stain og.find_nearest_blood would consider (squared centre distance under 800) on self's floor, nearest first, ties i...
----@field body_spot_near fun(order: og.OrderName, family: integer, x: integer, y: integer, floor: integer, radius: integer): integer, integer # og.body_spot_near(order, family, x, y, floor, radius) → x, y | nil — the first spot within radius px of (x, y) where a body of that family fits (og::sim::bod...
+---@field blood_in_reach fun(entity: og.Walker): og.Walker[] # og.blood_in_reach(self) → array — every stain og.find_nearest_blood would consider (squared centre distance under 800) in self's level, nearest first, ties i...
+---@field body_spot_near fun(order: og.OrderName, family: integer, x: integer, y: integer, radius: integer): integer, integer # og.body_spot_near(order, family, x, y, radius) → x, y | nil — the first spot within radius px of (x, y) in the level being run where a body of that family fi...
 ---@field campaign_current_level fun(): integer
 ---@field campaign_gold fun(): integer
 ---@field campaign_grant_gold fun(amount: integer)
@@ -759,7 +756,7 @@
 ---@field find_foes_in_range fun(list: og.ListSelector, range: integer, entity: og.Walker): og.Walker[], integer # og.find_foes_in_range(list_sel, range, self) → array, count
 ---@field find_friends_in_range fun(list: og.ListSelector, range: integer, entity: og.Walker): og.Walker[], integer # og.find_friends_in_range(list, range, self) returns other live friendly Living actors in range, excluding self.
 ---@field find_in_range fun(list: og.ListSelector, range: integer, entity: og.Walker): og.Walker[], integer
----@field find_near_foe fun(entity: og.Walker): og.Walker? # og.find_near_foe(self) returns the first foe its floor's spiral meets, else the nearest foe (a flyer on a level with floors: the nearest on its floor if any).
+---@field find_near_foe fun(entity: og.Walker): og.Walker? # og.find_near_foe(self) returns the first foe the searcher's obmap spiral meets, else the nearest foe of its level: the spiral falls back to the nearest-foe s...
 ---@field find_nearest_blood fun(entity: og.Walker): og.Walker?
 ---@field fmul fun(a: number, b: number): number
 ---@field foes_in_range fun(entity: og.Walker, range: integer): og.Walker[] # og.foes_in_range(self, range) → array (for_each_foe_in_range order)
@@ -779,10 +776,10 @@
 ---@field level_done fun(): integer
 ---@field level_id fun(): integer
 ---@field level_tick fun(): integer
----@field line_clear fun(first: og.Walker, second: og.Walker): boolean # og.line_clear(a, b) -> boolean: no wall cell between the two walkers' centres (false across floors).
+---@field line_clear fun(first: og.Walker, second: og.Walker): boolean # og.line_clear(a, b) -> boolean: no wall cell between the two walkers' centres.
 ---@field living_count fun(): integer
 ---@field log fun(...: any)
----@field map_size fun(): integer, integer, integer # og.map_size() -> pixmaxx, pixmaxy, floor_count (every floor shares the pixel footprint)
+---@field map_size fun(): integer, integer # og.map_size() -> pixmaxx, pixmaxy of the level being run
 ---@field match_setting fun(s: "difficulty"|"fill_1"|"fill_2"|"fill_3"|"fill_4"|"gameplay_fixes"|"map_units_1"|"map_units_2"|"map_units_3"|"map_units_4"|"new_specials"|"respawn_mode"|"respawn_ticks"|"score_limit"|"strip_troops"|"team_count"|"time_limit"): integer # og.match_setting(name) — the lobby/save match knobs, reinterpreted as generic match settings.
 ---@field max fun(a: number, b: number): number # og.max(a, b) / og.min(a, b) — std::max / std::min EXACTLY: og.max answers b only when a < b, og.min answers b only when b < a, so every tie answers a (observ...
 ---@field min fun(arg1: number, arg2: number): number
@@ -795,11 +792,11 @@
 ---@field oblist fun(): og.Walker[]
 ---@field pack fun(arg1: table)
 ---@field possess fun(rider: og.Walker, host: og.Walker, ticks: integer): boolean, string # og.possess(rider, host, ticks) -> true | false, reason.
----@field query_genre fun(tx: integer, ty: integer, floor: integer?): integer # og.query_genre(tile_x, tile_y [, floor]) → int — the smoother's terrain genre for a TILE coordinate (the passable queries above all take pixels; this one doe...
----@field query_grid_passable fun(x: number, y: number, entity: og.Walker, arg4: integer?): boolean
----@field query_object_passable fun(x: number, y: number, entity: og.Walker, floor: integer?): boolean
----@field query_passable fun(x: number, y: number, entity: og.Walker, floor: integer?): boolean
----@field quiet_passable fun(x: number, y: number, entity: og.Walker): boolean # og.quiet_passable(x, y, ent) → boolean — og.query_passable's answer on ent's floor, asked quietly: no draw, no treasure eaten, no door opened, no collide().
+---@field query_genre fun(tx: integer, ty: integer): integer # og.query_genre(tile_x, tile_y) → int — the smoother's terrain genre of the level being run for a TILE coordinate (the passable queries above all take pixels;...
+---@field query_grid_passable fun(x: number, y: number, entity: og.Walker): boolean
+---@field query_object_passable fun(x: number, y: number, entity: og.Walker): boolean
+---@field query_passable fun(x: number, y: number, entity: og.Walker): boolean
+---@field quiet_passable fun(x: number, y: number, entity: og.Walker): boolean # og.quiet_passable(x, y, ent) → boolean — og.query_passable's answer in ent's level, asked quietly: no draw, no treasure eaten, no door opened, no collide().
 ---@field rand fun(n: integer): integer # og.rand(n) → deterministic sim RNG (world-owned).
 ---@field rand0 fun(n: integer): integer # og.rand0(n) — the world RNG's `next(n)` with IRandom's real n <= 0 contract instead of og.rand's error: next(0) answers 0 WITHOUT advancing the generator (Si...
 ---@field register_campaign_hooks fun(hooks: og.CampaignHooks) # og.register_campaign_hooks({ vars = {...}, picker_menu = fn, picker_action = fn, base_camp = fn, match_knobs = fn, lineup = { power = fn } }) — load-time onl...
@@ -817,7 +814,7 @@
 ---@field scare_duration fun(arg1: integer): integer
 ---@field scare_radius fun(arg1: integer): integer
 ---@field scenario_title fun(name: string): string # og.scenario_title(name) → title string ("none" when unreadable).
----@field scrub_corpse_stain fun(x: integer, y: integer, floor: integer?) # og.scrub_corpse_stain(x, y [, floor]) — preserve pending-respawn STAIN drops (player or AI); otherwise kill fresh STAIN/LIFE_GEM drops at a corpse position (...
+---@field scrub_corpse_stain fun(x: integer, y: integer) # og.scrub_corpse_stain(x, y) — preserve pending-respawn STAIN drops (player or AI); otherwise kill fresh STAIN/LIFE_GEM drops at a corpse position (its top-le...
 ---@field set_beacon fun(slot: integer, entity: og.Walker?, t: integer?) # og.set_beacon(slot, entity_or_nil [, team]) — mark an entity for the off-screen/radar beacon channel (the Mutant marker, a flag carrier).
 ---@field set_camera_view fun(slot: integer, entity: og.Walker?, opts: table?) # og.set_camera_view(slot, entity_or_nil [, opts]) — declare a camera pane that follows an entity without being a player seat; nil clears the slot.
 ---@field set_enemy_freeze fun(enemy_freeze: integer)
@@ -828,10 +825,10 @@
 ---@field set_withdraw_request fun(withdraw_level: integer) # og.set_withdraw_request(level) — set both fields in the exit pad's withdraw latch together.
 ---@field sign fun(x: number): integer # og.sign(x) — the sign-extraction idiom the movement code spells `v /= abs(v)` behind a v != 0 guard, as a total function: -1, 0 or 1 as an INTEGER for any nu...
 ---@field soften fun(arg1: integer, arg2: integer, arg3: integer): integer
----@field spawn_spot_clear fun(entity: og.Walker, x: integer, y: integer, floor: integer?): boolean # og.spawn_spot_clear(ent, x, y [, floor]) — the eat-free placement probe (NEVER og.query_passable: its obmap route dispatches eat_me, so a probe could eat a d...
+---@field spawn_spot_clear fun(entity: og.Walker, x: integer, y: integer): boolean # og.spawn_spot_clear(ent, x, y) — the eat-free placement probe of the level being run (NEVER og.query_passable: its obmap route dispatches eat_me, so a probe...
 ---@field summon fun(summoner: og.Walker, order: og.OrderName, fam: integer): og.Walker?
 ---@field summon_configured fun(summoner: og.Walker, order: og.OrderName, fam: integer, arg4: table): og.Walker? # og.summon_configured(self, order, family, {ani_type=, lifetime=, hp_add=, max_hp_from_hp=, damage_add=}) → handle | nil — summon plus setters in fixed, parit...
----@field swap_places fun(first: og.Walker, second: og.Walker): boolean # og.swap_places(a, b) -> boolean: the two walkers trade positions and floors (false, nothing moved, for a dead, dormant or hidden walker or the same walker tw...
+---@field swap_places fun(first: og.Walker, second: og.Walker): boolean # og.swap_places(a, b) -> boolean: the two walkers trade positions (false, nothing moved, for a dead, dormant or hidden walker or the same walker twice).
 ---@field team_color_name fun(team: integer): string # og.team_color_name(t) — "RED"/"GREEN"/"BLUE"/"YELLOW" for score teams, the 16 band names for FFA bytes 16-31, matching the rendered palette ramps; errors out...
 ---@field team_score fun(team: integer): integer # og.team_score(t) — read GameWorld::m_score[t] (og.award_score's counter); errors outside [0, 3].
 ---@field timer_seconds fun(ticks: integer): integer # og.timer_seconds(ticks) -> whole seconds, rounded to the nearest: the one ticks-to-seconds rule every countdown a player reads goes through (og::sim::timer_s...
