@@ -168,8 +168,12 @@ void build_under_the_mountain(const LevelDataHooks& hooks)
                      gallery_skeletons[i][1], (i % 3 == 0) ? 1 : 2);
     // The deep den at lvl 3, not the shipped 5 (E6): its skeletons ROAM up
     // the stairs forever, and with the full gallery watch restored above,
-    // the shipped-hot trickle grinds an entry-power lvl-4 crew to nothing
-    // by tick 6000. The guards hold; the den paces the descent.
+    // the shipped-hot trickle ground an entry-power lvl-4 crew to nothing
+    // by tick 6000. The guards hold. (While the descent was one level of
+    // three floors the den mustered from the first tick and paced the
+    // descent. The vault is a level of its own now, 1061, asleep until the
+    // company comes down into it: the den makes nothing on the way down,
+    // and musters from the company's arrival in the vault.)
     place_generator(w, FAMILY_BONES, 2, 0, 27, 52, 3);
     place_living(w, FAMILY_FIREELEMENTAL, 2, 0, 29, 38, 10, true); // keeper
 

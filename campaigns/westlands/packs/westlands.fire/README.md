@@ -127,7 +127,14 @@ with the pack is not a run without it.
 
 Every other mission of stacked levels is one the company walks into (a
 descent, a delve, a tower or a climb), or one whose attackers stand in the
-entry level already: their levels wake when the company arrives.
+entry level already: their levels wake when the company arrives. Their
+generators wait with them. The deep den under the vault of Under the
+Mountain (6) and the generators on the storeys of the towers of The Wizard's
+Vale (14) and The Tower of the Moon (22) muster from the company's arrival
+in their level; while each was one map of several floors they mustered from
+the first tick and sent their foes to the company. Those three stay asleep:
+the company goes to them, and the alarms of the Tower of the Moon answer a
+squad that lingers inside it.
 
 Measured on The Frozen Wall with the stand-in crew of eight at crew level 4,
 Gameplay Fixes and New Specials on, forty seeds: survivors at tick 600 read

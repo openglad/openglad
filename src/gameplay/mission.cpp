@@ -243,8 +243,8 @@ void Mission::rehome(GameWorld& from, GameWorld& to)
     }
     assert(from.mission_->holder_ == &from && "a mission is carried outside every level's scope");
     // The mission object itself changes hands, so every field it holds (its levels, which of them
-    // are awake, the queued moves and their last outcomes, the arrival spots) goes with it and none
-    // can be left behind. Only what names the root is set again, below.
+    // are awake, the wakes a script asked for, the queued moves and their last outcomes, the arrival
+    // spots) goes with it and none can be left behind. Only what names the root is set again, below.
     to.mission_ = std::move(from.mission_);
     Mission& carried = *to.mission_;
     carried.root_ = &to;
@@ -656,6 +656,7 @@ void request_wake(GameWorld& level) noexcept
     //   arrival wakes a level in.
     // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
     // tests: MissionScripts.wake_level_wakes_a_sleeping_level_at_the_end_of_the_tick
+    // tests: Mission.a_carried_mission_is_the_same_object_with_every_field_it_held
     if (mission == nullptr)
         return;
     mission->wake_requests_ |= 1u << static_cast<unsigned>(mission->index_of(level));

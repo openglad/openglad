@@ -260,11 +260,11 @@ void hand_settings(const GameWorld& root, GameWorld& member);
 // carry a loaded world's content into another world (the level load's commit,
 // LevelRuntimeData::attach_world, the staged-lobby adoption): `to`'s old
 // mission is dropped and `from`'s Mission object becomes `to`'s, with all it
-// holds (its levels, their awake flags, the queued moves and their outcomes,
-// the arrival spots); its census and exits are made afresh for `to`. Every
-// other level is told its new root and given `to`'s entity services, context
-// bindings and settings; `from` is left a lone world. Call it after `to` has
-// its services, bindings and settings.
+// holds (its levels, their awake flags, the wakes a script asked for, the
+// queued moves and their outcomes, the arrival spots); its census and exits
+// are made afresh for `to`. Every other level is told its new root and given
+// `to`'s entity services, context bindings and settings; `from` is left a
+// lone world. Call it after `to` has its services, bindings and settings.
 // `from` with no mission leaves `to` with none. Neither world may be a level
 // of another world's mission, and the mission is carried outside every
 // level's scope (asserted).

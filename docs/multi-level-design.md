@@ -170,11 +170,12 @@ carry a loaded world into another one (`replace_loaded_world_state`,
 `LevelRuntimeData::attach_world`, `og::server::adopt_staged_world`) carry the
 mission with it and drop the destination's old mission. The mission object
 itself moves, so every field it holds goes along: its levels, which of them are
-awake, the queued moves and their outcomes, the arrival spots. The census and
-exits it made for the old root are thrown away and made afresh on the next
-question. Every member is then re-pointed at the new root and given the context
-bindings, entity services and settings the root gets, by the same function that
-binds a member when it joins. The source is left a lone world.
+awake, the wakes a script asked for, the queued moves and their outcomes, the
+arrival spots. The census and exits it made for the old root are thrown away
+and made afresh on the next question. Every member is then re-pointed at the
+new root and given the context bindings, entity services and settings the root
+gets, by the same function that binds a member when it joins. The source is
+left a lone world.
 `GameWorld::clear()` drops the mission. `GameWorld::move_entities_from` is
 never used on a world that has one.
 
@@ -638,7 +639,12 @@ Frozen Wall (Westlands 7), whose entry level wakes the wall's foot and
 galleries on its first tick (`og.wake_level`, from the campaign's pack), so the
 Wild climbs to the crew as it did. In every other one the crew goes to the
 foes (a descent, a delve, a tower, a climb) or the attackers stand in the
-entry level.
+entry level. A generator in an interior level of such a mission starts when
+the crew reaches its level, no sooner: the deep den under the vault of Under
+the Mountain (Westlands 6) and the storey generators of the two towers the
+crew climbs, The Wizard's Vale (14) and The Tower of the Moon (22), sent their
+foes to the crew from the first tick while each was one level of several
+floors.
 
 ## 14. Removed
 
