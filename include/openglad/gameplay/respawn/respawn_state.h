@@ -163,12 +163,12 @@ bool respawn_pending_for(const GameWorld& world, const walker* w);
 int respawn_pending_count(const GameWorld& world, int team);
 
 // The eat-free placement probe (never query_passable — the probe-eats rule).
-// floor < 0 probes the walker's own grid floor + the floor-0 obmap buckets
-// (the anchor probe); floor >= 0 is the floor-explicit classic probe.
+// The floor argument is not read (floor shim: delete with its last caller).
 bool respawn_spot_clear(GameWorld& world, walker* w, short x, short y,
                         int floor);
 
-// Does a body of (order, family) fit with its top-left at (x, y) on `floor`?
+// Does a body of (order, family) fit with its top-left at (x, y)? The floor
+// argument is not read (floor shim: delete with its last caller).
 // The body does not exist: a detached walker of that family (its own box and
 // flags; never in a list or the obmap, no entity id, no draw) is put through
 // respawn_spot_clear and dormant_occupies_spot. Draw-free and eat-free.
@@ -181,11 +181,12 @@ bool body_spot_clear(GameWorld& world, Order order, std::int32_t family,
 
 // The ground half of body_spot_clear, asked with the same detached body:
 // does the grid let a body of (order, family) stand with its top-left at
-// (x, y) on `floor`, with its own box and flags (flight_left 0, so a flying
+// (x, y), with its own box and flags (flight_left 0, so a flying
 // family passes water as the game lets it, a walker does not)? Bodies are
 // not asked. Draw-free; false for a family the loader cannot make (as
 // body_spot_clear says) or a box past the map's edge. The parity spawn-room gate (#423) asks it of every
-// living spawn, never with the caster itself as the probe.
+// living spawn, never with the caster itself as the probe. The floor
+// argument is not read (floor shim: delete with its last caller).
 bool body_ground_clear(GameWorld& world, Order order, std::int32_t family,
                        short x, short y, int floor);
 
@@ -193,13 +194,14 @@ bool body_ground_clear(GameWorld& world, Order order, std::int32_t family,
 // in a fixed order: (x, y) itself, then for r = 1 .. radius the eight
 // offsets (-r,0) (r,0) (0,-r) (0,r) (-r,-r) (r,-r) (-r,r) (r,r). Writes the
 // spot to out_x/out_y and returns true, or returns false and leaves them
-// alone. Deterministic, draw-free.
+// alone. Deterministic, draw-free. The floor argument is not read (floor
+// shim: delete with its last caller).
 bool body_spot_near(GameWorld& world, Order order, std::int32_t family,
                     short x, short y, int floor, int radius,
                     short& out_x, short& out_y);
 
-// Room for a summon of `owner`'s own with its top-left at (x, y) on owner's
-// floor: the cast's passability question (query_passable: the grid with the
+// Room for a summon of `owner`'s own with its top-left at (x, y): the cast's
+// passability question (query_passable: the grid with the
 // body's own box and flags, then the bodies by ob_pass_check's rules) asked
 // quietly with a detached body of (order, family), owned by `owner` and on
 // its team, so an own-team weapon passes and an ally, an enemy living, door,
@@ -222,10 +224,10 @@ void ensure_obmap_registration(GameWorld& world, walker* w);
 // Positional stain scrub (og.scrub_corpse_stain backend): preserve a STAIN
 // tied to a pending respawn (player or AI); otherwise kill fresh STAIN /
 // LIFE_GEM drops whose sprite center lies within 8px Manhattan of the center
-// of a 16px box at (x, y). This is the fire-path rule keyed by position (and
-// optionally floor >= 0) instead of a corpse walker, so Lua can scrub after
-// the corpse is gone. No team filter: the caller's hook context decides which
-// corpses get scrubbed.
+// of a 16px box at (x, y). This is the fire-path rule keyed by position
+// instead of a corpse walker, so Lua can scrub after the corpse is gone. No
+// team filter: the caller's hook context decides which corpses get scrubbed.
+// The floor argument is not read (floor shim: delete with its last caller).
 void respawn_scrub_stains_at(GameWorld& world, short x, short y, int floor);
 
 } // namespace og::sim

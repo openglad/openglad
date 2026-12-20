@@ -162,8 +162,8 @@ void walker::do_hit_effects(walker* attacker, walker* target, short tempdamage)
     if (target->stats()->hitpoints() < 0)
         tempdamage = static_cast<short>(static_cast<float>(tempdamage) + target->stats()->hitpoints());
 
-    // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, on the victim's floor,
-    //   random ani 1..3 from the cosmetic stream) except a hit dealt by an effect whose family says
+    // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, random ani 1..3 from
+    //   the cosmetic stream) except a hit dealt by an effect whose family says
     //   creates_hit_effect=false (boomerang, marker, chain, ghost scare); a melee hit's flash is
     //   centred on the victim, a projectile's halfway between the projectile and the victim's
     //   centre.
@@ -171,22 +171,21 @@ void walker::do_hit_effects(walker* attacker, walker* target, short tempdamage)
     if (current_game != nullptr && current_game->world != nullptr)
     {
         // Create hit effect
-        // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, on the victim's
-        //   floor, random ani 1..3 from the cosmetic stream) except a hit dealt by an effect whose
-        //   family says creates_hit_effect=false (boomerang, marker, chain, ghost scare).
+        // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, random ani 1..3
+        //   from the cosmetic stream) except a hit dealt by an effect whose family says
+        //   creates_hit_effect=false (boomerang, marker, chain, ghost scare).
         // tests: SemWalker3.every_hit_spawns_a_hit_flash_except_from_a_quiet_effect
         const auto* efd = (query_order() == Order::FX) ? get_effect_family_descriptor(family()) : nullptr;
-        // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, on the victim's
-        //   floor, random ani 1..3 from the cosmetic stream) except a hit dealt by an effect whose
-        //   family says creates_hit_effect=false (boomerang, marker, chain, ghost scare).
+        // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, random ani 1..3
+        //   from the cosmetic stream) except a hit dealt by an effect whose family says
+        //   creates_hit_effect=false (boomerang, marker, chain, ghost scare).
         // tests: SemWalker3.every_hit_spawns_a_hit_flash_except_from_a_quiet_effect
         if(query_order() != Order::FX || (efd && efd->creates_hit_effect))
         {
             walker* newob = current_game->world->add_ob(Order::FX, FAMILY_HIT);
-            // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, on the
-            //   victim's floor, random ani 1..3 from the cosmetic stream) except a hit dealt by an
-            //   effect whose family says creates_hit_effect=false (boomerang, marker, chain, ghost
-            //   scare).
+            // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, random ani 1..3
+            //   from the cosmetic stream) except a hit dealt by an effect whose family says
+            //   creates_hit_effect=false (boomerang, marker, chain, ghost scare).
             // tests: SemWalker3.every_hit_spawns_a_hit_flash_except_from_a_quiet_effect
             if (newob)
             {
@@ -194,7 +193,6 @@ void walker::do_hit_effects(walker* attacker, walker* target, short tempdamage)
                 newob->set_team_num(team_num());
                 newob->stats()->set_level(1);
                 newob->set_damage(0);
-                newob->set_floor(target->floor());  // hit flash at the impact floor (A8)
                 // Cosmetic FX animation type: master draws it from libc rand
                 // (`1 + rand()%3`), NOT world.rng_. Production draws from
                 // world.rng_ for snapshot/replay determinism; the parity
@@ -205,10 +203,9 @@ void walker::do_hit_effects(walker* attacker, walker* target, short tempdamage)
                 // the override or &world->rng_ (gameplay_context.cpp).
                 IRandom* ani_rng = cosmetic_rng();
                 newob->set_ani_type(static_cast<char>(1 + ani_rng->next(3)));
-                // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, on the
-                //   victim's floor, random ani 1..3 from the cosmetic stream) except a hit dealt by
-                //   an effect whose family says creates_hit_effect=false (boomerang, marker, chain,
-                //   ghost scare).
+                // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, random ani
+                //   1..3 from the cosmetic stream) except a hit dealt by an effect whose family says
+                //   creates_hit_effect=false (boomerang, marker, chain, ghost scare).
                 // tests: SemWalker3.every_hit_spawns_a_hit_flash_except_from_a_quiet_effect
                 if(attacker == this)
                 {
@@ -827,8 +824,8 @@ bool walker::attack(walker  *target)
             /* Blood splats at death */
             // Make temporary stain:
             blood = current_game->world->add_ob(Order::Weapon, FAMILY_BLOOD);
-            // rule: A living's death leaves a blood stain (FAMILY_BLOOD weapon) on its spot and
-            //   floor, in the victim's team, walk-over (ignore), growing.
+            // rule: A living's death leaves a blood stain (FAMILY_BLOOD weapon) on its spot, in the
+            //   victim's team, walk-over (ignore), growing.
             // tests: WalkerCombat.walker_attack_basic
             // tests: SemWalker4.a_living_death_leaves_a_blood_stain_unless_none_can_be_made
             if (blood)
@@ -836,7 +833,6 @@ bool walker::attack(walker  *target)
                 blood->set_team_num(target->team_num());
                 blood->set_ani_type(ANI_GROW);
                 blood->set_ignore(1); // so that we can be walked over .. ?
-                blood->set_floor(target->floor());  // splat where the victim died (A8)
                 blood->setxy(target->xpos(),target->ypos());
             }
         }

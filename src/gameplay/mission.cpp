@@ -149,7 +149,6 @@ landing_spot(GameWorld& target, walker& mover, std::int16_t x, std::int16_t y,
              TransferKind kind)
 {
     MissionLevelScope in_target(target);
-    const int floor = mover.floor();
     // rule: A move lands on its arrival spot when that is passable and free of bodies; otherwise
     //   on the nearest clear cell around it, ring by ring from the north-west: a stair searches 2
     //   rings and never lands on air, a fall 4 rings and may land on air, an exit pad or a script
@@ -164,10 +163,10 @@ landing_spot(GameWorld& target, walker& mover, std::int16_t x, std::int16_t y,
                                                               : GameWorld::kFallLandingRings;
     const std::int32_t cx = (x + mover.sizex() / 2) / GRID_SIZE;
     const std::int32_t cy = (y + mover.sizey() / 2) / GRID_SIZE;
-    if (!(avoid_air && target.air_cell(floor, cx, cy)) &&
-        target.floor_landing_clear(&mover, x, y, floor))
+    if (!(avoid_air && target.air_cell(0, cx, cy)) &&
+        target.floor_landing_clear(&mover, x, y, 0))
         return std::make_pair(std::int32_t{x}, std::int32_t{y});
-    return target.nearest_landing_cell(mover, floor, cx, cy, rings, avoid_air);
+    return target.nearest_landing_cell(mover, 0, cx, cy, rings, avoid_air);
 }
 
 }  // namespace

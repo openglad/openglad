@@ -7,7 +7,7 @@
  */
 // Exit tiles (docs/multi-level-design.md, sections 6.1 and 6.2): stairs and
 // air move a walker to the level above or below along its level's stack link.
-// The rules follow the stacked-floor rules of walker::apply_z_motion one for
+// The rules are those of the stacked floors one level used to hold, one for
 // one, with "the floor above/below" read as "the level above/below" and the
 // floor change replaced by a move the mission applies after every level's turn.
 
@@ -104,9 +104,9 @@ void walker::take_exit_tile()
     //   walker waits out a cooldown, one tick per turn, before it takes another exit tile.
     // tests: MissionExits.a_walker_waits_out_its_exit_cooldown_before_the_next_exit
     // tests: MissionExits.a_fall_with_nothing_clear_below_hovers_and_tries_again_after_six_ticks
-    if (z_cooldown_ > 0)
+    if (exit_cooldown_ > 0)
     {
-        --z_cooldown_;
+        --exit_cooldown_;
         return;
     }
 
@@ -117,8 +117,8 @@ void walker::take_exit_tile()
     // tests: MissionExits.an_arrival_on_the_paired_stair_does_not_go_back
     // tests: MissionExits.leaving_the_arrival_cell_rearms_the_stair
     // tests: MissionExits.a_nudged_arrival_leaves_the_paired_stair_armed
-    if (z_stair_latched_ && (cx != z_latch_cx_ || cy != z_latch_cy_))
-        z_stair_latched_ = false;
+    if (exit_stair_latched_ && (cx != exit_stair_latch_cx_ || cy != exit_stair_latch_cy_))
+        exit_stair_latched_ = false;
 
     const og::mission::ExitTile* exit = og::mission::exit_at(level, cx, cy);
     // rule: Any footing but air (ground, a stair, the edge of a hole a hovering walker walked off)
@@ -134,7 +134,7 @@ void walker::take_exit_tile()
         return;
     // rule: (the stair latch above: the arrival stair does nothing until the centre leaves it)
     // tests: MissionExits.an_arrival_on_the_paired_stair_does_not_go_back
-    if (exit->kind == og::mission::TransferKind::Stair && z_stair_latched_)
+    if (exit->kind == og::mission::TransferKind::Stair && exit_stair_latched_)
         return;
 
     const og::mission::ExitTarget to = og::mission::exit_target(level, *exit);
@@ -175,7 +175,7 @@ void walker::take_exit_tile()
                                       static_cast<std::int16_t>(xpos() + to.dx * GRID_SIZE),
                                       static_cast<std::int16_t>(ypos() + to.dy * GRID_SIZE),
                                       exit->kind))
-        z_cooldown_ = exit->cooldown;
+        exit_cooldown_ = exit->cooldown;
 }
 
 void walker::finish_exit_move(og::mission::TransferKind kind, bool moved)
@@ -187,7 +187,7 @@ void walker::finish_exit_move(og::mission::TransferKind kind, bool moved)
     // tests: MissionExits.an_arrival_outside_the_target_grid_is_refused
     if (!moved)
     {
-        z_cooldown_ = og::mission::kRefusedExitCooldown;
+        exit_cooldown_ = og::mission::kRefusedExitCooldown;
         return;
     }
     // rule: A stair's arrival latches the cell the walker arrived in (aligned or nudged).

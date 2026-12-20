@@ -82,7 +82,7 @@ bool living::act()
 bool living::act_round()
 {
 	// rule: A dead walker does nothing in its act; a walker that dies falling down a pit
-	//   (apply_z_motion) stops acting that same tick.
+	//   (take_exit_tile) stops acting that same tick.
 	// tests: LivingCombat.living_act_bonus_rounds_and_dead_gate
 	// tests: LivingCombat.living_round8_dead_outline_forestwalk_and_offmap_walk_paths
 	// tests: LivingUnit.living_r11_act_owner_dead_and_action_follow
@@ -94,15 +94,12 @@ bool living::act_round()
 	// effects are not dependent on a renderer-side draw path.
 	set_drawcycle(static_cast<unsigned char>(drawcycle() + 1));
 
-	// Z-axis: fall through air / take Z-stairs (multi-floor only; a cheap no-op
-	// on single-floor levels). May cause a pit death.
-	apply_z_motion();
 	// A level of a mission with a stack link: stairs and air move the walker
 	// to the level above or below (a no-op in any other level). May cause a pit
 	// death.
 	take_exit_tile();
 	// rule: A dead walker does nothing in its act; a walker that dies falling down a pit
-	//   (apply_z_motion, or take_exit_tile in a level of a mission) stops acting that same tick.
+	//   (take_exit_tile in a level of a mission) stops acting that same tick.
 	// tests: LivingCombat.living_act_bonus_rounds_and_dead_gate
 	// tests: LivingCombat.living_round8_dead_outline_forestwalk_and_offmap_walk_paths
 	// tests: LivingUnit.living_r11_act_owner_dead_and_action_follow
@@ -323,25 +320,25 @@ bool living::act_round()
 	}
 	og::sim::possession_host_tick(*current_game->world, *this); // New Specials: a possessed host carries its rider and its countdown
 	// rule: A forestwalker (the elf, or a pack class with FORESTWALK) that has any corner of its
-	//   box in trees or in concealing decor (a SHRUB) on its own floor moves at a forest pace; out
+	//   box in trees or in concealing decor (a SHRUB) moves at a forest pace; out
 	//   of the trees its step is reset to its normal stepsize every act.
 	// tests: Decor.shrub_conceals_for_living_and_weapon_but_bones_does_not
 	// tests: LivingUnit.speed_bonus_counts_down_to_zero_and_rides_every_tick
 	// tests: SemAi2.a_forestwalker_upstairs_is_slowed_only_by_its_own_floors_trees
 	if ( stats_->query_bit_flags(BIT_FORESTWALK) &&
 	        (
-	            current_game->world->smoother_for_floor(floor()).query_genre_x_y(xpos() / GRID_SIZE, ypos() / GRID_SIZE) == TYPE_TREES
-	            || current_game->world->smoother_for_floor(floor()).query_genre_x_y((xpos() + sizex()) / GRID_SIZE, ypos() / GRID_SIZE) == TYPE_TREES
-	            || current_game->world->smoother_for_floor(floor()).query_genre_x_y((xpos() + sizex()) / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE) == TYPE_TREES
-	            || current_game->world->smoother_for_floor(floor()).query_genre_x_y(xpos() / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE) == TYPE_TREES
-	            // Concealing decor (SHRUB): the same four corners, on the same
-	            // floor. Gated on plane validity: a no-decor level takes the tree
+	            current_game->world->mysmoother.query_genre_x_y(xpos() / GRID_SIZE, ypos() / GRID_SIZE) == TYPE_TREES
+	            || current_game->world->mysmoother.query_genre_x_y((xpos() + sizex()) / GRID_SIZE, ypos() / GRID_SIZE) == TYPE_TREES
+	            || current_game->world->mysmoother.query_genre_x_y((xpos() + sizex()) / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE) == TYPE_TREES
+	            || current_game->world->mysmoother.query_genre_x_y(xpos() / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE) == TYPE_TREES
+	            // Concealing decor (SHRUB): the same four corners. Gated on
+	            // plane validity: a no-decor level takes the tree
 	            // test alone, byte-identically, and no MIGRATED decor conceals,
 	            // so stock behavior is unchanged.
-	            || current_game->world->decor_conceals_at(floor(), xpos() / GRID_SIZE, ypos() / GRID_SIZE)
-	            || current_game->world->decor_conceals_at(floor(), (xpos() + sizex()) / GRID_SIZE, ypos() / GRID_SIZE)
-	            || current_game->world->decor_conceals_at(floor(), (xpos() + sizex()) / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE)
-	            || current_game->world->decor_conceals_at(floor(), xpos() / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE)
+	            || current_game->world->decor_conceals_at(0, xpos() / GRID_SIZE, ypos() / GRID_SIZE)
+	            || current_game->world->decor_conceals_at(0, (xpos() + sizex()) / GRID_SIZE, ypos() / GRID_SIZE)
+	            || current_game->world->decor_conceals_at(0, (xpos() + sizex()) / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE)
+	            || current_game->world->decor_conceals_at(0, xpos() / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE)
 	        )
 	   )
 	{
@@ -887,7 +884,6 @@ walker* living::do_summon(std::uint8_t whatfamily, std::int32_t summon_lifetime)
 	newob->set_owner(this);
 	newob->set_summoned(true);  // ammunition: never a SAVE_ALL loss
 		newob->set_lifetime(summon_lifetime);
-	newob->set_floor(floor());  // summons appear on the summoner's floor (A8)
 	newob->transform_to(Order::Living, whatfamily);
 	//  Log("\n\nSummoned %d, life %d\n", whatfamily, lifetime);
 

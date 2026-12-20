@@ -17,7 +17,7 @@ namespace og::sim {
 // doors, trees and boulders are. False for every classic family.
 [[nodiscard]] bool declares_blocks_placement(const walker& w);
 
-// Exchange two walkers' positions and floors, keeping the collision table
+// Exchange two walkers' positions, keeping the collision table
 // in step. Refuses (false, nothing moved) when either is dead, dormant or
 // hidden, or when they are the same walker.
 bool swap_places(GameWorld& world, walker& a, walker& b);

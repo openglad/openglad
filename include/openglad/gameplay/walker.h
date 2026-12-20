@@ -102,7 +102,6 @@ class walker : public og::sim::SimEntity
 			void worldmove(float x, float y);
 			// Z-axis / multi-floor (no-ops / cheap on single-floor levels):
 			void change_floor(short /*new_floor*/) {}  // floor shim: delete with its last caller
-			void apply_z_motion();              // per-tick fall-through-air / Z-stair transition
 			// A level of a mission with a stack link (og::mission, mission_exits.cpp): the exit
 			// tile under the walker's centre queues its move to the level above or below, and
 			// finish_exit_move finishes a stair's or a fall's move once the mission applied it.
@@ -692,14 +691,14 @@ class walker : public og::sim::SimEntity
 		[[nodiscard]] const og::mission::Way* way() const noexcept;
 		void set_way(const og::mission::Way& way) noexcept { way_ = way; }
 		void drop_way() noexcept { way_ = og::mission::Way{}; }
-		// Does this walker's stair latch (z_stair_latched_ below) still hold
+		// Does this walker's stair latch (exit_stair_latched_ below) still hold
 		// the cell (cx, cy)? A way never starts on a stair it holds.
 		[[nodiscard]] bool stair_latched_on(std::int32_t cx, std::int32_t cy) const noexcept
 		{
-			return z_stair_latched_ && z_latch_cx_ == cx && z_latch_cy_ == cy;
+			return exit_stair_latched_ && exit_stair_latch_cx_ == cx && exit_stair_latch_cy_ == cy;
 		}
 		// Arms the stair latch on the cell under this walker's centre (see
-		// z_stair_latched_ below): the arrival of a move by stair.
+		// exit_stair_latched_ below): the arrival of a move by stair.
 		void latch_stair_arrival();
 
 		// Kill-attribution transients (server-only, like the teleport stamp
@@ -890,29 +889,29 @@ class walker : public og::sim::SimEntity
 		std::int16_t last_attacker_team_ = -1;
 		std::uint32_t last_attacker_tick_ = 0;
 		// Server-only transient (not replicated, like path_to_foe): ticks until
-		// the next Z transition is allowed, throttling fall/denial re-probes.
-		// Always 0 on single-floor (apply_z_motion early-returns), so
-		// parity-neutral.
-		int z_cooldown_ = 0;
+		// the next exit tile may move this walker, throttling fall and refusal
+		// re-probes (og::mission, take_exit_tile). Always 0 in a level with no
+		// stack link, so parity-neutral.
+		int exit_cooldown_ = 0;
 		// Stair re-trigger LATCH (B1). Ships with the same non-replicated
-		// server-transient precedent as z_cooldown_/path_to_foe (and the
+		// server-transient precedent as exit_cooldown_/path_to_foe (and the
 		// ani_count rule): snapshots never carry it, so a mirror/late joiner
 		// re-arms cleared — worst case the walker can take the stair again one
 		// deliberate step early, never a wedge. Armed with the ARRIVAL centre
-		// cell on every stair transition; while the walker's centre stays in
-		// that cell, stair tiles do not trigger (the paired vertically-aligned
-		// stair you arrive on used to bounce you straight back once
-		// z_cooldown_ expired — even standing still). Cleared on the first
-		// Z-probe tick (cooldown expired) that finds the centre outside the
-		// cell — the same centre-cell criterion the trigger itself uses, with
-		// the cooldown adding a few ticks of hysteresis against cell-boundary
-		// jitter. Never armed on single-floor levels, so parity-neutral.
+		// cell on every move by stair; while the walker's centre stays in
+		// that cell, stair tiles do not trigger (the paired stair you arrive on
+		// used to bounce you straight back once exit_cooldown_ expired — even
+		// standing still). Cleared on the first exit-probe tick (cooldown
+		// expired) that finds the centre outside the cell — the same centre-cell
+		// criterion the trigger itself uses, with the cooldown adding a few
+		// ticks of hysteresis against cell-boundary jitter. Never armed in a
+		// level with no stack link, so parity-neutral.
 		// (latch_stair_arrival, public above, arms it.)
-		bool z_stair_latched_ = false;
-		std::int32_t z_latch_cx_ = -1;
-		std::int32_t z_latch_cy_ = -1;
+		bool exit_stair_latched_ = false;
+		std::int32_t exit_stair_latch_cx_ = -1;
+		std::int32_t exit_stair_latch_cy_ = -1;
 		// Exit-pad re-trigger LATCH (#160). Same non-replicated
-		// server-transient contract as z_stair_latched_ above (no dirty bit,
+		// server-transient contract as exit_stair_latched_ above (no dirty bit,
 		// absent from EntitySnapshot/saves/wire): a mirror or late joiner
 		// re-arms cleared — worst case one extra exit prompt after a resync,
 		// never a wedge. Exit pads are eaten from ob_pass_check on EVERY
@@ -933,13 +932,13 @@ class walker : public og::sim::SimEntity
 		std::int16_t exit_latch_y_ = 0;
 		std::int16_t exit_latch_w_ = 0;
 		std::int16_t exit_latch_h_ = 0;
-		// Fall-damage accumulator: stories fallen in one uninterrupted air
+		// Fall-damage accumulator: levels fallen in one uninterrupted air
 		// cascade, resolved ONCE at settle by resolve_fall_landing(). Same
-		// non-replicated server-transient acceptance as z_cooldown_ /
-		// z_stair_latched_: snapshots never carry it, so a mirror or late
+		// non-replicated server-transient acceptance as exit_cooldown_ /
+		// exit_stair_latched_: snapshots never carry it, so a mirror or late
 		// joiner mid-cascade resolves a shorter fall; hp self-corrects on the
-		// next snapshot — no wire bump. Always 0 on single-floor levels
-		// (apply_z_motion early-returns), so parity-neutral.
+		// next snapshot — no wire bump. Always 0 in a level with no stack link
+		// (take_exit_tile returns at once), so parity-neutral.
 		int fall_stories_ = 0;
 		void resolve_fall_landing();
 		// Per-placed-NPC scenario extras (see the public accessors above).

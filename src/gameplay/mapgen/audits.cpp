@@ -52,11 +52,11 @@ namespace og::mapgen {
 
 namespace {
 
-// Multi-floor A* path-state encoding (walker_pathing.cpp's MAKE_STATE).
-PathState make_path_state(int x, int y, int floor)
+// The A* path state of the cell under pixel (x, y) (walker_pathing.cpp's
+// MAKE_STATE).
+PathState make_path_state(int x, int y)
 {
     return reinterpret_cast<PathState>(
-        static_cast<intptr_t>(floor) * FLOOR_STRIDE +
         static_cast<intptr_t>(y / GRID_SIZE) * MAP_WIDTH + (x / GRID_SIZE));
 }
 
@@ -65,8 +65,8 @@ bool in_mission(const GameWorld& world)
     return world.mission() != nullptr || world.mission_root() != nullptr;
 }
 
-// The levels an audit walks: every level of a mission in index order, or the
-// one world.
+// The levels an audit walks: every level of a mission in index order (a lone
+// world is a mission of one level).
 std::vector<GameWorld*> audited_levels(GameWorld& world)
 {
     std::vector<GameWorld*> levels;
@@ -75,23 +75,18 @@ std::vector<GameWorld*> audited_levels(GameWorld& world)
     return levels;
 }
 
-// How a message names a floor of `world`: "floor 1" on a world of floors,
-// "level 7001" for a level of a mission (its one floor).
-std::string plane_name(const GameWorld& world, int floor)
+// How a message names a level: "level 7001".
+std::string plane_name(const GameWorld& world)
 {
-    if (in_mission(world))
-        return std::format("level {}", world.id);
-    return std::format("floor {}", floor);
+    return std::format("level {}", world.id);
 }
 
-// A floor of a world, or a level of a mission (its floor 0), with the planes
-// over and under it: tile (x, y) of this plane lies over tile (x + below_dx,
-// y + below_dy) of the plane below and under tile (x + above_dx,
-// y + above_dy) of the plane above.
+// A level of a mission, with the planes over and under it: tile (x, y) of
+// this plane lies over tile (x + below_dx, y + below_dy) of the plane below
+// and under tile (x + above_dx, y + above_dy) of the plane above.
 struct Plane
 {
     GameWorld* world = nullptr;
-    int floor = 0;
     int below = -1;
     int above = -1;
     int below_dx = 0;
@@ -99,8 +94,8 @@ struct Plane
     int above_dx = 0;
     int above_dy = 0;
 
-    [[nodiscard]] const PixieData& grid() const { return world->grid_for_floor(floor); }
-    [[nodiscard]] std::string name() const { return plane_name(*world, floor); }
+    [[nodiscard]] const PixieData& grid() const { return world->grid; }
+    [[nodiscard]] std::string name() const { return plane_name(*world); }
     [[nodiscard]] bool in_grid(int tx, int ty) const
     {
         const PixieData& g = grid();
@@ -113,22 +108,14 @@ struct Plane
     }
 };
 
-// The planes of a world of floors (bottom to top, each over the one under it
-// at offset 0), or of a mission (its levels in index order, linked by their
-// stack links).
+// The planes of a mission: its levels in index order, linked by their stack
+// links.
 std::vector<Plane> planes_of(GameWorld& world)
 {
     std::vector<Plane> planes;
-    if (!in_mission(world))
-    {
-        const int floors = world.floor_count();
-        for (int f = 0; f < floors; ++f)
-            planes.push_back(Plane{&world, f, f - 1, (f + 1 < floors) ? f + 1 : -1});
-        return planes;
-    }
     for (GameWorld* level : audited_levels(world))
     {
-        Plane plane{level, 0};
+        Plane plane{level};
         if (GameWorld* below = og::mission::level_below(*level))
         {
             plane.below = og::mission::index_of(*below);
@@ -146,11 +133,11 @@ std::vector<Plane> planes_of(GameWorld& world)
     return planes;
 }
 
-// The plane an entity of `world` on `floor` stands on.
-int plane_index(const std::vector<Plane>& planes, const GameWorld& world, int floor)
+// The plane of level `world`.
+int plane_index(const std::vector<Plane>& planes, const GameWorld& world)
 {
     for (std::size_t i = 0; i < planes.size(); ++i)
-        if (planes[i].world == &world && planes[i].floor == floor)
+        if (planes[i].world == &world)
             return static_cast<int>(i);
     return -1;
 }
@@ -200,7 +187,7 @@ std::vector<Door> doors_of(GameWorld& level, const walker& mover)
 
 } // namespace
 
-// Footing audit: every authored entity stands on a tile of its own floor
+// Footing audit: every authored entity stands on a tile of its own level
 // that its own footprint can occupy, and no ground troop spawns over air or
 // on BlocksGround decor.
 std::vector<std::string> audit_footing(GameWorld& audited)
@@ -214,8 +201,7 @@ std::vector<std::string> audit_footing(GameWorld& audited)
             if (ob == nullptr)
                 return;
             if (!world.query_grid_passable(static_cast<float>(ob->xpos()),
-                                           static_cast<float>(ob->ypos()), ob,
-                                           ob->floor()))
+                                           static_cast<float>(ob->ypos()), ob))
             {
                 errors.push_back(std::format(
                     "footing: order {} family {} at tile ({}, {}) {} "
@@ -223,12 +209,12 @@ std::vector<std::string> audit_footing(GameWorld& audited)
                     static_cast<int>(ob->query_order()),
                     static_cast<int>(ob->family()),
                     ob->xpos() / GRID_SIZE, ob->ypos() / GRID_SIZE,
-                    plane_name(world, ob->floor())));
+                    plane_name(world)));
             }
             if (ob->query_order() == Order::Living &&
                 !ob->stats()->query_bit_flags(BIT_FLYING))
             {
-                const PixieData& g = world.grid_for_floor(ob->floor());
+                const PixieData& g = world.grid;
                 const int tx = (ob->xpos() + ob->sizex() / 2) / GRID_SIZE;
                 const int ty = (ob->ypos() + ob->sizey() / 2) / GRID_SIZE;
                 if (tx >= 0 && ty >= 0 && tx < g.w && ty < g.h &&
@@ -238,11 +224,11 @@ std::vector<std::string> audit_footing(GameWorld& audited)
                         "footing: ground unit family {} at tile ({}, {}) {} "
                         "spawns over air",
                         static_cast<int>(ob->family()), tx, ty,
-                        plane_name(world, ob->floor())));
+                        plane_name(world)));
                 }
                 // No ground footprint on BlocksGround decor: the scatters keep
                 // entity clearance and hand-placed decor must not pin troops.
-                const PixieData& dec = world.decor_for_floor(ob->floor());
+                const PixieData& dec = world.decor;
                 if (dec.valid() && tx >= 0 && ty >= 0 && tx < dec.w && ty < dec.h)
                 {
                     const unsigned char d = dec.data[static_cast<std::size_t>(tx + ty * dec.w)];
@@ -253,7 +239,7 @@ std::vector<std::string> audit_footing(GameWorld& audited)
                             "footing: ground unit family {} at tile ({}, {}) "
                             "{} spawns on blocking decor {}",
                             static_cast<int>(ob->family()), tx, ty,
-                            plane_name(world, ob->floor()), d));
+                            plane_name(world), d));
                     }
                 }
             }
@@ -266,7 +252,7 @@ std::vector<std::string> audit_footing(GameWorld& audited)
     return errors;
 }
 
-// Stair audit: each floor boundary reachable through at least one
+// Stair audit: each level boundary reachable through at least one
 // vertically-aligned UP/DOWN pair, and no stair sealed by an immobile post.
 std::vector<std::string> audit_stairs(GameWorld& world,
                                       bool require_every_boundary)
@@ -275,9 +261,7 @@ std::vector<std::string> audit_stairs(GameWorld& world,
     const std::vector<Plane> planes = planes_of(world);
     // The boundaries: each plane with a plane over it.
     auto boundary_name = [&](const Plane& lo, const Plane& hi) {
-        if (in_mission(*lo.world))
-            return std::format("level boundary {}<->{}", lo.world->id, hi.world->id);
-        return std::format("floor boundary {}<->{}", lo.floor, hi.floor);
+        return std::format("level boundary {}<->{}", lo.world->id, hi.world->id);
     };
     // A stair pair: UP at (tx, ty) of the lower plane, DOWN at the cell over
     // it, at the link's offset.
@@ -318,7 +302,7 @@ std::vector<std::string> audit_stairs(GameWorld& world,
     // blocker (an ACT_GUARD post, a generator, or ground-blocking decor)
     // sitting on a stair cell seals the staircase outright. Rule: neither
     // the stair-pair cell nor any of its 4-neighborhood arrival cells, on
-    // EITHER floor of the pair, may hold an ACT_GUARD post, a generator, or
+    // EITHER level of the pair, may hold an ACT_GUARD post, a generator, or
     // BlocksGround decor. Roaming livings are fine (they move off; the
     // nudge covers the transient).
     static constexpr int kArrivalOffsets[5][2] = {
@@ -327,7 +311,7 @@ std::vector<std::string> audit_stairs(GameWorld& world,
     {
         if (!plane.in_grid(nx, ny))
             return;
-        const PixieData& dec = plane.world->decor_for_floor(plane.floor);
+        const PixieData& dec = plane.world->decor;
         if (dec.valid() && nx < dec.w && ny < dec.h)
         {
             const unsigned char d = dec.data[static_cast<std::size_t>(nx + ny * dec.w)];
@@ -344,7 +328,7 @@ std::vector<std::string> audit_stairs(GameWorld& world,
         for (const auto& uptr : plane.world->oblist)
         {
             walker* ob = uptr.get();
-            if (ob == nullptr || ob->floor() != plane.floor)
+            if (ob == nullptr)
                 continue;
             const Order order = ob->query_order();
             const bool immobile_post =
@@ -397,8 +381,7 @@ std::vector<std::string> audit_stairs(GameWorld& world,
         for (const auto& uptr : plane.world->oblist)
         {
             walker* const ob = uptr.get();
-            if (ob == nullptr || ob->dead() || ob->floor() != plane.floor ||
-                ob->query_order() != Order::Living)
+            if (ob == nullptr || ob->dead() || ob->query_order() != Order::Living)
                 continue;
             const int tx = (ob->xpos() + ob->sizex() / 2) / GRID_SIZE;
             const int ty = (ob->ypos() + ob->sizey() / 2) / GRID_SIZE;
@@ -419,11 +402,11 @@ std::vector<std::string> audit_stairs(GameWorld& world,
 }
 
 // Fall-line audit: any AIR cell a ground walker can actually step into —
-// 8-adjacent to a standable cell of the SAME floor — must land its faller
+// 8-adjacent to a standable cell of the SAME level — must land its faller
 // cleanly. Chase the column down through stacked AIR; the landing cell must
 // be standable (base AND decor): never a wall top, water, lava or blocking
 // decor — and the drop must not exceed max_fall_depth stories. Falling past
-// floor 0 is a pit death, a designed mechanic, and stays legal. The
+// the bottom level is a pit death, a designed mechanic, and stays legal. The
 // engine's A5 nudge can rescue a blocked landing, but no level may RELY on
 // the nudge.
 std::vector<std::string> audit_fall_lines(GameWorld& world,
@@ -448,7 +431,7 @@ std::vector<std::string> audit_fall_lines(GameWorld& world,
                 for (int dy = -1; dy <= 1 && !fall_entry; ++dy)
                     for (int dx = -1; dx <= 1 && !fall_entry; ++dx)
                         if ((dx != 0 || dy != 0) &&
-                            cell_standable(*top.world, top.floor, tx + dx, ty + dy))
+                            cell_standable(*top.world, 0, tx + dx, ty + dy))
                             fall_entry = true;
                 if (!fall_entry)
                     continue; // open sky no walker can step into
@@ -470,7 +453,7 @@ std::vector<std::string> audit_fall_lines(GameWorld& world,
                 }
                 if (air(*landing, lx, ly))
                     continue; // fell past the bottom: pit death by design
-                if (!cell_standable(*landing->world, landing->floor, lx, ly))
+                if (!cell_standable(*landing->world, 0, lx, ly))
                 {
                     errors.push_back(std::format(
                         "fall line at tile ({}, {}) {} lands on "
@@ -527,7 +510,7 @@ void for_each_goal(GameWorld& world, const walker* skip, Check&& check)
         }
         check(ob);
     }
-    // Exits too (tower recipe step 11): a floor whose staircase-out cannot
+    // Exits too (tower recipe step 11): a level whose staircase-out cannot
     // be walked to is unwinnable however clean its armies are.
     for (const auto& uptr : world.fxlist)
     {
@@ -589,10 +572,10 @@ std::vector<std::string> audit_mission_reachability(GameWorld& root, walker& lea
         walker* probe = probes[static_cast<std::size_t>(index)];
         og::mission::MissionLevelScope in_level(level);
         GameplayPathfindingState* pathing = ensure_pathfinding_state(*current_game);
-        const PathState goal = make_path_state(x, y, 0);
+        const PathState goal = make_path_state(x, y);
         for (const auto& [sx, sy] : spots[static_cast<std::size_t>(index)])
         {
-            const PathState start = make_path_state(sx * GRID_SIZE, sy * GRID_SIZE, 0);
+            const PathState start = make_path_state(sx * GRID_SIZE, sy * GRID_SIZE);
             if (goal == start)
                 return true;
             std::vector<PathState> path;
@@ -643,7 +626,7 @@ std::vector<std::string> audit_mission_reachability(GameWorld& root, walker& lea
                         continue;
                     if (!target.level->query_grid_passable(static_cast<float>(lx * GRID_SIZE),
                                                            static_cast<float>(ly * GRID_SIZE),
-                                                           probe, 0))
+                                                           probe))
                         continue;
                     if (reaches(index, tx * GRID_SIZE, ty * GRID_SIZE))
                         found = add_spot(to, lx, ly) || found;
@@ -669,7 +652,7 @@ std::vector<std::string> audit_mission_reachability(GameWorld& root, walker& lea
         GameWorld& level = *og::mission::level_at(root, index);
         for_each_goal(level, probes[static_cast<std::size_t>(index)], [&](walker* ob) {
             if (!reaches(index, ob->xpos(), ob->ypos()))
-                errors.push_back(unreachable(*ob, plane_name(level, ob->floor())));
+                errors.push_back(unreachable(*ob, plane_name(level)));
         });
     }
 
@@ -720,18 +703,15 @@ std::vector<std::string> audit_reachability(GameWorld& world)
     }
     probe->set_team_num(0);
     probe->set_real_team_num(0);
-    probe->set_floor(lead->floor());
     probe->setxy(lead->xpos(), lead->ypos());
     (void)world.myobmap->remove(probe);
     GameplayPathfindingState* pathing =
         ensure_pathfinding_state(*current_game);
-    const PathState start =
-        make_path_state(probe->xpos(), probe->ypos(), probe->floor());
+    const PathState start = make_path_state(probe->xpos(), probe->ypos());
 
     auto check_reachable = [&](walker* ob)
     {
-        const PathState goal =
-            make_path_state(ob->xpos(), ob->ypos(), ob->floor());
+        const PathState goal = make_path_state(ob->xpos(), ob->ypos());
         if (goal == start)
             return;
         std::vector<PathState> path;
@@ -740,7 +720,7 @@ std::vector<std::string> audit_reachability(GameWorld& world)
                                  static_cast<short>(ob->ypos()), start, goal,
                                  path, total_cost);
         if (path.empty())
-            errors.push_back(unreachable(*ob, plane_name(world, ob->floor())));
+            errors.push_back(unreachable(*ob, plane_name(world)));
     };
     for_each_goal(world, probe, check_reachable);
 
@@ -819,8 +799,7 @@ bool spawn_body_fits(const Plane& plane, int index,
                      int x, int y)
 {
     return plane.world->query_grid_passable(static_cast<float>(x),
-                                            static_cast<float>(y), probe,
-                                            plane.floor) &&
+                                            static_cast<float>(y), probe) &&
            !box_blocked(bodies, index, x, y, probe->sizex(), probe->sizey());
 }
 
@@ -828,7 +807,7 @@ bool spawn_body_fits(const Plane& plane, int index,
 // stand on, with the engine's no-corner-cutting rule, its positional Z-stair
 // edges (along each plane's link, at its offset) and, in a mission, its doors
 // (a pad's tile leads to its landing in the other level, as the reachability
-// walk takes it). A lead marker on a floor that is no plane (start_plane -1)
+// walk takes it). A lead marker in a level that is no plane (start_plane -1)
 // floods nothing. Returns a reached mask per plane, (ty, tx)-indexed.
 std::vector<std::vector<char>> flood_spawn_reach(
     const std::vector<Plane>& planes, const std::vector<GeneratorBox>& bodies,
@@ -851,7 +830,7 @@ std::vector<std::vector<char>> flood_spawn_reach(
         return plane.in_grid(tx, ty) &&
                plane.world->query_grid_passable(static_cast<float>(tx * GRID_SIZE),
                                                 static_cast<float>(ty * GRID_SIZE),
-                                                probe, plane.floor) &&
+                                                probe) &&
                !tile_body_blocked(bodies, p, tx, ty);
     };
     if (start_plane < 0 ||
@@ -919,7 +898,7 @@ std::vector<std::vector<char>> flood_spawn_reach(
         {
             if (door.pad->xpos() / GRID_SIZE != tx || door.pad->ypos() / GRID_SIZE != ty)
                 continue;
-            const int dp = plane_index(planes, *door.target, 0);
+            const int dp = plane_index(planes, *door.target);
             if (dp < 0 || !planes[static_cast<std::size_t>(dp)].in_grid(door.land_tx, door.land_ty) ||
                 seen[static_cast<std::size_t>(dp)][index(dp, door.land_tx, door.land_ty)] != 0)
                 continue;
@@ -949,20 +928,20 @@ std::vector<std::string> audit_generator_spawn_exits(GameWorld& world)
             bodies.push_back({ob->xpos(), ob->ypos(),
                               ob->xpos() + ob->sizex(),
                               ob->ypos() + ob->sizey(),
-                              plane_index(planes, *level, ob->floor())});
+                              plane_index(planes, *level)});
         }
     if (generators.empty())
         return errors;
     walker* const lead = lead_marker(world);
     if (lead == nullptr || current_game == nullptr || world.myobmap == nullptr ||
-        !world.grid_for_floor(0).valid())
+        !world.grid.valid())
     {
         errors.push_back("spawn exits: audit needs a lead start marker, an "
                          "installed gameplay context, an obmap and a grid");
         return errors;
     }
 
-    const int start_plane = plane_index(planes, *lead->owning_world(), lead->floor());
+    const int start_plane = plane_index(planes, *lead->owning_world());
     const int start_tx = lead->xpos() / GRID_SIZE;
     const int start_ty = lead->ypos() / GRID_SIZE;
 
@@ -970,18 +949,6 @@ std::vector<std::string> audit_generator_spawn_exits(GameWorld& world)
     {
         walker* gen = generators[g];
         const int gen_plane = bodies[g].plane;
-        if (gen_plane < 0)
-        {
-            // A generator on a floor its world does not have (a level of a
-            // mission has one) stands on no map, and none of its spawns can
-            // be judged.
-            errors.push_back(std::format(
-                "spawn exits: generator family {} at tile ({}, {}) {}: it stands "
-                "on a floor its level does not have",
-                static_cast<int>(gen->family()), gen->xpos() / GRID_SIZE,
-                gen->ypos() / GRID_SIZE, plane_name(*gen->owning_world(), gen->floor())));
-            continue;
-        }
         const Plane& plane = planes[static_cast<std::size_t>(gen_plane)];
         og::mission::MissionLevelScope in_level(*plane.world);
         // Probe the family this generator actually pours out (walker.cpp
@@ -1000,7 +967,6 @@ std::vector<std::string> audit_generator_spawn_exits(GameWorld& world)
         }
         probe->set_team_num(gen->team_num());
         probe->set_real_team_num(gen->team_num());
-        probe->set_floor(gen->floor());
         (void)plane.world->myobmap->remove(probe);
 
         const std::vector<std::vector<char>> reached = flood_spawn_reach(
