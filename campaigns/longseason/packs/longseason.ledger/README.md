@@ -92,6 +92,14 @@ read by `level_hooks.lua` via `og.campaign_var`):
 Menu-only keys (never sim-visible): `coin_spent`, `kettle_asked`,
 `settled`.
 
+The hooks are registered under the campaign's level numbers 1-19, so on
+the four levels built as missions of several levels (3, 10, 11 and 18)
+they run for the entry level, the one the crew deploys in. Every spawn
+row in `lib/ledger_data.lua` names the level it lands in (`level_id`),
+and the hooks place it there with `og.in_level`; all of them are entry
+levels, so everything a var adds is on the field when the mission
+starts.
+
 With every var at 0 each level is byte-identical to the shipped campaign —
 every consequence function's first statement is its `var == 0` early
 return, and `tests/unit/test_longseason_ledger.cpp` proves the identity

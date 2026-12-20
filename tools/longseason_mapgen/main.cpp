@@ -9,9 +9,10 @@
  * arranged in a tactical formation deploy the whole team, a few placed
  * team-0 allies (named company hands, defender generators) fight alongside,
  * and the employer's problem is team 2 (team 1 appears only on the finale).
- * SDL-free; a structural clone of tools/westlands_mapgen. Builds the
- * multi-floor scenario format, zips a campaign package, mounts it, and
- * self-checks every registered level by reloading it — including
+ * SDL-free; a structural clone of tools/westlands_mapgen. Builds each level
+ * storey by storey (a stacked one is written as a mission of several
+ * levels joined by stairs), zips a campaign package, mounts it, and
+ * self-checks every registered mission by reloading it — including
  * exit-destination validation against the registered id set.
  *
  * Usage: longseason_mapgen [output.glad]
@@ -36,14 +37,12 @@
 #include <openglad/gameplay/families/family_registries.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
-#include <openglad/gameplay/obmap.h>
-#include <openglad/gameplay/pathfinding_grid.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/script/campaign_hooks.h>
 #include <openglad/gameplay/script/family_hooks.h>
 #include <openglad/gameplay/script/pack_scripts.h>
 #include <openglad/gameplay/script/script_host.h>
 #include <openglad/gameplay/sim_event_log.h>
-#include <openglad/gameplay/smooth.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/interface/level_runtime_data.h>
@@ -53,11 +52,11 @@
 #include <openglad/resources/io_common.h>
 #include <openglad/resources/level_data_hooks.h>
 #include <openglad/resources/level_file_io.h>
+#include <openglad/resources/mapgen/stack_files.h>
 #include <openglad/resources/save_data.h>
 
 #include <algorithm>
 #include <atomic>
-#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -142,28 +141,6 @@ void warn(const std::string& message)
     std::fprintf(stderr, "longseason_mapgen: WARNING: %s\n", message.c_str());
 }
 
-// A grass field of (tw x th) tiles; PixieData owns the heap buffer.
-PixieData make_grid(int tw, int th, unsigned char fill)
-{
-    auto* buf = new unsigned char[static_cast<std::size_t>(tw) * static_cast<std::size_t>(th)];
-    std::fill(buf, buf + static_cast<std::size_t>(tw) * static_cast<std::size_t>(th), fill);
-    return PixieData(1, static_cast<unsigned char>(tw),
-                     static_cast<unsigned char>(th), buf);
-}
-
-void paint(PixieData& g, int tx, int ty, unsigned char tile)
-{
-    if (tx >= 0 && ty >= 0 && tx < g.w && ty < g.h)
-        g.data[static_cast<std::size_t>(tx + ty * g.w)] = tile;
-}
-
-void paint_rect(PixieData& g, int tx0, int ty0, int tx1, int ty1, unsigned char tile)
-{
-    for (int y = ty0; y <= ty1; ++y)
-        for (int x = tx0; x <= tx1; ++x)
-            paint(g, x, y, tile);
-}
-
 void paint_pavement(PixieData& g, int tx0, int ty0, int tx1, int ty1)
 {
     static constexpr unsigned char variants[3] = {PIX_PAVEMENT1, PIX_PAVEMENT2,
@@ -182,94 +159,39 @@ void paint_path(PixieData& g, int tx0, int ty0, int tx1, int ty1)
             paint(g, x, y, variants[(x * 5 + y * 3) % 4]);
 }
 
-void paint_ring(PixieData& g, double cx, double cy, double r0, double r1,
-                unsigned char tile)
+void stair_pair(Draft& d, int s, int tx, int ty)
 {
-    for (int y = 0; y < g.h; ++y)
-        for (int x = 0; x < g.w; ++x)
-        {
-            const double dx = x - cx;
-            const double dy = y - cy;
-            const double d = std::sqrt(dx * dx + dy * dy);
-            if (d >= r0 && d < r1)
-                paint(g, x, y, tile);
-        }
+    og::mapgen::stair_pair(d.stack, s, tx, ty);
 }
 
-void stair_pair(GameWorld& w, int f, int tx, int ty)
+void paint_decor(Draft& d, int storey, int tx, int ty, unsigned char decor_id)
 {
-    paint(w.grid_for_floor(f), tx, ty, PIX_ZSTAIR_UP);
-    paint(w.grid_for_floor(f + 1), tx, ty, PIX_ZSTAIR_DOWN);
+    if (!og::mapgen::paint_decor(d.stack, storey, tx, ty, decor_id))
+        fail(std::format("paint_decor: decor {} refused at ({}, {}) storey {} "
+                         "(outside the grid, an unknown id, or over "
+                         "air/stair/void)", decor_id, tx, ty, storey));
 }
 
-void paint_decor(GameWorld& w, int floor, int tx, int ty,
-                 unsigned char decor_id)
-{
-    PixieData& g = w.grid_for_floor(floor);
-    if (tx < 0 || ty < 0 || tx >= g.w || ty >= g.h)
-    {
-        fail(std::format("paint_decor: tile ({}, {}) outside floor {} grid",
-                         tx, ty, floor));
-        return;
-    }
-    if (decor_id >= DECOR_MAX)
-    {
-        fail(std::format("paint_decor: decor id {} out of range", decor_id));
-        return;
-    }
-    const unsigned char base = g.data[static_cast<std::size_t>(tx + ty * g.w)];
-    if (base == PIX_AIR || base == PIX_ZSTAIR_UP || base == PIX_ZSTAIR_DOWN ||
-        base == PIX_VOID1)
-    {
-        fail(std::format("paint_decor: decor {} over air/stair/void base {} "
-                         "at ({}, {}) floor {}", decor_id, base, tx, ty,
-                         floor));
-        return;
-    }
-    PixieData& dec = w.decor_for_floor(floor);
-    if (!dec.valid())
-    {
-        // Lazy plane allocation, zero-filled (same pattern as add_floor's
-        // grid allocation): an untouched floor keeps an invalid plane and
-        // the level saves without it.
-        auto* buf = new unsigned char[static_cast<std::size_t>(g.w) * g.h];
-        std::fill(buf, buf + static_cast<std::size_t>(g.w) * g.h,
-                  static_cast<unsigned char>(DECOR_NONE));
-        dec = PixieData(1, static_cast<unsigned char>(g.w),
-                        static_cast<unsigned char>(g.h), buf);
-    }
-    dec.data[static_cast<std::size_t>(tx + ty * dec.w)] = decor_id;
-}
-
-void paint_decor_rect(GameWorld& w, int floor, int tx0, int ty0, int tx1,
-                      int ty1, unsigned char decor_id)
+void paint_decor_rect(Draft& d, int storey, int tx0, int ty0, int tx1, int ty1,
+                      unsigned char decor_id)
 {
     for (int y = ty0; y <= ty1; ++y)
         for (int x = tx0; x <= tx1; ++x)
-            paint_decor(w, floor, x, y, decor_id);
+            paint_decor(d, storey, x, y, decor_id);
 }
 
-void smooth_world(GameWorld& w)
+void smooth_world(Draft& d)
 {
-    for (int f = 0; f < w.floor_count(); ++f)
-        w.smoother_for_floor(f).smooth();
+    og::mapgen::smooth_world(d.stack);
 }
 
-walker* place(GameWorld& world, Order order, int family, int team, int floor,
-              int tx, int ty)
+walker* place(Draft& d, Order order, int family, int team, int storey, int tx,
+              int ty)
 {
-    walker* w = (order == Order::Treasure) ? world.add_fx_ob(order, family)
-                                           : world.add_ob(order, family);
+    walker* w = og::mapgen::place(d.stack, order, family, team, storey, tx, ty);
     if (w == nullptr)
-    {
         fail(std::format("could not place order {} family {}",
                          static_cast<int>(order), family));
-        return nullptr;
-    }
-    w->set_floor(static_cast<short>(floor));
-    w->setxy(static_cast<short>(tx * GRID_SIZE), static_cast<short>(ty * GRID_SIZE));
-    w->set_team_num(static_cast<unsigned char>(team));
-    w->set_real_team_num(static_cast<unsigned char>(team));
     return w;
 }
 
@@ -281,11 +203,11 @@ void set_npc_extras(walker* ob, bool specials_disabled, int spawn_delay)
     ob->set_spawn_delay(static_cast<std::uint16_t>(spawn_delay));
 }
 
-walker* place_living(GameWorld& w, int family, int team, int floor, int tx,
+walker* place_living(Draft& d, int family, int team, int storey, int tx,
                      int ty, int level, bool guard, bool specials_disabled,
                      int spawn_delay)
 {
-    walker* ob = place(w, Order::Living, family, team, floor, tx, ty);
+    walker* ob = place(d, Order::Living, family, team, storey, tx, ty);
     if (ob == nullptr)
         return nullptr;
     ob->stats()->set_level(level);
@@ -310,18 +232,18 @@ walker* place_living(GameWorld& w, int family, int team, int floor, int tx,
     return ob;
 }
 
-walker* place_generator(GameWorld& w, int family, int team, int floor, int tx,
+walker* place_generator(Draft& d, int family, int team, int storey, int tx,
                         int ty, int level)
 {
-    walker* ob = place(w, Order::Generator, family, team, floor, tx, ty);
+    walker* ob = place(d, Order::Generator, family, team, storey, tx, ty);
     if (ob != nullptr)
         ob->stats()->set_level(level);
     return ob;
 }
 
-void place_start(GameWorld& w, int floor, int tx, int ty)
+void place_start(Draft& d, int storey, int tx, int ty)
 {
-    place(w, Order::Special, FAMILY_RESERVED_TEAM, 0, floor, tx, ty);
+    place(d, Order::Special, FAMILY_RESERVED_TEAM, 0, storey, tx, ty);
 }
 
 namespace {
@@ -341,170 +263,44 @@ void set_unit_name(walker* ob, const char* name)
 
 } // namespace
 
-walker* place_hero(GameWorld& w, int family, int floor, int tx, int ty,
-                   int level, const char* name, bool guard,
-                   bool specials_disabled, int spawn_delay)
+walker* place_hero(Draft& d, int family, int storey, int tx, int ty, int level,
+                   const char* name, bool guard, bool specials_disabled,
+                   int spawn_delay)
 {
-    walker* ob = place_living(w, family, 0, floor, tx, ty, level, guard,
+    walker* ob = place_living(d, family, 0, storey, tx, ty, level, guard,
                               specials_disabled, spawn_delay);
     set_unit_name(ob, name);
     return ob;
 }
 
-walker* place_named_foe(GameWorld& w, int family, int team, int floor, int tx,
+walker* place_named_foe(Draft& d, int family, int team, int storey, int tx,
                         int ty, int level, const char* name, bool guard)
 {
     if (team == 0)
         fail(std::format("place_named_foe: '{}' placed on team 0 — use "
                          "place_hero for company hands", name));
-    walker* ob = place_living(w, family, team, floor, tx, ty, level, guard);
+    walker* ob = place_living(d, family, team, storey, tx, ty, level, guard);
     set_unit_name(ob, name);
     return ob;
 }
 
-void place_exit(GameWorld& w, int floor, int tx, int ty, int destination)
+void place_exit(Draft& d, int storey, int tx, int ty, int destination)
 {
-    walker* e = place(w, Order::Treasure, FAMILY_EXIT, 0, floor, tx, ty);
+    walker* e = place(d, Order::Treasure, FAMILY_EXIT, 0, storey, tx, ty);
     if (e != nullptr)
         e->stats()->set_level(destination);
 }
 
-bool cell_near_entity(GameWorld& w, int floor, int tx, int ty, int margin)
+bool cell_near_entity(const Draft& d, int storey, int tx, int ty, int margin)
 {
-    auto overlaps = [&](walker* ob) {
-        if (ob == nullptr || ob->floor() != floor)
-            return false;
-        const int x0 = ob->xpos() / GRID_SIZE - margin;
-        const int y0 = ob->ypos() / GRID_SIZE - margin;
-        const int x1 = (ob->xpos() + ob->sizex() - 1) / GRID_SIZE + margin;
-        const int y1 = (ob->ypos() + ob->sizey() - 1) / GRID_SIZE + margin;
-        return tx >= x0 && tx <= x1 && ty >= y0 && ty <= y1;
-    };
-    for (const auto& uptr : w.oblist)
-        if (overlaps(uptr.get()))
-            return true;
-    for (const auto& uptr : w.fxlist)
-        if (overlaps(uptr.get()))
-            return true;
-    return false;
+    return og::mapgen::cell_near_entity(d.stack, storey, tx, ty, margin);
 }
 
 namespace {
 
-// --- Fall-line support. ------------------------------------------------------
-// Single-cell ground passability: the Living arm of
-// GameWorld::query_grid_passable with none of the flyer / forestwalk /
-// ethereal escapes — the tiles a plain ground walker can STAND on. A fall
-// landing must be immediately standable; water, lava, boulder and torch
-// bases all bounce the faller into the engine's landing nudge, and levels
-// must not rely on the nudge.
-bool ground_cell_standable(unsigned char tile)
-{
-    switch (tile)
-    {
-        case PIX_GRASS1:
-        case PIX_GRASS2:
-        case PIX_GRASS3:
-        case PIX_GRASS4:
-        case PIX_GRASS_DARK_1:
-        case PIX_GRASS_DARK_2:
-        case PIX_GRASS_DARK_3:
-        case PIX_GRASS_DARK_4:
-        case PIX_GRASS_DARK_LL:
-        case PIX_GRASS_DARK_UR:
-        case PIX_GRASS_DARK_B1:
-        case PIX_GRASS_DARK_B2:
-        case PIX_GRASS_DARK_BR:
-        case PIX_GRASS_DARK_R1:
-        case PIX_GRASS_DARK_R2:
-        case PIX_GRASS_RUBBLE:
-        case PIX_GRASS1_DAMAGED:
-        case PIX_GRASS_LIGHT_1:
-        case PIX_GRASS_LIGHT_TOP:
-        case PIX_GRASS_LIGHT_RIGHT_TOP:
-        case PIX_GRASS_LIGHT_RIGHT:
-        case PIX_GRASS_LIGHT_RIGHT_BOTTOM:
-        case PIX_GRASS_LIGHT_BOTTOM:
-        case PIX_GRASS_LIGHT_LEFT_BOTTOM:
-        case PIX_GRASS_LIGHT_LEFT:
-        case PIX_GRASS_LIGHT_LEFT_TOP:
-        case PIX_GRASSWATER_LL:
-        case PIX_GRASSWATER_LR:
-        case PIX_GRASSWATER_UL:
-        case PIX_GRASSWATER_UR:
-        case PIX_PAVEMENT1:
-        case PIX_PAVEMENT2:
-        case PIX_PAVEMENT3:
-        case PIX_COBBLE_1:
-        case PIX_COBBLE_2:
-        case PIX_COBBLE_3:
-        case PIX_COBBLE_4:
-        case PIX_FLOOR_PAVEL:
-        case PIX_FLOOR_PAVER:
-        case PIX_FLOOR_PAVEU:
-        case PIX_FLOOR_PAVED:
-        case PIX_PAVESTEPS1:
-        case PIX_PAVESTEPS2:
-        case PIX_PAVESTEPS2L:
-        case PIX_PAVESTEPS2R:
-        case PIX_FLOOR1:
-        case PIX_CARPET_LL:
-        case PIX_CARPET_B:
-        case PIX_CARPET_LR:
-        case PIX_CARPET_UR:
-        case PIX_CARPET_U:
-        case PIX_CARPET_UL:
-        case PIX_CARPET_L:
-        case PIX_CARPET_M:
-        case PIX_CARPET_M2:
-        case PIX_CARPET_R:
-        case PIX_CARPET_SMALL_HOR:
-        case PIX_CARPET_SMALL_VER:
-        case PIX_CARPET_SMALL_CUP:
-        case PIX_CARPET_SMALL_CAP:
-        case PIX_CARPET_SMALL_LEFT:
-        case PIX_CARPET_SMALL_RIGHT:
-        case PIX_CARPET_SMALL_TINY:
-        case PIX_DIRT_1:
-        case PIX_DIRTGRASS_UL1:
-        case PIX_DIRTGRASS_UR1:
-        case PIX_DIRTGRASS_LL1:
-        case PIX_DIRTGRASS_LR1:
-        case PIX_DIRT_DARK_1:
-        case PIX_DIRTGRASS_DARK_UL1:
-        case PIX_DIRTGRASS_DARK_UR1:
-        case PIX_DIRTGRASS_DARK_LL1:
-        case PIX_DIRTGRASS_DARK_LR1:
-        case PIX_PATH_1:
-        case PIX_PATH_2:
-        case PIX_PATH_3:
-        case PIX_PATH_4:
-        case PIX_SNOW1:
-        case PIX_SNOW2:
-        case PIX_MARSH1:
-        case PIX_MARSH2:
-        case PIX_ASH1:
-        case PIX_ASH2:
-        // Z tiles a ground walker occupies at the grid layer (stairs carry
-        // you off; glass and drop blocks resolve in movement) — all legal
-        // landings. PIX_AIR is deliberately NOT here: the fall audit chases
-        // air columns itself.
-        case PIX_ZSTAIR_UP:
-        case PIX_ZSTAIR_DOWN:
-        case PIX_GLASS:
-        case PIX_DROPBLOCK_UP:
-        case PIX_DROPBLOCK_RIGHT:
-        case PIX_DROPBLOCK_DOWN:
-        case PIX_DROPBLOCK_LEFT:
-            return true;
-        default:
-            return false; // walls, trees, water, lava, boulders, torches,
-                          // braziers, columns, jagged litter, void, air
-    }
-}
-
-// Z-furniture cells a ground walker stands on but an ash pass must never
-// repaint: stairs would lose their link, glass and drop blocks their trick.
+// Stair, glass and drop-block cells a ground walker stands on but an ash
+// pass must never repaint: stairs would lose their link, glass and drop
+// blocks their trick.
 bool z_furniture_cell(unsigned char tile)
 {
     switch (tile)
@@ -522,61 +318,19 @@ bool z_furniture_cell(unsigned char tile)
     }
 }
 
-// Base tile AND decor plane both standable for a ground walker.
-bool cell_standable(GameWorld& world, int floor, int tx, int ty)
-{
-    const PixieData& g = world.grid_for_floor(floor);
-    if (!g.valid() || tx < 0 || ty < 0 || tx >= g.w || ty >= g.h)
-        return false;
-    if (!ground_cell_standable(g.data[static_cast<std::size_t>(tx + ty * g.w)]))
-        return false;
-    const PixieData& dec = world.decor_for_floor(floor);
-    if (dec.valid() && dec.w == g.w && dec.h == g.h)
-    {
-        const unsigned char d = dec.data[static_cast<std::size_t>(tx + ty * dec.w)];
-        if (d < DECOR_MAX &&
-            kDecorRegistry[d].pass == DecorPassability::BlocksGround)
-            return false;
-    }
-    return true;
-}
-
-// True when (tx, ty) on 'floor' is the LANDING cell of some fall line
-// above: scan up through stacked AIR cells; any air floor a ground walker
-// can step into (an 8-adjacent standable cell of that same floor) drops
-// its faller here. The scatters must never mine such a landing with
-// blocking litter or boulders (fall-line rule) — the same way they never
-// cover a Z-stair. On levels whose upper floors are untouched grass fills
-// this is always false, so single-floor scatters are unaffected.
-bool cell_is_fall_landing(GameWorld& w, int floor, int tx, int ty)
-{
-    for (int g = floor + 1; g < w.floor_count(); ++g)
-    {
-        const PixieData& gg = w.grid_for_floor(g);
-        if (!gg.valid() || tx < 0 || ty < 0 || tx >= gg.w || ty >= gg.h ||
-            gg.data[static_cast<std::size_t>(tx + ty * gg.w)] != PIX_AIR)
-            return false; // solid above: no fall reaches this cell
-        for (int dy = -1; dy <= 1; ++dy)
-            for (int dx = -1; dx <= 1; ++dx)
-                if ((dx != 0 || dy != 0) &&
-                    cell_standable(w, g, tx + dx, ty + dy))
-                    return true;
-    }
-    return false;
-}
-
 // Scatter a 4-variant BASE tile set over a rectangle (jagged litter — a
 // full-tile terrain, not decor). Runs AFTER army placement and keeps one
-// tile of clearance around every entity (and never covers a Z-stair) so no
+// tile of clearance around every entity (and never covers a stair) so no
 // one spawns wedged in the scenery. A full-tile base replaces the whole
 // cell, decor included — legacy overwrite semantics: when litter lands on
 // a cell an earlier scatter gave a boulder, the boulder goes away exactly
 // as it did when both were base tiles.
-void scatter_base_tiles(GameWorld& w, int floor, int tx0, int ty0, int tx1,
+void scatter_base_tiles(Draft& d, int storey, int tx0, int ty0, int tx1,
                         int ty1, int modulus,
                         const unsigned char (&variants)[4])
 {
-    PixieData& g = w.grid_for_floor(floor);
+    GameWorld& level = d.stack.storey(storey);
+    PixieData& g = level.grid;
     for (int y = ty0; y <= ty1; ++y)
         for (int x = tx0; x <= tx1; ++x)
         {
@@ -587,12 +341,12 @@ void scatter_base_tiles(GameWorld& w, int floor, int tx0, int ty0, int tx1,
             const unsigned char t = g.data[static_cast<std::size_t>(x + y * g.w)];
             if (t == PIX_ZSTAIR_UP || t == PIX_ZSTAIR_DOWN || t == PIX_VOID1)
                 continue;
-            if (cell_is_fall_landing(w, floor, x, y))
+            if (og::mapgen::cell_is_fall_landing(d.stack, storey, x, y))
                 continue; // never mine a fall landing
-            if (cell_near_entity(w, floor, x, y, 1))
+            if (cell_near_entity(d, storey, x, y, 1))
                 continue;
             paint(g, x, y, variants[(x + y) % 4]);
-            PixieData& dec = w.decor_for_floor(floor);
+            PixieData& dec = level.decor;
             if (dec.valid() && x < dec.w && y < dec.h)
                 dec.data[static_cast<std::size_t>(x + y * dec.w)] = DECOR_NONE;
         }
@@ -604,8 +358,9 @@ void paint_ash_open(PixieData& g, int tx0, int ty0, int tx1, int ty1)
 {
     // The same (x * 7 + y * 13) % 2 checker recipe as the westlands
     // paint_ash, restricted to open ground: authored structures (smoothed
-    // walls, tree eaves), water/lava, void and the Z furniture all keep
-    // their cells, so one call ashes a whole plain around the set pieces.
+    // walls, tree eaves), water/lava, void and the stairs, glass and drop
+    // blocks all keep their cells, so one call ashes a whole plain around
+    // the set pieces.
     static constexpr unsigned char ash[2] = {PIX_ASH1, PIX_ASH2};
     for (int y = ty0; y <= ty1; ++y)
         for (int x = tx0; x <= tx1; ++x)
@@ -613,13 +368,13 @@ void paint_ash_open(PixieData& g, int tx0, int ty0, int tx1, int ty1)
             if (x < 0 || y < 0 || x >= g.w || y >= g.h)
                 continue;
             const unsigned char t = g.data[static_cast<std::size_t>(x + y * g.w)];
-            if (!ground_cell_standable(t) || z_furniture_cell(t))
+            if (!og::mapgen::ground_cell_standable(t) || z_furniture_cell(t))
                 continue;
             paint(g, x, y, ash[(x * 7 + y * 13) % 2]);
         }
 }
 
-void scatter_boulders(GameWorld& w, int floor, int tx0, int ty0, int tx1,
+void scatter_boulders(Draft& d, int storey, int tx0, int ty0, int tx1,
                       int ty1, int modulus)
 {
     // Same cell hash and variant pick as the legacy base-tile scatter, but
@@ -656,7 +411,7 @@ void scatter_boulders(GameWorld& w, int floor, int tx0, int ty0, int tx1,
                 return false;
         }
     };
-    PixieData& g = w.grid_for_floor(floor);
+    PixieData& g = d.grid(storey);
     for (int y = ty0; y <= ty1; ++y)
         for (int x = tx0; x <= tx1; ++x)
         {
@@ -669,26 +424,26 @@ void scatter_boulders(GameWorld& w, int floor, int tx0, int ty0, int tx1,
                 continue;
             if (blocks_weapons_or_flyers(t))
                 continue;
-            if (cell_is_fall_landing(w, floor, x, y))
+            if (og::mapgen::cell_is_fall_landing(d.stack, storey, x, y))
                 continue; // never mine a fall landing — and never PLUG an
                           // air hole into one (a base-boulder plug under a
                           // fall entry would be a blocked landing)
-            if (cell_near_entity(w, floor, x, y, 1))
+            if (cell_near_entity(d, storey, x, y, 1))
                 continue;
             if (t == PIX_AIR)
                 paint(g, x, y, base_boulders[(x + y) % 4]);
             else
-                paint_decor(w, floor, x, y, decor_boulders[(x + y) % 4]);
+                paint_decor(d, storey, x, y, decor_boulders[(x + y) % 4]);
         }
 }
 
-void scatter_litter(GameWorld& w, int floor, int tx0, int ty0, int tx1,
-                    int ty1, int modulus)
+void scatter_litter(Draft& d, int storey, int tx0, int ty0, int tx1, int ty1,
+                    int modulus)
 {
     static constexpr unsigned char litter[4] = {
         PIX_JAGGED_GROUND_1, PIX_JAGGED_GROUND_2, PIX_JAGGED_GROUND_3,
         PIX_JAGGED_GROUND_4};
-    scatter_base_tiles(w, floor, tx0, ty0, tx1, ty1, modulus, litter);
+    scatter_base_tiles(d, storey, tx0, ty0, tx1, ty1, modulus, litter);
 }
 
 namespace {
@@ -734,8 +489,8 @@ bool scatter_ground_matches(unsigned char t, ScatterGround g)
 
 } // namespace
 
-void scatter_decor(GameWorld& w, int floor, int tx0, int ty0, int tx1,
-                   int ty1, int modulus, unsigned char decor_id,
+void scatter_decor(Draft& d, int storey, int tx0, int ty0, int tx1, int ty1,
+                   int modulus, unsigned char decor_id,
                    std::initializer_list<ScatterGround> grounds)
 {
     // Ambience only: a blocking id here could mine a route or a fall
@@ -747,7 +502,8 @@ void scatter_decor(GameWorld& w, int floor, int tx0, int ty0, int tx1,
                          "decor", decor_id));
         return;
     }
-    const PixieData& g = w.grid_for_floor(floor);
+    const GameWorld& level = d.stack.storey(storey);
+    const PixieData& g = level.grid;
     for (int y = ty0; y <= ty1; ++y)
         for (int x = tx0; x <= tx1; ++x)
         {
@@ -767,24 +523,20 @@ void scatter_decor(GameWorld& w, int floor, int tx0, int ty0, int tx1,
                 }
             if (!allowed)
                 continue;
-            const PixieData& dec = w.decor_for_floor(floor);
+            const PixieData& dec = level.decor;
             if (dec.valid() && x < dec.w && y < dec.h &&
                 dec.data[static_cast<std::size_t>(x + y * dec.w)] != DECOR_NONE)
                 continue; // hand-placed decor keeps its cell
-            if (cell_near_entity(w, floor, x, y, 0))
+            if (cell_near_entity(d, storey, x, y, 0))
                 continue; // no one spawns standing in the set dressing
-            paint_decor(w, floor, x, y, decor_id);
+            paint_decor(d, storey, x, y, decor_id);
         }
 }
 
-void save_level_files(GameWorld& world, int id, const char* title,
+void save_level_files(Draft& d, int id, const char* title,
                       const std::vector<std::string>& description,
-                      int par_value, int time_bonus_limit)
+                      int par_value, int time_bonus_limit, int type)
 {
-    world.title = title;
-    world.par_value = static_cast<short>(par_value);
-    world.time_bonus_limit = static_cast<short>(time_bonus_limit);
-
     // SAVE_ALL scoping: on every SAVE_ALL level the designed protectee —
     // and ONLY that walker — carries npc_flags bit 2 ("protected"). With
     // any flagged NPC placed, the engine watches ONLY flagged walkers, so
@@ -794,7 +546,7 @@ void save_level_files(GameWorld& world, int id, const char* title,
     // the flag, hand it to anyone else, or set the type on a level the
     // story bible does not allow to be SAVE_ALL.
     const char* protectee = save_all_protectee_name(id);
-    if ((world.type & SCEN_TYPE_SAVE_ALL) != 0)
+    if ((type & SCEN_TYPE_SAVE_ALL) != 0)
     {
         if (protectee == nullptr)
         {
@@ -805,17 +557,18 @@ void save_level_files(GameWorld& world, int id, const char* title,
         else
         {
             int flagged = 0;
-            for (auto& uptr : world.oblist)
-            {
-                walker* ob = uptr.get();
-                if (ob == nullptr || ob->query_order() != Order::Living)
-                    continue;
-                if (ob->stats()->name == protectee)
+            for (int s = 0; s < d.stack.storey_count(); ++s)
+                for (auto& uptr : d.stack.storey(s).oblist)
                 {
-                    ob->set_save_all_protected(true);
-                    ++flagged;
+                    walker* ob = uptr.get();
+                    if (ob == nullptr || ob->query_order() != Order::Living)
+                        continue;
+                    if (ob->stats()->name == protectee)
+                    {
+                        ob->set_save_all_protected(true);
+                        ++flagged;
+                    }
                 }
-            }
             if (flagged != 1)
                 fail(std::format("scen{}: a SAVE_ALL level must carry exactly "
                                  "one '{}' to protect, found {}", id,
@@ -828,70 +581,28 @@ void save_level_files(GameWorld& world, int id, const char* title,
                          "does not set SCEN_TYPE_SAVE_ALL", id, protectee));
     }
 
-    og::data::LevelFileMetadata metadata;
-    metadata.grid_file = std::format("scen{:04d}", id);
-    metadata.generated = true; // provenance mark: this scen is tool output
-    for (const std::string& line : description)
-        metadata.description.push_back(line);
-
-    const std::string user = get_user_path();
-    const std::string fss = user + std::format("temp/scen/scen{}.fss", id);
-    og::data::LevelFileIoError err = og::data::LevelFileIoError::None;
-    if (!og::data::save_level_scenario_file(world, fss, metadata, &err))
+    og::mapgen::StackHeader header;
+    header.title = title;
+    header.description = description;
+    header.type = static_cast<char>(type);
+    header.par_value = static_cast<short>(par_value);
+    header.time_bonus_limit = static_cast<short>(time_bonus_limit);
+    std::string error;
+    const std::unique_ptr<GameWorld> root =
+        og::mapgen::finish_stack(d.stack, id, header, &error);
+    if (root == nullptr)
     {
-        fail(std::format("failed to write {}", fss));
+        fail(error);
         return;
     }
-    // Floor 0 grid, then extra floors by derived name "{grid}_f{N}".
-    const std::string base = user + "temp/pix/" + metadata.grid_file;
-    if (!write_pixie_png((base + ".png").c_str(), world.grid))
-        fail(std::format("failed to write {}.png", base));
-    for (int f = 1; f < world.floor_count(); ++f)
-    {
-        const std::string p = std::format("{}_f{}.png", base, f);
-        if (!write_pixie_png(p.c_str(), world.grid_for_floor(f)))
-            fail(std::format("failed to write {}", p));
-    }
-    // Decor planes by derived name "{grid}_d{N}" (including floor 0), for
-    // exactly the floors the .fss payload flags as present: the writer's
-    // predicate is "valid plane with at least one nonzero byte", so an
-    // all-zero plane is treated as absent on both sides.
-    for (int f = 0; f < world.floor_count(); ++f)
-    {
-        const PixieData& dec = world.decor_for_floor(f);
-        if (!dec.valid())
-            continue;
-        const std::size_t cells =
-            static_cast<std::size_t>(dec.w) * static_cast<std::size_t>(dec.h);
-        bool nonzero = false;
-        for (std::size_t c = 0; c < cells && !nonzero; ++c)
-            nonzero = dec.data[c] != 0;
-        if (!nonzero)
-            continue;
-        const std::string p = std::format("{}_d{}.png", base, f);
-        if (!write_pixie_png(p.c_str(), dec))
-            fail(std::format("failed to write {}", p));
-    }
-    std::printf("longseason_mapgen: built %d '%s' (%d floors)\n", id, title,
-                world.floor_count());
+    std::printf("longseason_mapgen: built %d '%s' (%d level%s)\n", id, title,
+                og::mission::level_count(*root),
+                og::mission::level_count(*root) == 1 ? "" : "s");
 }
 
-void init_world(LevelRuntimeData& level, int floors, int tw, int th)
+void init_world(Draft& d, int storeys, int tw, int th)
 {
-    GameWorld& world = level.world();
-    world.grid = make_grid(tw, th, PIX_GRASS1);
-    world.pixmaxx = world.grid.w * GRID_SIZE;
-    world.pixmaxy = world.grid.h * GRID_SIZE;
-    world.mysmoother.set_target(world.grid);
-    if (floors > 1)
-    {
-        world.set_floor_count(floors);
-        for (int f = 1; f < floors; ++f)
-        {
-            world.grid_for_floor(f) = make_grid(tw, th, PIX_GRASS1);
-            world.smoother_for_floor(f).set_target(world.grid_for_floor(f));
-        }
-    }
+    og::mapgen::init_world(d.stack, storeys, tw, th);
 }
 
 namespace {
@@ -1019,44 +730,6 @@ std::string join_ids(const std::vector<int>& ids)
 // SCENARIO INFORMATION dialog budget (33 glyphs per briefing line).
 constexpr std::size_t kBriefingLineBudget = 33;
 
-// --- Reachability audit. -----------------------------------------------------
-// Multi-floor A* path-state encoding (walker_pathing.cpp's MAKE_STATE).
-PathState make_path_state(int x, int y, int floor)
-{
-    return reinterpret_cast<PathState>(
-        static_cast<intptr_t>(floor) * FLOOR_STRIDE +
-        static_cast<intptr_t>(y / GRID_SIZE) * MAP_WIDTH + (x / GRID_SIZE));
-}
-
-// DELIBERATELY ground-unreachable placements, matched by (level, floor,
-// tile). Flyers are already exempt (ghosts hover over water, meres and air
-// pits by design); everything ELSE a ground probe cannot reach from the
-// lead start marker fails the build unless it is listed here with a reason.
-struct ReachabilityException
-{
-    int id;
-    int floor;
-    int tx;
-    int ty;
-};
-const std::vector<ReachabilityException>& reachability_exceptions()
-{
-    static const std::vector<ReachabilityException> exceptions = {
-        // (none: every ground living and generator in the shipped package
-        //  must be reachable — the kill-all contracts demand it, and the
-        //  CAN_EXIT levels promise the player no foe is sealed away.)
-    };
-    return exceptions;
-}
-
-bool reachability_exception_allowed(int id, int floor, int tx, int ty)
-{
-    for (const ReachabilityException& e : reachability_exceptions())
-        if (e.id == id && e.floor == floor && e.tx == tx && e.ty == ty)
-            return true;
-    return false;
-}
-
 void self_check_level(const ExpectedLevel& ex, const std::set<int>& registered)
 {
     LevelRuntimeData level(ex.id, true, &headless_level_data_hooks());
@@ -1066,30 +739,38 @@ void self_check_level(const ExpectedLevel& ex, const std::set<int>& registered)
         return;
     }
     GameWorld& world = level.world();
-    if (world.floor_count() != ex.floors)
-        fail(std::format("self-check scen{}: floor_count {} != expected {}",
-                         ex.id, world.floor_count(), ex.floors));
+    std::vector<int> levels;
+    for (int i = 0; i < og::mission::level_count(world); ++i)
+        levels.push_back(og::mission::level_at(world, i)->id);
+    if (levels != ex.levels)
+        fail(std::format("self-check scen{}: the mission holds levels [{}], "
+                         "expected [{}]", ex.id, join_ids(levels),
+                         join_ids(ex.levels)));
     if (world.title != ex.title)
         fail(std::format("self-check scen{}: title '{}' != '{}'", ex.id,
                          world.title, ex.title));
-    // Every floor grid must have loaded (extra-floor PNGs round-tripped).
-    for (int f = 0; f < world.floor_count(); ++f)
-        if (!world.grid_for_floor(f).valid())
-            fail(std::format("self-check scen{}: floor {} grid invalid", ex.id, f));
 
-    // Decor plane audit (BASE + DECOR layering, .fss v11): planes that
-    // round-tripped must match their floor grid's dims, carry only known
-    // decor ids, and never sit over air / Z-stair / void bases.
-    for (int f = 0; f < world.floor_count(); ++f)
+    // Decor plane audit (BASE + DECOR layering, .fss v11): every level's
+    // grid round-tripped, and a decor plane that round-tripped must match
+    // its level's grid dims, carry only known decor ids, and never sit over
+    // air / stair / void bases.
+    for (int i = 0; i < og::mission::level_count(world); ++i)
     {
-        const PixieData& dec = world.decor_for_floor(f);
+        const GameWorld& lv = *og::mission::level_at(world, i);
+        const PixieData& g = lv.grid;
+        if (!g.valid())
+        {
+            fail(std::format("self-check scen{}: level {} grid invalid", ex.id,
+                             lv.id));
+            continue;
+        }
+        const PixieData& dec = lv.decor;
         if (!dec.valid())
             continue;
-        const PixieData& g = world.grid_for_floor(f);
-        if (!g.valid() || dec.w != g.w || dec.h != g.h)
+        if (dec.w != g.w || dec.h != g.h)
         {
-            fail(std::format("self-check scen{}: floor {} decor plane dims "
-                             "mismatch", ex.id, f));
+            fail(std::format("self-check scen{}: level {} decor plane dims "
+                             "mismatch", ex.id, lv.id));
             continue;
         }
         for (int ty = 0; ty < dec.h; ++ty)
@@ -1097,17 +778,17 @@ void self_check_level(const ExpectedLevel& ex, const std::set<int>& registered)
             {
                 const unsigned char d = dec.data[static_cast<std::size_t>(tx + ty * dec.w)];
                 if (d >= DECOR_MAX)
-                    fail(std::format("self-check scen{}: floor {} cell "
+                    fail(std::format("self-check scen{}: level {} cell "
                                      "({}, {}) decor id {} out of range",
-                                     ex.id, f, tx, ty, d));
+                                     ex.id, lv.id, tx, ty, d));
                 const unsigned char base = g.data[static_cast<std::size_t>(tx + ty * g.w)];
                 if (d != DECOR_NONE &&
                     (base == PIX_AIR || base == PIX_ZSTAIR_UP ||
                      base == PIX_ZSTAIR_DOWN || base == PIX_VOID1))
                 {
-                    fail(std::format("self-check scen{}: floor {} cell "
+                    fail(std::format("self-check scen{}: level {} cell "
                                      "({}, {}) decor {} over air/stair/void",
-                                     ex.id, f, tx, ty, d));
+                                     ex.id, lv.id, tx, ty, d));
                 }
             }
     }
@@ -1118,9 +799,10 @@ void self_check_level(const ExpectedLevel& ex, const std::set<int>& registered)
                              "the {}-char budget", ex.id, line,
                              kBriefingLineBudget));
 
-    // Army audit: exact per-team living/generator/marker counts, the v10
-    // per-NPC extras round-trip, and the seeded armies must leave headroom
-    // under the engine's living cap.
+    // Army audit, over every level of the mission: exact per-team
+    // living/generator/marker counts, the v10 per-NPC extras round-trip,
+    // and the seeded armies must leave headroom under the engine's living
+    // cap.
     int livings[MAX_TEAM + 1] = {};
     int generators[MAX_TEAM + 1] = {};
     int total_livings = 0;
@@ -1130,11 +812,8 @@ void self_check_level(const ExpectedLevel& ex, const std::set<int>& registered)
     int protected_walkers = 0;
     bool protected_is_designed = true;
     const char* designed_protectee = save_all_protectee_name(ex.id);
-    for (const auto& uptr : world.oblist)
-    {
-        walker* ob = uptr.get();
-        if (ob == nullptr)
-            continue;
+    og::mission::for_each_object(world, [&](walker& w) {
+        walker* ob = &w;
         if (ob->spawn_delay() > 0)
             ++delayed;
         if (ob->specials_disabled())
@@ -1163,7 +842,7 @@ void self_check_level(const ExpectedLevel& ex, const std::set<int>& registered)
         }
         const int team = ob->team_num();
         if (team < 0 || team > MAX_TEAM)
-            continue;
+            return;
         if (ob->query_order() == Order::Living)
         {
             ++livings[team];
@@ -1174,7 +853,7 @@ void self_check_level(const ExpectedLevel& ex, const std::set<int>& registered)
         else if (ob->query_order() == Order::Special &&
                  ob->family() == FAMILY_RESERVED_TEAM && team == 0)
             ++starts;
-    }
+    });
     if (starts != ex.start_markers)
         fail(std::format("self-check scen{}: {} start markers, expected {}",
                          ex.id, starts, ex.start_markers));
@@ -1214,19 +893,21 @@ void self_check_level(const ExpectedLevel& ex, const std::set<int>& registered)
                          protected_is_designed, expected_protected,
                          expected_protected == 1 ? "SAVE_ALL" : "non-SAVE_ALL"));
 
-    // Exit audit: the authored destination set must match the design graph
-    // exactly, and every destination must exist in the package (warn-only
-    // for planned-but-not-yet-built levels until the final integrate phase).
+    // Exit audit: the authored destination set, over every level of the
+    // mission, must match the design graph exactly, and every destination
+    // must exist in the package (warn-only for planned-but-not-yet-built
+    // levels until the final integrate phase).
     std::vector<int> destinations;
-    for (const auto& uptr : world.fxlist)
-    {
-        walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Treasure &&
-            ob->family() == FAMILY_EXIT)
+    for (int i = 0; i < og::mission::level_count(world); ++i)
+        for (const auto& uptr : og::mission::level_at(world, i)->fxlist)
         {
-            destinations.push_back(static_cast<int>(ob->stats()->level()));
+            walker* ob = uptr.get();
+            if (ob != nullptr && ob->query_order() == Order::Treasure &&
+                ob->family() == FAMILY_EXIT)
+            {
+                destinations.push_back(static_cast<int>(ob->stats()->level()));
+            }
         }
-    }
     std::vector<int> expected_dests = ex.exit_destinations;
     std::sort(destinations.begin(), destinations.end());
     std::sort(expected_dests.begin(), expected_dests.end());
@@ -1250,233 +931,25 @@ void self_check_level(const ExpectedLevel& ex, const std::set<int>& registered)
         }
     }
 
-    // Stair audit: each floor boundary reachable through at least one
-    // vertically-aligned UP/DOWN pair.
-    if (ex.stairs_every_boundary)
-    {
-        for (int f = 0; f + 1 < world.floor_count(); ++f)
-        {
-            const PixieData& lo = world.grid_for_floor(f);
-            const PixieData& hi = world.grid_for_floor(f + 1);
-            int pairs = 0;
-            const int cells = lo.w * lo.h;
-            for (int i = 0; i < cells; ++i)
-                if (lo.data[static_cast<std::size_t>(i)] == PIX_ZSTAIR_UP && hi.data[static_cast<std::size_t>(i)] == PIX_ZSTAIR_DOWN)
-                    ++pairs;
-            if (pairs < 1)
-                fail(std::format("self-check scen{}: no aligned stair pair on "
-                                 "floor boundary {}<->{}", ex.id, f, f + 1));
-        }
-    }
-
-    // Fall-line audit: any AIR cell a ground walker can actually step into
-    // — 8-adjacent to a standable cell of the SAME floor — must land its
-    // faller cleanly. Chase the column down through stacked AIR; the
-    // landing cell must be standable (base AND decor): never a wall top,
-    // water, lava or blocking decor. Falling past floor 0 is a pit death,
-    // a designed mechanic, and stays legal. The engine's landing nudge can
-    // rescue a blocked landing, but no level may RELY on the nudge.
-    //
-    // Fall-DEPTH audit (fall damage, docs/z-axis-design.md): the same walk
-    // now also measures each designed fall line's depth in stories (entry
-    // floor minus landing floor). Report-only for the per-level max and the
-    // >= 2-story count (those lines now cost HP — each gets a design
-    // ruling: optional-shortcut keeps, mandatory-path reroutes); a line
-    // deeper than 4 stories (the 50%-cap knee) is a self-check failure.
-    // Generation is untouched: committed .glads stay byte-identical.
-    int max_fall_depth = 0;
-    int damaging_fall_lines = 0;
-    for (int f = 1; f < world.floor_count(); ++f)
-    {
-        const PixieData& g = world.grid_for_floor(f);
-        if (!g.valid())
-            continue;
-        for (int ty = 0; ty < g.h; ++ty)
-        {
-            for (int tx = 0; tx < g.w; ++tx)
-            {
-                if (g.data[static_cast<std::size_t>(tx + ty * g.w)] != PIX_AIR)
-                    continue;
-                bool fall_entry = false;
-                for (int dy = -1; dy <= 1 && !fall_entry; ++dy)
-                    for (int dx = -1; dx <= 1 && !fall_entry; ++dx)
-                        if ((dx != 0 || dy != 0) &&
-                            cell_standable(world, f, tx + dx, ty + dy))
-                            fall_entry = true;
-                if (!fall_entry)
-                    continue; // open sky no walker can step into
-                int lf = f - 1;
-                while (lf > 0 &&
-                       world.grid_for_floor(lf).data[static_cast<std::size_t>(tx + ty * world.grid_for_floor(lf).w)] == PIX_AIR)
-                    --lf;
-                if (world.grid_for_floor(lf).data[static_cast<std::size_t>(tx + ty * world.grid_for_floor(lf).w)] == PIX_AIR)
-                    continue; // fell past floor 0: pit death by design
-                if (!cell_standable(world, lf, tx, ty))
-                {
-                    fail(std::format(
-                        "self-check scen{}: fall line at tile ({}, {}) floor "
-                        "{} lands on impassable ground of floor {} (the level "
-                        "must not rely on the engine's landing nudge)",
-                        ex.id, tx, ty, f, lf));
-                }
-                const int depth = f - lf;
-                max_fall_depth = std::max(max_fall_depth, depth);
-                if (depth >= 2)
-                    ++damaging_fall_lines;
-                if (depth > 4)
-                {
-                    fail(std::format(
-                        "self-check scen{}: fall line at tile ({}, {}) floor "
-                        "{} drops {} stories to floor {} — deeper than the "
-                        "4-story fall-damage cap knee (reroute or shallow "
-                        "the shaft)", ex.id, tx, ty, f, depth, lf));
-                }
-            }
-        }
-    }
-    if (world.floor_count() > 1)
-    {
-        std::printf("longseason_mapgen: scen%d fall-depth: max %d stories, "
-                    "%d damaging (>=2-story) fall line(s)\n",
-                    ex.id, max_fall_depth, damaging_fall_lines);
-    }
-
-    // Footing audit: every authored entity stands on a tile of its own floor
-    // that its own footprint can occupy, and no ground troop spawns over air.
-    auto check_footing = [&](walker* ob)
-    {
-        if (ob == nullptr)
-            return;
-        if (!world.query_grid_passable(static_cast<float>(ob->xpos()),
-                                       static_cast<float>(ob->ypos()), ob,
-                                       ob->floor()))
-        {
-            fail(std::format(
-                "self-check scen{}: order {} family {} at tile ({}, {}) floor "
-                "{} stands on impassable ground", ex.id,
-                static_cast<int>(ob->query_order()),
-                static_cast<int>(ob->family()),
-                ob->xpos() / GRID_SIZE, ob->ypos() / GRID_SIZE, ob->floor()));
-        }
-        if (ob->query_order() == Order::Living &&
-            !ob->stats()->query_bit_flags(BIT_FLYING))
-        {
-            const PixieData& g = world.grid_for_floor(ob->floor());
-            const int tx = (ob->xpos() + ob->sizex() / 2) / GRID_SIZE;
-            const int ty = (ob->ypos() + ob->sizey() / 2) / GRID_SIZE;
-            if (tx >= 0 && ty >= 0 && tx < g.w && ty < g.h &&
-                g.data[static_cast<std::size_t>(tx + ty * g.w)] == PIX_AIR)
-            {
-                fail(std::format(
-                    "self-check scen{}: ground unit family {} at tile ({}, {}) "
-                    "floor {} spawns over air", ex.id,
-                    static_cast<int>(ob->family()), tx, ty, ob->floor()));
-            }
-            // No ground footprint on BlocksGround decor: the scatter keeps
-            // entity clearance and hand-placed decor must not pin troops.
-            const PixieData& dec = world.decor_for_floor(ob->floor());
-            if (dec.valid() && tx >= 0 && ty >= 0 && tx < dec.w &&
-                ty < dec.h)
-            {
-                const unsigned char d = dec.data[static_cast<std::size_t>(tx + ty * dec.w)];
-                if (d < DECOR_MAX &&
-                    kDecorRegistry[d].pass == DecorPassability::BlocksGround)
-                {
-                    fail(std::format(
-                        "self-check scen{}: ground unit family {} at tile "
-                        "({}, {}) floor {} spawns on blocking decor {}",
-                        ex.id, static_cast<int>(ob->family()), tx, ty,
-                        ob->floor(), d));
-                }
-            }
-        }
-    };
-    for (const auto& uptr : world.oblist)
-        check_footing(uptr.get());
-    for (const auto& uptr : world.fxlist)
-        check_footing(uptr.get());
-
-    // Reachability audit: every living and every generator must be
-    // A*-reachable from the crew's lead start marker by a ground probe,
-    // respecting passability, air holes, lava and Z-stairs. Kill-all
-    // contracts demand the player can close with every foe; the allowlist
-    // above is the only escape hatch for deliberate exceptions.
-    walker* lead = nullptr;
-    for (const auto& uptr : world.oblist)
-    {
-        walker* ob = uptr.get();
-        if (ob != nullptr && ob->query_order() == Order::Special &&
-            ob->family() == FAMILY_RESERVED_TEAM && ob->team_num() == 0)
-        {
-            lead = ob;
-            break;
-        }
-    }
-    if (lead == nullptr || current_game == nullptr ||
-        world.myobmap == nullptr)
-    {
-        fail(std::format("self-check scen{}: reachability audit needs a lead "
-                         "start marker, a gameplay context and an obmap",
-                         ex.id));
-        return;
-    }
-    GameWorld* const prev_world = current_game->world;
-    current_game->world = &world;
-    // A ground probe on the lead marker; removed from the obmap so it
-    // never self-blocks a solve.
-    walker* probe = world.add_ob(Order::Living, FAMILY_SOLDIER);
-    if (probe == nullptr)
-    {
-        fail(std::format("self-check scen{}: could not seed the reachability "
-                         "probe", ex.id));
-        current_game->world = prev_world;
-        return;
-    }
-    probe->set_team_num(0);
-    probe->set_real_team_num(0);
-    probe->set_floor(lead->floor());
-    probe->setxy(lead->xpos(), lead->ypos());
-    (void)world.myobmap->remove(probe);
-    GameplayPathfindingState* pathing = ensure_pathfinding_state(*current_game);
-    const PathState start =
-        make_path_state(probe->xpos(), probe->ypos(), probe->floor());
-    for (const auto& uptr : world.oblist)
-    {
-        walker* ob = uptr.get();
-        if (ob == nullptr || ob == probe)
-            continue;
-        const Order order = ob->query_order();
-        if (order != Order::Living && order != Order::Generator)
-            continue;
-        if (order == Order::Living &&
-            ob->stats()->query_bit_flags(BIT_FLYING))
-        {
-            continue; // flyers cross lava/water/pits by design
-        }
-        const int tx = ob->xpos() / GRID_SIZE;
-        const int ty = ob->ypos() / GRID_SIZE;
-        if (reachability_exception_allowed(ex.id, ob->floor(), tx, ty))
-            continue;
-        const PathState goal =
-            make_path_state(ob->xpos(), ob->ypos(), ob->floor());
-        if (goal == start)
-            continue;
-        std::vector<PathState> path;
-        float total_cost = 0.0f;
-        pathing->solve_for_point(probe, static_cast<short>(ob->xpos()),
-                                 static_cast<short>(ob->ypos()), start, goal,
-                                 path, total_cost);
-        if (path.empty())
-        {
-            fail(std::format(
-                "self-check scen{}: order {} family {} at tile ({}, {}) "
-                "floor {} is unreachable from the lead start marker "
-                "(fix the map or add a reachability-allowlist entry)",
-                ex.id, static_cast<int>(order),
-                static_cast<int>(ob->family()), tx, ty, ob->floor()));
-        }
-    }
-    current_game->world = prev_world;
+    // The shared level audits, over the whole mission: each stack link
+    // crossed by at least one aligned UP/DOWN pair and no stair sealed by an
+    // immobile post; every AIR cell a ground walker can step into lands its
+    // faller standing, at most four stories down (a fall past the bottom
+    // level is a pit death, a designed mechanic); every authored entity
+    // stands on ground its own footprint can occupy; and every ground
+    // living, generator and exit is A*-reachable from the crew's lead start
+    // marker, through the stairs (kill-all contracts demand the player can
+    // close with every foe — there is no allowlist).
+    std::vector<std::string> errors =
+        og::mapgen::audit_stairs(world, ex.stairs_every_boundary);
+    for (std::string& e : og::mapgen::audit_fall_lines(world))
+        errors.push_back(std::move(e));
+    for (std::string& e : og::mapgen::audit_footing(world))
+        errors.push_back(std::move(e));
+    for (std::string& e : og::mapgen::audit_reachability(world))
+        errors.push_back(std::move(e));
+    for (const std::string& e : errors)
+        fail(std::format("self-check scen{}: {}", ex.id, e));
 }
 
 // Kettle's Book (packs/longseason.ledger) must actually register and
