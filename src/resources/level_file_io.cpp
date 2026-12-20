@@ -16,6 +16,7 @@
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mission_routes.h>
+#include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/pixie_data.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/game_world.h>
@@ -36,6 +37,7 @@ bool write_pixie_png(const char* filepath, const PixieData& data);
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>

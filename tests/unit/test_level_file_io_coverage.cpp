@@ -7,6 +7,7 @@
 #include <openglad/core/constants.h>
 #include <openglad/core/order.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/pixie_data.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/resources/filesystem.h>
@@ -438,8 +439,10 @@ TEST_F(LevelFileIoCoverage,
     }
     EXPECT_EQ("lfbase", metadata.grid_file);
     ASSERT_TRUE(world.grid.valid());
-    ASSERT_EQ(2, world.floor_count());
-    EXPECT_FALSE(world.grid_for_floor(1).valid())
+    // An old file of two floors is a mission of two levels; the upper one's
+    // grid is missing.
+    ASSERT_EQ(2, og::mission::level_count(world));
+    EXPECT_FALSE(og::mission::level_at(world, 1)->grid.valid())
         << "the editor bridge keeps a declared-but-missing floor repairable";
 }
 

@@ -46,7 +46,14 @@ enum class LevelFileIoError {
 
 // Reads one level file into `world` (cleared first) and never opens another
 // level's file. A version-12 file carries the level's two stack links
-// (docs/multi-level-design.md 3.1).
+// (docs/multi-level-design.md 3.1). An old file of several floors (version 10
+// or 11) is read as a mission of one level per floor, built in `world`
+// (docs/multi-level-design.md 3.4): the entry level is the floor with the
+// most team-0 start markers (the lowest on a tie, floor 0 with none) and
+// keeps `world`'s number; the others, bottom to top, are interior levels
+// 32000, 32001, ... (kImportedInteriorLevelFirst), each joined to its
+// neighbours with offset 0. Such a file with more than 17 floors does not
+// load, nor does one read into a level of another world's mission.
 bool load_level(const std::string& path,
                 GameWorld& world,
                 LevelFileMetadata& metadata,
@@ -90,7 +97,9 @@ struct MissionLoadReport {
     int level_id = 0;
     int target_id = 0;
     // The file metadata of every level but the entry, in mission index order:
-    // level i's is at [i - 1].
+    // level i's is at [i - 1]. A level made from a floor of an old file of
+    // several floors has no file of its own: its metadata names only its
+    // grid, by its level number (level_grid_name), and the file's provenance.
     std::vector<LevelFileMetadata> member_metadata;
     std::vector<DroppedMissionLink> dropped;
 };
@@ -106,7 +115,11 @@ struct MissionLoadReport {
 // Then every stack link must agree with its other end, and the arrival spot
 // of every level is noted (og::mission::note_arrival_spots: its first team-0
 // start marker, before any team takes it). A level with no link and no pad
-// into a mission stays a lone world (no mission object).
+// into a mission stays a lone world (no mission object). An entry file of
+// several floors arrives as a mission already (load_level), whose levels are
+// walked like any other. No file is opened for a number of the import band
+// (32000-32015): a stack link to one that is not in the mission names a
+// missing level, and a pad to one leads out of the mission.
 // While a level's file is read, the installed gameplay context (if any)
 // points at that level; it is restored on return. On failure `root` is
 // cleared (no mission, no content) and `report` says why.

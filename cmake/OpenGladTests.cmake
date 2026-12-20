@@ -1323,6 +1323,7 @@ og_add_unit_group(og_unit_data NO_DEFAULT_TEST FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_decor_format.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_level_file_io_coverage.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_files.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_import.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_migrated_campaigns.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_gladiator_levels.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_special_art.cpp
@@ -1335,9 +1336,13 @@ add_dependencies(og_unit_data check_ability_icons)
 # test_builtin_archives byte-compares every staged-archive member
 # against the committed campaign source trees (one root per
 # campaign — packs/ subtrees included); test_modes_levels reads the
-# modes pack sources for its manifest checks.
+# modes pack sources for its manifest checks. test_mission_import reads
+# the old writer's level files of several floors and the scenario
+# fuzzer's seed of two floors.
 target_compile_definitions(og_unit_data PRIVATE
     OG_CAMPAIGNS_SOURCE_DIR="${CMAKE_SOURCE_DIR}/campaigns"
+    OG_OLD_FLOORS_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/old_floors"
+    OG_FUZZ_SCENARIO_CORPUS_DIR="${CMAKE_SOURCE_DIR}/tests/fuzz/corpus/scenario"
 )
 
 # The Company Fire pack (campaigns/westlands/packs/westlands.fire): the
