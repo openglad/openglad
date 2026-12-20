@@ -10993,7 +10993,8 @@ void midgame_one_hero_teardown(screen* game_screen)
 // Breaks: resolve_control_from_entity_id looking in the display's entry
 // level only (the pane loses its walker); place_stock_seat_walker ringing
 // the entry level's teammates only (the add is refused); the anchor tried in
-// the entry level (the joiner lands in the wrong level).
+// the entry level (the joiner lands in the wrong level); average_team_level
+// counting the entry level's walkers only (the joiner is level 1).
 TEST(GameLoop, a_local_mission_follows_its_hero_to_another_level_and_seats_joiners_there)
 {
     screen* const game_screen = og::runtime::current_session->myscreen_;
@@ -11055,6 +11056,10 @@ TEST(GameLoop, a_local_mission_follows_its_hero_to_another_level_and_seats_joine
         return og::mission::find_object(
             server_world, [user](const walker& w) { return w.user() == user; });
     };
+    // The team's level, which a stock joiner is matched to, is counted over
+    // every level: here the hero alone, upstairs.
+    ASSERT_NE(nullptr, hero->stats());
+    hero->stats()->set_level(6);
 
     trace_clear();
     ASSERT_TRUE(og::runtime::local_transport_shadow_add_local_player(session))
@@ -11066,6 +11071,9 @@ TEST(GameLoop, a_local_mission_follows_its_hero_to_another_level_and_seats_joine
     EXPECT_LE(std::abs(beside->xpos() - hero->xpos()), 3 * GRID_SIZE);
     EXPECT_LE(std::abs(beside->ypos() - hero->ypos()), 3 * GRID_SIZE);
     EXPECT_EQ(1, static_cast<int>(beside->spawn_floor())) << "its home is that level";
+    ASSERT_NE(nullptr, beside->stats());
+    EXPECT_EQ(6, static_cast<int>(beside->stats()->level()))
+        << "matched to the team's level, counted in every level";
     ASSERT_NE(nullptr, server_level.myobmap);
     EXPECT_NE(server_level.myobmap->walker_to_pos.end(),
               server_level.myobmap->walker_to_pos.find(beside));
