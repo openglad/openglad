@@ -1878,31 +1878,6 @@ bool GameWorld::clear_sight_line(const walker* from, const walker* to)
     return true;
 }
 
-void GameWorld::set_floor_count(int count)
-{
-    // rule: A level always has at least one floor; asking for fewer clamps to one, and shrinking
-    //   drops the upper floors' grids.
-    // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
-    // tests: WalkerSpecialsUnit.teleport_reaches_all_floors_on_multifloor_levels
-    // tests: ZAxis.collision_is_floor_separated
-    // tests: SemWorld.shrinking_the_floor_count_drops_the_upper_floors
-    if (count < 1)
-        count = 1;
-    reach_maps.note_terrain(); const std::size_t extra = static_cast<std::size_t>(count - 1);
-    if (extra < extra_floors_.size())
-    {
-        extra_floors_.resize(extra);
-        return;
-    }
-    // plumbing: grow extra floors; see above
-    while (extra_floors_.size() < extra)
-    {
-        ExtraFloor new_floor;
-        new_floor.floor_smoother.set_rng(&rng_);
-        extra_floors_.push_back(std::move(new_floor));
-    }
-}
-
 walker* GameWorld::find_near_foe(walker* ob)
 {
     // plumbing: null searcher -> nullptr + log
@@ -4167,4 +4142,34 @@ void GameWorld::renumber_entities()
     }
     rebuild_id_index();
     clear_removed_entity_ids();
+}
+
+// The one list of a level's own content that a carry of a loaded level takes
+// (game_world.h). Appended at EOF so the parity canary pins above never shift.
+void GameWorld::take_level_content_from(GameWorld& source)
+{
+    title = std::move(source.title);
+    type = source.type;
+    par_value = source.par_value;
+    time_bonus_limit = source.time_bonus_limit;
+    below_link = source.below_link;
+    above_link = source.above_link;
+    move_entities_from(source);
+    living_count = source.living_count;
+    grid = std::move(source.grid);
+    // The decor plane rides along with its grid (this world's was released
+    // with its grid).
+    decor = std::move(source.decor);
+    pixmaxx = source.pixmaxx;
+    pixmaxy = source.pixmaxy;
+    myobmap = std::move(source.myobmap);
+    // Re-bind BOTH borrowed pointers of the smoother to this world. The span
+    // must follow the moved buffer, and the RNG must follow the OWNER: the
+    // source is a scratch world of the load that dies the moment its caller
+    // returns. Same borrowed-pointer bug as the stale grid target in issue
+    // #12, one member over.
+    rebind_smoothers();
+    // The other levels of the source's mission come along last, once this
+    // world holds its services, bindings and settings: each is handed them.
+    og::mission::carry_mission(source, *this);
 }

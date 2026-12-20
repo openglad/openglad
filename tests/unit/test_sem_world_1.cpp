@@ -199,11 +199,10 @@ TEST(SemWorld, a_floor_index_outside_the_stacked_floors_reads_floor_zero)
             << "out-of-range floor " << floor << ": smoother falls back";
     }
     // Control: inside the stack each floor has its own buffers.
-    EXPECT_EQ(&world.extra_floors_[0].grid, &world.grid_for_floor(1));
-    EXPECT_EQ(&world.extra_floors_[1].grid, &world.grid_for_floor(2));
-    EXPECT_EQ(&world.extra_floors_[1].decor, &world.decor_for_floor(2));
-    EXPECT_EQ(&world.extra_floors_[0].floor_smoother,
-              &world.smoother_for_floor(1));
+    EXPECT_NE(&world.grid, &world.grid_for_floor(1));
+    EXPECT_NE(&world.grid, &world.grid_for_floor(2));
+    EXPECT_NE(&world.decor, &world.decor_for_floor(2));
+    EXPECT_NE(&world.mysmoother, &world.smoother_for_floor(1));
 }
 
 // game_world.h:282. A decor byte past the registry (a hostile or

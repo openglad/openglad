@@ -600,29 +600,48 @@ TEST_F(MissionFiles, a_version_12_level_round_trips_and_its_objects_have_no_floo
     EXPECT_EQ(once, save_bytes(second.world(), "mf_twice.fss", metadata.grid_file));
 }
 
-TEST_F(MissionFiles, a_level_of_several_floors_is_saved_without_its_links)
+// An old file of two floors (a version-10 file whose floor count is 2, with
+// its "{grid}_f1" plane) loads as a mission of two levels; its entry level
+// saves as one level: a floor count of 1, no "_f1" plane, and its stack link
+// to the other floor's level (a number of the import band) written as none.
+TEST_F(MissionFiles, a_level_that_was_several_floors_is_saved_as_one_level_without_them)
 {
-    TestGameWorld tw(9721);
-    GameWorld& w = tw.world();
-    w.set_floor_count(2);
-    PixieData& upper = w.grid_for_floor(1);
-    upper.frames = 1;
-    upper.w = w.grid.w;
-    upper.h = w.grid.h;
-    const std::size_t cells = static_cast<std::size_t>(upper.w) * static_cast<std::size_t>(upper.h);
-    upper.data = std::make_unique<unsigned char[]>(cells);
-    std::fill(upper.data.get(), upper.data.get() + cells, static_cast<unsigned char>(PIX_GRASS1));
-    w.smoother_for_floor(1).set_target(upper);
-    w.below_link = {9722, 1, 1};
+    std::vector<std::uint8_t> old_file;
+    {
+        TestGameWorld tw(9721);
+        walker* guard = tw.world().add_ob(Order::Living, FAMILY_SOLDIER);
+        ASSERT_NE(nullptr, guard);
+        guard->set_team_num(1);
+        guard->setxy(64, 64);
+        guard->set_guard_hold_post(true);
+        old_file = save_bytes(tw.world(), "scen9721.fss", "mf9721");
+    }
+    ASSERT_GT(old_file.size(), 4u);
+    ASSERT_EQ(10, old_file[3]);
+    ASSERT_EQ(1, old_file.back());
+    old_file.back() = 2;
+    ASSERT_TRUE(write_bytes("scen9721.fss", old_file));
+    const std::vector<std::uint8_t> grid = og::resources::read_file("temp/pix/mf9721.png");
+    ASSERT_FALSE(grid.empty());
+    ASSERT_TRUE(og::resources::write_file("temp/pix/mf9721_f1.png", grid.data(), grid.size()));
 
-    const std::vector<std::uint8_t> bytes = save_bytes(w, "scen9721.fss", "mf9721");
-    ASSERT_FALSE(bytes.empty());
-    EXPECT_EQ(10, bytes[3]);
-    GameWorld loaded(0);
+    TestGameWorld loaded(9721);
     LevelFileMetadata metadata;
-    ASSERT_TRUE(og::data::load_level("scen9721.fss", loaded, metadata));
-    EXPECT_EQ(2, loaded.floor_count());
-    EXPECT_FALSE(loaded.below_link.present());
+    ASSERT_TRUE(og::data::load_level("scen9721.fss", loaded.world(), metadata));
+    ASSERT_EQ(2, og::mission::level_count(loaded.world()));
+    EXPECT_EQ("32000:0:0", text(loaded.world().above_link));
+
+    remove_saved_grids("mf9722");
+    const std::vector<std::uint8_t> bytes = save_bytes(loaded.world(), "scen9722.fss", "mf9722");
+    ASSERT_FALSE(bytes.empty());
+    EXPECT_EQ(10, bytes[3]) << "its guard's hold-post bit, and no link";
+    EXPECT_EQ(1, bytes.back()) << "a floor count of 1";
+    EXPECT_TRUE(og::resources::exists("temp/pix/mf9722.png"));
+    EXPECT_FALSE(og::resources::exists("temp/pix/mf9722_f1.png"));
+    TestGameWorld again(9722);
+    ASSERT_TRUE(og::data::load_level("scen9722.fss", again.world(), metadata));
+    EXPECT_EQ(nullptr, again.world().mission());
+    EXPECT_EQ(1u, again.world().oblist.size());
 }
 
 TEST_F(MissionFiles, the_grid_name_of_a_level_is_scen_and_four_digits_then_lv_and_five)

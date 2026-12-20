@@ -43,13 +43,16 @@ nix develop .#ci-fuzz --command build/ci-fuzz/fuzz_scenario --generate-seeds bui
 nix develop .#ci-fuzz --command build/ci-fuzz/fuzz_savefile --generate-seeds build/seeds/savefile
 ```
 
-Scenario seeds cover the writer's v9, v10 multi-floor, v11 decor and v12
-stack-link formats;
+Scenario seeds cover the writer's v9, v10 placed-walker extras, v11 decor and
+v12 stack-link formats;
 save seeds use v21 with empty and populated companies. Generation checks that
 the production reader accepts the generated files and reaches the intended
-roster/entity/floor/decor fields. The committed legacy files under `corpus/`
+roster/entity/decor/link fields. The committed legacy files under `corpus/`
 may be malformed; retaining them exercises rejection paths and does not make
-them evidence of successful deep parsing. `corpus/scenario/v3_treasure_reorder.fss`
+them evidence of successful deep parsing. `corpus/scenario/v10_two_floors.fss`
+is a level of two floors as the writer wrote one before levels became missions
+(docs/multi-level-design.md 3.4): the reader loads it as a mission of two
+levels, and the writer saves its entry level as one plain level. `corpus/scenario/v3_treasure_reorder.fss`
 is a reproducer the nightly run of 2026-12-12 wrote: a version-3 level the
 reader accepts, whose second save put its treasures in another place until the
 version-3 reader filed a treasure in the effects list like every other format.

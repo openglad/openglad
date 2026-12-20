@@ -101,7 +101,7 @@ class walker : public og::sim::SimEntity
 			short move(short x, short y);
 			void worldmove(float x, float y);
 			// Z-axis / multi-floor (no-ops / cheap on single-floor levels):
-			void change_floor(short new_floor); // relocate to a stacked floor + re-bucket in obmap
+			void change_floor(short /*new_floor*/) {}  // floor shim: delete with its last caller
 			void apply_z_motion();              // per-tick fall-through-air / Z-stair transition
 			// A level of a mission with a stack link (og::mission, mission_exits.cpp): the exit
 			// tile under the walker's centre queues its move to the level above or below, and

@@ -31,19 +31,14 @@ void seeds(const std::filesystem::path& directory)
     for (int version : {9, 10, 11, 12}) {
         og::fuzz::Input input;
         auto& world = *input.world;
-        // Version 12 is one level of a mission: one floor, its stack links
-        // and the interior mark.
-        const int floors = (version == 10 || version == 11) ? 2 : 1;
+        // A level is one floor: the writer writes no other. Version 12 adds
+        // its stack links and the interior mark. (An old file of two floors,
+        // corpus/scenario/v10_two_floors.fss, loads as a mission of two
+        // levels.)
         world.grid = plane(PIX_GRASS1);
         world.title = "Fuzz scenario";
-        world.set_floor_count(floors);
-        if (floors == 2)
-            world.grid_for_floor(1) = plane(PIX_GRASS1);
-        if (version >= 11) {
+        if (version >= 11)
             world.decor = plane(DECOR_SHRUB);
-            if (floors == 2)
-                world.decor_for_floor(1) = plane(DECOR_SHRUB);
-        }
         if (version >= 12) {
             world.type = SCEN_TYPE_INTERIOR;
             world.below_link = GameWorld::StackLink{123, 1, -2};
@@ -55,8 +50,6 @@ void seeds(const std::filesystem::path& directory)
         actor->stats()->name = "Fuzz guard";
         actor->set_team_num(1);
         if (version >= 10) {
-            if (floors == 2)
-                actor->set_floor(1);
             actor->set_guard_hold_post(true);
             actor->set_spawn_delay(5);
         }
@@ -64,7 +57,7 @@ void seeds(const std::filesystem::path& directory)
         metadata.grid_file = "fuzz";
         metadata.generated = true;
         metadata.description = {"A complete level with a living entity.",
-                                "Modern seeds include floors and decor."};
+                                "Modern seeds include decor and stack links."};
         require(og::data::save_level_scenario_file(world, "scen/seed.fss", metadata),
                 "production scenario writer rejected seed");
         auto bytes = og::fuzz::read_output("scen/seed.fss");
@@ -72,15 +65,15 @@ void seeds(const std::filesystem::path& directory)
         og::data::LevelFileMetadata loaded_metadata;
         require(og::data::load_level("seed.fss", world, loaded_metadata),
                 "production scenario reader rejected generated seed");
-        require(world.oblist.size() == 1 && world.floor_count() == floors,
-                "seed did not reach entity and floor loading");
+        require(world.oblist.size() == 1 && world.mission() == nullptr,
+                "seed did not reach entity loading as one level");
         require(version < 11 || world.decor.valid(), "seed did not reach decor loading");
         require(version < 12 || (world.below_link.level_id == 123 &&
                                  world.above_link.level_id == 99),
                 "seed did not reach stack-link loading");
         og::fuzz::export_seed("scen/seed.fss", directory / ("v" + std::to_string(version) + ".fss"));
-        std::fprintf(stderr, "FUZZ_SEED scenario v%d accepted: entity=1 floors=%d decor=%d\n",
-                     version, world.floor_count(), world.decor.valid());
+        std::fprintf(stderr, "FUZZ_SEED scenario v%d accepted: entity=1 decor=%d\n",
+                     version, world.decor.valid());
     }
 }
 } // namespace

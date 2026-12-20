@@ -246,13 +246,7 @@ void replace_loaded_world_state(LevelRuntimeData* level, GameWorld& loaded_world
     level->delete_objects();
     dst.delete_grid();
 
-    dst.title = std::move(loaded_world.title);
-    dst.type = loaded_world.type;
-    dst.par_value = loaded_world.par_value;
-    dst.time_bonus_limit = loaded_world.time_bonus_limit;
     dst.difficulty = loaded_world.difficulty;
-    dst.below_link = loaded_world.below_link;
-    dst.above_link = loaded_world.above_link;
     dst.level_done = loaded_world.level_done;
     dst.game_ended = loaded_world.game_ended;
     dst.completion_events_emitted = loaded_world.completion_events_emitted;
@@ -292,33 +286,13 @@ void replace_loaded_world_state(LevelRuntimeData* level, GameWorld& loaded_world
     // Fresh worlds carry WeatherKind::None: every level load resets the
     // weather; only the authoritative side re-rolls it afterwards.
     dst.set_weather(loaded_world.weather());
-    dst.move_entities_from(loaded_world);
-    dst.living_count = loaded_world.living_count;
-    dst.grid = std::move(loaded_world.grid);
-    // Floor-0 decor plane rides along with its grid (extra-floor decor moves
-    // inside extra_floors_ below). dst.decor was released by delete_grid().
-    dst.decor = std::move(loaded_world.decor);
-    dst.pixmaxx = loaded_world.pixmaxx;
-    dst.pixmaxy = loaded_world.pixmaxy;
-    dst.myobmap = std::move(loaded_world.myobmap);
+    // The level's own content (its title, rules, links, planes, entities and
+    // collision map), then its mission, as every carry of a loaded level
+    // takes it: loaded_world is a stack local of LevelRuntimeData::load that
+    // dies the moment this returns.
+    dst.take_level_content_from(loaded_world);
     if (!dst.myobmap)
         dst.myobmap = std::make_unique<obmap>();
-    // Z-axis: carry the loaded stacked floors across too.
-    dst.extra_floors_ = std::move(loaded_world.extra_floors_);
-    // Re-bind BOTH borrowed pointers of every smoother, floor 0 and stacked,
-    // to dst. The span must follow the moved buffer, and the RNG must follow
-    // the OWNER: set_floor_count bound the stacked smoothers to
-    // loaded_world.rng_, and loaded_world is a stack local of
-    // LevelRuntimeData::load that dies the moment this returns. Leaving that
-    // binding in place strands every stacked floor on a destroyed world's
-    // RNG, so the next grass/carpet stroke on floor >= 1 -- terrain brush,
-    // "Resmooth terrain", any autotile branch that draws a variant -- reads
-    // through a dangling pointer. Same borrowed-pointer bug as the stale grid
-    // target in issue #12, one member over.
-    dst.rebind_smoothers();
-    // The other levels of the loaded world's mission come along last, once
-    // dst holds its services, bindings and settings: each is handed them.
-    og::mission::carry_mission(loaded_world, dst);
 }
 
 
