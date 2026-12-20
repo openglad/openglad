@@ -1228,8 +1228,9 @@ TEST_F(WestlandsCampaignTest, authored_guards_load_as_guards_and_hold_post)
     // level's garrison wakes when the crew arrives in it, not before.
     for (GameWorld* level : mission_levels(world))
     {
-        if (level != &world)
-            EXPECT_FALSE(og::mission::is_awake(*level)) << "level " << level->id;
+        if (level == &world)
+            continue;
+        EXPECT_FALSE(og::mission::is_awake(*level)) << "level " << level->id;
     }
 
     // Cross-check a second level's authored count: scen2 "The Forest Road"
