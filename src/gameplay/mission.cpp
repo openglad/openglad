@@ -215,6 +215,30 @@ void Mission::bind_member(GameWorld& member)
     hand_settings(root_, member);
 }
 
+void Mission::adopt_level(std::unique_ptr<GameWorld> level)
+{
+    GameWorld& member = *level;
+    bind_member(member);
+    // rule: A level that joins a mission with its content already in it (a stack made into a
+    //   mission) gives every entity a new id from the root's counter, in list order (objects,
+    //   effects, weapons, the dead), so ids stay unique across the mission; the ids it removed
+    //   before are forgotten.
+    // tests: MissionStack.every_entity_of_an_assembled_mission_has_an_id_of_its_own
+    for (GameWorld::EntityList* list :
+         {&member.oblist, &member.fxlist, &member.weaplist, &member.dead_list})
+    {
+        // plumbing: every entity of the list, in order
+        for (auto& uptr : *list)
+        {
+            uptr->set_entity_id(0);
+            member.assign_entity_id(*uptr);
+        }
+    }
+    member.rebuild_id_index();
+    member.clear_removed_entity_ids();
+    members_.push_back(std::move(level));
+}
+
 void Mission::rehome(GameWorld& from, GameWorld& to)
 {
     // plumbing: a world carried into itself keeps its mission
@@ -807,6 +831,122 @@ void rebind_levels(GameWorld& root)
     assert(mission->holder_ == &root && "a mission's levels are rebound outside every level's scope");
     for (auto& member : mission->members_)
         mission->bind_member(*member);
+}
+
+int entry_storey(const std::vector<std::unique_ptr<GameWorld>>& storeys)
+{
+    int entry = 0;
+    std::ptrdiff_t most = 0;
+    // plumbing: every storey, bottom to top
+    for (std::size_t k = 0; k < storeys.size(); ++k)
+    {
+        const GameWorld& storey = *storeys[k];
+        const std::ptrdiff_t markers =
+            std::count_if(storey.oblist.begin(), storey.oblist.end(), [](const auto& uptr) {
+                return uptr->query_order() == Order::Special &&
+                       uptr->family() == FAMILY_RESERVED_TEAM && uptr->team_num() == 0;
+            });
+        // rule: The entry level of a stack is the storey that holds the most team-0 start markers;
+        //   on a tie the lowest of them; with none in any storey, the bottom one.
+        // tests: MissionStack.the_entry_is_the_storey_with_the_most_start_markers_the_lowest_on_a_tie
+        if (markers > most)
+        {
+            most = markers;
+            entry = static_cast<int>(k);
+        }
+    }
+    return entry;
+}
+
+std::unique_ptr<GameWorld> assemble_stack(std::vector<std::unique_ptr<GameWorld>> storeys,
+                                          int entry_number,
+                                          const std::function<int(int)>& interior_number)
+{
+    assert(!storeys.empty() && "a stack has at least one storey");
+    const std::size_t count = storeys.size();
+    const std::size_t entry = static_cast<std::size_t>(entry_storey(storeys));
+    std::vector<short> numbers(count);
+    int interiors = 0;
+    // plumbing: every storey, bottom to top
+    for (std::size_t k = 0; k < count; ++k)
+    {
+        GameWorld& storey = *storeys[k];
+        // rule: The entry storey takes the stack's number and loses any INTERIOR mark; every other
+        //   storey, in storey order, takes the interior number of its place (1, 2, ...) and is
+        //   marked INTERIOR.
+        // tests: MissionStack.a_stack_becomes_a_mission_entered_at_its_entry_storey
+        // tests: MissionStack.a_stack_of_one_storey_comes_back_a_lone_level
+        if (k == entry)
+        {
+            numbers[k] = static_cast<short>(entry_number);
+            storey.type = static_cast<char>(storey.type & ~GameWorld::TYPE_INTERIOR);
+        }
+        else
+        {
+            numbers[k] = static_cast<short>(interior_number(++interiors));
+            storey.type = static_cast<char>(storey.type | GameWorld::TYPE_INTERIOR);
+        }
+        storey.id = numbers[k];
+    }
+    // plumbing: every storey, bottom to top
+    for (std::size_t k = 0; k < count; ++k)
+    {
+        GameWorld& storey = *storeys[k];
+        storey.below_link = GameWorld::StackLink{};
+        storey.above_link = GameWorld::StackLink{};
+        // rule: Each storey of a stack is linked to the storey under it and to the storey over it,
+        //   with offset 0: the bottom storey has no level below, the top one none above.
+        // tests: MissionStack.a_stack_becomes_a_mission_entered_at_its_entry_storey
+        if (k > 0)
+            storey.below_link.level_id = numbers[k - 1];
+        // rule: (the same rule: the storey over it)
+        // tests: MissionStack.a_stack_becomes_a_mission_entered_at_its_entry_storey
+        if (k + 1 < count)
+            storey.above_link.level_id = numbers[k + 1];
+    }
+
+    // The order the mission loader finds the levels in (og::data::load_mission): breadth first
+    // from the entry, through each level's below link, its above link, then the exit pads of its
+    // effects list that lead to another storey.
+    std::vector<std::size_t> order{entry};
+    // plumbing: the walk over the levels found so far is the queue
+    for (std::size_t at = 0; at < order.size(); ++at)
+    {
+        const GameWorld& level = *storeys[order[at]];
+        std::vector<short> named{level.below_link.level_id, level.above_link.level_id};
+        // plumbing: the effects list, in order
+        for (const auto& uptr : level.fxlist)
+        {
+            // rule: An exit pad of a storey that leads to another storey brings that storey into
+            //   the mission at its place in the loader's order, after the level's links.
+            // tests: MissionStack.the_levels_join_in_the_order_the_mission_loader_finds_them
+            if (uptr->query_order() == Order::Treasure && uptr->family() == FAMILY_EXIT)
+                named.push_back(static_cast<short>(uptr->stats()->level()));
+        }
+        // plumbing: every level it names, in that order
+        for (const short number : named)
+        {
+            const auto found = static_cast<std::size_t>(
+                std::find(numbers.begin(), numbers.end(), number) - numbers.begin());
+            // rule: A storey joins the mission once, the first time a level names it; a link that
+            //   is none and a pad that leads out of the stack bring in nothing.
+            // tests: MissionStack.the_levels_join_in_the_order_the_mission_loader_finds_them
+            if (found < count && std::find(order.begin(), order.end(), found) == order.end())
+                order.push_back(found);
+        }
+    }
+
+    std::unique_ptr<GameWorld> root = std::move(storeys[entry]);
+    // rule: A stack of one storey is a lone level: no mission, no links.
+    // tests: MissionStack.a_stack_of_one_storey_comes_back_a_lone_level
+    if (count == 1)
+        return root;
+    Mission& mission = make_root(*root);
+    // plumbing: the other levels, in the order found
+    for (std::size_t at = 1; at < order.size(); ++at)
+        mission.adopt_level(std::move(storeys[order[at]]));
+    note_arrival_spots(*root);
+    return root;
 }
 
 void for_each_level(GameWorld& world, const std::function<void(GameWorld&)>& fn)

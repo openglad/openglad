@@ -132,6 +132,9 @@ public:
 
 private:
     friend class MissionLevelScope;
+    friend std::unique_ptr<GameWorld> assemble_stack(
+        std::vector<std::unique_ptr<GameWorld>> storeys, int entry_number,
+        const std::function<int(int)>& interior_number);
     friend bool request_transfer(walker& mover, GameWorld& target, std::int16_t x,
                                  std::int16_t y, TransferKind kind);
     friend bool move_now(walker& mover, GameWorld& target, std::int16_t x, std::int16_t y);
@@ -141,6 +144,10 @@ private:
     // Makes `member` a level of this mission: its root, the root's entity
     // services, context bindings and settings.
     void bind_member(GameWorld& member);
+    // add_level for a level that already holds its content (assemble_stack):
+    // every entity of it takes a new id from the root's counter, in the order
+    // of its lists (objects, effects, weapons, the dead).
+    void adopt_level(std::unique_ptr<GameWorld> level);
     static void rehome(GameWorld& from, GameWorld& to);
     bool queue(const TransferRequest& request);
     void apply_transfers();
@@ -167,6 +174,29 @@ private:
 // Gives `world` a mission (an empty one the first time) and returns it.
 // `world` must not be a level of another world's mission.
 Mission& make_root(GameWorld& world);
+
+// --- A stack made into a mission (docs/multi-level-design.md 3.4 and 13) ----
+
+// Which storey of a stack, given bottom (0) to top, is its entry level: the
+// one that holds the most team-0 start markers, the lowest such storey on a
+// tie, storey 0 when none holds any.
+[[nodiscard]] int entry_storey(const std::vector<std::unique_ptr<GameWorld>>& storeys);
+
+// Makes a mission of a stack of one-floor levels, given bottom to top (at
+// least one). The entry storey (entry_storey) becomes the root and takes the
+// number entry_number; every other storey takes interior_number(k), k = 1, 2,
+// ... in storey order with the entry left out, and is marked INTERIOR (the
+// entry's mark is cleared). Each storey is linked to its neighbours with
+// offset 0. The other levels join the root's mission in the order the
+// mission loader finds them from the entry (a level's below link, its above
+// link, then its exit pads in effects-list order), take the mission rule
+// bits of the root's type, and give every entity a new id from the root's
+// counter. A stack of one storey comes back a lone world with its number.
+// The storeys' walkers hold no link to one another (a foe, a leader, an
+// owner): as a generator places them, or as a level file is read.
+[[nodiscard]] std::unique_ptr<GameWorld> assemble_stack(
+    std::vector<std::unique_ptr<GameWorld>> storeys, int entry_number,
+    const std::function<int(int)>& interior_number);
 
 // The entry level's world of the mission `world` is in (itself when lone).
 [[nodiscard]] GameWorld& root_of(GameWorld& world) noexcept;
