@@ -13,10 +13,11 @@
 -- reads a campaign var or draws randomness: the wakes run on every save.
 --
 -- Each row is a mission's own number and the levels it wakes, numbered
--- 1000 + 10 * mission + k for its k-th interior level. A row lists the
--- levels that hold the attackers or the pacing generators, and a level
--- between them and the company only where the mission needs its foes to
--- pass through it from the first tick (7's galleries).
+-- 1000 + 10 * mission + k, k counting its interior levels from the bottom
+-- of the stack up. A row lists the levels that hold the attackers or the
+-- pacing generators, and a level between them and the company only where
+-- the mission needs its foes to pass through it from the first tick (7's
+-- galleries).
 local M = {}
 
 M.WAKES = {

@@ -6,10 +6,11 @@
 -- goes down or up into; it is wrong for a siege, where the foes come to the
 -- company, and for a level whose generators press the company from the
 -- start. Such a mission's entry level wakes those levels on its own
--- on_load, so they act from the first tick and come to the company. The
--- missions and their levels are lib/sieges.lua's table. These hooks read no
--- campaign var and draw no randomness: they run on every save, decisions or
--- none.
+-- on_load, so they act from the first tick; their foes come to the company
+-- through the levels that are awake. The missions and their levels, and
+-- when each one's foes reach the company, are lib/sieges.lua's table. These
+-- hooks read no campaign var and draw no randomness: they run on every
+-- save, decisions or none.
 --
 -- Under the Mountain (6) and The Frozen Wall (7) register here. The
 -- Wizard's Vale (14) and The Tower of the Moon (22) are provision levels
