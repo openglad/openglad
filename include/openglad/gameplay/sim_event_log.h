@@ -73,6 +73,9 @@ public:
 
     // Current simulation tick (set by the simulation loop each frame).
     std::uint32_t current_tick_ = 0;
+    // The mission level being run (og::mission::MissionLevelScope sets it and
+    // puts it back); every pushed event carries it in Event::level.
+    std::uint8_t current_level_ = 0;
 
 private:
     std::vector<Event> events_;

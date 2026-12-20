@@ -654,6 +654,27 @@ class walker : public og::sim::SimEntity
 			seat_dead_rider_ = id;
 		}
 
+		// The leader and the owner this walker lost when one of the two took
+		// an exit to another level of the mission (og::mission's move drops
+		// every pointer between two levels): the id of that walker, 0 for
+		// none. Server-only, never replicated, like seat_dead_rider above.
+		[[nodiscard]] std::uint32_t remembered_leader_id() const noexcept
+		{
+			return remembered_leader_id_;
+		}
+		void set_remembered_leader_id(std::uint32_t id) noexcept
+		{
+			remembered_leader_id_ = id;
+		}
+		[[nodiscard]] std::uint32_t remembered_owner_id() const noexcept
+		{
+			return remembered_owner_id_;
+		}
+		void set_remembered_owner_id(std::uint32_t id) noexcept
+		{
+			remembered_owner_id_ = id;
+		}
+
 		// Kill-attribution transients (server-only, like the teleport stamp
 		// above: no dirty bit, not in EntitySnapshot). The combat path stamps
 		// the OWNER-CHAIN-ROOT Living that last landed a positive-damage hit
@@ -831,6 +852,9 @@ class walker : public og::sim::SimEntity
 		std::uint32_t last_self_teleport_tick_ = 0;
 		// #535 (see seat_dead_rider above): server-only, never replicated.
 		std::uint32_t seat_dead_rider_ = 0;
+		// See remembered_leader_id above: server-only, never replicated.
+		std::uint32_t remembered_leader_id_ = 0;
+		std::uint32_t remembered_owner_id_ = 0;
 		// Kill-attribution stamp (see the accessors above): server-only,
 		// never replicated.
 		std::uint32_t last_attacker_id_ = 0;

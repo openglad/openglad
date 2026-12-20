@@ -113,6 +113,7 @@ from dataclasses import dataclass, field
 # headers, networking, snapshot serialization, mapgen and the lobby left out.
 SCOPE_CPP: tuple[str, ...] = (
     "include/openglad/gameplay/game_world.h",
+    "include/openglad/gameplay/mission.h",
     "include/openglad/gameplay/reach.h",
     "include/openglad/gameplay/statistics.h",
     "include/openglad/gameplay/walker.h",
@@ -127,6 +128,7 @@ SCOPE_CPP: tuple[str, ...] = (
     "src/gameplay/gameplay_context.cpp",
     "src/gameplay/guy.cpp",
     "src/gameplay/living.cpp",
+    "src/gameplay/mission.cpp",
     "src/gameplay/mode/mode_tick.cpp",
     "src/gameplay/obmap.cpp",
     "src/gameplay/placement.cpp",

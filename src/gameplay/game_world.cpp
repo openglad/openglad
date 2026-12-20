@@ -12,6 +12,7 @@
 #include <openglad/core/util.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/scenario_strip.h>
 #include <openglad/gameplay/script/family_hooks.h>
@@ -24,6 +25,7 @@
 #include <openglad/gameplay/placement.h>
 
 #include <algorithm>
+#include <cassert>
 #include <cstdlib>
 #include <format>
 #include <utility>
@@ -142,6 +144,11 @@ GameWorld::GameWorld(std::uint32_t seed)
 
 og::script::WorldScripts& GameWorld::scripts()
 {
+    // rule: A mission has one script VM, its root's: a level of a mission runs its hooks there.
+    // tests: Mission.a_level_of_a_mission_runs_its_hooks_in_the_roots_script_vm
+    if (mission_root_ != nullptr)
+        return mission_root_->scripts();
+
     // Rebuild when the mounted pack set changed (campaign packs mount after
     // world creation; tests remount freely). Rebuild timing is the first
     // dispatch after the change — identical on every peer given identical
@@ -499,13 +506,18 @@ void GameWorld::attach_entity_to_world(walker& entity)
 
 std::uint32_t GameWorld::assign_entity_id(walker& entity)
 {
+    // rule: Entity ids are unique across a mission: a level of a mission draws them from its root's
+    //   counter, a lone world (and a root) from its own.
+    // tests: Mission.ids_are_unique_across_the_levels_of_a_mission
+    std::uint32_t& next_id =
+        (mission_root_ != nullptr) ? mission_root_->next_entity_id_ : next_entity_id_;
     // plumbing: entity id allocation: fresh id for 0, next_entity_id_ bumped past adopted ids
     //   (asserted by assigns_unique_non_zero_ids_and_finds_entities /
     //   moving_entities_between_worlds_preserves_lookup_and_next_id)
     if (entity.entity_id() == 0)
-        entity.set_entity_id(next_entity_id_++);
-    else if (entity.entity_id() >= next_entity_id_)
-        next_entity_id_ = entity.entity_id() + 1;
+        entity.set_entity_id(next_id++);
+    else if (entity.entity_id() >= next_id)
+        next_id = entity.entity_id() + 1;
 
     return entity.entity_id();
 }
@@ -697,6 +709,36 @@ walker* GameWorld::add_to_list(Order order, std::int32_t family,
         entries.push_back(std::move(w));
     index_entity(*raw);
     return raw;
+}
+
+std::unique_ptr<walker> GameWorld::release_from_oblist(walker& entity)
+{
+    auto& entries = oblist.raw_mutable();
+    const auto found = std::find_if(entries.begin(), entries.end(),
+                                    [&entity](const auto& uptr) { return uptr.get() == &entity; });
+    std::unique_ptr<walker> released = std::move(*found);
+    entries.erase(found);
+    // No removed id is logged: the walker lives on, with its id, in another level.
+    invalidate_entity_tracking();
+    // rule: A Living that leaves a level for another level of the mission leaves its living census,
+    //   and joins the census of the level it enters (adopt_into_oblist).
+    // tests: Mission.a_move_carries_the_walker_with_its_id_census_and_collision_entries
+    if (entity.query_order() == Order::Living)
+        living_count--;
+    return released;
+}
+
+void GameWorld::adopt_into_oblist(std::unique_ptr<walker> entity)
+{
+    walker& raw = *entity;
+    // rule: A Living that leaves a level for another level of the mission leaves its living census,
+    //   and joins the census of the level it enters.
+    // tests: Mission.a_move_carries_the_walker_with_its_id_census_and_collision_entries
+    if (raw.query_order() == Order::Living)
+        living_count++;
+    oblist.raw_mutable().push_back(std::move(entity));
+    raw.mark_all_dirty();
+    index_entity(raw);
 }
 
 walker* GameWorld::add_ob(Order order, std::int32_t family, bool atstart)
@@ -2452,6 +2494,9 @@ void GameWorld::resize_grid(int width, int height)
 
 void GameWorld::delete_objects()
 {
+    // A mission is loaded content: dropping a level's objects (a clear, a
+    // load) drops the levels it owns with them.
+    mission_.reset();
     oblist.clear();
     fxlist.clear();
     weaplist.clear();
@@ -2492,6 +2537,8 @@ void GameWorld::clear()
     par_value = 1;
     time_bonus_limit = 4000;
     difficulty = 100;
+    below_link = StackLink{};
+    above_link = StackLink{};
     level_done = 0;
     game_ended = false;
     completion_events_emitted = false;
@@ -2648,23 +2695,11 @@ void GameWorld::reset_level_progress()
     completion_events_emitted = false;
 }
 
-void GameWorld::tick()
+bool GameWorld::tick_head(og::sim::SimEventLog& events)
 {
-    // plumbing: no active context / event log -> the world does not tick
-    if (current_game == nullptr || current_game->sim_events == nullptr)
-        return;
-
-    og::sim::SimEventLog& events = *current_game->sim_events;
-
-    game_ended = false;
-    next_level = -1;
-    ending = 0;
-    level_done = 2; // unless we find valid foes while looping
-
     tick_count_++;
     events.current_tick_ = tick_count_;
-    run_pending_level_on_load();
-    level_tick_count_++;
+    start_level_turn();
 
     // rule: A level a seat plays never times out (the old game has no limit); a level nobody plays
     //   (level_unattended) is lost past 36000 ticks: a retreat (ending 1, no next level), a 'Mission
@@ -2685,12 +2720,83 @@ void GameWorld::tick()
         // so the results screen shows revived heroes instead of mid-respawn
         // corpses. No-op (and RNG-free) when respawn_mode == 0.
         og::sim::classic_respawn_flush_pending(*this);
+        return false;
+    }
+    return true;
+}
+
+void GameWorld::tick()
+{
+    // plumbing: no active context / event log -> the world does not tick
+    if (current_game == nullptr || current_game->sim_events == nullptr)
+        return;
+
+    og::sim::SimEventLog& events = *current_game->sim_events;
+
+    // rule: A level of a mission is turned by its root's tick, never on its own: ticking one is a
+    //   programming error (asserted in a debug build) and does nothing.
+    // tests: Mission.a_level_of_a_mission_never_ticks_on_its_own
+    if (mission_root_ != nullptr)
+    {
+        assert(mission_root_ == nullptr && "a level of a mission is ticked by its root");
         return;
     }
+    // rule: The root of a mission that holds other levels runs the mission's tick (every awake
+    //   level's turn, the moves between levels, the census over every level); a lone world, and a
+    //   root whose mission holds no other level, runs the tick below.
+    // tests: Mission.a_root_with_no_other_level_ticks_exactly_like_a_lone_world
+    // tests: Mission.a_sleeping_level_takes_no_turn_until_a_hero_arrives
+    if (mission_ != nullptr && mission_->level_count() > 1)
+    {
+        mission_->tick(events);
+        return;
+    }
+
+    clear_end_flags();
+    level_done = 2; // unless we find valid foes while looping
+
+    // rule: A level nobody plays is lost past 36000 ticks (tick_head): nothing acts that tick.
+    // tests: SimWorld.r15_reset_level_progress_clears_timeout_for_same_level
+    // tests: ClassicRespawn.timeout_end_shape_flushes_pending_heroes
+    // tests: SemWorld.a_played_level_never_times_out_and_an_unattended_one_retreats
+    if (!tick_head(events))
+        return;
 
     // Level-script on_tick: fixed pre-act point, after the timeout guard.
     og::script::hooks::level_tick(this);
 
+    run_freeze_countdown(events);
+
+    // rule: Once a withdraw is requested during a tick (an exit pad accepted, a level script's
+    //   withdraw), the rest of the tick (exit scan, completion, cleanup, dead sweep) is skipped.
+    // tests: ModeTick.withdraw_raised_by_a_weapon_hit_stops_the_rest_of_the_weapon_phase
+    // tests: SimWorld.r15_normal_tick_cleanup_and_dead_entity_removal
+    // tests: SemWorld.a_withdraw_raised_in_the_object_phase_ends_the_tick
+    if (!run_level_turn(true))
+        return;
+
+    scan_exits();
+    // rule: A tick that ended the level (a win, a mode's end, a session-requested end) skips the
+    //   stale-reference cleanup and the dead sweep.
+    // tests: SimWorld.r15_end_flag_and_auto_advance_paths
+    // tests: SimWorldHeadless.world_end_stops_a_scripted_level_without_choosing_a_level
+    // tests: ClassicRespawn.end_driven_completion_flushes_and_drops_pending_ai
+    // tests: ClassicRespawn.end_of_level_revives_pending_heroes_and_clears_queue
+    if (run_tick_tail())
+        return;
+
+    sweep_level();
+}
+
+void GameWorld::clear_end_flags() noexcept
+{
+    game_ended = false;
+    next_level = -1;
+    ending = 0;
+}
+
+void GameWorld::run_freeze_countdown(og::sim::SimEventLog& events)
+{
     // rule: FREEZE TIME counts down one per tick; on the tick it reaches 1 the normal palette is
     //   restored and exactly one SetPalette(0) event is emitted (the HUD draws the countdown; no
     //   notification spam).
@@ -2704,7 +2810,10 @@ void GameWorld::tick()
         current_palette_id = 0;
         events.push(og::sim::EventKind::SetPalette, 0, 0);
     }
+}
 
+bool GameWorld::run_level_turn(bool fold_census)
+{
     // Wake a delayed-spawn walker: re-enter the obmap the way a spawned unit
     // does, then emit the teleporter-pad flash flourish at its spot. Only ever
     // reached when spawn_delay > 0 (non-default), so parity is untouched.
@@ -2821,8 +2930,7 @@ void GameWorld::tick()
                 // tests: SemWorld.a_hidden_friend_does_not_act_or_hold_the_level
                 // tests: SemWorld.a_hidden_foe_holds_the_level_without_acting
                 // tests: SemWorld.a_sleeper_acts_first_on_the_tick_it_wakes
-                if (!ob->is_friendly_to_team(static_cast<unsigned char>(my_team)) &&
-                    ob->query_order() == Order::Living)
+                if (fold_census && census_foe(*ob))
                     level_done = 0;
                 continue;
             }
@@ -2877,8 +2985,7 @@ void GameWorld::tick()
                     // tests: RuntimeCoveragePaths.sim_world_batch5_game_end_paths
                     // tests: SemWorld.a_foe_that_dies_in_its_own_act_does_not_hold_the_level
                     // tests: SemWorld.hostile_generators_alone_never_hold_the_level_open
-                    if (!ob->is_friendly_to_team(static_cast<unsigned char>(my_team)) &&
-                        ob->query_order() == Order::Living)
+                    if (fold_census && census_foe(*ob))
                         level_done = 0; // an awake foe holds the level open
                     // rule: Gameplay Fixes BL: after acting, a bot whose foe is a live door is asked
                     //   the last-resort rule's keep (statistics::keeps_door; a bot in a swing never
@@ -2976,8 +3083,7 @@ void GameWorld::tick()
                     // tests: RuntimeCoveragePaths.sim_world_batch5_game_end_paths
                     // tests: SemWorld.a_foe_that_dies_in_its_own_act_does_not_hold_the_level
                     // tests: SemWorld.hostile_generators_alone_never_hold_the_level_open
-                    if (!ob->is_friendly_to_team(static_cast<unsigned char>(my_team)) &&
-                        ob->query_order() == Order::Living)
+                    if (fold_census && census_foe(*ob))
                         level_done = 0;
                 }
             }
@@ -2991,7 +3097,7 @@ void GameWorld::tick()
     // tests: SimWorld.r15_normal_tick_cleanup_and_dead_entity_removal
     // tests: SemWorld.a_withdraw_raised_in_the_object_phase_ends_the_tick
     if (withdraw_requested)
-        return;
+        return false;
 
     // --- Weapon act phase ---
     // plumbing: weapon act phase; see below
@@ -3025,8 +3131,7 @@ void GameWorld::tick()
                 //   list, freeze or not (missiles are never frozen).
                 // tests: SimWorldHeadless.hostile_living_in_the_weapon_list_holds_the_level_open
                 // tests: SemWorld.live_missiles_act_through_freeze_time_and_dead_ones_never
-                if (!ob->is_friendly_to_team(static_cast<unsigned char>(my_team)) &&
-                    ob->query_order() == Order::Living)
+                if (fold_census && census_foe(*ob))
                     level_done = 0;
             }
         }
@@ -3039,8 +3144,12 @@ void GameWorld::tick()
     // tests: SimWorld.r15_normal_tick_cleanup_and_dead_entity_removal
     // tests: SemWorld.a_withdraw_raised_in_the_object_phase_ends_the_tick
     if (withdraw_requested)
-        return;
+        return false;
+    return true;
+}
 
+void GameWorld::scan_exits()
+{
     // --- Check background for exits ---
     // plumbing: fxlist exit scan; see below
     for (auto& uptr : fxlist)
@@ -3053,23 +3162,16 @@ void GameWorld::tick()
         // tests: SimWorld.r15_end_flag_and_auto_advance_paths
         // tests: SimWorld.r15_freeze_tick_and_level_done_paths
         // tests: SemWorld.a_dead_exit_pad_does_not_keep_a_cleared_level_waiting
-        if (ob && !ob->dead())
+        if (ob && live_exit_pad(*ob) && level_done != 0)
         {
-            // rule: When no foes remain, a live exit pad on the level turns 'no foes, no exit' (2)
-            //   into 'cleared, walk to the exit' (1), so the level does not auto-advance.
-            // tests: RuntimeCoveragePaths.sim_world_tick_branches_for_end_freeze_and_cleanup
-            // tests: SimWorld.r15_end_flag_and_auto_advance_paths
-            // tests: SimWorld.r15_freeze_tick_and_level_done_paths
-            // tests: SemWorld.a_dead_exit_pad_does_not_keep_a_cleared_level_waiting
-            if (ob->query_order() == Order::Treasure &&
-                ob->family() == FAMILY_EXIT && level_done != 0)
-            {
-                // 0 => foes, 1 => no foes but exit, 2 => no foes or exit
-                level_done = 1;
-            }
+            // 0 => foes, 1 => no foes but exit, 2 => no foes or exit
+            level_done = 1;
         }
     }
+}
 
+bool GameWorld::run_tick_tail()
+{
     // --- Level completion check ---
     // A TYPE_SCRIPTED map whose campaign pack registered no on_mode_init
     // (or whose init errored) falls through to the classic completion rules
@@ -3095,7 +3197,7 @@ void GameWorld::tick()
         // tests: SemWorld.an_active_mode_owns_completion_and_kill_all_never_fires
         // tests: SemWorld.a_mode_win_ends_the_tick_before_the_dead_sweep
         if (game_ended)
-            return;
+            return true;
         // The mode-less stage step for a scripted level whose init REFUSED
         // (docs/lineup-design.md C2), the tick-path mirror of match_stage
         // step 8b: the stager runs mode_stage_init and then the lineup step
@@ -3143,7 +3245,9 @@ void GameWorld::tick()
         // rule: TROOPS: OWN (any request >= 1, including the retired middle state and FAIR) on a
         //   classic map retires every authored Living and Generator (protected NPCs excepted) on
         //   the level's first tick, before the completion decision and before respawn scanning; a
-        //   kill-all level then completes on the next tick.
+        //   kill-all level then completes on the next tick. In a mission the entry level's first
+        //   tick strips every level of it, asleep or awake.
+        // tests: Mission.troops_own_strips_every_level_on_the_missions_first_tick
         // tests: ScenarioStripClassic.tick_latches_the_sweep_once_on_a_classic_map
         // tests: ScenarioStripClassic.tick_leaves_the_world_alone_for_keep
         // tests: ScenarioStripClassic.tick_sweeps_for_the_retired_middle_state_too
@@ -3151,7 +3255,9 @@ void GameWorld::tick()
         // tests: ScenarioStripClassic.scripted_maps_are_left_to_their_mode_script
         // tests: ScenarioStripClassic.removal_leaves_no_corpse_for_classic_respawn
         if (level_tick_count_ == 1 && ctf_requested_strip_scenario_troops >= 1)
-            og::sim::classic_strip_authored_troops(*this);
+            og::mission::for_each_level(*this, [](GameWorld& level) {
+                (void)og::sim::classic_strip_authored_troops(level);
+            });
         // The mode-less stage step (docs/lineup-design.md C2) — the LAZY arm,
         // exactly mirroring mode_stage_init's: a world the stager assembled
         // arrives with the claim latched and skips this, an un-staged world
@@ -3229,7 +3335,7 @@ void GameWorld::tick()
         // byte-identical.
         og::sim::classic_respawn_run_tick(*this);
         if (game_ended)
-            return;
+            return true;
     }
 
     // rule: A session-requested end (world.end) stops the level.
@@ -3240,9 +3346,13 @@ void GameWorld::tick()
     if (end)
     {
         game_ended = true;
-        return;
+        return true;
     }
+    return false;
+}
 
+void GameWorld::sweep_level()
+{
     // --- Cleanup stale pointers ---
     auto clear_stale_cross_refs = [](walker* ob) {
         // rule: At the end of every unfinished tick, every walker, effect and weapon drops its
@@ -3395,6 +3505,31 @@ void GameWorld::run_pending_level_on_load()
     // lobby world runs this before its first tick instead; the latch above
     // keeps the dispatch once-only either way.
     og::script::hooks::level_load(this);
+}
+
+void GameWorld::start_level_turn()
+{
+    run_pending_level_on_load();
+    level_tick_count_++;
+}
+
+bool GameWorld::census_foe(const walker& ob) const
+{
+    // rule: A foe that holds a level (and a mission) open is a Living not friendly to the player's
+    //   team; generators, treasures, effects and weapons never count. The caller asks only about
+    //   a live one.
+    // tests: SemWorld.hostile_generators_alone_never_hold_the_level_open
+    // tests: Mission.a_foe_in_a_sleeping_level_holds_the_mission_open
+    return !ob.is_friendly_to_team(static_cast<unsigned char>(my_team)) &&
+           ob.query_order() == Order::Living;
+}
+
+bool GameWorld::live_exit_pad(const walker& ob)
+{
+    // rule: An exit pad is a live (not dead) treasure of the exit family; a dead one leads nowhere.
+    // tests: SemWorld.a_dead_exit_pad_does_not_keep_a_cleared_level_waiting
+    // tests: Mission.only_an_exit_pad_that_leads_out_of_the_mission_lets_it_wait_for_the_exit
+    return !ob.dead() && ob.query_order() == Order::Treasure && ob.family() == FAMILY_EXIT;
 }
 
 bool GameWorld::run_lineup_stage_step()

@@ -1,0 +1,781 @@
+/* Copyright (C) 1995-2002  FSGames. Ported by Sean Ford and Yan Shosh
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ */
+#include <openglad/gameplay/mission.h>
+
+#include <openglad/core/constants.h>
+#include <openglad/core/order.h>
+#include <openglad/core/pixdefs.h>
+#include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/gameplay_context.h>
+#include <openglad/gameplay/obmap.h>
+#include <openglad/gameplay/pixie_data.h>
+#include <openglad/gameplay/script/family_hooks.h>
+#include <openglad/gameplay/sim_event_log.h>
+#include <openglad/gameplay/statistics.h>
+#include <openglad/gameplay/walker.h>
+
+#include <algorithm>
+#include <cassert>
+#include <cstddef>
+
+namespace og::mission {
+
+namespace {
+
+// The mission `world` is in, or null for a lone world.
+const Mission* mission_of(const GameWorld& world) noexcept
+{
+    const GameWorld* root = world.mission_root();
+    // plumbing: a level of a mission asks its root; a root or a lone world asks itself
+    return (root != nullptr) ? root->mission() : world.mission();
+}
+
+bool in_object_list(const GameWorld& level, const walker& w)
+{
+    return std::any_of(level.oblist.begin(), level.oblist.end(),
+                       [&w](const auto& uptr) { return uptr.get() == &w; });
+}
+
+// Every link from a walker of `level` to `gone` (foe, leader, owner, collision
+// partner, controller) is dropped; a leader or an owner lost this way is
+// remembered by id.
+void drop_links_to(GameWorld& level, const walker& gone)
+{
+    const auto drop = [&gone](walker* ob) {
+        // plumbing: the walker that leaves drops its own links (drop_own_links)
+        if (ob == nullptr || ob == &gone)
+            return;
+        // rule: After a move to another level no walker holds a pointer to a walker in another
+        //   level: every walker, effect and weapon of the level the mover left drops its foe,
+        //   leader, owner, collision partner and controller links to the mover, and remembers the
+        //   leader and the owner it lost by id.
+        // tests: Mission.a_move_drops_every_link_between_the_two_levels_and_remembers_leaders
+        if (ob->foe() == &gone)
+            ob->set_foe(nullptr);
+        if (ob->leader() == &gone)
+        {
+            ob->set_remembered_leader_id(gone.entity_id());
+            ob->set_leader(nullptr);
+        }
+        if (ob->owner() == &gone)
+        {
+            ob->set_remembered_owner_id(gone.entity_id());
+            ob->set_owner(nullptr);
+        }
+        if (ob->collide_ob() == &gone)
+            ob->set_collide_ob(nullptr);
+        if (statistics* stats = ob->stats(); stats != nullptr && stats->controller() == &gone)
+            stats->set_controller(nullptr);
+    };
+    // plumbing: the three lists the stale-link sweep walks
+    for (const auto& uptr : level.oblist)
+        drop(uptr.get());
+    // plumbing: the three lists the stale-link sweep walks
+    for (const auto& uptr : level.fxlist)
+        drop(uptr.get());
+    // plumbing: the three lists the stale-link sweep walks
+    for (const auto& uptr : level.weaplist)
+        drop(uptr.get());
+}
+
+// The walker that leaves drops its foe, leader, owner, collision partner,
+// controller (unless it controls itself) and path; it remembers the leader
+// and the owner it lost by id.
+void drop_own_links(walker& w)
+{
+    w.set_foe(nullptr);
+    // rule: After a move to another level the mover holds no pointer into the level it left: its
+    //   foe, leader, owner, collision partner and a controller other than itself are dropped, with
+    //   its path; the leader and the owner it lost are remembered by id.
+    // tests: Mission.a_move_drops_every_link_between_the_two_levels_and_remembers_leaders
+    if (w.leader() != nullptr)
+    {
+        w.set_remembered_leader_id(w.leader()->entity_id());
+        w.set_leader(nullptr);
+    }
+    if (w.owner() != nullptr)
+    {
+        w.set_remembered_owner_id(w.owner()->entity_id());
+        w.set_owner(nullptr);
+    }
+    w.set_collide_ob(nullptr);
+    if (statistics* stats = w.stats(); stats != nullptr && stats->controller() != &w)
+        stats->set_controller(nullptr);
+    w.path_to_foe.clear();
+}
+
+// The hidden rider a possessed host carries, when the host is the visible side
+// of a possession and the rider is in the host's object list.
+walker* hidden_rider(GameWorld& level, const walker& host)
+{
+    // rule: A possessed host that changes level carries its hidden rider with it, and the two keep
+    //   their link; a hidden walker (a rider) carries nobody.
+    // tests: Mission.a_possessed_host_carries_its_hidden_rider
+    if (host.hidden() || host.possess_link() == 0)
+        return nullptr;
+    walker* rider = level.find_by_id(host.possess_link());
+    // rule: (the same rule: the rider is the hidden walker linked back to the host)
+    // tests: Mission.a_possessed_host_carries_its_hidden_rider
+    if (rider == nullptr || !rider->hidden() || rider->possess_link() != host.entity_id() ||
+        !in_object_list(level, *rider))
+        return nullptr;
+    return rider;
+}
+
+// The level's collision map learns a walker that arrives at (x, y), unless it
+// is ignored, dormant or hidden.
+void place(GameWorld& level, walker& w, std::int16_t x, std::int16_t y)
+{
+    MissionLevelScope in_level(level);
+    w.setxy(x, y);
+    // rule: A walker that arrives in a level enters its collision map at the arrival spot, unless it
+    //   is ignored, dormant or hidden (those stay out of every collision map).
+    // tests: Mission.a_move_carries_the_walker_with_its_id_census_and_collision_entries
+    // tests: Mission.a_hidden_walker_arrives_outside_the_collision_map
+    if (level.myobmap != nullptr && !w.ignore() && !w.dormant() && !w.hidden())
+        level.myobmap->add(&w, w.xpos(), w.ypos());
+}
+
+// True when the grid cell under the walker's centre at (x, y) is air.
+bool air_under(const GameWorld& level, const walker& w, int floor, std::int32_t x,
+               std::int32_t y)
+{
+    const PixieData& g = level.grid_for_floor(floor);
+    const std::int32_t cx = (x + w.sizex() / 2) / GRID_SIZE;
+    const std::int32_t cy = (y + w.sizey() / 2) / GRID_SIZE;
+    return g.valid() && cx >= 0 && cy >= 0 && cx < g.w && cy < g.h &&
+           g.data[static_cast<std::size_t>(cx + cy * g.w)] == PIX_AIR;
+}
+
+// The spot a move lands on in `target` (design 6.2): the arrival spot when it
+// is clear, else the nearest clear cell; nothing when none is.
+std::optional<std::pair<std::int32_t, std::int32_t>>
+landing_spot(GameWorld& target, walker& mover, std::int16_t x, std::int16_t y,
+             TransferKind kind)
+{
+    MissionLevelScope in_target(target);
+    const int floor = mover.floor();
+    // rule: A move lands on its arrival spot when that is passable and free of bodies; otherwise
+    //   on the nearest clear cell around it, ring by ring from the north-west: a stair searches 2
+    //   rings and never lands on air, a fall 4 rings and may land on air, an exit pad or a script
+    //   4 rings and never on air. With nothing clear the move is refused.
+    // tests: Mission.an_arrival_on_a_clear_spot_lands_exactly_there
+    // tests: Mission.a_blocked_arrival_takes_the_nearest_clear_cell_ring_by_ring
+    // tests: Mission.a_stair_searches_two_rings_and_a_fall_four
+    // tests: Mission.only_a_fall_lands_on_air
+    // tests: Mission.an_arrival_with_nothing_clear_in_reach_is_refused
+    const bool avoid_air = kind != TransferKind::Fall;
+    const std::int32_t rings = (kind == TransferKind::Stair) ? 2 : 4;
+    if (!(avoid_air && air_under(target, mover, floor, x, y)) &&
+        target.floor_landing_clear(&mover, x, y, floor))
+        return std::make_pair(std::int32_t{x}, std::int32_t{y});
+    const std::int32_t cx = (x + mover.sizex() / 2) / GRID_SIZE;
+    const std::int32_t cy = (y + mover.sizey() / 2) / GRID_SIZE;
+    return target.nearest_landing_cell(mover, floor, cx, cy, rings, avoid_air);
+}
+
+}  // namespace
+
+// --- Mission ----------------------------------------------------------------
+
+Mission::Mission(GameWorld& root) noexcept : root_(root)
+{
+}
+
+Mission::~Mission() = default;
+
+GameWorld* Mission::add_level(std::unique_ptr<GameWorld> level)
+{
+    // rule: A mission holds at most kMaxLevels levels; past that, and for a missing level or a
+    //   world that already is the root of a mission or a level of one, add_level refuses (null,
+    //   nothing changes in the mission).
+    // tests: Mission.a_mission_refuses_a_level_past_its_limit_and_a_level_of_another_mission
+    if (level == nullptr || level->mission_ != nullptr || level->mission_root_ != nullptr ||
+        level_count() >= kMaxLevels)
+        return nullptr;
+    GameWorld& member = *level;
+    member.mission_root_ = &root_;
+    member.entity_factory = root_.entity_factory;
+    member.entity_configurator = root_.entity_configurator;
+    member.entity_derived_stats = root_.entity_derived_stats;
+    member.scenario_title_provider = root_.scenario_title_provider;
+    member.gameplay_save_ = root_.gameplay_save_;
+    member.gameplay_sim_events_ = root_.gameplay_sim_events_;
+    member.gameplay_config_ = root_.gameplay_config_;
+    // The mission's rule bits are the entry level's; INTERIOR is the level's own.
+    member.type = static_cast<char>((member.type & GameWorld::TYPE_INTERIOR) |
+                                    (root_.type & GameWorld::TYPE_MISSION_RULES));
+    hand_settings(root_, member);
+    root_.next_entity_id_ = std::max(root_.next_entity_id_, member.next_entity_id_);
+    members_.push_back(std::move(level));
+    return &member;
+}
+
+int Mission::level_count() const noexcept
+{
+    return 1 + static_cast<int>(members_.size());
+}
+
+GameWorld* Mission::level_at(int index) const noexcept
+{
+    // plumbing: index 0 is the root, 1.. the members in the order they were added; any other
+    //   index names no level
+    if (index == 0)
+        return &root_;
+    if (index < 0 || index >= level_count())
+        return nullptr;
+    return members_[static_cast<std::size_t>(index - 1)].get();
+}
+
+int Mission::index_of(const GameWorld& level) const noexcept
+{
+    // plumbing: the root is index 0, a member its place in the list plus one, any other world -1
+    if (&level == &root_)
+        return 0;
+    const auto found = std::find_if(members_.begin(), members_.end(),
+                                    [&level](const auto& m) { return m.get() == &level; });
+    // plumbing: (the same as above)
+    if (found == members_.end())
+        return -1;
+    return 1 + static_cast<int>(found - members_.begin());
+}
+
+bool Mission::awake(int index) const noexcept
+{
+    return index >= 0 && index < level_count() && ((awake_ >> index) & 1u) != 0;
+}
+
+const std::vector<TransferRequest>& Mission::transfers() const noexcept
+{
+    return transfers_;
+}
+
+TransferOutcome Mission::last_outcome(std::uint32_t entity_id) const noexcept
+{
+    const auto found = std::find_if(outcomes_.begin(), outcomes_.end(),
+                                    [entity_id](const auto& o) { return o.first == entity_id; });
+    // plumbing: a walker with no request applied on the last tick has no outcome
+    if (found == outcomes_.end())
+        return TransferOutcome::None;
+    return found->second;
+}
+
+bool Mission::queue(const TransferRequest& request)
+{
+    // rule: A walker has at most one move to another level queued per tick: the first request wins
+    //   and a later one is refused.
+    // tests: Mission.a_walkers_first_request_of_a_tick_wins
+    if (std::any_of(transfers_.begin(), transfers_.end(),
+                    [&request](const auto& r) { return r.entity_id == request.entity_id; }))
+        return false;
+    transfers_.push_back(request);
+    return true;
+}
+
+TransferOutcome Mission::apply(const TransferRequest& request)
+{
+    GameWorld& source = *level_at(request.source_level);
+    GameWorld& target = *level_at(request.target_level);
+    walker* mover = source.find_by_id(request.entity_id);
+    // rule: A queued move is dropped, with no retry, when its walker is dead, ignored, or no longer
+    //   in the object list of the level it was queued in.
+    // tests: Mission.a_request_of_a_walker_that_dies_later_in_the_tick_is_dropped
+    // tests: Mission.a_request_of_a_walker_that_left_its_level_is_dropped
+    if (mover == nullptr || mover->dead() || mover->ignore() || !in_object_list(source, *mover))
+        return TransferOutcome::Dropped;
+    const auto spot = landing_spot(target, *mover, request.x, request.y, request.kind);
+    // rule: A move with nothing clear within reach of its arrival spot is refused: the walker
+    //   stays where it is.
+    // tests: Mission.an_arrival_with_nothing_clear_in_reach_is_refused
+    if (!spot)
+        return TransferOutcome::Refused;
+    move(source, target, *mover, static_cast<std::int16_t>(spot->first),
+         static_cast<std::int16_t>(spot->second));
+    return TransferOutcome::Moved;
+}
+
+void Mission::apply_transfers()
+{
+    std::vector<TransferRequest> queued;
+    queued.swap(transfers_);
+    outcomes_.clear();
+    // plumbing: the queue is applied in the order it was filled
+    for (const TransferRequest& request : queued)
+        outcomes_.emplace_back(request.entity_id, apply(request));
+}
+
+void Mission::carry(GameWorld& source, GameWorld& target, walker& w)
+{
+    drop_links_to(source, w);
+    drop_own_links(w);
+    // plumbing: a level with no collision map has nothing to forget
+    if (source.myobmap != nullptr)
+        source.myobmap->remove(&w);
+    target.adopt_into_oblist(source.release_from_oblist(w));
+}
+
+void Mission::move(GameWorld& source, GameWorld& target, walker& mover, std::int16_t x,
+                   std::int16_t y)
+{
+    walker* const rider = hidden_rider(source, mover);
+    carry(source, target, mover);
+    place(target, mover, x, y);
+    // rule: A possessed host that changes level carries its hidden rider with it, and the two keep
+    //   their link.
+    // tests: Mission.a_possessed_host_carries_its_hidden_rider
+    if (rider != nullptr)
+    {
+        carry(source, target, *rider);
+        MissionLevelScope in_target(target);
+        rider->center_on(&mover);
+    }
+}
+
+void Mission::seed_streams()
+{
+    // rule: Each level has its own random stream: on the mission's first tick each other level's
+    //   stream is seeded with one draw from the entry level's, in index order.
+    // tests: Mission.each_level_is_seeded_from_the_entry_levels_stream_on_the_first_tick
+    for (auto& member : members_)
+        member->rng_.state_ = root_.rng_.next(0xFFFFFFFFu);
+}
+
+void Mission::wake_levels()
+{
+    // plumbing: the root is awake from the start; every other level is asked in index order
+    for (int index = 1; index < level_count(); ++index)
+    {
+        const GameWorld& level = *level_at(index);
+        const bool wakes = std::any_of(
+            level.oblist.begin(), level.oblist.end(), [this](const auto& uptr) {
+                const walker* ob = uptr.get();
+                return ob != nullptr && !ob->dead() && !ob->dormant() && !ob->hidden() &&
+                       ob->query_order() == Order::Living &&
+                       ob->is_friendly_to_team(static_cast<unsigned char>(root_.my_team)) != 0;
+            });
+        // rule: A sleeping level wakes at the end of the tick in which a live Living friendly to
+        //   the player's team stands in it, neither dormant nor hidden; it takes its first turn on
+        //   the next tick. A foe never wakes a level.
+        // tests: Mission.a_sleeping_level_takes_no_turn_until_a_hero_arrives
+        // tests: Mission.a_dormant_or_hidden_friend_does_not_wake_a_level
+        // tests: Mission.a_foe_moved_into_a_sleeping_level_sleeps_with_it
+        if (wakes)
+            awake_ |= (1u << static_cast<unsigned>(index));
+    }
+}
+
+short Mission::census() const
+{
+    bool exit_out = false;
+    // plumbing: every level, asleep or awake, in index order
+    for (int index = 0; index < level_count(); ++index)
+    {
+        const GameWorld& level = *level_at(index);
+        const auto foe = [this](const auto& uptr) {
+            const walker* ob = uptr.get();
+            return ob != nullptr && !ob->dead() && root_.census_foe(*ob);
+        };
+        // rule: The mission's census, after every level's turn: level_done is 0 while any level,
+        //   asleep or awake, holds a live foe (a hostile Living in its object or weapon list,
+        //   dormant and hidden ones counted); 1 when none does and some level holds a live exit pad
+        //   that leads out of the mission (its level is no level of the mission); else 2.
+        // tests: Mission.a_foe_in_a_sleeping_level_holds_the_mission_open
+        // tests: Mission.only_an_exit_pad_that_leads_out_of_the_mission_lets_it_wait_for_the_exit
+        if (std::any_of(level.oblist.begin(), level.oblist.end(), foe) ||
+            std::any_of(level.weaplist.begin(), level.weaplist.end(), foe))
+            return 0;
+        exit_out = exit_out ||
+                   std::any_of(level.fxlist.begin(), level.fxlist.end(), [this](const auto& uptr) {
+                       const walker* ob = uptr.get();
+                       return ob != nullptr && GameWorld::live_exit_pad(*ob) &&
+                              level_by_id(root_, ob->stats()->level()) == nullptr;
+                   });
+    }
+    // rule: (the census above: 1 with an exit pad out of the mission, else 2)
+    // tests: Mission.only_an_exit_pad_that_leads_out_of_the_mission_lets_it_wait_for_the_exit
+    return exit_out ? 1 : 2;
+}
+
+void Mission::tick(og::sim::SimEventLog& events)
+{
+    // Step 1, the mission's head, on the root.
+    root_.clear_end_flags();
+    // rule: A mission nobody plays is lost past 36000 ticks of its entry level (tick_head): nothing
+    //   acts that tick in any level.
+    // tests: Mission.an_unattended_mission_times_out_on_its_entry_levels_clock
+    if (!root_.tick_head(events))
+        return;
+    // rule: Each level has its own random stream, seeded on the mission's first tick (above).
+    // tests: Mission.each_level_is_seeded_from_the_entry_levels_stream_on_the_first_tick
+    if (root_.level_tick_count() == 1)
+        seed_streams();
+    root_.run_freeze_countdown(events);
+
+    // Step 2: every awake level's turn, in index order, under its scope.
+    // plumbing: every level in index order; the asleep are skipped below
+    for (int index = 0; index < level_count(); ++index)
+    {
+        // rule: A sleeping level takes no turn: nothing in it acts, its tick count stays, its
+        //   on-load does not run.
+        // tests: Mission.a_sleeping_level_takes_no_turn_until_a_hero_arrives
+        if (!awake(index))
+            continue;
+        GameWorld& level = *level_at(index);
+        bool finished = false;
+        {
+            MissionLevelScope in_level(level);
+            // rule: The entry level counts its tick in the mission's head; every other level runs
+            //   its on-load latch and counts its tick at the start of its own turn. Then the level
+            //   tick hook and the turns; a level's turn never decides the mission's level_done.
+            // tests: Mission.a_sleeping_level_takes_no_turn_until_a_hero_arrives
+            // tests: Mission.scripts_read_the_census_of_the_last_tick_until_this_ticks
+            if (index != 0)
+                level.start_level_turn();
+            og::script::hooks::level_tick(&level);
+            finished = level.run_level_turn(false);
+        }
+        // rule: A withdraw raised in a level's turn stops that turn and the tick: the remaining
+        //   levels take no turn, the queued moves are dropped and the census, the completion
+        //   decision and the sweeps do not run.
+        // tests: Mission.a_withdraw_in_one_level_stops_the_whole_tick
+        if (!finished)
+        {
+            transfers_.clear();
+            return;
+        }
+    }
+
+    // Steps 3 to 5: the moves, the waking, the census and the completion decision.
+    apply_transfers();
+    wake_levels();
+    root_.level_done = census();
+    // rule: A tick that ended the mission skips the sweeps of every level.
+    // tests: Mission.a_won_mission_names_the_level_after_its_entry_level
+    if (root_.run_tick_tail())
+        return;
+
+    // Step 6: the stale-link sweep and the dead sweep of every awake level.
+    // plumbing: every awake level in index order, under its scope
+    for (int index = 0; index < level_count(); ++index)
+    {
+        // rule: Only an awake level is swept (a sleeping one has had no turn to leave anything).
+        // tests: Mission.a_sleeping_level_takes_no_turn_until_a_hero_arrives
+        if (!awake(index))
+            continue;
+        GameWorld& level = *level_at(index);
+        MissionLevelScope in_level(level);
+        level.sweep_level();
+    }
+}
+
+// --- Free functions ---------------------------------------------------------
+
+Mission& make_root(GameWorld& world)
+{
+    assert(world.mission_root_ == nullptr && "a level of a mission cannot own one");
+    // plumbing: the first call gives the world its (empty) mission; later calls return it
+    if (world.mission_ == nullptr)
+        world.mission_ = std::make_unique<Mission>(world);
+    return *world.mission_;
+}
+
+GameWorld& root_of(GameWorld& world) noexcept
+{
+    GameWorld* root = world.mission_root();
+    // plumbing: a level of a mission answers its root; a root and a lone world answer themselves
+    return (root != nullptr) ? *root : world;
+}
+
+int level_count(const GameWorld& world) noexcept
+{
+    const Mission* mission = mission_of(world);
+    // plumbing: a lone world is a mission of one level
+    return (mission != nullptr) ? mission->level_count() : 1;
+}
+
+GameWorld* level_at(GameWorld& world, int index) noexcept
+{
+    const Mission* mission = mission_of(world);
+    // plumbing: a lone world is its own level 0 and has no other
+    if (mission != nullptr)
+        return mission->level_at(index);
+    // plumbing: (the same as above)
+    return (index == 0) ? &world : nullptr;
+}
+
+int index_of(const GameWorld& world) noexcept
+{
+    const Mission* mission = mission_of(world);
+    // plumbing: a lone world is level 0
+    return (mission != nullptr) ? mission->index_of(world) : 0;
+}
+
+GameWorld* level_by_id(GameWorld& world, int level_id) noexcept
+{
+    // plumbing: every level in index order
+    for (int index = 0; index < level_count(world); ++index)
+    {
+        GameWorld* level = level_at(world, index);
+        // plumbing: the first level with that number
+        if (level->id == level_id)
+            return level;
+    }
+    return nullptr;
+}
+
+bool is_awake(const GameWorld& world) noexcept
+{
+    const Mission* mission = mission_of(world);
+    return (mission == nullptr) || mission->awake(mission->index_of(world));
+}
+
+walker* find_by_id(GameWorld& world, std::uint32_t entity_id)
+{
+    // plumbing: every level in index order; the first that knows the id answers
+    for (int index = 0; index < level_count(world); ++index)
+    {
+        walker* found = level_at(world, index)->find_by_id(entity_id);
+        // plumbing: (the same as above)
+        if (found != nullptr)
+            return found;
+    }
+    return nullptr;
+}
+
+bool tracks(GameWorld& world, const walker* candidate) noexcept
+{
+    // plumbing: every level in index order
+    for (int index = 0; index < level_count(world); ++index)
+    {
+        // plumbing: (the same as above)
+        if (level_at(world, index)->tracks(candidate))
+            return true;
+    }
+    return false;
+}
+
+GameWorld* level_of(const walker& w) noexcept
+{
+    GameWorld* owner = w.owning_world();
+    // plumbing: the world that last held the walker, while its lists still do
+    return (owner != nullptr && owner->tracks(&w)) ? owner : nullptr;
+}
+
+GameWorld* level_below(GameWorld& world) noexcept
+{
+    // plumbing: no link, or a link to no other level of the mission, is no level
+    if (!world.below_link.present())
+        return nullptr;
+    GameWorld* below = level_by_id(world, world.below_link.level_id);
+    // plumbing: (the same as above)
+    return (below == &world) ? nullptr : below;
+}
+
+GameWorld* level_above(GameWorld& world) noexcept
+{
+    // plumbing: no link, or a link to no other level of the mission, is no level
+    if (!world.above_link.present())
+        return nullptr;
+    GameWorld* above = level_by_id(world, world.above_link.level_id);
+    // plumbing: (the same as above)
+    return (above == &world) ? nullptr : above;
+}
+
+bool has_stack_link(const GameWorld& world) noexcept
+{
+    return world.below_link.present() || world.above_link.present();
+}
+
+std::vector<StackPlane> stack_of(GameWorld& world)
+{
+    std::vector<StackPlane> planes{StackPlane{&world, 0, 0}};
+    const auto seen = [&planes](const GameWorld* level) {
+        return std::any_of(planes.begin(), planes.end(),
+                           [level](const StackPlane& p) { return p.level == level; });
+    };
+    // rule: A stack is the chain of levels joined by below and above links, bottom to top, each
+    //   with its tile offset from the asked level (the sum of the links' offsets on the way); a
+    //   chain that comes back to a level it holds stops there.
+    // tests: Mission.a_stack_lists_its_levels_bottom_to_top_with_their_offsets
+    for (GameWorld* level = &world; GameWorld* below = level_below(*level);)
+    {
+        // plumbing: (the loop guard of the rule above)
+        if (seen(below))
+            break;
+        planes.insert(planes.begin(),
+                      StackPlane{below, planes.front().dx + level->below_link.dx,
+                                 planes.front().dy + level->below_link.dy});
+        level = below;
+    }
+    // rule: (the same rule, upwards)
+    // tests: Mission.a_stack_lists_its_levels_bottom_to_top_with_their_offsets
+    for (GameWorld* level = &world; GameWorld* above = level_above(*level);)
+    {
+        // plumbing: (the loop guard of the rule above)
+        if (seen(above))
+            break;
+        planes.push_back(StackPlane{above, planes.back().dx + level->above_link.dx,
+                                    planes.back().dy + level->above_link.dy});
+        level = above;
+    }
+    return planes;
+}
+
+namespace {
+
+// The settings the sim only reads (design 4.2), each passed to `pass` as
+// (to's field, from's field). One list for both hand-overs below.
+template <typename From, typename Pass>
+void each_setting(From& from, GameWorld& to, Pass&& pass)
+{
+    pass(to.difficulty, from.difficulty);
+    pass(to.timer_wait, from.timer_wait);
+    pass(to.my_team, from.my_team);
+    pass(to.allied_mode, from.allied_mode);
+    pass(to.ctf_requested_team_count, from.ctf_requested_team_count);
+    pass(to.ctf_requested_capture_limit, from.ctf_requested_capture_limit);
+    pass(to.ctf_requested_respawn_ticks, from.ctf_requested_respawn_ticks);
+    pass(to.ctf_requested_strip_scenario_troops, from.ctf_requested_strip_scenario_troops);
+    pass(to.ctf_requested_time_limit, from.ctf_requested_time_limit);
+    pass(to.ctf_requested_fill, from.ctf_requested_fill);
+    pass(to.ctf_requested_map_units, from.ctf_requested_map_units);
+    pass(to.respawn_mode, from.respawn_mode);
+    pass(to.generator_rate, from.generator_rate);
+    pass(to.keep_fallen_heroes, from.keep_fallen_heroes);
+    pass(to.new_specials, from.new_specials);
+    pass(to.gameplay_fixes, from.gameplay_fixes);
+    pass(to.control_policy, from.control_policy);
+    pass(to.player_machine, from.player_machine);
+    pass(to.current_scenario, from.current_scenario);
+    pass(to.completed_levels, from.completed_levels);
+}
+
+}  // namespace
+
+void hand_over(GameWorld& from, GameWorld& to)
+{
+    const auto move = [](auto& into, auto& out) { into = std::move(out); };
+    each_setting(from, to, move);
+    // The state the sim writes.
+    to.tick_count_ = from.tick_count_;
+    to.level_done = from.level_done;
+    to.game_ended = from.game_ended;
+    to.completion_events_emitted = from.completion_events_emitted;
+    to.next_level = from.next_level;
+    to.ending = from.ending;
+    to.enemy_freeze = from.enemy_freeze;
+    to.end = from.end;
+    to.retry = from.retry;
+    to.control_hp = from.control_hp;
+    to.withdraw_requested = from.withdraw_requested;
+    to.withdraw_level = from.withdraw_level;
+    to.level_unattended = from.level_unattended;
+    std::copy(std::begin(from.m_score), std::end(from.m_score), std::begin(to.m_score));
+    to.respawn = std::move(from.respawn);
+    to.mode = std::move(from.mode);
+    to.guy_id_counter = from.guy_id_counter;
+    to.current_palette_id = from.current_palette_id;
+    to.pending_exit_prompt = from.pending_exit_prompt;
+    to.paused = from.paused;
+    to.pause_player_index = from.pause_player_index;
+    to.campaign_vars = std::move(from.campaign_vars);
+    to.set_weather(from.weather());
+}
+
+void hand_settings(const GameWorld& root, GameWorld& member)
+{
+    each_setting(root, member, [](auto& into, const auto& out) { into = out; });
+}
+
+void for_each_level(GameWorld& world, const std::function<void(GameWorld&)>& fn)
+{
+    // plumbing: every level in index order, each under its scope
+    for (int index = 0; index < level_count(world); ++index)
+    {
+        GameWorld& level = *level_at(world, index);
+        MissionLevelScope in_level(level);
+        fn(level);
+    }
+}
+
+bool request_transfer(walker& mover, GameWorld& target, std::int16_t x, std::int16_t y,
+                      TransferKind kind)
+{
+    GameWorld* source = level_of(mover);
+    Mission* mission = root_of(target).mission();
+    // rule: A move to another level is queued only for a walker that stands in another level of
+    //   the target's mission; anything else is refused at once.
+    // tests: Mission.a_request_needs_a_walker_in_another_level_of_the_same_mission
+    if (source == nullptr || source == &target || mission == nullptr ||
+        &root_of(*source) != &root_of(target))
+        return false;
+    return mission->queue(TransferRequest{mover.entity_id(), mission->index_of(*source), kind,
+                                          mission->index_of(target), x, y});
+}
+
+bool move_now(walker& mover, GameWorld& target, std::int16_t x, std::int16_t y)
+{
+    GameWorld* source = level_of(mover);
+    Mission* mission = root_of(target).mission();
+    // rule: An immediate move (no landing search) takes only a walker in the object list of
+    //   another level of the target's mission; anything else moves nothing.
+    // tests: Mission.move_now_moves_at_once_and_refuses_a_walker_outside_the_mission
+    if (source == nullptr || source == &target || mission == nullptr ||
+        &root_of(*source) != &root_of(target) || !in_object_list(*source, mover))
+        return false;
+    mission->move(*source, target, mover, x, y);
+    return true;
+}
+
+// --- MissionLevelScope --------------------------------------------------------
+
+MissionLevelScope::MissionLevelScope(GameWorld& level)
+{
+    assert(current_game != nullptr && "a level scope needs the installed gameplay context");
+    GameWorld* current = current_game->world;
+    // rule: Entering the level that is already "the world" does nothing.
+    // tests: Mission.a_scope_hands_the_missions_state_to_the_level_and_back
+    if (current == &level)
+        return;
+    GameWorld& root = root_of(level);
+    // rule: The mission's state is held by the level being run, else by the root: a scope takes it
+    //   from the current world when that is a level of the same mission, else from the root.
+    // tests: Mission.a_scope_hands_the_missions_state_to_the_level_and_back
+    holder_ = (current != nullptr && &root_of(*current) == &root) ? current : &root;
+    entered_ = &level;
+    previous_ = current;
+    // rule: (the same rule: the root entered from outside its mission already holds the state)
+    // tests: Mission.a_scope_hands_the_missions_state_to_the_level_and_back
+    if (holder_ != entered_)
+        hand_over(*holder_, level);
+    current_game->world = &level;
+    log_ = current_game->sim_events;
+    // plumbing: a context with no event log has nothing to stamp
+    if (log_ != nullptr)
+    {
+        previous_stamp_ = log_->current_level_;
+        log_->current_level_ = static_cast<std::uint8_t>(index_of(level));
+    }
+}
+
+MissionLevelScope::~MissionLevelScope()
+{
+    // plumbing: a scope that entered nothing restores nothing
+    if (entered_ == nullptr)
+        return;
+    // rule: (the scope's rule above: on exit the state goes back to the level that held it)
+    // tests: Mission.a_scope_hands_the_missions_state_to_the_level_and_back
+    if (holder_ != entered_)
+        hand_over(*entered_, *holder_);
+    current_game->world = previous_;
+    // plumbing: a context with no event log has nothing to stamp
+    if (log_ != nullptr)
+        log_->current_level_ = previous_stamp_;
+}
+
+}  // namespace og::mission

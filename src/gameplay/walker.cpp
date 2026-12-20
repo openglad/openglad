@@ -3221,18 +3221,17 @@ void walker::change_floor(short new_floor)
 // and returns true when a cell is found.
 inline constexpr std::int32_t kFallNudgeRadius = 4;
 inline constexpr std::int32_t kStairNudgeRadius = 2;
-static bool land_on_nearest_clear_cell(GameWorld& w, walker& faller,
-                                       short target_floor,
-                                       std::int32_t cx, std::int32_t cy,
-                                       std::int32_t radius, bool avoid_air)
+std::optional<std::pair<std::int32_t, std::int32_t>>
+GameWorld::nearest_landing_cell(walker& ob, int target_floor, std::int32_t cx, std::int32_t cy,
+                                std::int32_t rings, bool avoid_air)
 {
-	const PixieData& g = w.grid_for_floor(target_floor);
-	// plumbing: land_on_nearest_clear_cell: no grid for the target floor -> no landing; ring
-	//   cells off the grid skipped.
+	const PixieData& g = grid_for_floor(target_floor);
+	// plumbing: nearest_landing_cell: no grid for the target floor -> no landing; ring cells off
+	//   the grid skipped.
 	if (!g.valid())
-		return false;
+		return std::nullopt;
 	// plumbing: Ring-by-ring, row-major scan of the landing nudge; rule below.
-	for (std::int32_t r = 0; r <= radius; ++r)
+	for (std::int32_t r = 0; r <= rings; ++r)
 	{
 		// plumbing: Ring-by-ring, row-major scan of the landing nudge; rule below.
 		for (std::int32_t dy = -r; dy <= r; ++dy)
@@ -3245,17 +3244,19 @@ static bool land_on_nearest_clear_cell(GameWorld& w, walker& faller,
 				//   cell, then ring 1 row-major from the north-west, ...) up to the radius (falls 4
 				//   rings, stairs 2); a cell counts only if grid-passable and free of blocking
 				//   bodies (no eating); stair arrivals additionally refuse air cells (no
-				//   fall-straight-back loop). No RNG.
+				//   fall-straight-back loop). No RNG. A move to another level of a mission searches
+				//   the same way (og::mission).
 				// tests: ZAxis.air_fall_nudge_probes_rings_outward_deterministically
 				// tests: ZAxis.stair_nudge_never_lands_on_air
 				// tests: ZAxis.stair_up_into_occupied_cell_lands_beside_the_blocker
 				// tests: ZAxis.air_fall_over_wall_lands_on_nearest_passable_cell
+				// tests: Mission.a_blocked_arrival_takes_the_nearest_clear_cell_ring_by_ring
 				if (std::max(std::abs(dx), std::abs(dy)) != r)
 					continue; // ring perimeter only
 				const std::int32_t nx = cx + dx;
 				const std::int32_t ny = cy + dy;
-				// plumbing: land_on_nearest_clear_cell: no grid for the target floor -> no
-				//   landing; ring cells off the grid skipped.
+				// plumbing: nearest_landing_cell: no grid for the target floor -> no landing; ring
+				//   cells off the grid skipped.
 				if (nx < 0 || ny < 0 || nx >= g.w || ny >= g.h)
 					continue;
 				// rule: A blocked cross-floor arrival is nudged to the NEAREST clear cell of the
@@ -3278,17 +3279,32 @@ static bool land_on_nearest_clear_cell(GameWorld& w, walker& faller,
 				// tests: ZAxis.stair_nudge_never_lands_on_air
 				// tests: ZAxis.stair_up_into_occupied_cell_lands_beside_the_blocker
 				// tests: ZAxis.air_fall_over_wall_lands_on_nearest_passable_cell
-				if (!w.floor_landing_clear(&faller, static_cast<float>(px),
-				                           static_cast<float>(py),
-				                           target_floor))
+				if (!floor_landing_clear(&ob, static_cast<float>(px), static_cast<float>(py),
+				                         target_floor))
 					continue;
-				faller.change_floor(target_floor);
-				faller.setxy(px, py);
-				return true;
+				return std::make_pair(px, py);
 			}
 		}
 	}
-	return false;
+	return std::nullopt;
+}
+
+static bool land_on_nearest_clear_cell(GameWorld& w, walker& faller,
+                                       short target_floor,
+                                       std::int32_t cx, std::int32_t cy,
+                                       std::int32_t radius, bool avoid_air)
+{
+	const auto cell = w.nearest_landing_cell(faller, target_floor, cx, cy, radius, avoid_air);
+	// rule: A blocked cross-floor arrival is nudged to the NEAREST clear cell of the target floor
+	//   (above): the floor change, then the move onto the cell; with no clear cell in reach the
+	//   walker stays where it is.
+	// tests: ZAxis.air_fall_nudge_probes_rings_outward_deterministically
+	// tests: ZAxis.stair_with_no_clear_arrival_within_radius_denied_until_clear
+	if (!cell)
+		return false;
+	faller.change_floor(target_floor);
+	faller.setxy(static_cast<short>(cell->first), static_cast<short>(cell->second));
+	return true;
 }
 
 // B1: arm the stair re-trigger latch at the walker's CURRENT centre cell —

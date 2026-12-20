@@ -43,6 +43,11 @@ struct Event final {
     // team and never a local split-screen view slot.
     std::int32_t target_player = -1;
     std::string text;  // Optional text payload for Notification events
+    // The index of the mission level (og::mission) the event happened in, 0
+    // for the entry level and for every level that is not part of a mission.
+    // Stamped from SimEventLog::current_level_ when the event is pushed. Not
+    // on the wire yet: every reader of the wire treats an event as level 0.
+    std::uint8_t level = 0;
 
     bool operator==(const Event& o) const = default;
 };

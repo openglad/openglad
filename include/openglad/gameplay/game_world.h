@@ -40,6 +40,11 @@ class cfg_store;
 struct GameplayContext;
 namespace og::sim { class SimEventLog; }
 namespace og::script { class WorldScripts; }
+class GameWorld;
+namespace og::mission {
+class Mission;
+Mission& make_root(GameWorld& world);
+}
 
 namespace og::sim {
 
@@ -161,6 +166,26 @@ public:
     // scripted modes — mode identity comes from the pack's per-level
     // og.register_level_hooks registration, not from type bits.
     static constexpr char TYPE_SCRIPTED = 0x20;
+    // Interior level (SCEN_TYPE_INTERIOR in .fss files): part of whichever
+    // mission reaches it, never listed or completed on its own. The one bit of
+    // `type` that is the level's own; the bits above are the mission's rules,
+    // which og::mission::Mission::add_level copies from the entry level.
+    static constexpr char TYPE_INTERIOR = static_cast<char>(0x80);
+    static constexpr char TYPE_MISSION_RULES = static_cast<char>(
+        TYPE_CAN_EXIT_WHENEVER | TYPE_MUST_DESTROY_GENERATORS |
+        TYPE_MUST_PROTECT_NAMED_NPCS | TYPE_TOWER | TYPE_SCRIPTED);
+
+    // "The level below me is N" / "the level above me is N" (docs/
+    // multi-level-design.md 3.1): tile (x, y) of this level lies over tile
+    // (x + dx, y + dy) of the level below and under tile (x + dx, y + dy) of
+    // the level above. A level_id of 0 or less is no link.
+    struct StackLink
+    {
+        short level_id = -1;
+        short dx = 0;
+        short dy = 0;
+        [[nodiscard]] bool present() const noexcept { return level_id > 0; }
+    };
 
     explicit GameWorld(std::uint32_t seed = 0);
     ~GameWorld();
@@ -192,6 +217,17 @@ public:
     short par_value = 1;
     short time_bonus_limit = 4000;
     short difficulty = 100;
+    StackLink below_link;
+    StackLink above_link;
+
+    // A mission of several levels (og::mission, docs/multi-level-design.md):
+    // the entry level's world, the root, owns the other levels; each of them
+    // knows its root. A lone world has neither, and is a mission of one.
+    // Null for a world that is not the root of a mission.
+    [[nodiscard]] og::mission::Mission* mission() const noexcept { return mission_.get(); }
+    // The root of the mission this world is a level of; null for a root and
+    // for a lone world.
+    [[nodiscard]] GameWorld* mission_root() const noexcept { return mission_root_; }
 
     // og::reach (reach.h): the maps of what a bot can get at. Derived state only (a pure function of
     // the grids, the live doors and the kind of fighter that asks), built on first need; never in
@@ -499,6 +535,15 @@ public:
     // Unlike query_object_passable it never routes through ob_pass_check, so
     // probing cannot eat treasures or fire collide() side effects ("no-eat").
     bool floor_landing_clear(walker* ob, float x, float y, int target_floor);
+    // The ring search of every blocked arrival (a stair or a fall to another
+    // floor, a move to another level of a mission): the top-left pixel of the
+    // nearest grid cell around cell (cx, cy) on `target_floor` where ob may
+    // land (floor_landing_clear), searched ring by ring out to `rings`, each
+    // ring row by row from the north-west, no RNG; `avoid_air` refuses air
+    // cells. Nothing when no cell within reach is clear. Defined in walker.cpp.
+    [[nodiscard]] std::optional<std::pair<std::int32_t, std::int32_t>>
+    nearest_landing_cell(walker& ob, int target_floor, std::int32_t cx, std::int32_t cy,
+                         std::int32_t rings, bool avoid_air);
     // Delayed spawns are intangible (out of the obmap), so entity probes
     // cannot see them. True when any live dormant walker's footprint overlaps
     // probe's bbox on probe's floor — the check spawn placements use so a new
@@ -605,7 +650,11 @@ public:
     // called on client mirror worlds and never consumes the sim RNG.
     void roll_weather();
 
-    // Run one simulation tick.
+    // Run one simulation tick. A lone world (and a root whose mission holds no
+    // other level) runs its own tick; a mission's root runs the mission's tick
+    // (og::mission::Mission::tick), which turns every awake level. A level of
+    // a mission is never ticked on its own: that is a programming error
+    // (asserted; a release build does nothing).
     void tick();
 
     // The level on_load dispatch, factored out of tick() so a staged lobby
@@ -822,6 +871,46 @@ public:
     bool applying_snapshot_ = false;
 
 private:
+    friend class og::mission::Mission;
+    friend og::mission::Mission& og::mission::make_root(GameWorld& world);
+
+    // The pieces of a tick, shared by a lone world's tick() and a mission's
+    // (og::mission::Mission::tick), so each rule has one implementation.
+    // Resets the end of the last tick: game_ended, next_level, ending.
+    void clear_end_flags() noexcept;
+    // The head: the clock advances, then this level's on-load latch and count
+    // (start_level_turn), then the timeout of a level nobody plays. False when
+    // that timeout ended the tick.
+    bool tick_head(og::sim::SimEventLog& events);
+    // A level's own start of turn: its on-load latch, then its tick count.
+    void start_level_turn();
+    // FREEZE TIME counts down one tick.
+    void run_freeze_countdown(og::sim::SimEventLog& events);
+    // The object and weapon turns. With fold_census on (a lone world) each turn
+    // lowers level_done when the walker is a live foe; a mission counts its
+    // foes in one census after every level's turn instead. False when a
+    // withdraw raised during the turns ended the tick.
+    bool run_level_turn(bool fold_census);
+    // A lone world's exit scan: a live exit pad turns "no foes, no exit" (2)
+    // into "cleared, walk to the exit" (1).
+    void scan_exits();
+    // The completion decision (the scripted mode's, or the classic one with
+    // its first-tick strip and lineup step, the win, the end latch and the
+    // respawn step). True when the tick ended the level or the mission.
+    bool run_tick_tail();
+    // The stale-link sweep, then the dead sweep.
+    void sweep_level();
+    // A foe in the census that holds a level open: a Living not friendly to
+    // the player's team (my_team). Dormant and hidden ones count; the caller
+    // checks that it is alive.
+    [[nodiscard]] bool census_foe(const walker& ob) const;
+    // A live exit pad (an exit treasure that is not dead).
+    [[nodiscard]] static bool live_exit_pad(const walker& ob);
+    // A walker that changes level leaves this level's object list (no removed
+    // id logged, the living census follows) / joins it, keeping its id.
+    std::unique_ptr<walker> release_from_oblist(walker& entity);
+    void adopt_into_oblist(std::unique_ptr<walker> entity);
+
     // A new grid (made, resized or freed): the network delta's dirty tiles start over, and so do
     // og::reach's terrain maps.
     void grid_replaced() noexcept
@@ -862,6 +951,10 @@ private:
     og::sim::SimEventLog* gameplay_sim_events_ = nullptr;
     cfg_store* gameplay_config_ = nullptr;
     std::unique_ptr<og::script::WorldScripts> scripts_;
+    // See mission() and mission_root() above. Declared after scripts_ so a
+    // root's levels go before its script VM.
+    std::unique_ptr<og::mission::Mission> mission_;
+    GameWorld* mission_root_ = nullptr;
 };
 
 // Floor-awareness HUD label. Empty => call sites draw NOTHING (single-floor

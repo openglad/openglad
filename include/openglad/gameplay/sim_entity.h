@@ -182,6 +182,12 @@ public:
     {
         return entity_id_value_;
     }
+    // The world (level) whose entity lists hold this entity, null while it is
+    // in none. Only GameWorld writes it.
+    [[nodiscard]] GameWorld* owning_world() const noexcept
+    {
+        return owning_world_;
+    }
     void set_entity_id(std::uint32_t entity_id) noexcept
     {
         entity_id_value_ = entity_id;
