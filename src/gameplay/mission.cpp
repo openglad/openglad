@@ -724,6 +724,91 @@ void for_each_level(GameWorld& world, const std::function<void(GameWorld&)>& fn)
     }
 }
 
+namespace {
+
+// The levels of `world`'s mission in index order; the world alone when it has
+// none.
+std::vector<const GameWorld*> levels_of(const GameWorld& world)
+{
+    const Mission* mission = mission_of(world);
+    // plumbing: a lone world is its own only level
+    if (mission == nullptr)
+        return {&world};
+    std::vector<const GameWorld*> levels;
+    // plumbing: every level in index order
+    for (int index = 0; index < mission->level_count(); ++index)
+        levels.push_back(mission->level_at(index));
+    return levels;
+}
+
+}  // namespace
+
+void for_each_object(const GameWorld& world, const std::function<void(walker&)>& fn)
+{
+    // plumbing: every level in index order
+    for (const GameWorld* level : levels_of(world))
+    {
+        // plumbing: each object list in its order; an empty slot is skipped
+        for (const auto& uptr : level->oblist)
+        {
+            // plumbing: (the same as above)
+            if (uptr != nullptr)
+                fn(*uptr);
+        }
+    }
+}
+
+walker* find_object(const GameWorld& world, const std::function<bool(const walker&)>& pred)
+{
+    // plumbing: every level in index order
+    for (const GameWorld* level : levels_of(world))
+    {
+        // plumbing: each object list in its order; the first walker pred accepts answers
+        for (const auto& uptr : level->oblist)
+        {
+            // plumbing: (the same as above)
+            if (uptr != nullptr && pred(*uptr))
+                return uptr.get();
+        }
+    }
+    return nullptr;
+}
+
+std::vector<walker*> heroes(const GameWorld& world)
+{
+    std::vector<walker*> team;
+    // rule: The team a mission's end folds into the save is every walker that carries a character,
+    //   dead or alive, of every level, in level index order and list order.
+    // tests: MissionTeam.the_win_fold_keeps_a_hero_who_ends_the_mission_in_an_interior_level
+    for_each_object(world, [&team](walker& w) {
+        if (w.myguy != nullptr)
+            team.push_back(&w);
+    });
+    return team;
+}
+
+walker* search_from(GameWorld& world, const std::function<walker*(GameWorld& level)>& find)
+{
+    // rule: A search that starts in a level asks that level first and then every other level of the
+    //   mission in index order; the first answer wins.
+    // tests: MissionTeam.switch_character_crosses_to_another_level_when_the_own_level_has_nobody
+    // tests: MissionTeam.a_dead_heros_seat_takes_a_teammate_in_another_level
+    if (walker* found = find(world))
+        return found;
+    // plumbing: every other level in index order
+    for (int index = 0; index < level_count(world); ++index)
+    {
+        GameWorld* level = level_at(world, index);
+        // plumbing: (the same as above; the level asked first is skipped)
+        if (level == &world)
+            continue;
+        // plumbing: (the same as above)
+        if (walker* found = find(*level))
+            return found;
+    }
+    return nullptr;
+}
+
 bool request_transfer(walker& mover, GameWorld& target, std::int16_t x, std::int16_t y,
                       TransferKind kind)
 {

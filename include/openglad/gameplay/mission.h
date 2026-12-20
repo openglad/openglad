@@ -185,6 +185,27 @@ void hand_settings(const GameWorld& root, GameWorld& member);
 // MissionLevelScope; on a world with no mission, on the world itself.
 void for_each_level(GameWorld& world, const std::function<void(GameWorld&)>& fn);
 
+// Every walker in the object list of every level of `world`'s mission (the
+// world alone when it has none): levels in index order, each list in its
+// order. Opens no scope: for scans that read, and for writes that do not need
+// the walker's level to be "the world". fn may add to a level's list (a list
+// keeps its order and the new walker is visited when its turn comes).
+void for_each_object(const GameWorld& world, const std::function<void(walker&)>& fn);
+// The first walker, in for_each_object's order, for which pred holds; null
+// when none does.
+[[nodiscard]] walker* find_object(const GameWorld& world,
+                                  const std::function<bool(const walker&)>& pred);
+// The walkers of the mission that carry a character (myguy), dead or alive,
+// in for_each_object's order: the team the end of a mission folds into the
+// save.
+[[nodiscard]] std::vector<walker*> heroes(const GameWorld& world);
+// `world` first, then every other level of its mission in index order: the
+// first level for which find answers a walker gives the answer; null when no
+// level does. Opens no scope. The search for a character a seat may take
+// looks in the seat's own level first this way.
+[[nodiscard]] walker* search_from(GameWorld& world,
+                                  const std::function<walker*(GameWorld& level)>& find);
+
 // Queues a move of `mover` to (x, y) of `target`, applied after every level's
 // turn this tick (design 6.2). One request per walker per tick: the first
 // wins. False (nothing queued) for a walker that is in no level of the
