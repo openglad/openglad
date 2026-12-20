@@ -263,7 +263,7 @@ void load_map_data(PixieData* whereto)
 	// through the alpha path (kGlassAlpha in view.cpp) so the floor below still shows
 	// through while the tile reads as a glazed pane rather than a dim stone floor or
 	// an empty air hole. PIX_AIR stays UNLOADED on purpose (empty = fully see-through;
-	// the editor's add_floor() fills whole floors with PIX_AIR).
+	// the editor's add_level_above() fills a whole new level with PIX_AIR).
 	whereto[PIX_GLASS]       = make_glass_tile();
 
 	// Westlands terrain (procedurally authored, scripts/generate_tile_art.py).

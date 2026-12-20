@@ -514,8 +514,9 @@ bool draw_walker(walker& w, viewscreen* view_buf, unsigned char alpha,
 
 	// Delayed spawns: a dormant walker has not entered the world yet, so
 	// gameplay never draws it. The level editor still renders it for authoring
-	// (the editor always draws with editor_floor_override_ set).
-	if (w.dormant() && view_buf->editor_floor_override_ < 0)
+	// (its authoring view), and so does a floor-override camera.
+	if (w.dormant() && view_buf->editor_floor_override_ < 0 &&
+	    !view_buf->editor_authoring_view_)
 		return false;
 	// A hidden walker (a dug-in skeleton, a ghost riding its host) is drawn
 	// only to its own team, as a dither below; foes and spectator cameras

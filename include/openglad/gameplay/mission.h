@@ -99,6 +99,15 @@ public:
     // kMaxLevels levels, or when `level` is null, the root of a mission, a
     // level of one, or already holds an entity (in any of its lists).
     GameWorld* add_level(std::unique_ptr<GameWorld> level);
+    // Takes `level` out of the mission and hands it back, a lone world with
+    // its content (the level editor's Ctrl+PageDown destroys it, and its
+    // objects with it). The levels after it move down one index, keeping
+    // their awake flags and arrival spots; the moves queued are dropped and
+    // the census and exits are made afresh. Its neighbours' stack links are
+    // the caller's to change. Refused (null, nothing changes) for the root
+    // and for a world that is no level of this mission. Called outside
+    // every level's scope (asserted).
+    std::unique_ptr<GameWorld> remove_level(GameWorld& level);
 
     [[nodiscard]] int level_count() const noexcept;
     // Index 0 is the root. Null outside 0..level_count()-1.

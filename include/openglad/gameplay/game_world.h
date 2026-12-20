@@ -385,7 +385,7 @@ public:
     // smoother holds a NON-OWNING view of its floor's grid buffer, so each
     // site that frees or replaces a grid -- delete_grid, create_new_grid,
     // resize_grid, the .fss reader, the world handoff in LevelRuntimeData,
-    // the mapgen builders and the editor's add_floor -- must re-target that
+    // the mapgen builders and the editor's add_level_above -- must re-target that
     // floor's smoother, or reset it when the grid is gone. A stranded
     // smoother reads AND writes freed memory the next time a terrain-brush
     // stroke smooths; that is the 2013 editor crash the reporter of issue #12
@@ -435,7 +435,7 @@ public:
         //   when the grid is gone) and the world RNG after a world handoff
         //   (level_runtime_data.cpp,625); oracle smoothers_in_sync, asserted in
         //   TEST(Issue12EditorWallCrash,
-        //   floor_smoothers_follow_the_live_world_rng_across_a_level_load).
+        //   level_smoothers_follow_their_own_world_rng_across_a_mission_load).
         if (grid.valid())
             mysmoother.set_target(grid);
         else
@@ -447,7 +447,7 @@ public:
             //   it when the grid is gone) and the world RNG after a world handoff
             //   (level_runtime_data.cpp,625); oracle smoothers_in_sync, asserted in
             //   TEST(Issue12EditorWallCrash,
-            //   floor_smoothers_follow_the_live_world_rng_across_a_level_load).
+            //   level_smoothers_follow_their_own_world_rng_across_a_mission_load).
             if (floor.grid.valid())
                 floor.floor_smoother.set_target(floor.grid);
             else
@@ -646,7 +646,13 @@ public:
     void create_new_grid();
     void resize_grid(int width, int height);
     void delete_grid();
+    // Drops every object of this world, the other levels of the mission it
+    // is the root of with them (a load, a clear), and restarts the ids.
     void delete_objects();
+    // Drops every object of this level only: the mission it belongs to keeps
+    // every level, and the ids already given stay taken (the level editor's
+    // Level > Clear all objects).
+    void delete_level_objects();
     void clear();
     // Live Livings not friendly to myguy, in every level of the mission.
     short remaining_foes(walker* myguy) const;

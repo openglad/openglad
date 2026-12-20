@@ -811,6 +811,12 @@ bool save_grid_file(const char* gridname, const PixieData& grid)
 
 bool LevelRuntimeData::load()
 {
+    return load(og::data::MissionLoadMode::Strict, nullptr);
+}
+
+bool LevelRuntimeData::load(og::data::MissionLoadMode mode,
+                            og::data::MissionLoadReport* report)
+{
 	TRACE("game", "LevelRuntimeData::load id=%d headless=%d", world().id, headless_ ? 1 : 0);
     last_io_error_ = IoError::None;
 
@@ -835,8 +841,11 @@ bool LevelRuntimeData::load()
 
     // The level (scen#.fss) and every other level of its mission; a level
     // with none loads alone, as before.
-    og::data::MissionLoadReport mission_report;
-    if (!og::data::load_mission(world().id, loaded_world, loaded_metadata, &mission_report))
+    og::data::MissionLoadReport local_report;
+    og::data::MissionLoadReport& mission_report =
+        (report != nullptr) ? *report : local_report;
+    if (!og::data::load_mission(world().id, loaded_world, loaded_metadata, &mission_report,
+                                mode))
     {
         // A broken mission (a stack link to a missing or non-interior level,
         // two ends that disagree, too many levels) is a level that will not

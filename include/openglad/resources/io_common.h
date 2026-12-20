@@ -116,7 +116,15 @@ void restore_default_settings();
 
 bool load_settings();
 
+// Deletes level `id` from the mounted campaign's package, and with it the
+// interior levels of the mission it starts that no other mission of the
+// package reaches.
 void delete_level(int id);
+// Removes level `id`'s file and its grid `grid` (with the grid's decor plane)
+// from the unpacked campaign tree, <user>/temp/: one step of a
+// mutate_packaged_campaign edit (delete_level, the level editor's save of a
+// mission it took levels out of).
+void remove_unpacked_level_files(int id, const std::string& grid);
 void delete_campaign(const std::string& id);
 
 [[nodiscard]] ArchiveIoError zip_contents_with_error(const std::string& indirectory, const std::string& outfile);

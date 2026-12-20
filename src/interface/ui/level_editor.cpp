@@ -24,6 +24,7 @@
 #include <openglad/core/decordefs.h>
 #include <openglad/core/test_trace.h>
 #include <openglad/gameplay/walker.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/families/family_registries.h>
 #include <openglad/gameplay/families/generator_family_descriptor.h>
 #include <openglad/gameplay/families/family_descriptor.h>
@@ -38,6 +39,8 @@
 #include <openglad/gameplay/statistics.h>
 #include <openglad/interface/level_runtime_data.h>
 #include <openglad/resources/level_data_hooks.h>
+#include <openglad/resources/level_file_io.h>
+#include <openglad/resources/level_selection.h>
 #include <openglad/interface/ui/level_picker.h>
 #include <span>
 #include <openglad/interface/ui/campaign_picker.h>
@@ -50,7 +53,11 @@
 #include <cstdint>
 #include <cstring>
 #include <format>
+#include <map>
 #include <memory>
+#include <optional>
+#include <set>
+#include <utility>
 
 static inline LevelEditorState& eds() { return *og::runtime::current_session->editor_; }
 
@@ -102,7 +109,7 @@ void timed_dialog(const char* message, float delay_seconds = 3.0f);
 enum class Mode { Terrain, Object, Select };
 
 void set_screen_pos(screen *scr, Sint32 x, Sint32 y);
-walker * some_hit(Sint32 x, Sint32 y, walker  *ob, LevelRuntimeData* data);
+walker * some_hit(Sint32 x, Sint32 y, walker  *ob, GameWorld& level);
 Sint32 get_random_matching_tile(Sint32 whatback);
 
 class EditorTerrainBrush;
@@ -236,7 +243,7 @@ static constexpr std::array<Sint32, 116> kDefaultBackgrounds = {
                          PIX_CLIFF_LEFT, PIX_CLIFF_BOTTOM, PIX_CLIFF_TOP, PIX_CLIFF_RIGHT,
                          PIX_CLIFF_LEFT, PIX_CLIFF_TOP_L, PIX_CLIFF_TOP_R, PIX_CLIFF_RIGHT,
 
-                         // Z-axis / multi-floor tiles (paint on the current floor).
+                         // Stack tiles: air, glass, drop blocks and stairs (paint on the edited level).
                          PIX_AIR, PIX_GLASS, PIX_DROPBLOCK_UP, PIX_DROPBLOCK_RIGHT,
                          PIX_DROPBLOCK_DOWN, PIX_DROPBLOCK_LEFT, PIX_ZSTAIR_UP, PIX_ZSTAIR_DOWN,
 
@@ -418,12 +425,11 @@ public:
     // as a single byte written from walker::team_num(), never from here.
     Sint32 team;
     Sint32 level;
-    Sint32 worldz;   // authored sub-floor Z height (pixels) for placed objects
     Sint32 spawn_delay;  // authored wave delay (sim ticks) for placed Livings/Generators
     bool picking;
 
     EditorObjectBrush()
-        : snap_to_grid(true), order(Order::Living), family(0), team(1), level(1), worldz(0), spawn_delay(0), picking(false)
+        : snap_to_grid(true), order(Order::Living), family(0), team(1), level(1), spawn_delay(0), picking(false)
     {}
     
     void set(walker* target)
@@ -504,19 +510,19 @@ public:
         }
     }
     
-    walker* get_object(LevelRuntimeData* level_data)
+    walker* get_object(GameWorld* edited)
     {
         if(!valid || target == nullptr)
             return nullptr;
         // `target` is a raw pointer and the walker may have been destroyed
-        // since the selection was made (clear-objects, delete button, floor
-        // strip). Hand it out only while it is still a member of the
-        // level's lists; otherwise invalidate the selection instead of
+        // since the selection was made (clear-objects, delete button, a
+        // level taken out). Hand it out only while it is still a member of
+        // the level's lists; otherwise invalidate the selection instead of
         // returning a dangling walker (ASan: heap-use-after-free in
         // display_panel via the AI/Delay info lines).
-        if(level_data != nullptr)
+        if(edited != nullptr)
         {
-            auto& lvl_world = level_data->world();
+            auto& lvl_world = *edited;
             auto alive = [&](const auto& list)
             {
                 for(const auto& up : list)
@@ -543,6 +549,38 @@ std::string get_editor_level_label(Order order, Sint32 family, Sint32 level);
 const char* editor_ai_policy_label(char act_type, bool hold_post);
 bool editor_order_supports_spawn_delay(Order order);
 std::string format_editor_spawn_delay_label(int ticks);
+
+// The view shows the level being edited for the scope (the editor's draw and
+// its minimap refreshes): viewscreen::shown_level answers that level, whose
+// stack the view draws, and the authoring view keeps play's effects out of
+// the picture.
+class EditedLevelView
+{
+public:
+    EditedLevelView(viewscreen* view, int level_index) : view_(view)
+    {
+        if (view_ == nullptr)
+            return;
+        saved_level_ = view_->editor_level_;
+        saved_authoring_ = view_->editor_authoring_view_;
+        view_->editor_level_ = level_index;
+        view_->editor_authoring_view_ = true;
+    }
+    ~EditedLevelView()
+    {
+        if (view_ == nullptr)
+            return;
+        view_->editor_level_ = saved_level_;
+        view_->editor_authoring_view_ = saved_authoring_;
+    }
+    EditedLevelView(const EditedLevelView&) = delete;
+    EditedLevelView& operator=(const EditedLevelView&) = delete;
+
+private:
+    viewscreen* view_;
+    int saved_level_ = -1;
+    bool saved_authoring_ = false;
+};
 
 class LevelEditorData
 {
@@ -633,9 +671,53 @@ public:
     bool loadCampaign(const std::string& id);
     bool reloadCampaign();
     
+    // Opens level `id` and its mission with the lenient loader: a broken
+    // link is dropped and the user told which. The entry level is edited.
     bool loadLevel(int id);
     bool reloadLevel();
     void warn_if_generated();
+
+    // The file metadata of every level of the mission but the entry (whose
+    // metadata is the LevelRuntimeData's own): level i's at [i - 1].
+    std::vector<og::data::LevelFileMetadata> member_metadata;
+    // The levels taken out of the mission since it was opened or last saved,
+    // by number and grid name: the next save deletes their files.
+    std::vector<std::pair<int, std::string>> removed_levels;
+    // The level opened is an interior level, and the links of its stack to
+    // levels outside what it reaches (its own entry level) were dropped:
+    // saving it cuts them in its files, so Save asks first.
+    bool saving_cuts_links = false;
+    // The campaign package the mission was opened from or last saved into.
+    // File > Campaign > Load without its first level keeps the mission open
+    // in another campaign: Save then copies it in, as Save As does.
+    std::string mission_package;
+
+    // The level being edited (eds().current_level, its mission index), the
+    // entry level when that index names none.
+    GameWorld& edited_level();
+    // The description the edited level is saved with.
+    std::list<std::string>& edited_description();
+    // Edit `target`, a level of the mission (PageUp / PageDown).
+    void go_to_level(GameWorld& target);
+    // Ctrl+PageUp on the top level: a new interior level above it, the same
+    // size, all air, numbered free_interior_level_number, linked both ways
+    // with offset 0. False (and a message) when the mission is full or no
+    // number is free.
+    bool add_level_above();
+    // Ctrl+PageDown: takes the top level of the edited level's stack out of
+    // the mission, its objects with it; its files go at the next save. False
+    // when the top is the entry level (it stays).
+    bool remove_top_level();
+    // Every level number in use: the package's (interior levels included),
+    // the mission's, and those of the levels taken out and not yet deleted.
+    std::set<int> taken_level_numbers();
+    // Gives each level of the mission named in `numbers` its new number and
+    // rewrites the stack links and exit pads of the mission that name it.
+    void renumber_levels(const std::map<int, int>& numbers);
+    // Deletes the files of the levels taken out from the unpacked package,
+    // then writes every level of the mission into it under the grid name of
+    // its number.
+    bool write_mission();
 
     // Latch for warn_if_generated: the (campaign id, level id) already
     // warned about this editor visit (-1 = none). One popup per generated
@@ -651,6 +733,10 @@ public:
     // Both level saves: write the level into the mounted campaign's package
     // (mutate_packaged_campaign), then remount it.
     bool save_into_mounted_campaign();
+    // The minimap's terrain, baked again for the level being edited (start:
+    // its size and place too).
+    void refresh_minimap();
+    void restart_minimap();
     
     void draw(screen* s);
     Sint32 display_panel(screen* s);
@@ -662,8 +748,6 @@ public:
     
     void clear_terrain();
     void resmooth_terrain();
-    void add_floor();
-    void remove_floor();
     void mouse_down(int mx, int my);
     void mouse_motion(int mx, int my, int dx, int dy);
     void mouse_up(int mx, int my, int old_mx, int old_my, bool& done);
@@ -678,7 +762,8 @@ public:
     walker* get_object(int x, int y);
 };
 
-bool are_objects_outside_area(LevelRuntimeData* level, int x, int y, int w, int h);
+bool are_objects_outside_area(const GameWorld& level, int x, int y, int w, int h);
+std::optional<int> free_interior_level_number(int entry, const std::set<int>& taken);
 enum class EventType;
 EventType handle_basic_editor_event(const void* native_event);
 
@@ -826,26 +911,267 @@ void LevelEditorData::warn_if_generated()
                  "(see the campaign's README.md).");
 }
 
+namespace {
+
+const char* dropped_link_kind(og::data::MissionLinkKind kind)
+{
+    switch (kind)
+    {
+    case og::data::MissionLinkKind::Below:
+        return "link below";
+    case og::data::MissionLinkKind::Above:
+        return "link above";
+    default:
+        return "pad";
+    }
+}
+
+const char* dropped_link_reason(og::data::MissionLoadError why)
+{
+    switch (why)
+    {
+    case og::data::MissionLoadError::MissingLevel:
+        return "missing level";
+    case og::data::MissionLoadError::NotInterior:
+        return "not an interior level";
+    case og::data::MissionLoadError::LinkEndsDisagree:
+        return "its ends disagree";
+    default:
+        return "the mission would hold more than 32 levels";
+    }
+}
+
+} // namespace
+
 bool LevelEditorData::loadLevel(int id)
 {
+    const int held = level->world().id;
     level->world().id = id;
-    bool result = level->load();
-    eds().current_floor = 0; // start on the ground floor after a load
-    if (result)
+    og::data::MissionLoadReport report;
+    const bool result = level->load(og::data::MissionLoadMode::Lenient, &report);
+    eds().current_level = 0; // edit the entry level after a load
+    if (!result)
+    {
+        // A load that fails leaves the mission the editor holds as it was,
+        // and under its own number: a save then writes that mission (and
+        // deletes the levels taken out of it) where it came from.
+        level->world().id = held;
+    }
+    else
+    {
+        member_metadata = std::move(report.member_metadata);
+        removed_levels.clear();
+        mission_package = get_mounted_campaign();
+        // An interior level opened on its own: the links that lead back
+        // into its mission name a level that is not interior.
+        const bool opened_inside =
+            (level->world().type & GameWorld::TYPE_INTERIOR) != 0;
+        saving_cuts_links = false;
+        std::string dropped;
+        for (const og::data::DroppedMissionLink& link : report.dropped)
+        {
+            saving_cuts_links = saving_cuts_links ||
+                (opened_inside && link.why == og::data::MissionLoadError::NotInterior);
+            dropped += std::format("Level {}: {} to level {} dropped ({}).\n",
+                                   link.level_id, dropped_link_kind(link.kind),
+                                   link.target_id, dropped_link_reason(link.why));
+        }
+        if (!dropped.empty())
+            popup_dialog("Links dropped", dropped.c_str());
         warn_if_generated();
+    }
     update_menu_buttons();
     return result;
 }
 
 bool LevelEditorData::reloadLevel()
 {
-    bool result = level->load();
-    if (result)
-        warn_if_generated();
-    update_menu_buttons();
-    return result;
+    return loadLevel(level->world().id);
 }
 
+GameWorld& LevelEditorData::edited_level()
+{
+    GameWorld* edited = og::mission::level_at(level->world(), eds().current_level);
+    return (edited != nullptr) ? *edited : level->world();
+}
+
+std::list<std::string>& LevelEditorData::edited_description()
+{
+    const int index = og::mission::index_of(edited_level());
+    return (index > 0) ? member_metadata[static_cast<std::size_t>(index - 1)].description
+                       : level->description;
+}
+
+void LevelEditorData::go_to_level(GameWorld& target)
+{
+    eds().current_level = og::mission::index_of(target);
+    TRACE("editor", "edit_level %d", eds().current_level);
+    // A selection holds the objects of the level it was made in.
+    selection.clear();
+    rect_selecting = false;
+    dragging = false;
+    reset_mode_buttons();
+    // The minimap shows the level now edited, at its size. Its own draw
+    // bakes again only while the mission holds more than one level, and the
+    // level it baked may be the one just taken out.
+    restart_minimap();
+    eds().redraw = 1;
+}
+
+std::optional<int> free_interior_level_number(int entry, const std::set<int>& taken)
+{
+    // A link holds the number in a short, and 32000-32015 are the band of
+    // levels imported from old multi-floor files.
+    const auto free = [&taken](int number) {
+        return number > 0 && number < kImportedInteriorLevelFirst && !taken.contains(number);
+    };
+    // The shipped style first: 1000 + 10 * entry + k.
+    for (int k = 1; k <= 9; ++k)
+    {
+        if (free(1000 + 10 * entry + k))
+            return 1000 + 10 * entry + k;
+    }
+    for (int number = 1000; number < kImportedInteriorLevelFirst; ++number)
+    {
+        if (free(number))
+            return number;
+    }
+    return std::nullopt;
+}
+
+std::set<int> LevelEditorData::taken_level_numbers()
+{
+    const std::vector<int> in_package = list_all_level_numbers();
+    std::set<int> taken(in_package.begin(), in_package.end());
+    for (const GameWorld* member : og::mission::levels(level->world()))
+        taken.insert(member->id);
+    for (const auto& removed : removed_levels)
+        taken.insert(removed.first);
+    return taken;
+}
+
+bool LevelEditorData::add_level_above()
+{
+    GameWorld& root = level->world();
+    if (og::mission::level_count(root) >= og::mission::kMaxLevels)
+    {
+        popup_dialog("Add Level", "A mission holds at most 32 levels.");
+        return false;
+    }
+    const std::optional<int> number = free_interior_level_number(root.id, taken_level_numbers());
+    if (!number)
+    {
+        popup_dialog("Add Level", "No level number is free.");
+        return false;
+    }
+    GameWorld& top = edited_level();
+    auto fresh = std::make_unique<GameWorld>(static_cast<std::uint32_t>(*number));
+    fresh->clear();
+    const std::size_t cells =
+        static_cast<std::size_t>(top.grid.w) * static_cast<std::size_t>(top.grid.h);
+    auto* air = new unsigned char[cells];
+    std::fill_n(air, cells, static_cast<unsigned char>(PIX_AIR));
+    fresh->grid = PixieData(1, top.grid.w, top.grid.h, air);
+    fresh->pixmaxx = top.grid.w * GRID_SIZE;
+    fresh->pixmaxy = top.grid.h * GRID_SIZE;
+    fresh->rebind_smoothers();
+    fresh->id = *number;
+    fresh->type = GameWorld::TYPE_INTERIOR;
+    GameWorld* added = og::mission::make_root(root).add_level(std::move(fresh));
+    top.above_link = GameWorld::StackLink{static_cast<short>(added->id), 0, 0};
+    added->below_link = GameWorld::StackLink{static_cast<short>(top.id), 0, 0};
+    og::data::LevelFileMetadata metadata;
+    metadata.grid_file = og::data::level_grid_name(added->id);
+    member_metadata.push_back(std::move(metadata));
+    go_to_level(*added);
+    eds().levelchanged = 1;
+    return true;
+}
+
+bool LevelEditorData::remove_top_level()
+{
+    GameWorld& root = level->world();
+    const std::vector<og::mission::StackPlane> stack = og::mission::stack_of(edited_level());
+    GameWorld& top = *stack.back().level;
+    // The entry level stays (a stack of one is the entry level alone): the
+    // key does nothing there.
+    if (stack.size() == 1 || &top == &root)
+        return false;
+    GameWorld& under = *stack[stack.size() - 2].level;
+    GameWorld& keep = (&top == &edited_level()) ? under : edited_level();
+    const std::size_t at = static_cast<std::size_t>(og::mission::index_of(top) - 1);
+    removed_levels.emplace_back(top.id, member_metadata[at].grid_file);
+    member_metadata.erase(member_metadata.begin() + static_cast<std::ptrdiff_t>(at));
+    under.above_link = GameWorld::StackLink{};
+    // The level and its objects go now.
+    (void)root.mission()->remove_level(top);
+    go_to_level(keep);
+    eds().levelchanged = 1;
+    return true;
+}
+
+void LevelEditorData::renumber_levels(const std::map<int, int>& numbers)
+{
+    const auto renumbered = [&numbers](int number) {
+        const auto found = numbers.find(number);
+        return (found != numbers.end()) ? found->second : number;
+    };
+    for (int index = 0; index < og::mission::level_count(level->world()); ++index)
+    {
+        GameWorld& member = *og::mission::level_at(level->world(), index);
+        if (member.below_link.present())
+            member.below_link.level_id = static_cast<short>(renumbered(member.below_link.level_id));
+        if (member.above_link.present())
+            member.above_link.level_id = static_cast<short>(renumbered(member.above_link.level_id));
+        // A loaded pad sits in the effects list, one placed in the editor in
+        // the object list.
+        for (auto* list : {&member.oblist, &member.fxlist})
+        {
+            for (auto& uptr : *list)
+            {
+                walker* pad = uptr.get();
+                if (pad->query_order() == Order::Treasure && pad->family() == FAMILY_EXIT)
+                    pad->stats()->set_level(renumbered(pad->stats()->level()));
+            }
+        }
+    }
+    for (int index = 0; index < og::mission::level_count(level->world()); ++index)
+    {
+        GameWorld& member = *og::mission::level_at(level->world(), index);
+        member.id = renumbered(member.id);
+    }
+}
+
+bool LevelEditorData::write_mission()
+{
+    for (const auto& [number, grid] : removed_levels)
+        remove_unpacked_level_files(number, grid);
+    // A level numbered in the import band takes a real number first.
+    std::set<int> taken = taken_level_numbers();
+    std::map<int, int> numbers;
+    for (const GameWorld* member : og::mission::levels(level->world()))
+    {
+        if (member->id < kImportedInteriorLevelFirst || member->id > kImportedInteriorLevelLast)
+            continue;
+        const std::optional<int> number = free_interior_level_number(level->world().id, taken);
+        if (!number)
+            return false;
+        numbers[member->id] = *number;
+        taken.insert(*number);
+    }
+    renumber_levels(numbers);
+    for (int index = 1; index < og::mission::level_count(level->world()); ++index)
+    {
+        GameWorld& member = *og::mission::level_at(level->world(), index);
+        og::data::LevelFileMetadata& metadata =
+            member_metadata[static_cast<std::size_t>(index - 1)];
+        metadata.grid_file = og::data::level_grid_name(member.id);
+        if (!og::data::save_level(member, std::format("scen{}.fss", member.id), metadata))
+            return false;
+    }
+    level->grid_file = og::data::level_grid_name(level->world().id);
+    return level->save();
+}
 
 bool LevelEditorData::saveCampaignAs(const std::string& id)
 {
@@ -881,8 +1207,17 @@ bool LevelEditorData::save_into_mounted_campaign()
     const std::string mounted = get_mounted_campaign();
     const bool result =
         mutate_packaged_campaign(mounted, mounted, [this] {
-            return level->save();
+            return write_mission();
         }) == CampaignMutationError::None;
+    // The files of the levels taken out went with this save, and so did the
+    // links an interior level opened on its own had to its mission. The
+    // mission's files are in this package now.
+    if (result)
+    {
+        removed_levels.clear();
+        saving_cuts_links = false;
+        mission_package = mounted;
+    }
 
     // Remount for consistency in PhysFS
     (void)remount_campaign_package_with_error();
@@ -892,13 +1227,38 @@ bool LevelEditorData::save_into_mounted_campaign()
 
 bool LevelEditorData::saveLevelAs(int id)
 {
-    level->world().id = id;
-    level->grid_file = std::format("scen{}", id);
-    
+    // A copy of the mission: the entry level takes `id`, every interior
+    // level a fresh number, and the source files stay as they are (the
+    // files of levels taken out from it included).
+    std::set<int> taken = taken_level_numbers();
+    taken.insert(id);
+    std::map<int, int> numbers{{level->world().id, id}};
+    for (int index = 1; index < og::mission::level_count(level->world()); ++index)
+    {
+        const std::optional<int> number = free_interior_level_number(id, taken);
+        if (!number)
+            return false;
+        numbers[og::mission::level_at(level->world(), index)->id] = *number;
+        taken.insert(*number);
+    }
+    renumber_levels(numbers);
+    removed_levels.clear();
+    saving_cuts_links = false;
+
     return save_into_mounted_campaign();
 }
 
+void LevelEditorData::refresh_minimap()
+{
+    EditedLevelView shown(myradar.viewscreenp, eds().current_level);
+    myradar.update(level.get());
+}
 
+void LevelEditorData::restart_minimap()
+{
+    EditedLevelView shown(myradar.viewscreenp, eds().current_level);
+    myradar.start(level.get());
+}
 
 bool button_showing(const std::list<std::pair<SimpleButton*, std::set<SimpleButton*> > >& ls, SimpleButton* elem)
 {
@@ -1055,7 +1415,7 @@ void LevelEditorData::activate_mode_button(SimpleButton* button)
     else if(button == &decorButton)
     {
         // Tile layering: flip the terrain brush between the base grid and the
-        // current floor's decor plane (Terrain mode only).
+        // edited level's decor plane (Terrain mode only).
         if(mode == Mode::Terrain)
         {
             eds().decor_mode = !eds().decor_mode;
@@ -1069,7 +1429,7 @@ void LevelEditorData::activate_mode_button(SimpleButton* button)
     {
         if(selection.size() == 1 && selection.front().order == Order::Living)
         {
-            walker* obj = selection.front().get_object(level.get());
+            walker* obj = selection.front().get_object(&edited_level());
             if(obj != nullptr)
             {
                 std::string name = obj->stats()->name;
@@ -1088,7 +1448,7 @@ void LevelEditorData::activate_mode_button(SimpleButton* button)
         {
             for(auto& sel : selection)
             {
-                walker* obj = sel.get_object(level.get());
+                walker* obj = sel.get_object(&edited_level());
                 if(obj != nullptr)
                 {
                     if(obj->team_num() > 0)
@@ -1113,7 +1473,7 @@ void LevelEditorData::activate_mode_button(SimpleButton* button)
         {
             for(auto& sel : selection)
             {
-                walker* obj = sel.get_object(level.get());
+                walker* obj = sel.get_object(&edited_level());
                 if(obj != nullptr)
                 {
                     if(obj->team_num() < MAX_TEAM)
@@ -1136,7 +1496,7 @@ void LevelEditorData::activate_mode_button(SimpleButton* button)
     {
         for(auto& sel : selection)
         {
-            walker* obj = sel.get_object(level.get());
+            walker* obj = sel.get_object(&edited_level());
             if(obj != nullptr)
             {
                 if(obj->stats()->level() > 1)
@@ -1152,7 +1512,7 @@ void LevelEditorData::activate_mode_button(SimpleButton* button)
     {
         for(auto& sel : selection)
         {
-            walker* obj = sel.get_object(level.get());
+            walker* obj = sel.get_object(&edited_level());
             if(obj != nullptr)
             {
                 obj->stats()->set_level(obj->stats()->level() + 1);
@@ -1165,7 +1525,7 @@ void LevelEditorData::activate_mode_button(SimpleButton* button)
     {
         for(auto& sel : selection)
         {
-            walker* obj = sel.get_object(level.get());
+            walker* obj = sel.get_object(&edited_level());
             if(obj != nullptr && obj->query_order() == Order::Living)
             {
                 if(sel.family > 0)
@@ -1187,7 +1547,7 @@ void LevelEditorData::activate_mode_button(SimpleButton* button)
     {
         for(auto& sel : selection)
         {
-            walker* obj = sel.get_object(level.get());
+            walker* obj = sel.get_object(&edited_level());
             if(obj != nullptr && obj->query_order() == Order::Living)
             {
                 if(sel.family+1 < NUM_FAMILIES)
@@ -1209,7 +1569,7 @@ void LevelEditorData::activate_mode_button(SimpleButton* button)
     {
         for(auto& sel : selection)
         {
-            walker* obj = sel.get_object(level.get());
+            walker* obj = sel.get_object(&edited_level());
             if(obj != nullptr)
             {
                 if(obj->curdir() < FACE_UP_LEFT)
@@ -1231,7 +1591,7 @@ void LevelEditorData::activate_mode_button(SimpleButton* button)
         int next_ai = -1;  // 0=ROAM, 1=GUARD, 2=HOLD
         for(auto& sel : selection)
         {
-            walker* obj = sel.get_object(level.get());
+            walker* obj = sel.get_object(&edited_level());
             if(obj == nullptr || obj->query_order() != Order::Living)
                 continue;
             if(obj->act_type() != ACT_GUARD)
@@ -1246,7 +1606,7 @@ void LevelEditorData::activate_mode_button(SimpleButton* button)
         {
             for(auto& sel : selection)
             {
-                walker* obj = sel.get_object(level.get());
+                walker* obj = sel.get_object(&edited_level());
                 if(obj == nullptr || obj->query_order() != Order::Living)
                     continue;
                 // set_act_type_state authors the placed state without
@@ -1277,7 +1637,7 @@ void LevelEditorData::activate_mode_button(SimpleButton* button)
             current = 0;
             for(auto& sel : selection)
             {
-                walker* obj = sel.get_object(level.get());
+                walker* obj = sel.get_object(&edited_level());
                 if(obj == nullptr || !editor_order_supports_spawn_delay(obj->query_order()))
                     continue;
                 current = obj->spawn_delay();
@@ -1306,7 +1666,7 @@ void LevelEditorData::activate_mode_button(SimpleButton* button)
             {
                 for(auto& sel : selection)
                 {
-                    walker* obj = sel.get_object(level.get());
+                    walker* obj = sel.get_object(&edited_level());
                     if(obj == nullptr || !editor_order_supports_spawn_delay(obj->query_order()))
                         continue;
                     // Never set_dormant() here. Dormancy is load/runtime
@@ -1328,10 +1688,10 @@ void LevelEditorData::activate_mode_button(SimpleButton* button)
     {
         for(auto& sel : selection)
         {
-            walker* obj = sel.get_object(level.get());
+            walker* obj = sel.get_object(&edited_level());
             if(obj != nullptr)
             {
-                level->remove_ob(obj);
+                edited_level().remove_ob(obj);
                 eds().levelchanged = 1;
             }
         }
@@ -1424,7 +1784,7 @@ void get_connected_level_exits(int current_level, const std::list<int>& levels, 
     
     connected.insert(current_level);
     
-    // Load level
+    // Load level (and its mission, as play loads it)
     LevelRuntimeData d(current_level);
     if(!d.load())
     {
@@ -1432,14 +1792,9 @@ void get_connected_level_exits(int current_level, const std::list<int>& levels, 
         return;
     }
     
-    // Get the exits
-    std::set<int> exits;
-    for(auto& uptr : d.world().fxlist)
-    {
-        walker* w = uptr.get();
-        if(w->query_order() == Order::Treasure && w->family() == FAMILY_EXIT && w->stats() != nullptr)
-            exits.insert(w->stats()->level());
-    }
+    // Get the exits: the pads of any level of the mission that lead out of it
+    const std::vector<int> mission_exits = og::data::mission_exits(d.world());
+    std::set<int> exits(mission_exits.begin(), mission_exits.end());
     
     // With no exits, we'll progress directly to the next sequential level
     if(exits.size() == 0)
@@ -1475,7 +1830,18 @@ void get_connected_level_exits(int current_level, const std::list<int>& levels, 
 
 bool LevelEditorData::saveLevel()
 {
-    level->grid_file = std::format("scen{}", level->world().id);
+    // A mission brought over from another campaign is copied in under the
+    // same entry number: its interior levels take numbers free here (one
+    // of this campaign's own may hold theirs), and the levels taken out of
+    // it, and the links it cut, are in the campaign it came from.
+    if (mission_package != get_mounted_campaign())
+        return saveLevelAs(level->world().id);
+    if (saving_cuts_links &&
+        !yes_or_no_prompt("Save Level",
+                          "This interior level was opened on its own. Saving it "
+                          "cuts its links to the rest of its mission. Save anyway?",
+                          false))
+        return false;
 
     return save_into_mounted_campaign();
 }
@@ -1488,13 +1854,10 @@ void LevelEditorData::draw(screen* s)
     // gameplay-UI overlay used by normal play before drawing either layer.
     s->begin_gameplay_frame();
     s->clearbuffer();
-    // The editor has no control walker, so force the viewscreen to render the
-    // floor we're editing (reset to -1 after so menus/gameplay are unaffected).
-    if (s->viewob[0])
-    {
-        s->viewob[0]->editor_floor_override_ = eds().current_floor;
-        s->viewob[0]->editor_authoring_view_ = true;
-    }
+    // The editor has no control walker: the view shows the level being
+    // edited, with its stack (and stops when the draw is done, so menus and
+    // play are unaffected).
+    EditedLevelView shown(s->viewob[0].get(), eds().current_level);
     level->draw(s);
 
     {
@@ -1526,11 +1889,6 @@ void LevelEditorData::draw(screen* s)
         // selection/brush guides and tile/object picker previews.
         display_panel(s);
     }
-    if (s->viewob[0])
-    {
-        s->viewob[0]->editor_floor_override_ = -1;
-        s->viewob[0]->editor_authoring_view_ = false;
-    }
 }
 
 Sint32 LevelEditorData::display_panel(screen* s)
@@ -1557,16 +1915,25 @@ Sint32 LevelEditorData::display_panel(screen* s)
         }
     }
     
-    // Draw minimap
-    myradar.draw(level.get());
-
-    // Z-axis: show which floor is being edited (PageUp/PageDown to switch,
-    // Ctrl+PageUp on the top floor to add one).
-    if (level->world().is_multifloor())
+    // Draw minimap (of the level being edited)
     {
-        std::string fl = "Floor " + std::to_string(eds().current_floor + 1) + "/" +
-                         std::to_string(level->world().floor_count());
-        scentext.write_xy(4, 190, fl.c_str(), DARK_BLUE, 1);
+        EditedLevelView shown(myradar.viewscreenp, eds().current_level);
+        myradar.draw(level.get());
+    }
+
+    // Which level of its stack is being edited, counted from the bottom
+    // (PageUp/PageDown to move, Ctrl+PageUp on the top level to add one).
+    {
+        GameWorld& edited = edited_level();
+        const std::vector<og::mission::StackPlane> stack = og::mission::stack_of(edited);
+        if (stack.size() > 1)
+        {
+            const auto here = std::find_if(stack.begin(), stack.end(),
+                [&edited](const og::mission::StackPlane& plane) { return plane.level == &edited; });
+            const std::string label = std::format("Level {}/{}", (here - stack.begin()) + 1,
+                                                  stack.size());
+            scentext.write_xy(4, 190, label.c_str(), DARK_BLUE, 1);
+        }
     }
 
     // Draw mode-specific buttons
@@ -1668,7 +2035,7 @@ Sint32 LevelEditorData::display_panel(screen* s)
             // AI policy for placed Livings — mirrors the "AI >" cycle button.
             if(sel.order == Order::Living)
             {
-                walker* sel_obj = sel.get_object(level.get());
+                walker* sel_obj = sel.get_object(&edited_level());
                 if(sel_obj != nullptr)
                 {
                     message = std::string("AI: ") + editor_ai_policy_label(sel_obj->act_type(), sel_obj->guard_hold_post());
@@ -1680,7 +2047,7 @@ Sint32 LevelEditorData::display_panel(screen* s)
             // shown when set, so undelayed objects keep the box short.
             if(editor_order_supports_spawn_delay(sel.order))
             {
-                walker* sel_obj = sel.get_object(level.get());
+                walker* sel_obj = sel.get_object(&edited_level());
                 if(sel_obj != nullptr && sel_obj->spawn_delay() > 0)
                 {
                     message = format_editor_spawn_delay_label(sel_obj->spawn_delay());
@@ -1705,14 +2072,6 @@ Sint32 LevelEditorData::display_panel(screen* s)
 
         if(!message.empty())
             scentext.write_xy(lm, L_D(curline++), message.c_str(), DARK_BLUE, 1);
-
-        // Authored sub-floor Z height for placed objects (. / , to change). Only
-        // shown when non-zero to avoid clutter on flat levels.
-        if(object_brush.worldz != 0)
-        {
-            message = std::format("Z: {}", object_brush.worldz);
-            scentext.write_xy(lm, L_D(curline++), message.c_str(), DARK_BLUE, 1);
-        }
 
         // Wave delay the brush stamps onto the objects it places.
         if(object_brush.spawn_delay != 0 && editor_order_supports_spawn_delay(object_brush.order))
@@ -1841,7 +2200,8 @@ Sint32 LevelEditorData::display_panel(screen* s)
         // Background
         s->draw_box(lm+25, PIX_TOP-16-1, lm+25+GRID_SIZE, PIX_TOP-16-1+GRID_SIZE, PURE_BLACK, 1, 1);
         // Guy
-        walker* newob = level->add_ob(Order::Living, FAMILY_ELF);
+        GameWorld& edited = edited_level();
+        walker* newob = edited.add_ob(Order::Living, FAMILY_ELF);
         newob->setxy(lm+25 + level->level_visuals().topx, PIX_TOP-16-1 + level->level_visuals().topy);
         newob->set_data(s->myloader->graphics[static_cast<std::size_t>(PIX(object_brush.order, object_brush.family))]);
         s->myloader->set_walker(newob, object_brush.order, object_brush.family);
@@ -1913,7 +2273,7 @@ Sint32 LevelEditorData::display_panel(screen* s)
             draw_walker(*newob, s->viewob[0].get());
         }
         
-        level->remove_ob(newob);
+        edited.remove_ob(newob);
     }
     
     
@@ -1934,15 +2294,15 @@ Sint32 LevelEditorData::display_panel(screen* s)
 
 void LevelEditorData::clear_terrain()
 {
-    PixieData& g = level->world().grid_for_floor(eds().current_floor);
+    PixieData& g = edited_level().grid;
     int w = g.w;
     int h = g.h;
 
     std::fill_n(g.data.get(), w*h, static_cast<unsigned char>(1));
-    // Tile layering: terrain wipe also wipes this floor's decor. The plane
+    // Tile layering: terrain wipe also wipes this level's decor. The plane
     // stays allocated but all-zero, which the writer treats as "no decor"
     // (version cascade downgrades below v11 again).
-    PixieData& dp = level->world().decor_for_floor(eds().current_floor);
+    PixieData& dp = edited_level().decor;
     if (dp.valid())
         std::fill_n(dp.data.get(),
                     static_cast<std::size_t>(dp.w) * static_cast<std::size_t>(dp.h),
@@ -1952,52 +2312,8 @@ void LevelEditorData::clear_terrain()
 
 void LevelEditorData::resmooth_terrain()
 {
-    level->world().smoother_for_floor(eds().current_floor).smooth();
-    myradar.update(level.get());
-}
-
-// Append a new stacked floor (filled with PIX_AIR so it's transparent over the
-// floor below) and switch the editor to it. set_floor_count only grows the
-// floor list, so we size + fill the grid and re-target its smoother here.
-void LevelEditorData::add_floor()
-{
-    GameWorld& w = level->world();
-    const int nf = w.floor_count();
-    w.set_floor_count(nf + 1);
-    const int gw = w.grid.w;
-    const int gh = w.grid.h;
-    auto* buf = new unsigned char[static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh)];
-    std::fill_n(buf, static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh), static_cast<unsigned char>(PIX_AIR));
-    w.grid_for_floor(nf) = PixieData(1, static_cast<unsigned char>(gw),
-                                     static_cast<unsigned char>(gh), buf);
-    w.smoother_for_floor(nf).set_target(w.grid_for_floor(nf));
-    eds().current_floor = nf;
-    eds().levelchanged = 1;
-}
-
-// Drop the top stacked floor (LIFO with add_floor). set_floor_count frees that
-// floor's grid/smoother but leaves its objects, so we remove them first. No-op on
-// a single-floor level (the base floor can't be removed).
-void LevelEditorData::remove_floor()
-{
-    GameWorld& w = level->world();
-    const int n = w.floor_count();
-    if (n <= 1)
-        return;
-    const int top = n - 1;
-    std::vector<walker*> doomed;
-    for (auto& up : w.oblist)   if (up && static_cast<int>(up->floor()) == top) doomed.push_back(up.get());
-    for (auto& up : w.fxlist)   if (up && static_cast<int>(up->floor()) == top) doomed.push_back(up.get());
-    for (auto& up : w.weaplist) if (up && static_cast<int>(up->floor()) == top) doomed.push_back(up.get());
-    for (walker* d : doomed)
-        level->remove_ob(d);
-    w.set_floor_count(top);
-    if (eds().current_floor > top - 1)
-        eds().current_floor = top - 1;
-    // No resmooth: removing the top floor leaves the remaining grids unchanged,
-    // and smoothing here would advance floor 0's smoother RNG. The next redraw
-    // refreshes the view (mirrors add_floor, which also doesn't resmooth).
-    eds().levelchanged = 1;
+    edited_level().mysmoother.smooth();
+    refresh_minimap();
 }
 
 // eds().mouse_up_button moved into LevelEditorState (per-session via eds())
@@ -2045,7 +2361,7 @@ void LevelEditorData::mouse_motion(int mx, int my, int dx, int dy)
                 dragging = true;
                 for(auto& sel : selection)
                 {
-                    walker* w = sel.get_object(level.get());
+                    walker* w = sel.get_object(&edited_level());
                     if(w != nullptr)
                     {
                         w->setxy(w->xpos() + dx, w->ypos() + dy);
@@ -2090,9 +2406,9 @@ bool is_in_selection(walker* w, const std::vector<SelectionInfo>& selection)
 }
 
 // Make sure to use reset_mode_buttons() after this
-void add_contained_objects_to_selection(LevelRuntimeData* level, const Rectf& area, std::vector<SelectionInfo>& selection)
+void add_contained_objects_to_selection(GameWorld& level, const Rectf& area, std::vector<SelectionInfo>& selection)
 {
-    for(auto& uptr : level->world().oblist)
+    for(auto& uptr : level.oblist)
 	{
 	    walker* w = uptr.get();
 		if(w && area.contains(w->xpos() + w->sizex()/2, w->ypos() + w->sizey()/2))
@@ -2102,7 +2418,7 @@ void add_contained_objects_to_selection(LevelRuntimeData* level, const Rectf& ar
 		}
 	}
 
-    for(auto& uptr : level->world().fxlist)
+    for(auto& uptr : level.fxlist)
 	{
 	    walker* w = uptr.get();
 		if(w && area.contains(w->xpos() + w->sizex()/2, w->ypos() + w->sizey()/2))
@@ -2112,7 +2428,7 @@ void add_contained_objects_to_selection(LevelRuntimeData* level, const Rectf& ar
 		}
 	}
 
-    for(auto& uptr : level->world().weaplist)
+    for(auto& uptr : level.weaplist)
 	{
 	    walker* w = uptr.get();
 		if(w && area.contains(w->xpos() + w->sizex()/2, w->ypos() + w->sizey()/2))
@@ -2205,7 +2521,7 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
                                     // alive and deliberately leaves the loader stale.
                                     loadLevel(levels.front());
                                     // Update minimap
-                                    myradar.start(level.get());
+                                    restart_minimap();
                                     timed_dialog("Campaign created.");
                                     eds().campaignchanged = 0;
                                     eds().levelchanged = 0;
@@ -2283,7 +2599,7 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
                             if(loadLevel(result.first_level))
                             {
                                 // Update minimap
-                                myradar.start(level.get());
+                                restart_minimap();
                                 timed_dialog("Campaign loaded.");
                                 eds().levelchanged = 0;
                             }
@@ -2356,10 +2672,26 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
             
             if(!cancel)
             {
-                // New level
+                // New level (a lone one: clearing the entry level drops its
+                // mission). It takes the entry level's number, so the next
+                // save deletes the files of the interior levels as it does
+                // those of levels taken out: no mission would reach them.
+                // A mission opened from inside another holds that one's
+                // levels; they stay, and saving over the opened number still
+                // cuts its links, so the save still asks.
+                if (!saving_cuts_links)
+                {
+                    for (int index = 1; index < og::mission::level_count(level->world()); ++index)
+                        removed_levels.emplace_back(
+                            og::mission::level_at(level->world(), index)->id,
+                            member_metadata[static_cast<std::size_t>(index - 1)].grid_file);
+                }
                 level->clear();
                 level->create_new_grid();
-                myradar.start(level.get());
+                eds().current_level = 0;
+                member_metadata.clear();
+                selection.clear();
+                restart_minimap();
                 eds().levelchanged = 1;
                 eds().redraw = 1;
             }
@@ -2392,7 +2724,7 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
                         eds().redraw = 1;
                     }
                     
-                    myradar.start(level.get());
+                    restart_minimap();
                     eds().redraw = 1;
                 }
             }
@@ -2417,7 +2749,8 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
             
             if(id >= 0 && id != level->world().id)
             {
-                std::list<int> levels = list_levels();
+                // Every level file counts, interior levels included.
+                const std::vector<int> levels = list_all_level_numbers();
                 if(std::find(levels.begin(), levels.end(), id) == levels.end()
                     || yes_or_no_prompt("Overwrite", "Overwrite existing level?", false))
                 {
@@ -2608,8 +2941,9 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
         }
         else if(activate_menu_choice(mx, my, *this, levelInfoButton))
         {
+            const GameWorld& edited = edited_level();
             std::string buf = std::format("{}\nID number: {}\nTitle: {}\nSize: {}x{}",
-                     (eds().levelchanged? "(unsaved)" : ""), level->world().id, level->world().title, level->world().grid.w, level->world().grid.h);
+                     (eds().levelchanged? "(unsaved)" : ""), edited.id, edited.title, edited.grid.w, edited.grid.h);
             popup_dialog("Level Info", buf.c_str());
         }
         // Profile >
@@ -2622,19 +2956,19 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
         }
         else if(activate_menu_choice(mx, my, *this, levelProfileTitleButton))
         {
-            std::string title = level->world().title;
+            std::string title = edited_level().title;
             if(prompt_for_string("Level Title", title))
             {
-                level->world().title = title;
+                edited_level().title = title;
                 eds().levelchanged = 1;
             }
         }
         else if(activate_menu_choice(mx, my, *this, levelProfileDescriptionButton))
         {
-            std::list<std::string> desc = level->description;
+            std::list<std::string> desc = edited_description();
             if(prompt_for_string_block("Level Description", desc))
             {
-                level->description = desc;
+                edited_description() = desc;
                 eds().levelchanged = 1;
             }
             eds().redraw = 1;
@@ -2652,8 +2986,8 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
         {
             // Using two prompts sequentially
             
-            std::string width = std::format("{}", level->world().grid.w);
-            std::string height = std::format("{}", level->world().grid.h);
+            std::string width = std::format("{}", edited_level().grid.w);
+            std::string height = std::format("{}", edited_level().grid.h);
             
             if(prompt_for_string("Map Width", width))
             {
@@ -2682,23 +3016,23 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
                     }
                     else
                     {
-                        if((w >= level->world().grid.w && h >= level->world().grid.h)
-                            || !are_objects_outside_area(level.get(), 0, 0, w, h)
+                        if((w >= edited_level().grid.w && h >= edited_level().grid.h)
+                            || !are_objects_outside_area(edited_level(), 0, 0, w, h)
                             || yes_or_no_prompt("Resize Map", "Delete objects outside of map?", false))
                         {
                             // Now change it
-                            level->resize_grid(w, h);
+                            edited_level().resize_grid(w, h);
                             // Decor planes don't survive a resize (see
                             // drop_mismatched_decor_planes).
                             drop_mismatched_decor_planes();
 
                             // Reset the minimap
-                            myradar.start(level.get());
+                            restart_minimap();
                             
                             draw(og::runtime::current_session->myscreen_);
                             og::runtime::current_session->myscreen_->refresh();
                             
-                            std::string resize_msg = std::format("Resized map to {}x{}", level->world().grid.w, level->world().grid.h);
+                            std::string resize_msg = std::format("Resized map to {}x{}", edited_level().grid.w, edited_level().grid.h);
                             timed_dialog(resize_msg.c_str());
                             eds().redraw = 1;
                             eds().levelchanged = 1;
@@ -2783,7 +3117,7 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
             if(yes_or_no_prompt("Clear Terrain", "Delete all terrain?", false))
             {
                 clear_terrain();
-                myradar.update(level.get());
+                refresh_minimap();
                 eds().levelchanged = 1;
             }
             eds().redraw = 1;
@@ -2792,8 +3126,11 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
         {
             if(yes_or_no_prompt("Clear Objects", "Delete all objects?", false))
             {
-                level->delete_objects();
-                myradar.update(level.get());
+                // The objects of the level edited; the mission keeps its
+                // other levels and theirs.
+                edited_level().delete_level_objects();
+                selection.clear();
+                refresh_minimap();
                 eds().levelchanged = 1;
             }
             eds().redraw = 1;
@@ -2882,15 +3219,14 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
                     // Select guys in the rectangle
                     if(!og::runtime::current_session->keystates_[KEYSTATE_LCTRL] && !og::runtime::current_session->keystates_[KEYSTATE_RCTRL])
                         selection.clear();
-                    add_contained_objects_to_selection(level.get(), selection_rect, selection);
+                    add_contained_objects_to_selection(edited_level(), selection_rect, selection);
                     reset_mode_buttons();
                 }
                 else if (og::runtime::current_session->keystates_[KEYSTATE_r]) // (re)name the current object
                 {
-                    newob = level->add_ob(Order::Living, FAMILY_ELF);
+                    newob = edited_level().add_ob(Order::Living, FAMILY_ELF);
                     newob->setxy(windowx, windowy);
-                    newob->set_floor(static_cast<short>(eds().current_floor));
-                    if (some_hit(windowx, windowy, newob, level.get()))
+                    if (some_hit(windowx, windowy, newob, edited_level()))
                     {
                         std::string name = newob->collide_ob()->stats()->name;
                         if(prompt_for_string("Rename", name))
@@ -2899,17 +3235,16 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
                             eds().levelchanged = 1;
                         }
                     }
-                    level->remove_ob(newob);
+                    edited_level().remove_ob(newob);
                 }
                 else // select this object
                 {
                     rect_selecting = false;
                     if(mx < 245-4 || my > L_D(7)-2)
                     {
-                        newob = level->add_ob(Order::Living, FAMILY_ELF);
+                        newob = edited_level().add_ob(Order::Living, FAMILY_ELF);
                         newob->setxy(windowx, windowy);
-                        newob->set_floor(static_cast<short>(eds().current_floor));
-                        if (some_hit(windowx, windowy, newob, level.get()))
+                        if (some_hit(windowx, windowy, newob, edited_level()))
                         {
                             // Clicked on a guy
                             walker* w = newob->collide_ob();
@@ -2940,7 +3275,7 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
                         else if(!(og::runtime::current_session->keystates_[KEYSTATE_LCTRL] || og::runtime::current_session->keystates_[KEYSTATE_RCTRL]))
                             selection.clear();  // Deselect if not trying to grab more
                         
-                        level->remove_ob(newob);
+                        edited_level().remove_ob(newob);
 
                         reset_mode_buttons();
                     }
@@ -2970,12 +3305,10 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
                     {
                         // Create new object here (apply brush)
                         eds().levelchanged = 1;
-                        newob = level->add_ob(object_brush.order, object_brush.family);
+                        newob = edited_level().add_ob(object_brush.order, object_brush.family);
                         newob->setxy(windowx, windowy);
-                        newob->set_floor(static_cast<short>(eds().current_floor));
                         newob->set_team_num(static_cast<unsigned char>(object_brush.team));
                         newob->stats()->set_level(object_brush.level);
-                        newob->set_worldz(static_cast<float>(object_brush.worldz));
                         // Stamp the brush's wave delay so a whole group is
                         // placed already delayed. Weapons/treasures never
                         // carry one (see editor_order_supports_spawn_delay).
@@ -2984,11 +3317,11 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
                         newob->set_dead(0); // just in case
                         newob->set_collide_ob(nullptr);
                         // Is there already something there?
-                        if ( object_brush.snap_to_grid && some_hit(windowx, windowy, newob, level.get()))
+                        if ( object_brush.snap_to_grid && some_hit(windowx, windowy, newob, edited_level()))
                         {
                             if (newob)
                             {
-                                level->remove_ob(newob);
+                                edited_level().remove_ob(newob);
                                 newob = nullptr;
                             }
                         }  // end of failure to put guy
@@ -3110,7 +3443,7 @@ void LevelEditorData::pick_by_mouse(int mx, int my)
 
 bool LevelEditorData::is_in_grid(int x, int y)
 {
-    const PixieData& g = level->world().grid_for_floor(eds().current_floor);
+    const PixieData& g = edited_level().grid;
     return (x >= 0 && y >= 0 && x < g.w && y < g.h);
 }
 
@@ -3122,7 +3455,7 @@ unsigned char LevelEditorData::get_terrain(int x, int y)
     // Grid bytes come from untrusted scenario files and are not clamped on load
     // (the renderer guards tile_index < PIX_MAX, so out-of-range tiles survive).
     // Clamp here so a poisoned tile can never become an out-of-bounds pixdata[] index.
-    const PixieData& g = level->world().grid_for_floor(eds().current_floor);
+    const PixieData& g = edited_level().grid;
     unsigned char t = g.data[static_cast<std::size_t>(y*g.w + x)];
     return (t < PIX_MAX) ? t : static_cast<unsigned char>(PIX_GRASS1);
 }
@@ -3132,11 +3465,11 @@ void LevelEditorData::set_terrain(int x, int y, unsigned char terrain)
     if(!is_in_grid(x, y))
         return;
 
-    PixieData& g = level->world().grid_for_floor(eds().current_floor);
+    PixieData& g = edited_level().grid;
     g.data[static_cast<std::size_t>(y*g.w + x)] = terrain;
 }
 
-// Decor byte at a cell of the current floor's decor plane (0 when the plane
+// Decor byte at a cell of the edited level's decor plane (0 when the plane
 // is unallocated / out of range). Out-of-registry bytes clamp to 0 — same
 // hostile-file hardening posture as get_terrain's PIX_MAX clamp.
 unsigned char LevelEditorData::get_decor(int x, int y)
@@ -3144,17 +3477,17 @@ unsigned char LevelEditorData::get_decor(int x, int y)
     if(!is_in_grid(x, y))
         return DECOR_NONE;
 
-    const PixieData& dp = level->world().decor_for_floor(eds().current_floor);
+    const PixieData& dp = edited_level().decor;
     if(!dp.valid())
         return DECOR_NONE;
-    const PixieData& g = level->world().grid_for_floor(eds().current_floor);
+    const PixieData& g = edited_level().grid;
     if(dp.w != g.w || dp.h != g.h)
         return DECOR_NONE; // stale plane (e.g. after a resize) — treat as empty
     const unsigned char d = dp.data[static_cast<std::size_t>(y*dp.w + x)];
     return (d < DECOR_MAX) ? d : static_cast<unsigned char>(DECOR_NONE);
 }
 
-// Paint a decor id (DECOR_NONE = erase) onto the current floor's decor plane.
+// Paint a decor id (DECOR_NONE = erase) onto the edited level's decor plane.
 // The plane is allocated lazily on the first real paint (an erase on a level
 // with no plane stays a no-op so decor-free levels keep re-saving
 // byte-identical). Decor is refused on TYPE_AIR / Z-stair base cells — decor
@@ -3168,14 +3501,14 @@ bool LevelEditorData::set_decor(int x, int y, unsigned char decor_id)
     if(decor_id >= DECOR_MAX)
         return false;
 
-    GameWorld& w = level->world();
-    const PixieData& g = w.grid_for_floor(eds().current_floor);
+    GameWorld& w = edited_level();
+    const PixieData& g = w.grid;
     const unsigned char base = g.data[static_cast<std::size_t>(y*g.w + x)];
     if(decor_id != DECOR_NONE &&
        (base == PIX_AIR || base == PIX_ZSTAIR_UP || base == PIX_ZSTAIR_DOWN))
         return false;
 
-    PixieData& dp = w.decor_for_floor(eds().current_floor);
+    PixieData& dp = w.decor;
     if(dp.valid() && (dp.w != g.w || dp.h != g.h))
         dp.free(); // stale plane from a grid resize — drop it (loader posture)
     if(!dp.valid())
@@ -3192,33 +3525,28 @@ bool LevelEditorData::set_decor(int x, int y, unsigned char decor_id)
     return true;
 }
 
-// After a grid resize the decor planes keep their old dimensions; drop any
-// plane that no longer matches its floor's grid (same rule the loader applies
+// After a grid resize the decor plane keeps its old dimensions; drop it when
+// it no longer matches the edited level's grid (same rule the loader applies
 // to dim-mismatched "_dN" files). Cropping would be nicer, but a resize is a
 // destructive layout edit already and stale-stride writes are worse.
 void LevelEditorData::drop_mismatched_decor_planes()
 {
-    GameWorld& w = level->world();
-    for (int f = 0; f < w.floor_count(); ++f)
-    {
-        PixieData& dp = w.decor_for_floor(f);
-        const PixieData& g = w.grid_for_floor(f);
-        if (dp.valid() && (dp.w != g.w || dp.h != g.h))
-            dp.free();
-    }
+    GameWorld& w = edited_level();
+    if (w.decor.valid() && (w.decor.w != w.grid.w || w.decor.h != w.grid.h))
+        w.decor.free();
 }
 
 walker* LevelEditorData::get_object(int x, int y)
 {
     walker* result = nullptr;
-    walker* newob = level->add_ob(Order::Living, FAMILY_ELF);
+    GameWorld& edited = edited_level();
+    walker* newob = edited.add_ob(Order::Living, FAMILY_ELF);
     newob->setxy(x, y);
-    newob->set_floor(static_cast<short>(eds().current_floor));
-    if (some_hit(x, y, newob, level.get()))
+    if (some_hit(x, y, newob, edited))
     {
         result = newob->collide_ob();
     }
-    level->remove_ob(newob);
+    edited.remove_ob(newob);
     return result;
 }
 
@@ -3413,9 +3741,9 @@ EventType handle_basic_editor_event(const void* native_event)
 }
 
 #define PAN_LIMIT_UP -60
-#define PAN_LIMIT_DOWN (GRID_SIZE*data.level->world().grid.h - 200 + 80)
+#define PAN_LIMIT_DOWN (GRID_SIZE*data.edited_level().grid.h - 200 + 80)
 #define PAN_LIMIT_LEFT -60
-#define PAN_LIMIT_RIGHT (GRID_SIZE*data.level->world().grid.w - 320 + 80)
+#define PAN_LIMIT_RIGHT (GRID_SIZE*data.edited_level().grid.w - 320 + 80)
 
 // eds().pan_left/right/up/down moved into LevelEditorState (per-session via eds())
 
@@ -3503,7 +3831,7 @@ Sint32 level_editor()
     load_and_set_palette("our.pal", eds().scenpalette);
     backgrounds().assign(kDefaultBackgrounds.begin(), kDefaultBackgrounds.end());
     eds().maxrows = static_cast<std::int32_t>(backgrounds().size() / 4);
-    eds().current_floor = 0;
+    eds().current_level = 0;
     eds().decor_mode = false; // always enter the editor painting base tiles
     
     if(data.reloadCampaign())
@@ -3571,7 +3899,7 @@ Sint32 level_editor()
     });
 	
 	// Minimap
-		myradar.start(data.level.get());
+		data.restart_minimap();
 	
 	// GUI
 	using std::set;
@@ -3753,19 +4081,6 @@ Sint32 level_editor()
                     if(mode == Mode::Object && object_brush.level > 1)
                         object_brush.level--;
                 }
-                // Raise/lower the authored sub-floor Z height of placed objects
-                // (. raises, , lowers). Objects sit at z 0 by default; an elevated
-                // object renders higher and its cylinder lets low shots pass under.
-                else if(event_data.key_sym == KEYCODE_PERIOD)
-                {
-                    if(mode == Mode::Object)
-                        object_brush.worldz += GRID_SIZE / 2;
-                }
-                else if(event_data.key_sym == KEYCODE_COMMA)
-                {
-                    if(mode == Mode::Object && object_brush.worldz >= GRID_SIZE / 2)
-                        object_brush.worldz -= GRID_SIZE / 2;
-                }
                 else if(event_data.key_sym == KEYCODE_DELETE)
                 {
                     if(mode == Mode::Select)
@@ -3810,23 +4125,23 @@ Sint32 level_editor()
                 {
                     load_and_set_palette("our.pal", eds().scenpalette);
                 }
-                // Z-axis: PageUp/PageDown switch floors; Ctrl+PageUp on the top
-                // floor appends a new one.
+                // PageUp/PageDown step to the level above/below the edited one
+                // in its stack; Ctrl+PageUp on the top level adds a level above.
                 else if(event_data.key_sym == KEYCODE_PAGEUP)
                 {
-                    if(eds().current_floor + 1 < data.level->world().floor_count())
-                        eds().current_floor++;
+                    if(GameWorld* above = og::mission::level_above(data.edited_level()))
+                        data.go_to_level(*above);
                     else if(event_data.key_mod & KEYMOD_CTRL)
-                        data.add_floor();
+                        data.add_level_above();
                 }
                 else if(event_data.key_sym == KEYCODE_PAGEDOWN)
                 {
-                    // Ctrl+PageDown drops the top floor (LIFO with Ctrl+PageUp);
-                    // plain PageDown switches down a floor.
+                    // Ctrl+PageDown takes the top level of the stack out (LIFO
+                    // with Ctrl+PageUp); plain PageDown steps down a level.
                     if(event_data.key_mod & KEYMOD_CTRL)
-                        data.remove_floor();
-                    else if(eds().current_floor > 0)
-                        eds().current_floor--;
+                        data.remove_top_level();
+                    else if(GameWorld* below = og::mission::level_below(data.edited_level()))
+                        data.go_to_level(*below);
                 }
                 break;
             default:
@@ -3957,7 +4272,7 @@ Sint32 level_editor()
                             {
                                 if(eds().decor_mode)
                                 {
-                                    // Decor brush: write the current floor's
+                                    // Decor brush: write the edited level's
                                     // decor plane (no smoothing — the smoother
                                     // never sees the decor plane). Refusals
                                     // (air/Z-stair base) are silent no-ops.
@@ -3965,7 +4280,7 @@ Sint32 level_editor()
                                             static_cast<unsigned char>(terrain_brush.decor)))
                                     {
                                         eds().levelchanged = 1;
-                                        myradar.update(data.level.get());
+                                        data.refresh_minimap();
                                     }
                                 }
                                 else
@@ -3975,16 +4290,15 @@ Sint32 level_editor()
                                 eds().levelchanged = 1;
                                 if (terrain_brush.use_smoothing) // smooth a few squares, if not control
                                 {
-                                    const int cf = eds().current_floor;
-                                    PixieData& fg = data.level->world().grid_for_floor(cf);
+                                    GameWorld& edited = data.edited_level();
                                     for (i=windowx-1; i <= windowx+1; i++)
                                         for (j=windowy-1; j <=windowy+1; j++)
-                                            if (i >= 0 && i < fg.w &&
-                                                    j >= 0 && j < fg.h)
-                                                data.level->world().smoother_for_floor(cf).smooth(i, j);
+                                            if (i >= 0 && i < edited.grid.w &&
+                                                    j >= 0 && j < edited.grid.h)
+                                                edited.mysmoother.smooth(i, j);
                                 }
 
-                                myradar.update(data.level.get());
+                                data.refresh_minimap();
                                 }
                             }
                         }
@@ -4214,13 +4528,12 @@ Sint32 check_collide(Sint32 x,  Sint32 y,  Sint32 xsize,  Sint32 ysize,
 }
 
 // The old-fashioned hit check ..
-walker * some_hit(Sint32 x, Sint32 y, walker  *ob, LevelRuntimeData* data)
+walker * some_hit(Sint32 x, Sint32 y, walker  *ob, GameWorld& level)
 {
-    for(auto& uptr : data->world().oblist)
+    for(auto& uptr : level.oblist)
 	{
 	    walker* w = uptr.get();
 		if (w && w != ob
-            && w->floor() == ob->floor()
             && check_collide(x, y, ob->sizex(), ob->sizey(),
 			                  w->xpos(), w->ypos(),
 			                  w->sizex(), w->sizey()) )
@@ -4231,11 +4544,10 @@ walker * some_hit(Sint32 x, Sint32 y, walker  *ob, LevelRuntimeData* data)
 	}
 
     // Also check the fx list ..
-    for(auto& uptr : data->world().fxlist)
+    for(auto& uptr : level.fxlist)
 	{
 	    walker* w = uptr.get();
 		if (w && w != ob
-            && w->floor() == ob->floor()
             && check_collide(x, y, ob->sizex(), ob->sizey(),
 			                  w->xpos(), w->ypos(),
 			                  w->sizex(), w->sizey()) )
@@ -4246,11 +4558,10 @@ walker * some_hit(Sint32 x, Sint32 y, walker  *ob, LevelRuntimeData* data)
 	}
 
     // Also check the weapons list ..
-    for(auto& uptr : data->world().weaplist)
+    for(auto& uptr : level.weaplist)
 	{
 	    walker* w = uptr.get();
 		if (w && w != ob
-            && w->floor() == ob->floor()
             && check_collide(x, y, ob->sizex(), ob->sizey(),
 			                  w->xpos(), w->ypos(),
 			                  w->sizex(), w->sizey()) )

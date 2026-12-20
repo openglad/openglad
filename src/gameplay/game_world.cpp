@@ -2499,13 +2499,20 @@ void GameWorld::delete_objects()
     // A mission is loaded content: dropping a level's objects (a clear, a
     // load) drops the levels it owns with them.
     mission_.reset();
+    next_entity_id_ = 1;
+    delete_level_objects();
+}
+
+void GameWorld::delete_level_objects()
+{
+    // The other levels of a mission keep their objects, and those hold ids
+    // drawn from the root's counter, so the counter goes on.
     oblist.clear();
     fxlist.clear();
     weaplist.clear();
     dead_list.clear();
     id_index_.clear();
     entity_tracking_dirty_ = false;
-    next_entity_id_ = 1;
     living_count = 0;
 
     // plumbing: delete_objects: create obmap if missing, clear stale spatial index

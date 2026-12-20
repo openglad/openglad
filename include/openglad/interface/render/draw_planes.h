@@ -40,8 +40,8 @@ struct DrawPlane
 class DrawPlanes
 {
 public:
-    // whole_stack false keeps to the level's own floors: the level editor
-    // edits one level at a time.
+    // whole_stack false keeps to the level's own floors: a camera fixed on a
+    // floor (viewscreen::editor_floor_override_).
     explicit DrawPlanes(GameWorld& level, bool whole_stack = true);
 
     [[nodiscard]] int count() const noexcept;

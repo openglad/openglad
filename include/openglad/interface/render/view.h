@@ -153,11 +153,11 @@ class viewscreen
 		void update_floor_glide(GameWorld& vworld, walker* controlob,
 		                       Sint32 camera_floor_override = -1);
 		// The level this pane shows (docs/multi-level-design.md section 11),
-		// out of `world`, the world it is drawn from: the level that holds
-		// its character, or for a dead hero about to respawn the level of
-		// the spot it will stand up at; with no character, while it holds
-		// its camera on a lost one, the level it drew last; else `world`
-		// itself. redraw draws this level, and the sounds, the minimap, the
+		// out of `world`, the world it is drawn from: in the level editor,
+		// the level it edits; the level that holds its character, or for a
+		// dead hero about to respawn the level of the spot it will stand up
+		// at; with no character, while it holds its camera on a lost one,
+		// the level it drew last; else `world` itself. redraw draws this level, and the sounds, the minimap, the
 		// mode beacons and the team list follow it.
 		[[nodiscard]] GameWorld& shown_level(GameWorld& world) const;
 		// Per-floor presentation for one pass of the redraw floor loop.
@@ -282,16 +282,24 @@ class viewscreen
 			// The mission index of the level this pane drew last (0 on a lone
 			// world): the level a held camera keeps showing.
 			int shown_level_ = 0;
-		// When >= 0, forces the rendered floor. Set by the level editor (which
-		// has no control walker) and by capture/spectator cameras. -1 in
-		// gameplay so the control walker's floor is used.
+		// When >= 0, forces the rendered floor. Set by capture/spectator
+		// cameras. -1 in gameplay (and in the level editor, which shows a
+		// level through editor_level_ below) so the control walker's floor is
+		// used.
 		Sint32 editor_floor_override_ = -1;
 		// True only for the level editor's authoring view: suppresses the
-		// ghosts-off upper-floor shadow pass so the floor being edited renders
-		// clean. Spectator/capture cameras leave this false — they use
+		// ghosts-off upper-floor shadow pass so the level being edited renders
+		// clean, and play's presentation with it (screen shake, the look-up
+		// hold, stair overlays, the floor glide), and still draws dormant
+		// walkers. Spectator/capture cameras leave this false — they use
 		// editor_floor_override_ for the floor cut but must render the real
 		// gameplay presentation (shadows included).
 		bool editor_authoring_view_ = false;
+		// The mission index of the level the level editor edits, or -1: the
+		// pane shows that level (shown_level) and draws its stack, and the
+		// minimap follows it. The editor sets it around its draw and its
+		// minimap refreshes only.
+		int editor_level_ = -1;
 		// Look-up hold (KEY_LOOKUP): true while this viewport's player holds
 		// the key, ADDING the floors above the camera to this frame as faint
 		// alpha ghosts. This hold is the ONLY way to see floors above — there

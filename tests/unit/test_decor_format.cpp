@@ -59,7 +59,7 @@ PixieData& alloc_decor(GameWorld& w, int floor)
 }
 
 // Give stacked floor `floor` a grass grid matching floor 0's footprint
-// (mirrors the editor's add_floor allocation).
+// (a stacked floor of an old multi-floor file, as the loader reads it).
 void alloc_floor_grid(GameWorld& w, int floor)
 {
     PixieData& fg = w.grid_for_floor(floor);
