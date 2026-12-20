@@ -9053,7 +9053,9 @@ TEST_F(RenderEffects, stack_twin_glide_departing_level_is_drawn_terrain_only)
             2, tile(PIX_GRASS1),
             [with_monster](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
                 if (with_monster)
+                {
                     ASSERT_NE(nullptr, s.add(1, Order::Living, FAMILY_SOLDIER, 200, 120));
+                }
                 walker* const w =
                     settle_on_a_stair(s, vs, frames, 1, tile(PIX_ZSTAIR_DOWN));
                 ASSERT_NE(nullptr, w);
