@@ -18,6 +18,7 @@
 #include <openglad/core/decordefs.h>
 #include <openglad/core/order.h>
 #include <openglad/core/pixdefs.h>
+#include <openglad/core/test_trace.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/lobby_server.h>
@@ -28,11 +29,14 @@
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/world_snapshot.h>
+#include <openglad/interface/level_runtime_data.h>
+#include <openglad/interface/render/view.h>
 #include <openglad/interface/replay_runtime.h>
 #include <openglad/interface/screen.h>
 #include <openglad/platform/game_loop.h>
 #include <openglad/platform/game_session.h>
 #include <openglad/platform/local_transport_shadow.h>
+#include <openglad/resources/gparser.h>
 #include <openglad/resources/io_common.h>
 #include <openglad/resources/save_data.h>
 #include <openglad/server/match_stage.h>
@@ -44,6 +48,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -73,6 +78,110 @@ walker* foe_in(const GameWorld& level)
 std::pair<int, int> centre(const walker& w)
 {
     return {(w.xpos() + w.sizex() / 2) / GRID_SIZE, (w.ypos() + w.sizey() / 2) / GRID_SIZE};
+}
+
+// The seat's hero of the authority: the walker player `user` controls.
+walker* seat_hero(GameWorld& world, int user)
+{
+    return og::mission::find_object(world, [user](const walker& w) {
+        return !w.dead() && w.query_order() == Order::Living && w.user() == user;
+    });
+}
+
+// Sets `w` on a cell of its level of the authority, centred on it.
+void put_on_cell(screen& server, GameWorld& authority, walker& w, int cell_x, int cell_y)
+{
+    ScopedServerWorldContext in_server(server);
+    MissionLevelScope in_level(og::mission::level_holding(authority, &w));
+    w.setxy(static_cast<short>(cell_x * GRID_SIZE + GRID_SIZE / 2 - w.sizex() / 2),
+            static_cast<short>(cell_y * GRID_SIZE + GRID_SIZE / 2 - w.sizey() / 2));
+}
+
+bool save_holds_guy_named(const SaveData& save, const std::string& name)
+{
+    for (const auto& member : save.team_list)
+    {
+        if (member != nullptr && member->name == name)
+            return true;
+    }
+    return false;
+}
+
+// The draw settings these tests read: the floor glide and the small hit
+// point bars, on for the test and put back after it.
+class DrawSettings
+{
+public:
+    DrawSettings()
+        : glide_(cfg.get_setting("effects", "floor_glide")),
+          bars_(cfg.get_setting("effects", "mini_hp_bar"))
+    {
+        cfg.apply_setting("effects", "floor_glide", "on");
+        cfg.apply_setting("effects", "mini_hp_bar", "on");
+    }
+    ~DrawSettings()
+    {
+        cfg.apply_setting("effects", "floor_glide", glide_.empty() ? "on" : glide_);
+        cfg.apply_setting("effects", "mini_hp_bar", bars_.empty() ? "on" : bars_);
+    }
+    DrawSettings(const DrawSettings&) = delete;
+    DrawSettings& operator=(const DrawSettings&) = delete;
+
+private:
+    std::string glide_;
+    std::string bars_;
+};
+
+// Holds what the game writes to stderr for the test; take() hands it over
+// and ends the capture, which the destructor ends otherwise.
+class StderrCapture
+{
+public:
+    StderrCapture() { ::testing::internal::CaptureStderr(); }
+    ~StderrCapture()
+    {
+        if (!taken_)
+            (void)::testing::internal::GetCapturedStderr();
+    }
+    std::string take()
+    {
+        taken_ = true;
+        return ::testing::internal::GetCapturedStderr();
+    }
+    StderrCapture(const StderrCapture&) = delete;
+    StderrCapture& operator=(const StderrCapture&) = delete;
+
+private:
+    bool taken_ = false;
+};
+
+// One frame of the game as the player sees it: the local transport shadow's
+// tick, then the display drawn.
+void play_frame(GameLoopFrameState& st)
+{
+    screen& s = *og::runtime::current_session->myscreen_;
+    GameLoopDeps deps;
+    deps.enable_render = false;
+    deps.enable_event_poll = false;
+    deps.enable_frame_timing = false;
+    ASSERT_EQ(static_cast<int>(GameFrameResult::Continue),
+              static_cast<int>(game_frame_with_result(s, st, deps)));
+    s.redraw();
+}
+
+// The hit point bars one pane draws when it is drawn again.
+int bars_drawn(viewscreen& pane)
+{
+    trace_clear();
+    pane.redraw(&og::runtime::current_session->myscreen_->level_runtime_data(), false);
+    std::lock_guard<std::mutex> lock(g_trace_mutex);
+    int bars = 0;
+    for (const TraceEntry& entry : g_trace_buffer)
+    {
+        if (entry.category == "hp_bar" && entry.message.rfind("draw ", 0) == 0)
+            ++bars;
+    }
+    return bars;
 }
 
 class SdlMission : public ::testing::Test
@@ -423,14 +532,24 @@ TEST_F(SdlMission, a_tile_damaged_in_an_interior_level_is_damaged_there_on_the_d
 }
 
 // The game start loads the company into the mission and runs it through the
-// local transport shadow: the authority holds every level, and the seat's
-// hero, set on the up stair, is in the level above on the next frame,
-// latched on the paired stair, while the frames go on.
-// Break: the root's tick running the entry level alone (the move the stair
-// asks for is never applied).
+// local transport shadow, for two players with a pane each. The authority
+// holds every level; the first player's hero, set on the up stair, is in the
+// level above on the next frame, latched on the paired stair, while the
+// frames go on. The display follows it: the first pane's character is that
+// hero, with its guy, in the display's level above, and the pane draws that
+// level, gliding up the stair, while the second pane, whose hero stayed,
+// draws the entry level. A wounded foe sent up the stair after the hero is
+// drawn on the pane that shows the level above and not on the other, and on
+// both once the second hero has followed it up. No guy goes missing and no
+// damage number loses its owner on the way.
+// Breaks: the root's tick running the entry level alone (the move the stair
+// asks for is never applied); a pane drawing the entry level whatever level
+// holds its character (viewscreen::shown_level).
 TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
 {
-    write_company(scr());
+    live_game::build_save(&scr(), "gladiator", kEntry, 2,
+                          {FAMILY_SOLDIER, FAMILY_SOLDIER, FAMILY_SOLDIER, FAMILY_SOLDIER}, 6);
+    DrawSettings draw_settings;
     glad_init();
     ASSERT_TRUE(og::runtime::current_game_session != nullptr);
     og::runtime::GameSession& session = *og::runtime::current_game_session;
@@ -441,29 +560,28 @@ TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
     ASSERT_EQ(kEntry, authority.id);
     ASSERT_EQ(4, og::mission::level_count(authority));
     GameWorld& above = *og::mission::level_by_id(authority, kAbove);
+    GameWorld& display = scr().world();
+    ASSERT_EQ(4, og::mission::level_count(display));
+    GameWorld* const shown_above = og::mission::level_by_id(display, kAbove);
+    ASSERT_EQ(2, scr().numviews);
+    viewscreen* const first = scr().viewob[0].get();
+    viewscreen* const second = scr().viewob[1].get();
+    StderrCapture captured;
 
     GameLoopFrameState st;
-    GameLoopDeps deps;
-    deps.enable_render = false;
-    deps.enable_event_poll = false;
-    deps.enable_frame_timing = false;
     for (int i = 0; i < 4; ++i)
-        ASSERT_EQ(static_cast<int>(GameFrameResult::Continue),
-                  static_cast<int>(game_frame_with_result(scr(), st, deps)));
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
 
-    walker* const hero = live_game::find_seat_control(authority);
+    walker* const hero = seat_hero(authority, 0);
+    walker* const other = seat_hero(authority, 1);
     ASSERT_NE(nullptr, hero);
-    {
-        ScopedServerWorldContext in_server(*server);
-        MissionLevelScope in_entry(authority);
-        hero->setxy(static_cast<short>(kStairUpX * GRID_SIZE + GRID_SIZE / 2 - hero->sizex() / 2),
-                    static_cast<short>(kStairUpY * GRID_SIZE + GRID_SIZE / 2 - hero->sizey() / 2));
-    }
+    ASSERT_NE(nullptr, other);
+    trace_clear();
+    put_on_cell(*server, authority, *hero, kStairUpX, kStairUpY);
     int frames = 0;
     while (og::mission::level_of(*hero) != &above && frames < 10)
     {
-        ASSERT_EQ(static_cast<int>(GameFrameResult::Continue),
-                  static_cast<int>(game_frame_with_result(scr(), st, deps)));
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
         ++frames;
     }
     ASSERT_EQ(&above, og::mission::level_of(*hero)) << "after " << frames << " frames";
@@ -471,11 +589,144 @@ TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
     EXPECT_EQ(std::make_pair(kStairUpX, kStairUpY), centre(*hero));
     EXPECT_TRUE(hero->stair_latched_on(kStairUpX, kStairUpY));
 
+    // The display follows the hero up.
+    ASSERT_NE(nullptr, first->control);
+    EXPECT_EQ(hero->entity_id(), first->control->entity_id());
+    EXPECT_EQ(shown_above, og::mission::level_of(*first->control));
+    ASSERT_NE(nullptr, first->control->myguy);
+    ASSERT_NE(nullptr, hero->myguy);
+    EXPECT_EQ(hero->myguy->name, first->control->myguy->name);
+    EXPECT_TRUE(save_holds_guy_named(scr().save_data, first->control->myguy->name))
+        << first->control->myguy->name;
+    EXPECT_EQ(og::mission::index_of(*shown_above), first->shown_level_);
+    EXPECT_TRUE(trace_contains("effects", "floor_glide start cause=1 from=1 to=2"))
+        << "the pane glides up the stair";
+    ASSERT_NE(nullptr, second->control);
+    EXPECT_EQ(other->entity_id(), second->control->entity_id());
+    EXPECT_EQ(0, second->shown_level_) << "the second hero stayed in the entry level";
+
     for (int i = 0; i < 30; ++i)
-        ASSERT_EQ(static_cast<int>(GameFrameResult::Continue),
-                  static_cast<int>(game_frame_with_result(scr(), st, deps)))
-            << "frame " << i << " after the stair";
+        ASSERT_NO_FATAL_FAILURE(play_frame(st)) << "frame " << i << " after the stair";
     EXPECT_EQ(&above, og::mission::level_of(*hero));
+    EXPECT_EQ(og::mission::index_of(*shown_above), first->shown_level_);
+    EXPECT_EQ(0, second->shown_level_);
+
+    // A wounded foe follows the hero up the stair. The heroes are made too
+    // strong for its blows to show a bar of their own.
+    walker* const foe = foe_in(authority);
+    ASSERT_NE(nullptr, foe);
+    for (walker* const strong : {hero, other})
+    {
+        strong->stats()->set_max_hitpoints(30000.0f);
+        strong->stats()->set_hitpoints(30000.0f);
+    }
+    foe->stats()->set_hitpoints(foe->stats()->max_hitpoints() / 2.0f);
+    live_game::stop_hp_regen(foe);
+    put_on_cell(*server, authority, *foe, kStairUpX, kStairUpY);
+    frames = 0;
+    while (og::mission::level_of(*foe) != &above && frames < 10)
+    {
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
+        ++frames;
+    }
+    ASSERT_EQ(&above, og::mission::level_of(*foe)) << "after " << frames << " frames";
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    const walker* const shown_foe = og::mission::find_by_id(display, foe->entity_id());
+    ASSERT_NE(nullptr, shown_foe);
+    EXPECT_EQ(shown_above, og::mission::level_of(*shown_foe));
+    EXPECT_EQ(1, bars_drawn(*first)) << "the pane that shows the level above draws the foe";
+    EXPECT_EQ(0, bars_drawn(*second)) << "the pane that shows the entry level does not";
+
+    put_on_cell(*server, authority, *other, kStairUpX, kStairUpY);
+    frames = 0;
+    while (og::mission::level_of(*other) != &above && frames < 10)
+    {
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
+        ++frames;
+    }
+    ASSERT_EQ(&above, og::mission::level_of(*other)) << "after " << frames << " frames";
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    EXPECT_EQ(og::mission::index_of(*shown_above), second->shown_level_);
+    EXPECT_EQ(1, bars_drawn(*first));
+    EXPECT_EQ(1, bars_drawn(*second)) << "both panes show the level above, and the foe in it";
+
+    const std::string err = captured.take();
+    EXPECT_EQ(std::string::npos, err.find("apply_snapshot: missing guy")) << err;
+    EXPECT_FALSE(trace_contains("damage_numbers", "drop unknown owner"));
+
+    scr().world().end = 0;
+    og::runtime::clear_local_transport_shadow(session);
+}
+
+// A hero that falls through the entry level's hole is shown the level below,
+// the pane gliding down with it; on the exit pad there it is shown the fourth
+// level at once, a cut, as the fourth level is in no stack of the others.
+// Break: a pane drawing the entry level whatever level holds its character
+// (viewscreen::shown_level).
+TEST_F(SdlMission, the_display_follows_a_hero_down_the_hole_and_through_a_pad)
+{
+    write_company(scr());
+    DrawSettings draw_settings;
+    glad_init();
+    ASSERT_TRUE(og::runtime::current_game_session != nullptr);
+    og::runtime::GameSession& session = *og::runtime::current_game_session;
+    screen* const server = og::runtime::local_transport_shadow_testing_server_screen(session);
+    ASSERT_NE(nullptr, server);
+    GameWorld& authority = server->world();
+    ASSERT_EQ(4, og::mission::level_count(authority));
+    GameWorld& below = *og::mission::level_by_id(authority, kBelow);
+    GameWorld& far = *og::mission::level_by_id(authority, kFar);
+    GameWorld& display = scr().world();
+    GameWorld* const shown_below = og::mission::level_by_id(display, kBelow);
+    GameWorld* const shown_far = og::mission::level_by_id(display, kFar);
+    viewscreen* const pane = scr().viewob[0].get();
+
+    GameLoopFrameState st;
+    for (int i = 0; i < 4; ++i)
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    walker* const hero = seat_hero(authority, 0);
+    ASSERT_NE(nullptr, hero);
+    EXPECT_EQ(0, pane->shown_level_);
+
+    trace_clear();
+    put_on_cell(*server, authority, *hero, kHoleX, kHoleY);
+    int frames = 0;
+    while (og::mission::level_of(*hero) != &below && frames < 30)
+    {
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
+        ++frames;
+    }
+    ASSERT_EQ(&below, og::mission::level_of(*hero)) << "after " << frames << " frames";
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    ASSERT_NE(nullptr, pane->control);
+    EXPECT_EQ(hero->entity_id(), pane->control->entity_id());
+    EXPECT_EQ(shown_below, og::mission::level_of(*pane->control));
+    EXPECT_EQ(og::mission::index_of(*shown_below), pane->shown_level_);
+    EXPECT_TRUE(trace_contains("effects", "floor_glide start cause=2 from=1 to=0"))
+        << "the pane glides down with the fall";
+
+    // The exit pad of the level below leads to the fourth level.
+    for (int i = 0; i < 20; ++i)
+        ASSERT_NO_FATAL_FAILURE(play_frame(st)) << "the glide ends";
+    trace_clear();
+    {
+        ScopedServerWorldContext in_server(*server);
+        MissionLevelScope in_below(below);
+        hero->setxy(kPadToFarX, kPadToFarY);
+    }
+    frames = 0;
+    while (og::mission::level_of(*hero) != &far && frames < 10)
+    {
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
+        ++frames;
+    }
+    ASSERT_EQ(&far, og::mission::level_of(*hero)) << "after " << frames << " frames";
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    EXPECT_EQ(shown_far, og::mission::level_of(*pane->control));
+    EXPECT_EQ(og::mission::index_of(*shown_far), pane->shown_level_);
+    EXPECT_FALSE(trace_contains("effects", "floor_glide start")) << "a pad cuts";
+    EXPECT_EQ(0, pane->floor_glide_frames_left());
+    EXPECT_EQ(0, pane->current_floor_) << "the fourth level is a stack of one";
 
     scr().world().end = 0;
     og::runtime::clear_local_transport_shadow(session);
