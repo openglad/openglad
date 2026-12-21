@@ -2493,19 +2493,22 @@ end
 -- and owns the win-latch short-circuit). One oblist walk feeds every
 -- consumer; a ball or shadow handle that fails to resolve skips all ball
 -- logic this tick (§9 #13). row is the static manifest row make_hooks
--- closed over — the item respawner reads its authored pads (#225).
+-- closed over — the item respawner reads its authored pads (#225). In a
+-- mission of several levels the corpses are scheduled, the live sides
+-- counted and the spawn caps kept in every level; the ball, which takes
+-- no exits, the hoops and everything that plays them are the entry
+-- level's.
 local function on_mode_tick(level, tick, row)
   local obs = og.oblist()
-  match.schedule_dead(obs, og.mode_get(S.TEAM_MASK), og.mode_get(S.RESPAWN_TICKS))
+  core.each_level(obs, match.schedule_dead, og.mode_get(S.TEAM_MASK),
+                  og.mode_get(S.RESPAWN_TICKS))
   local livings = {}
-  local gens = {}
   local spawn_count = { 0, 0, 0, 0, 0, 0, 0, 0 }
   local live_count = { 0, 0, 0, 0 }
   for k = 1, #obs do
     local w = obs[k]
     if w:dead() == 0 then
-      local order = w:order()
-      if order == C.ORDER_LIVING then
+      if w:order() == C.ORDER_LIVING then
         livings[#livings + 1] = w
         local team = w:team_num()
         if team < C.SCORE_TEAM_COUNT then
@@ -2516,11 +2519,10 @@ local function on_mode_tick(level, tick, row)
             spawn_count[team + 1] = spawn_count[team + 1] + 1
           end
         end
-      elseif order == C.ORDER_GENERATOR then
-        gens[#gens + 1] = w
       end
     end
   end
+  live_count = core.levels_total(obs, live_count, match.live_per_team)
   local ball = og.find_by_id(og.mode_get(S.BALL_ENTITY))
   local shadow = og.find_by_id(og.mode_get(S.SHADOW_ENTITY))
   local handles = ball ~= nil
@@ -2531,7 +2533,7 @@ local function on_mode_tick(level, tick, row)
     run_ball_logic(ball, livings, live_count)
   end
   if og.mod(og.world_tick(), T.ai_cadence) == 0 then
-    caps.apply_caps(gens, spawn_count, S.SPAWN_CAP)
+    caps.apply_mission_caps(obs, spawn_count, S.SPAWN_CAP)
     if handles then
       run_director(ball, livings)
     end
@@ -2549,9 +2551,10 @@ local function on_mode_tick(level, tick, row)
 end
 
 -- One hook table per level, closing over its manifest row (static
--- authored data, read-only — not the mutable upvalue state R6 bans).
+-- authored data, read-only — not the mutable upvalue state R6 bans). Its
+-- hit hook reaches every level of a mission (mode_core).
 local function make_hooks(row)
-  return {
+  return core.mission_hooks({
     on_mode_init = function(level)
       on_mode_init(level, row)
     end,
@@ -2560,7 +2563,7 @@ local function make_hooks(row)
     end,
     on_respawn = on_respawn,
     on_damage = on_damage,
-  }
+  })
 end
 
 return {

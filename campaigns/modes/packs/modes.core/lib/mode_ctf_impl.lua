@@ -968,9 +968,12 @@ end
 -- owns the win-latch short-circuit)
 -- ---------------------------------------------------------------------------
 
+-- The death scan covers every level of a mission (a fighter sent to an
+-- anchor in another level dies there too); the flags, the control points,
+-- the director and the items are the entry level's, where the flags stand.
 local function on_mode_tick(level, tick)
   local obs = og.oblist()
-  run_death_scan(obs)
+  core.each_level(obs, run_death_scan)
   local livings = {}
   for k = 1, #obs do
     local w = obs[k]
