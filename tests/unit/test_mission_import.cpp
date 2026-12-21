@@ -704,9 +704,9 @@ TEST_F(MissionImport, a_hero_takes_the_stair_of_an_imported_mission_to_the_floor
 // mission is in (design 7.4): "Upstairs", placed on floor 1 of an old file of
 // two floors, has a spawn point in the level that floor became, and the entry
 // level's walkers keep the entry level. With respawns on Everyone, Upstairs
-// shot dead by a sentry on its floor comes back there, at its post.
+// shot dead by a sentry in its level comes back there, at its post.
 // Break: MissionLoader::run without og::mission::note_spawn_levels (the spawn
-// point names the entry level, and Upstairs comes back on floor 0).
+// point names the entry level, and Upstairs comes back in the entry level).
 TEST_F(MissionImport, an_old_files_foe_on_its_upper_floor_respawns_on_that_level)
 {
     ASSERT_TRUE(stage_two_floors());
@@ -742,7 +742,7 @@ TEST_F(MissionImport, an_old_files_foe_on_its_upper_floor_respawns_on_that_level
 
     for (int t = 0; t < 600 && !upstairs->dead(); ++t)
         root.tick();
-    ASSERT_TRUE(upstairs->dead()) << "the sentry on floor 1 shoots Upstairs";
+    ASSERT_TRUE(upstairs->dead()) << "the sentry in its level shoots Upstairs";
     walker* back = nullptr;
     for (int t = 0; t < 40 && back == nullptr; ++t)
     {
@@ -753,7 +753,7 @@ TEST_F(MissionImport, an_old_files_foe_on_its_upper_floor_respawns_on_that_level
                 back = ob.get();
         }
     }
-    ASSERT_NE(nullptr, back) << "Upstairs comes back on its floor";
+    ASSERT_NE(nullptr, back) << "Upstairs comes back in its level";
     EXPECT_EQ(144, back->xpos());
     EXPECT_EQ(144, back->ypos());
     EXPECT_EQ(1, back->spawn_level());
