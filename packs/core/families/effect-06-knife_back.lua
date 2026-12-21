@@ -19,4 +19,5 @@ og.family("effect", {
   radar_jitter = 0,
 
   on_act = knife_back.on_act,
+  on_owner_leaves_level = knife_back.on_owner_leaves_level,
 })

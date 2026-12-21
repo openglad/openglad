@@ -49,7 +49,7 @@ enum class TransferOutcome : std::uint8_t
     None,     // no request of that walker was applied on the last tick
     Moved,    // the walker is in the target level
     Refused,  // nothing within reach of the arrival spot was clear: it stayed
-    Dropped,  // dead, ignored, or no longer in the source level's object list
+    Dropped,  // dead, ignored, hidden, or no longer in the source level's object list
 };
 
 // A move to another level, queued by request_transfer and applied by the
@@ -168,6 +168,9 @@ private:
     void apply_transfers();
     TransferOutcome apply(const TransferRequest& request);
     static void carry(GameWorld& source, GameWorld& target, walker& w);
+    // A thing `owner` owns that answered "take me" when he left `source`
+    // (design 6.4): carried to `target`, centred on him, his again.
+    static void take_along(GameWorld& source, GameWorld& target, walker& thing, walker& owner);
     static void move_alone(GameWorld& source, GameWorld& target, walker& w, std::int16_t x,
                            std::int16_t y);
     void move(GameWorld& source, GameWorld& target, walker& mover, std::int16_t x,

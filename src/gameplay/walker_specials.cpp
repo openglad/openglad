@@ -22,6 +22,7 @@
 #include <openglad/gameplay/families/specials_view.h>
 #include <openglad/gameplay/families/family_registry.h>
 #include <openglad/gameplay/script/family_hooks.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/placement.h>
 #include <openglad/gameplay/obmap.h>
@@ -931,4 +932,27 @@ std::int16_t walker::kill_stamp_team(const walker* credit) const
 	if (og::sim::session_gameplay_fixes() != 0)
 		return static_cast<std::int16_t>(fights_for_team());
 	return credit != nullptr ? static_cast<std::int16_t>(credit->team_num()) : std::int16_t{-1};
+}
+
+// The owner a walker left behind in another level of the mission, while he
+// lives (walker.h; design 6.4). Appended at the end of the file so the parity
+// canary pins above stay where they are.
+walker* walker::owner_left_elsewhere() const
+{
+	// rule: Credit follows the remembered owner (design 6.4): a thing or a summon whose owner left
+	//   its level owns nobody but itself and remembers him by id; while he lives in a level of the
+	//   mission he is the walker its blows pay and whose values the things he left standing read. A
+	//   dead or gone owner pays nobody and is read by nobody (today's rule for a dead thrower), and
+	//   a charmed or possessed head stays its own credit. A lone level remembers nobody.
+	// tests: MissionBelongings.an_arrow_that_kills_after_its_archer_took_a_stair_credits_him
+	// tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_while_he_lives_below
+	// tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_its_own_reach_when_he_is_dead
+	if ((owner() != nullptr && owner() != this) || remembered_owner_id_ == 0 || charmed_head())
+		return nullptr;
+	walker* const left = og::mission::find_by_id(*current_game->world, remembered_owner_id_);
+	// rule: (the same rule: a dead or gone owner pays nobody and is read by nobody)
+	// tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_its_own_reach_when_he_is_dead
+	if (left == nullptr || left->dead() != 0)
+		return nullptr;
+	return left;
 }

@@ -2,6 +2,7 @@
 -- Copyright (C) 1995-2002 FSGames; ported by Sean Ford and Yan Shosh.
 
 local C, gf = og.C, og.use("gameplay_fixes")
+local common = og.use("effect_common")
 local WEAP_KNIFE = assert(og.family_id("weapon", "core:knife"))
 
 -- knife_back_on_act: walk the blade back toward its thrower one stepsize at a
@@ -73,8 +74,20 @@ local function on_act(self)
   return true
 end
 
+-- knife_back_on_owner_leaves_level: a blade on its way home whose thrower
+-- leaves the level (design 6.4) ends at the move and gives the throw back.
+local function on_owner_leaves_level(self, owner)
+  -- rule: A returning blade whose thrower leaves for another level of the mission ends at the move,
+  --   quietly, and gives him the throw back (weapons_left + 1) exactly once, as if caught.
+  -- tests: MissionBelongings.a_soldier_whose_blade_is_flying_home_takes_a_stair_and_gets_the_throw_back_once
+  owner:set_weapons_left(owner:weapons_left() + 1)
+  return common.ends_quietly(self)
+end
+
 -- The declarations that reference this module (packs/core/families/):
 --   core:knife_back  on_act = knife_back.on_act
+--   core:knife_back  on_owner_leaves_level = knife_back.on_owner_leaves_level
 return {
   on_act = on_act,
+  on_owner_leaves_level = on_owner_leaves_level,
 }

@@ -204,7 +204,9 @@ end
 -- One meteor: a fire explosion somewhere in the rain's square, x then y.
 -- skip_exit makes it the archmage heartburst's magical blast: the 16 px
 -- range, and the caster is never caught in its own rain.
-local function strike(marker, owner, t)
+-- One meteor of a rain: owned by `owner`, or with `owner` nil by the caster
+-- of entity id `owner_id` who left the rain's level (design 6.4), on `team`.
+local function strike(marker, t, owner, owner_id, team)
   local blast = og.add_ob("fx", FX_EXPLOSION)
   -- plumbing: og.add_ob / km.spawn nil when the world is full: flash, ember, meteor strike,
   --   immolation marker (COULD NOT IGNITE), rain marker (COULD NOT CALL METEORS), nova blast and
@@ -212,8 +214,17 @@ local function strike(marker, owner, t)
   if blast then
     local dx = og.rand(2 * t.rain_spread + 1) - t.rain_spread
     local dy = og.rand(2 * t.rain_spread + 1) - t.rain_spread
-    blast:set_owner(owner)
-    blast.team = owner.team
+    -- rule: A meteor rain whose caster left its level for another level of the mission strikes on
+    --   for him: its meteors are his (remembered by id, so their kills pay him) and fight for his
+    --   team, and its spread and cadence are his tuning (design 6.4).
+    -- tests: MissionBelongings.a_meteor_rain_left_behind_runs_out_its_time_and_its_kills_are_credited
+    -- tests: KitElemental.meteor_rain_strikes_the_target_area_every_six_ticks
+    if owner then
+      blast:set_owner(owner)
+    else
+      blast:set_owner_by_id(owner_id)
+    end
+    blast.team = team
     gf.take_team(blast, marker)  -- with the setting on a meteor wears its rain's colour (Gameplay Fixes AZ)
     blast.level = marker.level
     blast.damage = marker:damage()
@@ -226,23 +237,47 @@ local function strike(marker, owner, t)
   end
 end
 
+-- The tuning and the team of the walker of entity id `id` in the level being
+-- run (og.in_level reads a caster who left the rain's level).
+local function caster_values(id)
+  local caster = og.find_by_id(id) --[[@as og.Walker]]
+  return og.tuning(caster), caster.team
+end
+
 -- METEOR_RAIN marker: sits on the target spot and strikes every
 -- rain_cadence ticks until its lifetime runs out or its caster dies.
 local function meteor_rain_act(marker)
   local owner = marker:owner()
+  local owner_id, where = nil, nil
   -- rule: METEOR RAIN strikes a fire explosion within rain_spread of its spot every rain_cadence
-  --   (6) ticks for rain_ticks and stops when its caster dies.
+  --   (6) ticks for rain_ticks and stops when its caster dies; a caster who left its level for
+  --   another level of the mission and lives is still its caster (design 6.4).
   -- tests: KitElemental.meteor_rain_strikes_the_target_area_every_six_ticks
   -- tests: KitElemental.meteor_rain_finds_the_nearest_foe_and_stops_with_its_caster
   -- tests: SemLibsElemental.every_meteor_rain_strike_plays_one_explosion_sound
+  -- tests: MissionBelongings.a_meteor_rain_left_behind_runs_out_its_time_and_its_kills_are_credited
   if not owner then
-    km.finish(marker)
-    return
+    owner_id, where = marker:owner_elsewhere()
+    -- rule: (the same rule: a caster who is dead, or nowhere in the mission, stops the rain)
+    -- tests: KitElemental.meteor_rain_finds_the_nearest_foe_and_stops_with_its_caster
+    -- tests: MissionBelongings.a_meteor_rain_left_behind_runs_out_its_time_and_its_kills_are_credited
+    if not owner_id then
+      km.finish(marker)
+      return
+    end
   end
-  local t = og.tuning(owner)
+  local t, team
+  -- rule: (the same rule: the values of a caster who left are read in his level)
+  -- tests: MissionBelongings.a_meteor_rain_left_behind_runs_out_its_time_and_its_kills_are_credited
+  -- tests: KitElemental.meteor_rain_strikes_the_target_area_every_six_ticks
+  if owner then
+    t, team = og.tuning(owner), owner.team
+  else
+    t, team = og.in_level(where, caster_values, owner_id)
+  end
   marker.lifetime = marker:lifetime() - 1
   if og.mod(marker:lifetime(), t.rain_cadence) == 0 then
-    strike(marker, owner, t)
+    strike(marker, t, owner, owner_id, team)
   end
   if marker:lifetime() <= 0 then
     km.finish(marker)

@@ -339,8 +339,12 @@ The exit-tile check, run where `apply_z_motion` runs today, queues a request
 `{walker id, kind, target level, target position}`. A walker has at most one
 request per tick (the first wins) and its move cooldown starts when the request
 is queued. In step 3 the queue is applied in order. A request is dropped, with
-no retry, if its walker is dead, ignored, or no longer in the object list of
-the level it was queued in. Otherwise:
+no retry, if its walker is dead, ignored, hidden, or no longer in the object
+list of the level it was queued in. A hidden walker moves only as a rider with
+its host (point 4): a ghost that queued a move and then possessed someone in
+the same tick stays with its host, and a skeleton buried by DIG IN stays in
+the ground. For the same reason a script's `w:send_to_level` answers false for
+a hidden walker. Otherwise:
 
 1. Landing. The arrival spot must be passable and free of bodies in the target
    level. If it is not, the nearest clear cell is taken, searched ring by ring
@@ -360,7 +364,9 @@ the level it was queued in. Otherwise:
    (section 7.3). No setter ever stores a pointer to a walker in another level:
    a foe there is refused, and a leader or owner there is remembered by id.
 4. A possessed host carries its hidden rider with it in the same step.
-5. Falls. Each level fallen adds one to the count; the fall settles, and
+5. Belongings. Before the links are dropped, the things the mover (and its
+   rider) owns are asked whether they go along (6.4).
+6. Falls. Each level fallen adds one to the count; the fall settles, and
    charges its damage once, when the walker lands on anything but air.
 
 ### 6.3 Exit pads
@@ -388,10 +394,50 @@ and it does not let the census wait for the exit (section 5).
 
 ### 6.4 What stays behind
 
-Weapons, effects and treasure never change level. A shot over air flies on
-(`can_drop_floors` is gone). A random blink lands in its own level. A teleport
-to a marker left in another level places a fresh marker instead. Teleporter
-pads pair inside their own level.
+Weapons, effects and treasure never change level on their own. A shot over air
+flies on (`can_drop_floors` is gone). A random blink lands in its own level. A
+teleport to a marker left in another level places a fresh marker instead.
+Teleporter pads pair inside their own level. A script cannot send a weapon, an
+effect or a treasure to another level.
+
+When a character changes level, every live thing it owns in the level it
+leaves is asked, once, in list order (objects, effects, weapons), what it does.
+The level it leaves is the level being run while they answer. The question is
+the family hook `on_owner_leaves_level(self, owner)`. There are three answers.
+
+* **It goes along.** What is part of the character answers true: the hidden
+  rider of a possession (it goes anyway, 6.2), a kit marker that keeps time or
+  state for the character (a burrow, a LEGION window, IMMOLATE's fire, PHASE's
+  veil, a ward), and a protection that rides it (the druid's ring, the magic
+  shield and MYSTIC MACE). It moves in the same step, into the same list of the
+  new level, centred on its owner, his again, with its remaining time and hit
+  points.
+* **It ends.** An attack that rides its owner or comes back to him ends at the
+  move, quietly, and settles what it owes: the soldier's knife in flight and
+  his blade on its way home each give the throw back once; a boomerang, a hook
+  blade and a scare just go. An attack never crosses a level.
+* **It stays.** Everything else has no hook and stays where it is: a shot in
+  flight flies on and hits what it hits; a mine, a bomb, a banner, bone walls,
+  embers and a meteor rain stand and keep working. A thing that stays
+  remembers its owner by id (6.2, point 3).
+
+A thing that stays reads what it needs from its owner (reach, cadence, spread,
+tuning, team) from the cast, or from the remembered owner while he lives in
+another level. An owner who is dead keeps today's rule exactly: a bomb whose
+thrower died blows with its own reach. When the owner comes back, his standing
+things are his again, weapons included, so caps and abilities that look for
+"my wall" or "my banner" see them.
+
+Credit follows the remembered owner. A hit or a kill by a thing whose owner
+lives in another level pays that owner: experience, hits, kills and score, and
+the kill stamp names him. His family's `on_kill` hook does not run for a
+victim in another level. The victim's answer and the owner's new foe stay with
+the walkers of the level.
+
+Counts of a caster's things are made over the whole mission (`og.owned`): a
+captain with a full warband in another level is refused a second, a thief
+does not get three fresh mines in each level, and a skeleton's walls in other
+levels count toward its cap.
 
 ## 7. Who goes where
 
@@ -453,7 +499,11 @@ the pointer. Setting a leader in the walker's own level follows it and ends
 both the memory and the way; setting no leader leaves the memory as it is. A
 walker whose remembered leader is on another level is on its way to that level
 (same route rule, asleep or awake levels alike) and takes the leader up again
-once both stand in one level. A summoned creature does the same for a
+once both stand in one level. A walker that Yell could recruit (a living, not
+a seat's, not already on Summon Defense's follow) takes its leader up with
+Yell's order to follow if its order queue is empty at that moment, or if it was
+on that order when the leader left; so it walks to its leader and answers the
+next Yell. A summoned creature does the same for a
 remembered owner, after its leader. Any other walker that remembers an owner
 (a tent's troop, for one) does not go after it. If the leader or owner dies or
 leaves the mission the memory is dropped.

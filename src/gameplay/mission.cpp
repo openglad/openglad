@@ -23,6 +23,8 @@
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
+#include <utility>
+#include <vector>
 
 namespace og::mission {
 
@@ -40,6 +42,17 @@ bool in_object_list(const GameWorld& level, const walker& w)
 {
     return std::any_of(level.oblist.begin(), level.oblist.end(),
                        [&w](const auto& uptr) { return uptr.get() == &w; });
+}
+
+// Is `w` on a FOLLOW order (the one Yell gives) at the moment?
+bool on_follow(const walker& w)
+{
+    const statistics* stats = w.stats();
+    // rule: A follower that rejoins its leader follows again (design 7.3): a walker whose leader
+    //   leaves its level is noted as following when its current order is FOLLOW.
+    // tests: MissionRoutes.a_follower_that_rejoins_its_leader_in_a_level_with_no_foe_follows_and_answers_the_next_yell
+    return stats != nullptr && !stats->commands.empty() &&
+           stats->commands.front().commandtype == COMMAND_FOLLOW;
 }
 
 // Every link from a walker of `level` to `gone` (foe, leader, owner, collision
@@ -61,6 +74,7 @@ void drop_links_to(GameWorld& level, const walker& gone)
         if (ob->leader() == &gone)
         {
             ob->set_remembered_leader_id(gone.entity_id());
+            ob->set_remembered_follow(on_follow(*ob));
             ob->set_leader(nullptr);
         }
         if (ob->owner() == &gone)
@@ -97,6 +111,7 @@ void drop_own_links(walker& w)
     if (w.leader() != nullptr)
     {
         w.set_remembered_leader_id(w.leader()->entity_id());
+        w.set_remembered_follow(on_follow(w));
         w.set_leader(nullptr);
     }
     if (w.owner() != nullptr)
@@ -126,6 +141,50 @@ walker* hidden_rider(GameWorld& level, const walker& host)
         !in_object_list(level, *rider))
         return nullptr;
     return rider;
+}
+
+// Is `thing` a live thing of `owner`'s?
+bool owned_by(const walker& thing, const walker& owner)
+{
+    return thing.dead() == 0 && thing.owner() == &owner && &thing != &owner;
+}
+
+// Every live thing of `level` that `owner` owns is asked once, in list order
+// (the object, the effect, then the weapon list), with `level` the level being
+// run, whether it goes along when its owner leaves (design 6.4). A thing that
+// answers "take me" and is still his is added to `along`, with him.
+void ask_belongings(GameWorld& level, walker& owner,
+                    std::vector<std::pair<walker*, walker*>>& along)
+{
+    MissionLevelScope in_level(level);
+    std::vector<walker*> owned;
+    const auto collect = [&owner, &owned](const GameWorld::EntityList& list) {
+        // plumbing: the three lists the stale-link sweep walks
+        for (const auto& uptr : list)
+            // plumbing: (the same scan: the live things of his)
+            if (uptr != nullptr && owned_by(*uptr, owner))
+                owned.push_back(uptr.get());
+    };
+    collect(level.oblist);
+    collect(level.fxlist);
+    collect(level.weaplist);
+    // plumbing: each thing is asked once, in the order collected
+    for (walker* thing : owned)
+    {
+        // rule: Before a walker's links are dropped on a move (the authoritative move, never a
+        //   mirror's), every live thing it owns in the level it leaves is asked once, in list order,
+        //   with that level being run, whether it goes along (its family's on_owner_leaves_level
+        //   hook): one that answers true and is still his goes with him and is his again on
+        //   arrival; an attack that rides or returns ends in its hook and settles what it owes; a
+        //   thing with no hook stays where it stands, remembering him (design 6.4).
+        // tests: MissionBelongings.a_druids_ring_and_a_magic_shield_go_up_a_stair_with_their_wearer_and_still_protect_there
+        // tests: MissionBelongings.a_soldier_with_a_blade_out_takes_a_stair_and_can_throw_again
+        // tests: MissionBelongings.a_meteor_rain_left_behind_runs_out_its_time_and_its_kills_are_credited
+        if (owned_by(*thing, owner) &&
+            og::script::hooks::on_owner_leaves_level(thing, &owner).value_or(false) &&
+            owned_by(*thing, owner))
+            along.emplace_back(thing, &owner);
+    }
 }
 
 // The level's collision map learns a walker that arrives at (x, y), unless it
@@ -391,11 +450,15 @@ TransferOutcome Mission::apply(const TransferRequest& request)
     GameWorld& source = *level_at(request.source_level);
     GameWorld& target = *level_at(request.target_level);
     walker* mover = source.find_by_id(request.entity_id);
-    // rule: A queued move is dropped, with no retry, when its walker is dead, ignored, or no longer
-    //   in the object list of the level it was queued in.
+    // rule: A queued move is dropped, with no retry, when its walker is dead, ignored, hidden (a
+    //   possession rider goes only with its host, a buried walker stays in the ground), or no
+    //   longer in the object list of the level it was queued in.
     // tests: Mission.a_request_of_a_walker_that_dies_before_the_moves_are_applied_is_dropped
     // tests: Mission.a_request_of_a_walker_that_left_its_level_is_dropped
-    if (mover == nullptr || mover->dead() || mover->ignore() || !in_object_list(source, *mover))
+    // tests: MissionBelongings.a_ghost_that_queues_a_stair_move_and_possesses_in_the_same_tick_stays_with_its_host
+    // tests: MissionBelongings.a_skeleton_digging_in_on_a_stair_is_never_left_buried_without_its_burrow
+    if (mover == nullptr || mover->dead() || mover->ignore() || mover->hidden() ||
+        !in_object_list(source, *mover))
         return TransferOutcome::Dropped;
     const auto spot = landing_spot(target, *mover, request.x, request.y, request.kind);
     // rule: A move with nothing clear within reach of its arrival spot is refused: the walker
@@ -434,7 +497,19 @@ void Mission::carry(GameWorld& source, GameWorld& target, walker& w)
     // plumbing: a level with no collision map has nothing to forget
     if (source.myobmap != nullptr)
         source.myobmap->remove(&w);
-    target.adopt_into_oblist(source.release_from_oblist(w));
+    target.adopt(source.release(w));
+}
+
+void Mission::take_along(GameWorld& source, GameWorld& target, walker& thing, walker& owner)
+{
+    carry(source, target, thing);
+    {
+        MissionLevelScope in_target(target);
+        thing.set_owner(&owner);
+    }
+    place(target, thing,
+          static_cast<std::int16_t>(owner.xpos() + owner.sizex() / 2 - thing.sizex() / 2),
+          static_cast<std::int16_t>(owner.ypos() + owner.sizey() / 2 - thing.sizey() / 2));
 }
 
 void Mission::move_alone(GameWorld& source, GameWorld& target, walker& w, std::int16_t x,
@@ -448,6 +523,13 @@ void Mission::move(GameWorld& source, GameWorld& target, walker& mover, std::int
                    std::int16_t y)
 {
     walker* const rider = hidden_rider(source, mover);
+    std::vector<std::pair<walker*, walker*>> along;
+    ask_belongings(source, mover, along);
+    // rule: A possessed host that changes level carries its hidden rider with it, and the two keep
+    //   their link; the rider's things are asked too.
+    // tests: Mission.a_possessed_host_carries_its_hidden_rider
+    if (rider != nullptr)
+        ask_belongings(source, *rider, along);
     move_alone(source, target, mover, x, y);
     // rule: A possessed host that changes level carries its hidden rider with it, and the two keep
     //   their link.
@@ -458,6 +540,9 @@ void Mission::move(GameWorld& source, GameWorld& target, walker& mover, std::int
         MissionLevelScope in_target(target);
         rider->center_on(&mover);
     }
+    // plumbing: the things that answered "take me" go along, in the order they were asked
+    for (const auto& [thing, owner] : along)
+        take_along(source, target, *thing, *owner);
 }
 
 void Mission::seed_streams()

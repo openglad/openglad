@@ -1,6 +1,7 @@
 -- core:magic_shield — the effect declaration, behavior in lib/effect_shield.lua (cookbook: docs/lua-classpacks-design.md §3).
 
 local shield = og.use("effect_shield")
+local common = og.use("effect_common")
 
 og.family("effect", {
   id = "core:magic_shield",
@@ -19,4 +20,5 @@ og.family("effect", {
   radar_jitter = 0,
 
   on_act = shield.magic_shield_on_act,
+  on_owner_leaves_level = common.goes_along,
 })

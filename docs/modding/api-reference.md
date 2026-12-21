@@ -110,7 +110,7 @@ Three companions live in the same chunk:
 | `og.pack{ id, version, title, authors }` | the pack header, for the multiplayer manifest. Optional, last one wins. |
 | `og.anims(name, { rows = N, frames = { {0,1,2}, false, ... } })` | a pack-shipped frame table a family can name in `animation` (`false` is a null row) |
 | `og.NIL` | the present-null: `sprite = og.NIL` CLEARS the field, where omitting the key keeps whatever is there |
-| `og.api.version` | `6` for this pack format (6 added the levels of a mission: `og.in_level`, `og.mission_levels`, `og.level_awake`, `og.wake_level`, `w:level_id`, `w:send_to_level`); use it for feature detection when a pack supports several engine releases; `ext = {}` is accepted and ignored on any declaration |
+| `og.api.version` | `6` for this pack format (6 added the levels of a mission: `og.in_level`, `og.mission_levels`, `og.level_awake`, `og.wake_level`, `w:level_id`, `w:send_to_level`, `og.owned`, `og.family_tuning`, `w:owner_elsewhere`, `w:set_owner_by_id` and the `on_owner_leaves_level` hook); use it for feature detection when a pack supports several engine releases; `ext = {}` is accepted and ignored on any declaration |
 
 None of the world API works at a chunk's top level — see R4 in the design
 doc. Declare, bind, and ask the world from inside a hook.
@@ -258,13 +258,28 @@ return anything; it is ignored.
 | `on_ani_complete` | `(self) → bool` | |
 | `on_melee_hit` | `(self, target)` | |
 | `on_act_override` | `(self) → bool` | Called in the living's act right after `on_act_living`; `true` means the act is handled and the rest of it (animation, commands, AI) is skipped for the tick. No C++ family carries it. |
-| `on_kill` | `(self, victim)` | `self` killed `victim`, a living. Runs after the victim's `death()` has returned, so its corpse stain and a hero's life gem already exist; it does not run when the victim got back up inside `death()` (a REASSEMBLE ward). `self` is the head of the owner chain (the owner of the knife, explosion or cloud that landed the blow) and must be a living; it may itself already be dead, so test `self:dead()` before acting for it. The return is ignored. |
+| `on_kill` | `(self, victim)` | `self` killed `victim`, a living. Runs after the victim's `death()` has returned, so its corpse stain and a hero's life gem already exist; it does not run when the victim got back up inside `death()` (a REASSEMBLE ward). `self` is the head of the owner chain (the owner of the knife, explosion or cloud that landed the blow) and must be a living; it may itself already be dead, so test `self:dead()` before acting for it. It does not run when `self` stands in another level of the mission than `victim` (a meteor rain or a bomb left behind still pays its caster's record, but his family hears nothing). The return is ignored. |
 
 **weapon**: `on_death(self) → bool`, `on_animate(self) → bool` (`false` = die),
-`on_hit_target(weapon, target, owner)`.
+`on_hit_target(weapon, target, owner)`, `on_owner_leaves_level(self, owner) → bool`.
 
 **fx** / **effect**: `on_act(self) → bool` (`true` = handled this tick),
-`on_death(self) → bool`.
+`on_death(self) → bool`, `on_owner_leaves_level(self, owner) → bool`.
+
+`on_owner_leaves_level(self, owner)` runs when `owner`, a walker that owns the
+live `self`, is moved to another level of the mission (a stair, a hole, a door
+pad, `w:send_to_level`), before the move drops its links. Every live thing he
+owns in the level he leaves is asked once, in list order (objects, effects,
+weapons), with that level as the level being run, so both handles resolve.
+Return `true` to go along: the thing moves with him in the same step, centred
+on him, owned by him again, with its time and hit points (a protection that
+rides him, a kit marker that keeps his clock). Return anything else, or
+declare no hook, and the thing stays in its level remembering him by id: a
+shot flies on, a trap stands. An attack that rides or returns to him ends
+itself here (`self:set_death_called(1)`, `self:set_dead(1)`, so no `on_death`
+runs) and settles what it owes, as the soldier's knife gives the throw back.
+A hook that errors counts as no hook. See
+[the design, section 6.4](../multi-level-design.md#64-what-stays-behind).
 
 **treasure**: `on_eat(self, eater) → bool`.
 
@@ -667,8 +682,12 @@ not open air; with nothing clear in reach the walker stays where it is. The
 level may be asleep. A call
 made outside a tick waits for the next tick's moves. It answers `true` when
 the move is queued, and `false`, queueing nothing, for a weapon, an effect or
-a treasure (they never change level), for a walker already in that level, and
-for a walker that already has a move queued this tick (the first one wins). A
+a treasure (they never change level on their own; what goes with its owner is
+asked by `on_owner_leaves_level`), for a hidden walker (a possession rider
+goes only with its host, a buried skeleton stays in the ground), for a walker
+already in that level, and for a walker that already has a move queued this
+tick (the first one wins). The things the walker owns go along or stay as
+section 6.4 of the design says, when the move is made. A
 number that names no level of the mission is a script error, and so is an
 `x` or a `y` outside -32768..32767.
 
@@ -799,6 +818,19 @@ included, stopping at a self-loop and, with Gameplay Fixes on, at a charmed
 walker. With the setting on friendliness does not read it: every walker
 fights for the colour it wears (fix AZ). A walker with no owner is its own
 head, so the answer is never `nil`.
+
+`owner_elsewhere() → id, level_id` (or `nil`) names the owner this walker
+was left by in another level of the mission, while he lives: his entity id
+and the number of his level. It answers `nil` when the walker has an owner in
+its own level, remembers none, or remembers one who is dead or gone. A thing
+left standing reads its owner's values through it, inside
+`og.in_level(level_id, fn)` with `og.find_by_id(id)`, and keeps its old rule
+for a dead owner (the core meteor rain and bomb do; design 6.4).
+
+`set_owner_by_id(id)` makes the walker of that entity id, in any level of the
+mission, this walker's owner: pointed at when he stands in this walker's
+level, remembered by id when he stands in another, so the hits and kills of
+a thing made for him pay him (design 6.4). An id no level holds sets nothing.
 
 ### Actions
 
@@ -953,6 +985,7 @@ which accepts either a guy handle or a walker.
 | `og.fxlist()` | Array of the fx list, in list order: what `og.add_fx_ob` adds (flags, exit pads, balls, stains). |
 | `og.weaplist()` | Array of the weapon list, in list order. |
 | `og.find_by_id(id)` | Entity id → handle; `nil` for 0, an absent id or one already swept. |
+| `og.owned(caster, order, family)` | Count, first. The live walkers of that order (an `og.C.ORDER_*` number) and family (an `og.family_id` byte) whose owner is `caster`, or who remember him as the owner they were left by, counted over every level of the mission in a fixed order (a lone level answers for itself); weapons come from each weapon list (only tangible ones, as `og.find_in_range` finds them), everything else from each object list. `first` is the first of them, in list order, in the level being run, or `nil`. Use it for a caster's caps, so a level change does not give fresh ones. |
 | `og.living_count()` | `int`: the mission's head-count, the livings of every level of the mission, asleep or awake (each level's living counter, summed); a lone level answers its own. It is the count that throttles spawning: a generator's roll and its stop at `og.C.MAXOBS` read it, and so does a big slime's split. NOT derivable from an `og.oblist()` scan — the counter can legitimately drift (an editor map resize erases livings without decrementing), and `og.oblist()` lists the level being run only — so a script that needs the head count reads this. |
 | `og.remaining_foes(self)` | `int`. |
 
@@ -1056,6 +1089,11 @@ og.family("living", {
 ```lua
 local stun = og.tuning(self).yell_stun or 10
 ```
+
+**`og.family_tuning(order, family) → frozen table`** — the same table for a
+family named by order word (`"living"`, `"weapon"`, `"fx"`, ...) and byte,
+when none of its walkers is at hand (the thief's mine cap while all his mines
+stand in other levels). A family byte outside 0..255 is an error.
 
 Key access only: reads are plain indexing, absent keys answer `nil` (so
 scripts can carry defaults), writes raise `attempt to modify a read-only

@@ -26,9 +26,16 @@ local function compute_explosion_range(level, skip_exit)
   return range
 end
 
+-- The level of the walker of entity id `id` in the level being run (og.in_level
+-- reads a thrower who left the bomb's level).
+local function level_of_walker(id)
+  return (og.find_by_id(id) --[[@as og.Walker]]).level
+end
+
 -- bomb_on_death: the bomb itself carries no blast; dying it spawns the
 -- EXPLOSION effect centred on itself, inheriting owner/level/damage.
 local function bomb_on_death(self)
+  local thrower, where = nil, nil
   -- rule: A bomb (or blast) whose thrower is gone or dead becomes its own owner: it still blows,
   --   with its own level for the blast's reach and shove; classic, no one counts as the owner's
   --   ally (its own team gets full damage), and with Gameplay Fixes AZ its own colour is halved.
@@ -37,6 +44,7 @@ local function bomb_on_death(self)
   -- tests: parity:effect_explosion_ally_tier_scen99, parity:effect_explosion_range_scen99
   if not self:owner() or self:owner():dead() ~= 0 then
     self:set_owner(self)
+    thrower, where = self:owner_elsewhere()
   end
   og.emit_positional_sound(self, C.SOUND_EXPLODE)
   local blast = og.add_ob("fx", FX_EXPLOSION)
@@ -54,6 +62,15 @@ local function bomb_on_death(self)
   gf.made_by(blast, self:owner(), self)  -- with the setting on the blast wears the bomb's or the mine's colour (Gameplay Fixes AZ)
   blast.hp = 0
   blast.level = self:owner().level
+  -- rule: A bomb or a mine whose thrower left its level for another level of the mission, and
+  --   lives, blows for him: the blast remembers him (its kills pay him) and reaches with his level
+  --   (design 6.4). A dead thrower's keeps the rule above.
+  -- tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_while_he_lives_below
+  -- tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_its_own_reach_when_he_is_dead
+  if thrower then
+    blast:set_owner_by_id(thrower)
+    blast.level = og.in_level(where, level_of_walker, thrower)
+  end
   blast.ani_type = C.ANI_EXPLODE
   blast:center_on(self)
   blast.damage = self:damage()

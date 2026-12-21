@@ -62,6 +62,25 @@ function M.on_act(self)
   return true
 end
 
+-- The roles whose marker stays in its level when its owner leaves for another
+-- level of the mission (design 6.4): a meteor rain stands on its spot and
+-- keeps striking. Every other role keeps time or state for the character
+-- (a burrow, a LEGION window, IMMOLATE's fire, PHASE's veil, a ward) and goes
+-- with him.
+local STAYS = { [M.METEOR_RAIN] = true }
+
+-- core:kit_marker on_owner_leaves_level: true ("take me") for a marker that
+-- goes with its owner, nothing for one that stays.
+function M.on_owner_leaves_level(self)
+  -- rule: A kit marker that keeps time or state for its character (a burrow, a LEGION window,
+  --   IMMOLATE's fire, PHASE's veil, a ward) goes with him to another level of the mission and
+  --   keeps its remaining time there; a meteor rain stands on its spot, remembering him (design
+  --   6.4).
+  -- tests: MissionBelongings.an_immolating_elemental_that_takes_a_stair_still_burns_there
+  -- tests: MissionBelongings.a_meteor_rain_left_behind_runs_out_its_time_and_its_kills_are_credited
+  return not STAYS[self:ani_type()]
+end
+
 -- A marker's end: every kit's role handlers end their markers through here.
 function M.finish(marker)
   marker.dead = 1
@@ -104,4 +123,5 @@ end
 
 -- The declarations that reference this module (packs/core/families/):
 --   core:kit_marker  on_act = kit_marker.on_act
+--   core:kit_marker  on_owner_leaves_level = kit_marker.on_owner_leaves_level
 return M

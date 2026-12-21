@@ -259,6 +259,32 @@ RouteMap routes_from(GameWorld& root, const Routes& routes, int from, bool awake
     return map;
 }
 
+namespace {
+
+// `w` takes up the leader it remembered, now in its level (follow_memory).
+void take_up_leader(walker& w, walker& leader)
+{
+    statistics* const stats = w.stats();
+    // rule: A follower that rejoins its leader follows again (design 7.3): a walker Yell could
+    //   recruit (a living, not seated, not on Summon Defense's follow) whose order queue is empty
+    //   when it takes its leader up, or that was on a FOLLOW order when the leader left, gets
+    //   the order Yell gives (FOLLOW, 100 rounds), so it walks to him, lets go by the usual rules
+    //   and answers the next Yell. Any other walker only takes the leader up (a grunt on a march,
+    //   a helper called by a yell for help).
+    // tests: MissionRoutes.a_follower_that_rejoins_its_leader_in_a_level_with_no_foe_follows_and_answers_the_next_yell
+    // tests: MissionRoutes.a_follower_left_behind_walks_after_its_leader_and_takes_it_up_again
+    const bool follows = w.query_order() == Order::Living && w.act_type() != ACT_CONTROL &&
+                         w.action() != ACTION_FOLLOW && stats != nullptr &&
+                         (stats->commands.empty() || w.remembered_follow());
+    w.set_leader(&leader);
+    // rule: (the same rule: only such a walker is given the order)
+    // tests: MissionRoutes.a_follower_that_rejoins_its_leader_in_a_level_with_no_foe_follows_and_answers_the_next_yell
+    if (follows)
+        stats->force_command(COMMAND_FOLLOW, 100, 0, 0);
+}
+
+}  // namespace
+
 void follow_memory(GameWorld& level, walker& w)
 {
     // rule: A walker that remembers a leader takes it up again (set_leader) once they stand in the
@@ -275,7 +301,7 @@ void follow_memory(GameWorld& level, walker& w)
         if (leader == nullptr || leader->dead())
             w.set_remembered_leader_id(0);
         else if (leader->owning_world() == &level)
-            w.set_leader(leader);
+            take_up_leader(w, *leader);
     }
     // rule: (the same rule for a remembered owner)
     // tests: MissionRoutes.a_summoned_creature_follows_its_owner_into_another_level

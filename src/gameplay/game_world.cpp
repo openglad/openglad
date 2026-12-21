@@ -712,33 +712,44 @@ walker* GameWorld::add_to_list(Order order, std::int32_t family,
     return raw;
 }
 
-std::unique_ptr<walker> GameWorld::release_from_oblist(walker& entity)
+GameWorld::Departure GameWorld::release(walker& entity)
 {
-    auto& entries = oblist.raw_mutable();
+    const auto holds = [&entity](const EntityList& list) {
+        return std::any_of(list.begin(), list.end(),
+                           [&entity](const auto& uptr) { return uptr.get() == &entity; });
+    };
+    // rule: A thing that goes along with its owner to another level of the mission (design 6.4)
+    //   leaves the list that holds it, the object, the effect or the weapon list, and joins the
+    //   same list of the level it enters.
+    // tests: MissionBelongings.a_druids_ring_and_a_magic_shield_go_up_a_stair_with_their_wearer_and_still_protect_there
+    const int list = holds(oblist) ? 0 : (holds(fxlist) ? 1 : 2);
+    EntityList* const lists[] = {&oblist, &fxlist, &weaplist};
+    auto& entries = lists[list]->raw_mutable();
     const auto found = std::find_if(entries.begin(), entries.end(),
                                     [&entity](const auto& uptr) { return uptr.get() == &entity; });
-    assert(found != entries.end() && "only a walker of the object list is released");
+    assert(found != entries.end() && "only a walker of this level's lists is released");
     std::unique_ptr<walker> released = std::move(*found);
     entries.erase(found);
     // No removed id is logged: the walker lives on, with its id, in another level.
     invalidate_entity_tracking();
     // rule: A Living that leaves a level for another level of the mission leaves its living census,
-    //   and joins the census of the level it enters (adopt_into_oblist).
+    //   and joins the census of the level it enters (adopt).
     // tests: Mission.a_move_carries_the_walker_with_its_id_census_and_collision_entries
-    if (entity.query_order() == Order::Living)
+    if (list == 0 && entity.query_order() == Order::Living)
         living_count--;
-    return released;
+    return {list, std::move(released)};
 }
 
-void GameWorld::adopt_into_oblist(std::unique_ptr<walker> entity)
+void GameWorld::adopt(Departure departure)
 {
-    walker& raw = *entity;
+    walker& raw = *departure.entity;
     // rule: A Living that leaves a level for another level of the mission leaves its living census,
     //   and joins the census of the level it enters.
     // tests: Mission.a_move_carries_the_walker_with_its_id_census_and_collision_entries
-    if (raw.query_order() == Order::Living)
+    if (departure.list == 0 && raw.query_order() == Order::Living)
         living_count++;
-    oblist.raw_mutable().push_back(std::move(entity));
+    EntityList* const lists[] = {&oblist, &fxlist, &weaplist};
+    lists[departure.list]->raw_mutable().push_back(std::move(departure.entity));
     raw.mark_all_dirty();
     index_entity(raw);
 }
@@ -3062,6 +3073,9 @@ bool GameWorld::run_level_turn(bool fold_census)
                 // tests: SemWorld.live_missiles_act_through_freeze_time_and_dead_ones_never
                 if (fold_census && census_foe(*ob))
                     level_done = 0;
+                // A standing weapon whose owner left the level is his again once
+                // they stand in the same level (og::mission::follow_memory).
+                og::mission::follow_memory(*this, *ob);
             }
         }
     }

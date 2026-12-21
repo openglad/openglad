@@ -390,9 +390,12 @@ end
 -- (no bones, no storm, nothing told) until no more than three per kept
 -- wall stand. A wall is three segments that share one lifetime, and the
 -- oldest has the least left; the new segments are never taken. The count
--- is of segments, so a wall a foe has chipped holds less room.
+-- is of segments, so a wall a foe has chipped holds less room. Segments he
+-- left standing in another level of the mission count too (design 6.4), but
+-- only the ones here fall.
 local function fell_oldest_walls(self, new_segments)
   local cap = 3 * M.walls_cap(self)
+  local others = nil  -- his standing segments the scan below does not count
   local function is_new(wall)
     -- rule: A skeleton keeps at most 3*walls_cap(level) of its own bone-wall segments standing (2
     --   walls at L1 .. 7 at L13, 8 max); after a new wall the oldest own segments (least lifetime)
@@ -466,13 +469,18 @@ local function fell_oldest_walls(self, new_segments)
         end
       end
     end
+    -- rule: A skeleton's segments left standing in another level of the mission count toward its
+    --   cap (they are counted once, by og.owned, with the ones here) but never fall from here.
+    -- tests: MissionBelongings.a_skeleton_that_leaves_and_returns_can_shatter_its_walls_and_they_count_toward_its_cap
+    -- tests: KitSkeleton.level_one_skeleton_keeps_two_walls_and_the_oldest_falls_quietly
+    others = others or og.owned(self, C.ORDER_WEAPON, WEAP_BONE_WALL) - standing
     -- rule: A skeleton keeps at most 3*walls_cap(level) of its own bone-wall segments standing (2
     --   walls at L1 ..
     -- tests: KitSkeleton.bone_walls_kept_follow_the_level_curve
     -- tests: KitSkeleton.level_one_skeleton_keeps_two_walls_and_the_oldest_falls_quietly
     -- tests: KitSkeleton.level_thirteen_skeleton_keeps_seven_walls
     -- tests: KitSkeleton.a_chopped_wall_leaves_room_and_only_the_oldest_needed_fall
-    if standing <= cap or oldest == nil then
+    if standing + others <= cap or oldest == nil then
       return
     end
     oldest.dead = 1

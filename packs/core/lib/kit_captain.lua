@@ -107,50 +107,35 @@ local function live_blade(self)
   return G.owned(self, C.ORDER_FX, FX_HOOK_BLADE) > 0
 end
 
--- The captain's live war banner, or nil. Weapons live on the weaplist.
+-- The captain's live war banner in the level being run, or nil. Weapons live
+-- on the weaplist; og.owned also finds one that remembers him, planted
+-- before he left the level and came back (design 6.4).
 local function live_banner(self)
-  local weaps = og.weaplist()
-  -- rule: The captain's standing banner is his own live war banner (a fallen one or another
-  --   captain's does not count).
+  -- rule: The captain's standing banner is his own live war banner in his level (a fallen one or
+  --   another captain's does not count; one he planted before leaving the level and coming back
+  --   does).
   -- tests: KitCaptain.second_banner_strikes_the_first_quietly
   -- tests: KitCaptain.warband_arrives_from_the_nearest_edge_fearless_and_runs_to_the_banner
   -- tests: KitCaptain.ai_banner_plants_among_friends_and_calls_the_warband_when_pressed
   -- tests: SemCaptain.the_captains_banner_is_his_own_standing_one
-  for i = 1, #weaps do
-    local w = weaps[i]
-    -- rule: The captain's standing banner is his own live war banner (a fallen one or another
-    --   captain's does not count).
-    -- tests: KitCaptain.second_banner_strikes_the_first_quietly
-    -- tests: KitCaptain.warband_arrives_from_the_nearest_edge_fearless_and_runs_to_the_banner
-    -- tests: KitCaptain.ai_banner_plants_among_friends_and_calls_the_warband_when_pressed
-    -- tests: SemCaptain.the_captains_banner_is_his_own_standing_one
-    if w:family() == WEAPON_WAR_BANNER
-        and w:dead() == 0
-        and w:owner() == self then
-      return w
-    end
-  end
-  return nil
+  -- tests: MissionBelongings.a_captain_who_returns_to_his_banner_does_not_stand_a_second
+  local _, banner = og.owned(self, C.ORDER_WEAPON, WEAPON_WAR_BANNER)
+  return banner
 end
 
--- This captain's live warband grunts: orcs it summoned.
+-- This captain's live warband grunts in the level being run: orcs it
+-- summoned (the ones a new banner turns).
 local function own_grunts(self)
   local obs = og.oblist()
   local grunts = {}
-  -- rule: The captain's warband is the live orcs he summoned; other orcs and dead grunts do not
-  --   count toward the cap or the 'no grunt left' gate.
-  -- tests: KitCaptain.warband_arrives_from_the_nearest_edge_fearless_and_runs_to_the_banner
-  -- tests: KitCaptain.ai_banner_plants_among_friends_and_calls_the_warband_when_pressed
+  -- rule: The captain's grunts that turn to a new banner are the live orcs he summoned in its
+  --   level; other orcs and dead grunts are left alone.
   -- tests: KitCaptain.grunts_turn_to_the_new_banner
-  -- tests: SemCaptain.the_warband_counts_only_his_own_live_grunts
   for i = 1, #obs do
     local ob = obs[i]
-    -- rule: The captain's warband is the live orcs he summoned; other orcs and dead grunts do not
-    --   count toward the cap or the 'no grunt left' gate.
-    -- tests: KitCaptain.warband_arrives_from_the_nearest_edge_fearless_and_runs_to_the_banner
-    -- tests: KitCaptain.ai_banner_plants_among_friends_and_calls_the_warband_when_pressed
+    -- rule: The captain's grunts that turn to a new banner are the live orcs he summoned in its
+    --   level; other orcs and dead grunts are left alone.
     -- tests: KitCaptain.grunts_turn_to_the_new_banner
-    -- tests: SemCaptain.the_warband_counts_only_his_own_live_grunts
     if ob:order() == C.ORDER_LIVING
         and ob:family() == LIVING_ORC
         and ob:dead() == 0
@@ -161,9 +146,17 @@ local function own_grunts(self)
   return grunts
 end
 
--- How many warband grunts this captain has alive.
+-- How many warband grunts this captain has alive, in every level of the
+-- mission (og.owned: his by pointer, or by memory where he left them).
 local function live_grunts(self)
-  return #own_grunts(self)
+  -- rule: The captain's warband is the live orcs he summoned, in every level of the mission (one he
+  --   left in another level still counts, design 6.4); other orcs and dead grunts do not count
+  --   toward the cap or the 'no grunt left' gate.
+  -- tests: KitCaptain.warband_arrives_from_the_nearest_edge_fearless_and_runs_to_the_banner
+  -- tests: KitCaptain.ai_banner_plants_among_friends_and_calls_the_warband_when_pressed
+  -- tests: SemCaptain.the_warband_counts_only_his_own_live_grunts
+  -- tests: MissionBelongings.a_captain_with_a_full_warband_in_another_level_is_refused_a_second
+  return (og.owned(self, C.ORDER_LIVING, LIVING_ORC))
 end
 
 -- A blood stain the captain stands on (within the squared reach), or nil

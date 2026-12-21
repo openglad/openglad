@@ -1603,6 +1603,7 @@ def generate(repo_root: Path) -> str:
     out.extend(og_function_fields(
         og_entries, functions, overrides,
         return_overrides={"tuning": "table<string, any>",
+                          "family_tuning": "table<string, any>",
                           "campaign_team": "og.CampaignRosterEntry[]"}))
     # No blank line: the @class block must attach to the statement below.
     out.append("og = {}")

@@ -490,44 +490,15 @@ function M.blast_clear(self, centre, reach, check_self)
   return true
 end
 
--- The live objects of `order` / `family` the caster owns: count, and the
--- first one. An FX or living order scans og.oblist() (effects and summoned
--- livings live there); the weapon order scans the weapon list (the druid's
--- circle). The order is tested because family numbers collide across
--- orders (boomerang 7 is the faerie's number, cloud 8 the slime's).
+-- The live objects of `order` / `family` the caster owns: count, over every
+-- level of the mission, and the first one in the level being run. og.owned
+-- (the engine's one count) reads weapons from the weapon list (the druid's
+-- circle) and everything else from the object list (effects and summoned
+-- livings live there), tests the order because family numbers collide across
+-- orders (boomerang 7 is the faerie's number, cloud 8 the slime's), and counts
+-- what the caster left standing in another level (design 6.4).
 function M.owned(self, order, family)
-  local obs
-  -- rule: A caster's own live summons are counted by order AND family (family numbers collide
-  --   across orders), weapons from the weapon list and everything else from the object list; dead
-  --   ones and others' do not count.
-  -- tests: BotGatesLib.owned_tests_the_order
-  -- tests: SemGatesProbe.owned_answers_zero_and_no_first_when_the_caster_owns_none
-  if order == C.ORDER_WEAPON then
-    obs = og.find_in_range("weap", M.FAR, self)
-  else
-    obs = og.oblist()
-  end
-  local count = 0
-  local first = nil
-  for i = 1, #obs do
-    local ob = obs[i]
-    -- rule: A caster's own live summons are counted by order AND family (family numbers collide
-    --   across orders), weapons from the weapon list and everything else from the object list.
-    -- tests: BotGatesLib.owned_tests_the_order
-    -- tests: SemGatesProbe.owned_answers_zero_and_no_first_when_the_caster_owns_none
-    if ob and ob:order() == order
-        and ob:family() == family
-        and ob:dead() == 0
-        and ob:owner() == self then
-      count = count + 1
-      -- rule: A caster's own live summons are counted by order AND family (family numbers collide
-      --   across orders), weapons from the weapon list and everything else from the object list.
-      -- tests: BotGatesLib.owned_tests_the_order
-      -- tests: SemGatesProbe.owned_answers_zero_and_no_first_when_the_caster_owns_none
-      first = first or ob
-    end
-  end
-  return count, first
+  return og.owned(self, order, family)
 end
 
 -- A phantom of the caster's: a summoned living with max_hp 1.
