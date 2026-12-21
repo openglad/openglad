@@ -637,7 +637,9 @@ short radar::draw(LevelRuntimeData* data)
 					continue;
 				if (beacon_target_drawn[slot])
 					continue;
-				const walker* target = shown.find_by_id(
+				// The level's index alone: a target that stands in
+				// another level is a miss that rebuilds nothing.
+				const walker* target = shown.find_in_index(
 					static_cast<std::uint32_t>(beacon.entity_id));
 				if (target == nullptr || target->dead() || target->dormant())
 					continue;

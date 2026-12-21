@@ -1911,6 +1911,10 @@ bool screen::redraw()
 	// phases, per-entity position history): exactly once per frame.
 	effects_advance_frame();
 	announce_way_clear_if_needed();
+	// Floating damage numbers drop the render state of owners gone from the
+	// mission once a frame, before any pane draws (nothing dies during a
+	// draw); each drawn character then trims only its own.
+	damage_number_render_context().prune_dead_owners(world_);
 	for (i=0; i < numviews; i++)
 		viewob[i]->redraw();
 	// Docked camera pane: world pixels + its own bevel (no-op unless docked).

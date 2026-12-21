@@ -1332,6 +1332,9 @@ TEST(ViewRedraw, damage_numbers_catch_up_on_first_draw_after_batched_sim_ticks)
         previous_damage_numbers.empty() ? "off" : previous_damage_numbers);
 }
 
+// The frame drops the damage-number render state of a walker removed since
+// the last one, before the panes draw (screen::redraw prunes once a frame; a
+// draw of one walker no longer prunes).
 TEST(ViewRedraw, damage_number_cache_prunes_removed_walkers)
 {
     screen* const active = og::runtime::current_session->myscreen_;
@@ -1379,7 +1382,7 @@ TEST(ViewRedraw, damage_number_cache_prunes_removed_walkers)
         active->world().tick_count_);
 
     const float initial_t = second->damage_numbers.front().t;
-    (void)draw_walker(*second, vs);
+    ASSERT_TRUE(active->redraw());
 
     ASSERT_FALSE(second->damage_numbers.empty());
     EXPECT_LT(second->damage_numbers.front().t, initial_t);

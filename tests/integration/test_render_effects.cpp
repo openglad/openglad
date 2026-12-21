@@ -9800,6 +9800,53 @@ TEST_F(RenderEffects, damage_numbers_keep_an_owner_who_stands_in_another_level)
     EXPECT_EQ(2u, context.state_count());
 }
 
+// Floating numbers drop the render state of an owner gone from the mission
+// once a frame, for the whole screen, before any pane draws: not once for
+// each character a pane draws. Two panes over four characters, each with a
+// number floating: the frame prunes once, when only the gone owner had any
+// state, and ends with each character's number held and the gone one's
+// dropped.
+// Break: draw_walker pruning for every character it draws again (eight
+// prunes for the frame).
+TEST_F(RenderEffects, damage_numbers_are_pruned_once_a_frame_for_the_whole_screen)
+{
+    prepare_world();
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "damage_numbers", "on");
+    // The panes first: they make new views, and the scene guard must hold
+    // one of those (it is let go of before the panes put the old count back).
+    ScopedPanes panes(2);
+    RenderSceneGuard scene(view0());
+    GameWorld& world = scr()->world();
+    world.tick_count_ = 40u;
+    std::vector<walker*> fighters;
+    for (int i = 0; i < 4; ++i)
+    {
+        walker* const w = world.add_ob(Order::Living, FAMILY_SOLDIER);
+        ASSERT_NE(nullptr, w);
+        w->setxy(100 + 32 * i, 120);
+        w->damage_numbers.emplace_back(w->worldx(), w->worldy(), 12.0f, RED,
+                                       world.tick_count_);
+        fighters.push_back(w);
+    }
+    scr()->viewob[0]->control = fighters[0];
+    scr()->viewob[1]->control = fighters[3];
+    DamageNumberRenderContext& context = scr()->damage_number_render_context();
+    const std::uint32_t gone = fighters.back()->entity_id() + 100u;
+    context.prepare_state(gone, 0u, DamageNumberRenderSnapshot{.value = 5.0f});
+    ASSERT_EQ(1u, context.state_count());
+
+    trace_clear();
+    scr()->redraw();
+    EXPECT_EQ(1, trace_count("damage_number_prune"))
+        << "one prune for the frame, whatever the panes draw";
+    EXPECT_TRUE(trace_contains("damage_number_prune", "owners=1"))
+        << "it ran before any pane drew: only the gone owner had state";
+    EXPECT_EQ(4u, context.state_count())
+        << "each character's number has its state, the gone owner's is dropped";
+}
+
 // The team list names the characters of the pane's level first, then those
 // of the mission's other levels in their order.
 TEST_F(RenderEffects, the_team_list_names_the_pane_s_level_first)

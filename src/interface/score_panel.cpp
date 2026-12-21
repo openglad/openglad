@@ -660,8 +660,10 @@ static void draw_mode_beacons(screen* s, viewscreen* view,
             world.mode.beacons[static_cast<std::size_t>(slot)];
         if (beacon.entity_id == 0)
             continue;
+        // The level's index alone: a target that stands in another level is
+        // a miss that rebuilds nothing.
         const walker* target =
-            pane_level.find_by_id(static_cast<std::uint32_t>(beacon.entity_id));
+            pane_level.find_in_index(static_cast<std::uint32_t>(beacon.entity_id));
         if (target == nullptr || target->dead() || target->dormant())
             continue;
         // A hidden beacon target gives nothing away to other teams.

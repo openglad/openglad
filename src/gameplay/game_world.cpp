@@ -563,6 +563,7 @@ void GameWorld::invalidate_entity_tracking()
 
 void GameWorld::rebuild_id_index()
 {
+    ++id_index_rebuilds_;
     const auto reserve_size = oblist.size() + fxlist.size() + weaplist.size();
     id_index_.clear();
     id_index_.reserve(reserve_size);
@@ -4097,4 +4098,27 @@ void GameWorld::take_level_content_from(GameWorld& source)
     // The other levels of the source's mission come along last, once this
     // world holds its services, bindings and settings: each is handed them.
     og::mission::carry_mission(source, *this);
+}
+
+// A lookup in this level's index alone (game_world.h). Appended at EOF so the
+// parity canary pins above never shift.
+walker* GameWorld::find_in_index(std::uint32_t entity_id)
+{
+    return const_cast<walker*>(std::as_const(*this).find_in_index(entity_id));
+}
+
+const walker* GameWorld::find_in_index(std::uint32_t entity_id) const
+{
+    // rule: A level asked for an id it may not hold answers from its index alone: an index marked
+    //   dirty is rebuilt first, a miss rebuilds nothing, and an entry counts only while it names
+    //   that id and that level (find_by_id's test for a stale entry).
+    // tests: Mission.a_lookup_across_a_mission_rebuilds_no_index_for_an_id_its_last_level_holds
+    // tests: Mission.a_lookup_across_a_mission_takes_no_stale_entry_and_heals_it_as_before
+    if (entity_tracking_dirty_)
+        const_cast<GameWorld*>(this)->rebuild_id_index();
+    const auto it = id_index_.find(entity_id);
+    return (it != id_index_.end() && it->second != nullptr &&
+            it->second->entity_id() == entity_id && it->second->owning_world_ == this)
+        ? it->second
+        : nullptr;
 }

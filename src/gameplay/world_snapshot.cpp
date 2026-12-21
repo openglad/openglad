@@ -2208,7 +2208,9 @@ void update_existing_entities(GameWorld& world,
 }
 
 // Creates in `world` (one level of the mission, run under its scope) every
-// entity of its records that no level of the mission holds.
+// entity of its records that no level of the mission holds. The record's own
+// level is asked first: it normally holds the entity, and a hit there asks no
+// other level.
 template <typename EntityList>
 void create_missing_entities(GameWorld& world,
                              EntityList& preferred_list,
@@ -2217,7 +2219,8 @@ void create_missing_entities(GameWorld& world,
     for (const og::sim::EntitySnapshot* record : records)
     {
         const og::sim::EntitySnapshot& snapshot = *record;
-        if (og::mission::find_by_id(world, snapshot.entity_id) != nullptr)
+        if (world.find_in_index(snapshot.entity_id) != nullptr ||
+            og::mission::find_by_id(world, snapshot.entity_id) != nullptr)
             continue;
 
         if (!world.entity_factory)
@@ -2918,6 +2921,28 @@ void apply_mode_state(GameWorld& world, const og::sim::WorldSnapshot& snapshot)
     }
 }
 
+// The ids every level of `world`'s mission holds in its object, effect and
+// weapon lists: the ids its lookups know (the dead list is not indexed).
+std::unordered_set<std::uint32_t> ids_held_by_levels(GameWorld& world)
+{
+    std::unordered_set<std::uint32_t> held;
+    const auto gather = [&held](const GameWorld::EntityList& entities) {
+        for (const auto& entry : entities)
+        {
+            if (entry != nullptr)
+                held.insert(entry->entity_id());
+        }
+    };
+    for (int index = 0; index < og::mission::level_count(world); ++index)
+    {
+        const GameWorld& level = *og::mission::level_at(world, index);
+        gather(level.oblist);
+        gather(level.fxlist);
+        gather(level.weaplist);
+    }
+    return held;
+}
+
 og::sim::WorldSnapshot capture_snapshot_impl(GameWorld& world,
                                              bool keyframe,
                                              bool consume_transients)
@@ -3001,10 +3026,17 @@ og::sim::WorldSnapshot capture_snapshot_impl(GameWorld& world,
         capture_world_grid(level, member, std::move(dirty_tiles), keyframe);
     }
     // An id present in any level at capture time is never a removed id (a
-    // walker that changed level logs no removal, and none may be sent).
-    std::erase_if(snapshot.removed_entity_ids, [&world](std::uint32_t entity_id) {
-        return og::mission::find_by_id(world, entity_id) != nullptr;
-    });
+    // walker that changed level logs no removal, and none may be sent). The
+    // ids the levels' object, effect and weapon lists hold (a dormant walker's
+    // too, though it has no record) are gathered once: a lookup per removed id
+    // would find it in no index and rebuild every level's for each.
+    if (!snapshot.removed_entity_ids.empty())
+    {
+        const std::unordered_set<std::uint32_t> held = ids_held_by_levels(world);
+        std::erase_if(snapshot.removed_entity_ids, [&held](std::uint32_t entity_id) {
+            return held.contains(entity_id);
+        });
+    }
     snapshot.snapshot_hash = compute_snapshot_hash_impl(snapshot, &world);
 
     return snapshot;

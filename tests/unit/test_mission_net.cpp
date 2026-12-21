@@ -283,6 +283,15 @@ private:
     std::string broadcast_;
 };
 
+// The id index rebuilds of each level of `side`'s mission, in index order.
+std::vector<std::uint32_t> index_rebuilds(MissionSide& side)
+{
+    std::vector<std::uint32_t> rebuilds;
+    for (int index = 0; index < og::mission::level_count(side.root()); ++index)
+        rebuilds.push_back(side.level(index).id_index_rebuilds_for_test());
+    return rebuilds;
+}
+
 InputState holding(InputAction action)
 {
     InputState input;
@@ -941,6 +950,86 @@ TEST(MissionNet, a_capture_takes_the_ids_removed_in_every_level)
         EXPECT_TRUE(og::sim::capture_snapshot(host.root()).removed_entity_ids.empty())
             << "and named once";
     });
+}
+
+// A capture drops from its removed ids every id a level's lists still hold,
+// also a walker's that has not entered the world yet (it has no record). The
+// ids the levels hold are gathered once: a removed id, which no level's index
+// holds, costs no lookup and no index is rebuilt, however many were removed.
+// Break: the capture asking og::mission::find_by_id for each removed id (no
+// index holds it, so every level's is rebuilt for each).
+TEST(MissionNet, a_capture_after_removals_rebuilds_no_index)
+{
+    MissionSide host({2, 3});
+    walker* const reused = host.living(0, 1, 96, 96);
+    walker* const doomed_second = host.living(1, 1, 96, 96);
+    walker* const doomed_third = host.living(2, 1, 96, 96);
+    walker* const doomed_third_too = host.living(2, 1, 160, 160);
+    host.living(0, 0, 160, 160);
+    walker* const waiting = host.living(1, 1, 160, 160);
+    host.run([&] {
+        (void)og::sim::capture_snapshot(host.root());
+        const std::uint32_t reused_id = reused->entity_id();
+        std::vector<std::uint32_t> expected = {doomed_second->entity_id(),
+                                               doomed_third->entity_id(),
+                                               doomed_third_too->entity_id()};
+        std::sort(expected.begin(), expected.end());
+        host.root().remove_ob(reused);
+        {
+            MissionLevelScope in_level(host.level(1));
+            host.level(1).remove_ob(doomed_second);
+            // A delayed spawn in the second level holds the id the entry level
+            // logged as removed.
+            waiting->set_dormant(true);
+            waiting->set_entity_id(reused_id);
+        }
+        {
+            MissionLevelScope in_level(host.level(2));
+            host.level(2).remove_ob(doomed_third);
+            host.level(2).remove_ob(doomed_third_too);
+        }
+        const std::vector<std::uint32_t> before = index_rebuilds(host);
+
+        const WorldSnapshot snapshot = og::sim::capture_snapshot(host.root());
+        EXPECT_EQ(before, index_rebuilds(host)) << "no level's index was rebuilt";
+        std::vector<std::uint32_t> removed = snapshot.removed_entity_ids;
+        std::sort(removed.begin(), removed.end());
+        EXPECT_EQ(expected, removed) << "the id a level holds again is not named removed";
+    });
+}
+
+// A mirror applies the server's whole state on every delta. A record is
+// looked up in its own level first and found there, so no level's index is
+// rebuilt for a record another level holds. The first apply reorders every
+// level's lists, which leaves each level's index to be rebuilt once; the
+// second apply of the same state rebuilds each index that holds a record once,
+// whatever the count of records in the levels before it, and the entry level,
+// which the crew has left empty, not at all.
+// Break: create_missing_entities asking og::mission::find_by_id first (it
+// rebuilds the entry level's index, which holds no record).
+TEST(MissionNet, applying_a_missions_state_again_rebuilds_no_index_for_a_record_of_another_level)
+{
+    MissionSide host({2, 3});
+    host.living(1, 0, 96, 96);
+    host.living(1, 1, 160, 160);
+    host.living(1, 1, 224, 224);
+    host.living(2, 1, 96, 96);
+    host.living(2, 1, 160, 160);
+    host.living(2, 1, 224, 224);
+    const WorldSnapshot keyframe =
+        host.run([&] { return og::sim::capture_keyframe_snapshot(host.root()); });
+
+    MissionSide mirror({2, 3});
+    mirror.run([&] {
+        ASSERT_TRUE(og::sim::apply_snapshot(mirror.root(), keyframe));
+        const std::vector<std::uint32_t> before = index_rebuilds(mirror);
+        ASSERT_TRUE(og::sim::apply_snapshot(mirror.root(), keyframe));
+        EXPECT_EQ((std::vector<std::uint32_t>{before[0], before[1] + 1u, before[2] + 1u}),
+                  index_rebuilds(mirror));
+    });
+    for (int index = 0; index < 3; ++index)
+        EXPECT_EQ(ids_of(host.level(index).oblist), ids_of(mirror.level(index).oblist)) << index;
+    EXPECT_TRUE(mirror.root().oblist.empty());
 }
 
 // An entity removed in an interior level disappears from the mirror's level

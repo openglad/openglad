@@ -359,6 +359,19 @@ public:
     void retire_corpse(walker* ob);
     walker* find_by_id(std::uint32_t entity_id);
     const walker* find_by_id(std::uint32_t entity_id) const;
+    // The walker this level's id index holds for `entity_id`, or null. An
+    // index marked dirty is rebuilt first, but a miss is an answer: unlike
+    // find_by_id, nothing is rebuilt to look again. For a lookup that asks a
+    // level which normally does not hold the id (one level of a mission among
+    // several, or the level a pane shows), where a rebuild on every miss
+    // would remake the index for nothing.
+    walker* find_in_index(std::uint32_t entity_id);
+    const walker* find_in_index(std::uint32_t entity_id) const;
+#ifdef TESTING
+    // How many times this level's id index was rebuilt (an index marked
+    // dirty, or a find_by_id that missed).
+    [[nodiscard]] std::uint32_t id_index_rebuilds_for_test() const noexcept;
+#endif
     std::uint32_t tracked_entity_id(const walker* entity) const;
     // True when `candidate` is an entity this world still owns (oblist,
     // fxlist, weaplist or dead_list); false for nullptr and for any pointer
@@ -854,6 +867,9 @@ private:
     std::function<void()> detach_callback_;
     std::uint32_t next_entity_id_ = 1;
     bool entity_tracking_dirty_ = false;
+    // Counts the rebuilds of id_index_ (read by tests only; kept in every
+    // build so the class has one layout).
+    std::uint32_t id_index_rebuilds_ = 0;
     std::vector<std::uint32_t> removed_entity_ids_;
     std::vector<std::pair<short, short>> grid_dirty_tiles_;
     // Main-thread only. Future networking I/O must queue work onto the game loop
