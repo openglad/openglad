@@ -293,8 +293,13 @@ void build_wizards_vale(const LevelDataHooks& hooks)
     // (westlands.fire, lib/sieges.lua), so the tower musters from the
     // first tick and sends its mages down to the ring while the company
     // breaks it. Each generator's roll and its stop at MAXOBS count the
-    // livings of its own storey, not of the whole tower, so the woken
-    // storeys muster faster than the tower of four floors did: the fire
+    // livings of every level of the mission, as the tower of four floors
+    // did: played on to tick 6,000 the tower holds 80.1 foes on average,
+    // against 50.7 as one map and 127.5 while each storey counted its own.
+    // The rest is not the generators': as one map a mage's blink could put
+    // it on another floor, mostly over the air beside the tower, and its
+    // falls killed 38 of the tower's mages a run, nearly all once the
+    // company was gone. A blink now lands in its own level. The fire
     // pack's README, Sieges, has the counts.)
     place_generator(w, FAMILY_TOWER, 2, 1, 28, 26, 3);
     place_generator(w, FAMILY_TOWER, 2, 2, 28, 30, 3);
@@ -401,8 +406,12 @@ void build_deeping_wall(const LevelDataHooks& hooks)
     // one level of two floors the company's first pair stood over the gate
     // arch; as a mission the gate rank came first, and the curve-7
     // company's forty-seed average fell from 1.85 to 0.23 survivors. The
-    // courtyard reserves come first now and the gate rank last, and the
-    // siege camp eases 4 -> 3 (below): 1.80.)
+    // courtyard reserves come first now and the gate rank last. The siege
+    // camp below was eased 4 -> 3 with this muster (1.80) and is back at 4
+    // since 2026-12-20: with a generator's roll counting the livings of
+    // every level of the mission, the wall reads 1.45 with the camp at 4,
+    // 0.40 under the one map at an error of 0.39, which is no fall, and
+    // 0.23 with the gate rank first.)
     place_start(w, 1, 38, 19);
     place_start(w, 1, 40, 19);
     static constexpr int parapet_posts[8] = {8, 16, 24, 32, 46, 54, 62, 70};
@@ -458,10 +467,9 @@ void build_deeping_wall(const LevelDataHooks& hooks)
     place_living(w, FAMILY_BIG_ORC, 2, 0, 42, 28, 6);
     // (F4: siege camp 7 -> 5 — the E6 lvl-7 bump refilled the field to a
     // standing ~55 against the whole garrison; at 5 the horde still owns
-    // the night but the dawn can actually break it. 4 -> 3 with the
-    // courtyard-first muster above.)
-    place_generator(w, FAMILY_TENT, 2, 0, 30, 46, 3); // the siege camp
-    place_generator(w, FAMILY_TENT, 2, 0, 48, 46, 3);
+    // the night but the dawn can actually break it.)
+    place_generator(w, FAMILY_TENT, 2, 0, 30, 46, 4); // the siege camp
+    place_generator(w, FAMILY_TENT, 2, 0, 48, 46, 4);
 
     // The keep exit leads on to the White City; the backtrack exit at the
     // south end of the war-road withdraws through the horde to the Vale.

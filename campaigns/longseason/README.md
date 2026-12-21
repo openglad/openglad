@@ -362,48 +362,61 @@ the crew meets them in their own level, and their delayed waves count
 from the moment it arrives. Every other level is byte for byte as
 before and reads as before on every seed.
 
+A generator's roll, its stop at 150 livings and a big slime's split
+count the livings of every level of the mission, asleep or awake, as the
+one map's head-count did. The "now" columns below are measured so. For
+a while each generator counted the livings of its own level only; the
+"own level" columns are those figures.
+
 Crew survivors at tick 600, the stand-in crew of eight, Gameplay Fixes
 and New Specials on, forty seeds (the docs' first twenty in brackets;
 the error of the mean in parentheses). The first three seeds, 42 / 1337 /
 2025, are the measure's own:
 
-| level (floor) | before | now | seeds 42 / 1337 / 2025, before | now |
-|---|---|---|---|---|
-| 3 Saltmere Bell (7) | 7.72 (0.07) [7.70] | 7.95 (0.03) [7.95] | 8 / 8 / 7 | 8 / 8 / 7 |
-| 10 The Ledger Debt (1) | 5.33 (0.33) [5.55] | 7.88 (0.05) [7.90] | 8 / 2 / 4 | 7 / 8 / 8 |
-| 11 Cold Seams (5) | 6.75 (0.19) [6.60] | 6.95 (0.18) [6.85] | 8 / 5 / 6 | 7 / 4 / 7 |
-| 18 The Warm Mint (0) | 0.12 (0.12) [0.00] | 0.03 (0.03) [0.05] | 0 / 0 / 0 | 0 / 0 / 0 |
+| level (floor) | before | own level | now | seeds 42 / 1337 / 2025, before | own level | now |
+|---|---|---|---|---|---|---|
+| 3 Saltmere Bell (7) | 7.72 (0.07) [7.70] | 7.95 (0.03) [7.95] | 7.80 (0.07) [7.90] | 8 / 8 / 7 | 8 / 8 / 7 | 8 / 8 / 7 |
+| 10 The Ledger Debt (1) | 5.33 (0.33) [5.55] | 7.88 (0.05) [7.90] | 7.88 (0.05) [7.90] | 8 / 2 / 4 | 7 / 8 / 8 | 7 / 8 / 8 |
+| 11 Cold Seams (5) | 6.75 (0.19) [6.60] | 6.95 (0.18) [6.85] | 6.90 (0.18) [7.20] | 8 / 5 / 6 | 7 / 4 / 7 | 7 / 6 / 7 |
+| 18 The Warm Mint (0) | 0.12 (0.12) [0.00] | 0.03 (0.03) [0.05] | 0.03 (0.03) [0.05] | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
 
-None fell. Two read higher, by more than two errors: the crew at the
-entry level no longer meets the interior level's foes before tick 600.
-Cold Seams reads as before (seed for seed +0.20, with an error of 0.23);
-its seed 1337 reads 4, one under the floor of 5 recorded on 2026-07-09,
-where it read 5 before. The floors are the measurements of their day and
-no longer gates (the update of 2026-11-02 above), the forty-seed mean did
-not fall, and the win gate below holds, so the floor is left as recorded
-and nothing was eased for it.
+None fell. The Ledger Debt reads higher, seed for seed +2.55 at an error
+of 0.35: the crew at the entry level no longer meets the interior level's
+foes before tick 600. Saltmere Bell read higher too while each generator
+counted its own level (+0.23 at 0.07), and now reads as before (+0.07 at
+0.10). Cold Seams reads as before (+0.15 at 0.24). Its seed 1337 read 4,
+one under the floor of 5 recorded on 2026-07-09, while each generator
+counted its own level, and reads 6 now. The floors are the measurements
+of their day and no longer gates (the update of 2026-11-02 above), so
+nothing was eased for it.
 
 The measure first read these missions with the walkers of their interior
 levels at their family's base stats: the measuring battle scaled the
 walkers of the entry level alone to their level and the difficulty, where
 every host scales those of every level. It now scales every level's, and
-the "now" column is that measure. Saltmere Bell, The Ledger Debt and The
-Warm Mint read as they did. Cold Seams read 7.62 (0.10) [7.55], seeds
-8 / 8 / 8, with the deep seams' foes unscaled, and reads 6.95 (0.18)
-[6.85], seeds 7 / 4 / 7, with them at their level. The playtest script
-below always scaled every level's walkers, so the win gates and the
-retune of Cold Seams stand.
+the "own level" and "now" columns are that measure. Saltmere Bell, The
+Ledger Debt and The Warm Mint read as they did. Cold Seams read 7.62
+(0.10) [7.55], seeds 8 / 8 / 8, with the deep seams' foes unscaled, and
+6.95 (0.18) [6.85], seeds 7 / 4 / 7, with them at their level (each
+generator counting its own level). The playtest script below always
+scaled every level's walkers, so the win gates and the retune of Cold
+Seams stand.
 
 The win gates were measured with `scripts/longseason_playtest.sh`
 (6,000 ticks, crew at curve, roster B, the eight mixed): runs that clear
-the mission, before and now.
+the mission, before, with each generator counting its own level, and
+now.
 
-| level | gate | seeds 42 / 1337 / 2025, before | now | ten or twenty seeds, before | now |
-|---|---|---|---|---|---|
-| 3 | kill, optional (TRADE) | 1 of 3 | 3 of 3 | 8 of 10 | 19 of 20 |
-| 10 | kill (PARTIAL) | 2 of 3 | 2 of 3 | 5 of 10 | 9 of 20 |
-| 11 | kill (PASS*) | 2 of 3 | 2 of 3 | 13 of 20 | 12 of 20 |
-| 18 | exit (PARTIAL) | 0 of 3 | 0 of 3 | crew wiped by tick 600 | crew wiped by tick 600 |
+| level | gate | seeds 42 / 1337 / 2025, before | own level | now | ten or twenty seeds, before | own level | now |
+|---|---|---|---|---|---|---|---|
+| 3 | kill, optional (TRADE) | 1 of 3 | 3 of 3 | 3 of 3 | 8 of 10 | 19 of 20 | 20 of 20 |
+| 10 | kill (PARTIAL) | 2 of 3 | 2 of 3 | 2 of 3 | 5 of 10 | 9 of 20 | 9 of 20 |
+| 11 | kill (PASS*) | 2 of 3 | 2 of 3 | 1 of 3 | 13 of 20 | 12 of 20 | 9 of 20 |
+| 18 | exit (PARTIAL) | 0 of 3 | 0 of 3 | 0 of 3 | crew wiped by tick 600 | crew wiped by tick 600 | crew wiped by tick 600 |
+
+Cold Seams clears less often than the one map did: 9 of 20 against 13,
+and on the pinned seeds only seed 42 clears, so the PASS* gate of the F4
+table below (2 of 3 pinned) is not met now.
 
 One level was retuned:
 
@@ -412,9 +425,12 @@ One level was retuned:
   built, the mission cleared on none of twenty seeds (0 of 3 pinned),
   against 13 of 20 before. The four late fire elementals (the two nests
   at 1,100 and the two of the 700 wake) are at level 1, from 2; no
-  fighter was taken away and no delay moved. It clears 12 of 20 (2 of 3
-  pinned). Taking the two fire elementals of the 700 wake out instead
-  cleared 8 of 20, lowering the 700 pair alone 6 of 20.
+  fighter was taken away and no delay moved. While each generator counted
+  its own level it cleared 12 of 20 (2 of 3 pinned); taking the two fire
+  elementals of the 700 wake out instead cleared 8 of 20, lowering the
+  700 pair alone 6 of 20. With the mission's head-count it clears 9 of 20
+  (1 of 3 pinned), and with the four fire elementals back at level 2 it
+  clears 2 of 20 (0 of 3 pinned), so they stay at level 1.
 
 With the crew of eight Saltmere Bell clears more often than before; its
 gate lets the crew at curve fail the full clear and does not forbid the
@@ -422,37 +438,41 @@ clear. The Warm Mint's crew falls in the gatehall before tick 600, as
 before.
 
 The four soldiers (roster A, the pessimistic floor), the same 6,000 ticks
-at curve, over twenty seeds (1 to 17, 42, 1337, 2025), before and now:
-the soldiers standing on average at ticks 300 / 600 / 900 / 1,800 (the
-error of the mean, at most 0.37, is left out), the runs that clear the
-mission, and the runs whose crew still stands at tick 6,000.
+at curve, over twenty seeds (1 to 17, 42, 1337, 2025), before, with each
+generator counting its own level, and now: the soldiers standing on
+average at ticks 300 / 600 / 900 / 1,800 (the error of the mean, at most
+0.37, is left out), the runs that clear the mission, and the runs whose
+crew still stands at tick 6,000.
 
-| level | standing at 300 / 600 / 900 / 1,800, before | now | clears, before | now | crew standing at 6,000, before | now |
-|---|---|---|---|---|---|---|
-| 3 | 3.85 / 3.00 / 2.35 / 0.65 | 3.55 / 2.85 / 2.20 / 1.60 | 5 of 20 | 2 of 20 | 5 | 9 |
-| 10 | 3.85 / 2.75 / 0.45 / 0.00 | 3.95 / 3.85 / 3.85 / 3.25 | 3 of 20 | 1 of 20 | 0 | 8 |
-| 11 | 1.80 / 0.00 / 0.00 / 0.00 | 3.85 / 3.85 / 3.60 / 1.10 | 0 of 20 | 0 of 20 | 0 | 0 |
-| 18 | 0.05 / 0.00 / 0.00 / 0.00 | 0.10 / 0.00 / 0.00 / 0.00 | 0 of 20 | 0 of 20 | 0 | 0 |
+| level | standing at 300 / 600 / 900 / 1,800, before | own level | now | clears, before | own level | now | crew standing at 6,000, before | own level | now |
+|---|---|---|---|---|---|---|---|---|---|
+| 3 | 3.85 / 3.00 / 2.35 / 0.65 | 3.55 / 2.85 / 2.20 / 1.60 | 3.60 / 2.30 / 1.90 / 1.25 | 5 of 20 | 2 of 20 | 3 of 20 | 5 | 9 | 8 |
+| 10 | 3.85 / 2.75 / 0.45 / 0.00 | 3.95 / 3.85 / 3.85 / 3.25 | 3.95 / 3.85 / 3.85 / 3.25 | 3 of 20 | 1 of 20 | 1 of 20 | 0 | 8 | 8 |
+| 11 | 1.80 / 0.00 / 0.00 / 0.00 | 3.85 / 3.85 / 3.60 / 1.10 | 3.85 / 3.85 / 3.35 / 0.80 | 0 of 20 | 0 of 20 | 0 of 20 | 0 | 0 | 0 |
+| 18 | 0.05 / 0.00 / 0.00 / 0.00 | 0.10 / 0.00 / 0.00 / 0.00 | 0.10 / 0.00 / 0.00 / 0.00 | 0 of 20 | 0 of 20 | 0 of 20 | 0 | 0 | 0 |
 
-On the three pinned seeds alone Saltmere Bell's four soldiers looked
+On the three pinned seeds alone Saltmere Bell's four soldiers look
 worse: before, one crew cleared and the other two fell at tick 1,500;
-now none clears, the crews fall at ticks 600, 900 and 1,200, and on seeds
-42 and 2025 two soldiers are down at tick 300. Three seeds cannot tell
-that from chance, and twenty do not bear it out: up to tick 900 the
-soldiers standing differ from before by less than two errors of the mean
-(3.85 and 3.55 at tick 300, errors 0.08 and 0.15), and from tick 1,200 on
-more of them stand than before.
+now none clears, the crews fall at ticks 600, 1,500 and 1,500 (600, 900
+and 1,200 while each generator counted its own level), and one or two
+soldiers are down at tick 300. Three seeds cannot tell that from chance,
+and twenty do not bear it out: seed for seed, up to tick 900 the soldiers
+standing differ from before by less than two errors of the mean (at tick
+600, 0.70 fewer at an error of 0.36), and at tick 1,800 more of them
+stand than before.
 
-What falls is the clear (Saltmere Bell 5 to 2 of 20, The Ledger Debt 3
-to 1). Seven runs of each end with the crew still standing in the entry
-level and one to six foes left, in thirteen of those fourteen runs all of
-them in the level above. The playtest script gives the first four
-members of a crew the four seats, and a seat's character takes no stair
-on its own: the player walks it there. The four soldiers reach an upper
-level only by stepping onto a stair by chance, so on these missions
-their figures mostly measure the entry level. In the crew of eight the
-elf, archer, cleric and barbarian have no seat, take the stairs, and
-wake the levels above; that crew stays the gate.
+What falls is the clear (Saltmere Bell 5 to 3 of 20, The Ledger Debt 3
+to 1). Five runs of Saltmere Bell and seven of The Ledger Debt end with
+the crew still standing and one to six foes left. While each generator
+counted its own level seven runs of each did, and in thirteen of those
+fourteen runs all the foes left stood in the level above. The playtest
+script gives the first four members of a crew the four seats, and a
+seat's character takes no stair on its own: the player walks it there.
+The four soldiers reach an upper level only by stepping onto a stair by
+chance, so on these missions their figures mostly measure the entry
+level. In the crew of eight the elf, archer, cleric and barbarian have no
+seat, take the stairs, and wake the levels above; that crew stays the
+gate.
 
 ### F4 CALIBRATION TABLE (measured 2026-07-09 — the contract as shipped)
 
@@ -485,7 +505,7 @@ assertion was deleted on 2026-11-02; see the update above.
 | 8 | The Paymaster Vanishes | kill | 4 | TRADE | 0/10 wide @4 AND @5; crews reach the hollow and kill 17-19 of 23 (foes 23->4-6), then park — the last remnant set always contains the INVISIBLE lvl-7 Long Tom. The westlands L8 precedent, accepted. **Update (2026-10-17):** the terrace-2 bruisers at lvl 1; crew survivors at 600 now [5,8,5] on the shipped default (bracket not re-run; see the Gameplay Fixes update above). |
 | 9 | Ashfall Fair | defense | 5 | PASS | t0@3000 [8,10,10] vs band 4; kill 3/3 @5 (~1220), 3/3 @6. **Update (2026-09-26, PR #315):** t0@3000 [8,8,10], band 4 and clear 3/3 retained; see the recalibration above. |
 | 10 | The Ledger Debt | kill | 5 | PARTIAL | clears 5/10 wide @5, 6/10 @6 (2/3 pinned @6); crew survives 10/10 both brackets — the coin-flip is the parked-remnant lottery, not the fight |
-| 11 | Cold Seams | kill | 5 | PASS* | 2/3 pinned @5 (gate met); 9/10 wide @5 AND @6 — the pinned @6 triplet (2/3 vs the 3/3 letter) is one unlucky draw |
+| 11 | Cold Seams | kill | 5 | PASS* | 2/3 pinned @5 (gate met); 9/10 wide @5 AND @6 — the pinned @6 triplet (2/3 vs the 3/3 letter) is one unlucky draw. **Update (2026-12-20, missions):** 1/3 pinned @5 now (only seed 42 clears) and 9/20 wide — the gate letter is not met; see the missions update above. |
 | 12 | The Old Count's Vault (opt) | kill | 6 | TRADE | crew-alive@900 @6 3/3 (its own documented survival gate; 8/8 alive in most runs); clears 0/10 — the ACT_GUARD giant wall + the lvl-9 Count park the AI floor by design ("the giants HOLD their posts" is the doc's pin). **Update (2026-10-19):** the second breach-watch skeleton at lvl 2; crew survivors at 600 now [6,6,7] on the shipped default (bracket not re-run). |
 | 13 | The Smelter's Road | exit | 6 | PASS | crew@900 [6,6,4] >= 4 3/3; Ore Wagon violations: none, either roster |
 | 14 | The Long Toll | defense | 7 | PASS | t0@3000 [9,7,5] vs band 5 (4-sold [8,5,7]) |

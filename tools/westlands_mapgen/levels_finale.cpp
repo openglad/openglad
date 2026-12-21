@@ -212,7 +212,10 @@ void build_mountain_of_fire(const LevelDataHooks& hooks)
     // (Raised when the mountain became a mission of three levels, the
     // terraces and the rim levels of their own that sleep until the company
     // climbs to them: the forty-seed average rose from 4.50 to 5.30. The
-    // plain ranks' lighter half takes its level back, 2 -> 3: 4.60.)
+    // plain ranks' lighter half takes its level back, 2 -> 3: 4.60. With a
+    // generator's roll counting the livings of every level of the mission
+    // (2026-12-20) it reads 4.60 raised and 5.45 at 2/3, 0.95 over the one
+    // map at an error of 0.33, so the raise stays.)
     for (int row = 0; row < 5; ++row)
         for (int col = 0; col < 6; ++col)
             place_living(w, FAMILY_ORC, 2, 0, 26 + col * 3, 14 + row * 5,

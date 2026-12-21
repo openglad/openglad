@@ -195,6 +195,16 @@ the collision map, the reach maps, `rng_`, `level_tick_count_`, the on-load
 latch, `living_count`, id, title, par, the INTERIOR bit, stack links, dirty
 tiles, removed-id log.
 
+The head-count that throttles spawning is the mission's: the sum of
+`living_count` over every level of the mission, asleep or awake
+(`og::mission::living_total`), as the one map's count was the whole map's. A
+generator's roll and its stop at MAXOBS read it, and so does `og.living_count`
+(a big slime's split). The roll still draws twice, in the same order; only the
+bound of its threshold reads the mission's count. A lone level's count is its
+own, so a level that is not part of a mission spawns exactly as before.
+`living_count` itself stays per level: it is on the wire per level and
+compared per level by replays.
+
 Per mission, held by one level at a time (the root, outside every level's turn):
 
 * state the sim writes: `tick_count_`, every end-state field (`level_done`,
@@ -637,24 +647,34 @@ The entry level is chosen by the rule of 3.4; the other floors become interior
 levels. Campaign scripts that named a floor name a level. The balance tables
 for these missions are measured again, because a mission now wakes one level at
 a time. In four of the 23 the foes come at the crew from a level where nobody
-of the crew's side stands at the start; their entry levels wake that level on
-the first tick (`og.wake_level`, from the campaign's pack), so its foes act and
-its generators muster from the start. The Frozen Wall (Westlands 7) is staged
-as an attack: it wakes the wall's foot and the galleries the Wild climbs
-through to the crew. Three pace the crew with generators. Under the Mountain
-(6) wakes the deep den's vault under the descent; the gallery between the hall
-and the vault wakes when the crew comes down into it, and only then do the
-den's skeletons climb to the crew (a foe's route crosses awake levels only,
-7.2). The Wizard's Vale (14) and The Tower of the Moon (22) wake the two
-storeys of each tower that hold its generators, which send their mages down
+of the crew's side stands at the start. A foe travels through awake levels
+only (7.2), so such a mission wakes the levels that hold the attackers or the
+pacing generators, and every level between them and the crew's entry level.
+The entry level wakes them on the first tick (`og.wake_level`, from the
+campaign's pack), so their foes act and their generators muster from the
+start. The Frozen Wall (Westlands 7) is staged as an attack: it wakes the
+wall's foot, where the Wild and its two generators stand, and the galleries
+the Wild climbs through to the crew. Three pace the crew with generators.
+Under the Mountain (6) wakes the deep den's vault under the descent and the
+gallery between the vault and the hall, so the den's skeletons climb to the
+crew from the start. The Wizard's Vale (14) and The Tower of the Moon (22)
+wake the two storeys of each tower that hold its generators (the lower one
+lies between the upper and the entry level), which send their mages down
 from the first tick. A generator's roll and its MAXOBS stop count the livings
-of its own level (4.2), so these storeys muster faster than each tower did
-while it was one level of several floors. Only the levels that hold the
-attackers or the generators wake, and the galleries of The Frozen Wall. In
-every other one the crew goes to the foes (a descent, a delve, a tower, a
-climb) or the attackers stand in the entry level, and a generator in an
-interior level starts when someone of the crew's side reaches its level. The
-campaign pack's README (`westlands.fire`, Sieges) has the measures.
+of every level of the mission (4.2), as the one map's head-count did. Played
+on to tick 6,000 on ten seeds, the two towers hold 80.1 and 67.7 foes on
+average; as one map they held 50.7 and 51.8, and 127.5 and 113.2 while each
+generator counted the livings of its own level. The rest is the blink. As
+one map a mage's random blink drew a floor as well as a spot; most such
+blinks put it over the air beside the tower, and its falls killed 38 of the
+tower's mages a run by tick 6,000 on 14 (37 on 22), nearly all after the
+stand-in crew was gone. A blink lands in its own level (6.4), and the one
+map with its blink kept on the caster's floor holds 78.0 and 81.3 foes at
+tick 6,000. In every other mission the
+crew goes to the foes (a descent, a delve, a tower, a climb) or the attackers
+stand in the entry level, and a generator in an interior level starts when
+someone of the crew's side reaches its level. The campaign pack's README
+(`westlands.fire`, Sieges) has the measures.
 
 ## 14. Removed
 

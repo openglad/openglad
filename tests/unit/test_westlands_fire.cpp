@@ -2485,6 +2485,9 @@ struct LevelStart
     bool awake = false;           // after the first tick
     std::uint32_t turns = 0;      // turns it took in the two ticks
     std::vector<int> foe_generators; // families of its live team-2 generators
+    int foes = 0;                 // its live team-2 Livings at load
+    int storey = -1;              // its place in the stack, from the bottom
+    int entry_storey = -1;        // the entry level's place in that stack
 };
 
 // Loads `mission` on seed 42, as the game does (every campaign var unset),
@@ -2494,6 +2497,10 @@ std::map<int, LevelStart> start_the_mission(int mission)
     std::map<int, LevelStart> start;
     LoadedWestlandsLevel lv(mission, 42);
     EXPECT_TRUE(lv.loaded) << "scen" << mission;
+    std::map<int, int> storeys;  // level number -> its place in the stack
+    const std::vector<og::mission::StackPlane> stack = og::mission::stack_of(lv.world());
+    for (std::size_t i = 0; i < stack.size(); ++i)
+        storeys[stack[i].level->id] = static_cast<int>(i);
     std::map<int, GameWorld*> levels;
     for (int i = 1; i < og::mission::level_count(lv.world()); ++i)
     {
@@ -2502,12 +2509,17 @@ std::map<int, LevelStart> start_the_mission(int mission)
         LevelStart& at = start[level->id];
         at.found = true;
         at.awake_at_load = og::mission::is_awake(*level);
+        at.storey = storeys.contains(level->id) ? storeys[level->id] : -1;
+        at.entry_storey = storeys.contains(lv.world().id) ? storeys[lv.world().id] : -1;
         for (const auto& uptr : level->oblist)
         {
             const walker* ob = uptr.get();
-            if (ob != nullptr && !ob->dead() &&
-                ob->query_order() == Order::Generator && ob->team_num() == 2)
+            if (ob == nullptr || ob->dead() || ob->team_num() != 2)
+                continue;
+            if (ob->query_order() == Order::Generator)
                 at.foe_generators.push_back(ob->family());
+            else if (ob->query_order() == Order::Living)
+                ++at.foes;
         }
     }
     lv.world().tick();
@@ -2540,19 +2552,47 @@ std::set<int> levels_holding(const std::map<int, LevelStart>& start, int family)
     return ids;
 }
 
-// The rule lib/sieges.lua keeps for a mission its generators pace, read off
-// the mission as it loaded rather than off the table's numbers: after the
-// first tick an interior level is awake exactly when it holds a live foe
-// generator. A level the table wakes that holds none, or a level holding
-// one that the table leaves asleep (a generator moved to another storey, a
-// storey added that renumbers the levels), fails here.
-void expect_awake_where_the_foe_generators_stand(
-    const std::map<int, LevelStart>& start)
+// The interior levels of a started mission that hold a live foe generator,
+// of any family, by number.
+std::set<int> levels_with_foe_generators(const std::map<int, LevelStart>& start)
 {
+    std::set<int> ids;
     for (const auto& [id, level] : start)
-        EXPECT_EQ(!level.foe_generators.empty(), level.awake)
-            << "level " << id << " holds " << level.foe_generators.size()
-            << " foe generator(s) and is "
+        if (!level.foe_generators.empty())
+            ids.insert(id);
+    return ids;
+}
+
+// The rule lib/sieges.lua keeps (docs/multi-level-design.md, section 13), read
+// off the mission as it loaded rather than off the table's numbers: a mission
+// wakes the levels that hold its attackers or its pacing generators
+// (`sources`), and every level between them and its entry level, because a
+// foe travels through awake levels only; every other interior level still
+// sleeps after the first tick. A source left asleep (a generator moved to
+// another storey, a storey added that renumbers the levels), a level on the
+// way left asleep, or a level woken that is neither fails here.
+void expect_awake_from_the_sources_to_the_entry(
+    const std::map<int, LevelStart>& start, const std::set<int>& sources)
+{
+    ASSERT_FALSE(sources.empty());
+    std::set<int> on_the_way;
+    for (const int source : sources)
+    {
+        ASSERT_TRUE(start.contains(source)) << "level " << source;
+        const LevelStart& from = start.at(source);
+        ASSERT_GE(from.storey, 0) << "level " << source << " is in the stack";
+        ASSERT_GE(from.entry_storey, 0) << "the entry level is in the stack";
+        const int low = std::min(from.storey, from.entry_storey);
+        const int high = std::max(from.storey, from.entry_storey);
+        for (const auto& [id, level] : start)
+            if (level.storey >= low && level.storey <= high)
+                on_the_way.insert(id);
+    }
+    for (const auto& [id, level] : start)
+        EXPECT_EQ(on_the_way.contains(id), level.awake)
+            << "level " << id << " (storey " << level.storey << ", the entry level "
+            << level.entry_storey << ") holds " << level.foe_generators.size()
+            << " foe generator(s) and " << level.foes << " foe(s), and is "
             << (level.awake ? "awake" : "asleep") << " after the first tick";
 }
 
@@ -2563,7 +2603,8 @@ void expect_awake_where_the_foe_generators_stand(
 // and the Wild takes its first turn on the second. Without the pack the foot
 // sleeps until one of the company goes down to it, and no foe there moves
 // (the galleries wake on the first tick either way: two archers of the Watch
-// stand in them).
+// stand in them). The Wild and its two generators stand at the foot, and the
+// galleries lie between them and the top.
 // Break: deleting sieges.lua's registration for 7, or a level number in the
 // table that is no level of the mission (a script error, which is only
 // logged).
@@ -2571,6 +2612,14 @@ TEST_F(WestlandsFireSim, the_frozen_wall_wakes_the_wild_at_the_walls_foot)
 {
     auto with_pack = start_the_mission(7);
     ASSERT_TRUE(with_pack[1071].found && with_pack[1072].found);
+    EXPECT_EQ(std::set<int>{1071}, levels_with_foe_generators(with_pack))
+        << "the Wild's tent and bone pile stand at the wall's foot";
+    std::set<int> attackers;
+    for (const auto& [id, level] : with_pack)
+        if (level.foes > 0)
+            attackers.insert(id);
+    EXPECT_EQ(std::set<int>{1071}, attackers) << "the Wild masses at the wall's foot";
+    expect_awake_from_the_sources_to_the_entry(with_pack, attackers);
     EXPECT_FALSE(with_pack[1071].awake_at_load)
         << "the foot is an interior level, asleep until something wakes it";
     EXPECT_TRUE(with_pack[1071].awake) << "the top's on_load wakes the foot";
@@ -2588,14 +2637,14 @@ TEST_F(WestlandsFireSim, the_frozen_wall_wakes_the_wild_at_the_walls_foot)
 // Under the Mountain (6): the company enters the hall at the top of the
 // descent; the deep den in the vault at the bottom (level 1061) sends its
 // skeletons up the stairs for as long as it stands, and paces the descent.
-// The hall's on_load wakes the vault alone: it wakes at the end of the first
-// tick and the den takes its first turn on the second. The gallery between
-// (1062) holds no generator; it sleeps until the company comes down into it.
-// Without the pack the vault sleeps until the company reaches it.
+// A foe travels through awake levels only, so the hall's on_load wakes the
+// vault and the gallery between it and the hall (1062): both wake at the end
+// of the first tick and take their first turn on the second. Without the
+// pack the vault sleeps until the company reaches it.
 // Break: deleting sieges.lua's registration for 6 (the vault stays asleep),
-// listing the gallery beside the vault in the table (the gallery wakes), or
-// moving the den up into the gallery in the generator (the table wakes a
-// vault with no generator and leaves the den asleep).
+// leaving the gallery out of the table (the den's skeletons have no way up),
+// or moving the den up into the gallery in the generator (the table wakes a
+// vault with no generator).
 TEST_F(WestlandsFireSim, under_the_mountain_wakes_the_deep_den)
 {
     auto with_pack = start_the_mission(6);
@@ -2603,21 +2652,24 @@ TEST_F(WestlandsFireSim, under_the_mountain_wakes_the_deep_den)
     ASSERT_EQ(2u, with_pack.size()) << "two interior levels: the gallery and the vault";
     EXPECT_EQ(std::set<int>{1061}, levels_holding(with_pack, FAMILY_BONES))
         << "the deep den stands in the vault";
-    expect_awake_where_the_foe_generators_stand(with_pack);
+    EXPECT_EQ(std::set<int>{1061}, levels_with_foe_generators(with_pack));
+    expect_awake_from_the_sources_to_the_entry(with_pack, levels_with_foe_generators(with_pack));
     EXPECT_FALSE(with_pack[1061].awake_at_load)
         << "the vault is an interior level, asleep until something wakes it";
     EXPECT_TRUE(with_pack[1061].awake) << "the hall's on_load wakes the vault";
     EXPECT_EQ(1u, with_pack[1061].turns)
         << "the den takes its first turn on the tick after its wake";
-    EXPECT_FALSE(with_pack[1062].awake)
-        << "the gallery waits for the company: only the den's level wakes";
-    EXPECT_EQ(0u, with_pack[1062].turns);
+    EXPECT_FALSE(with_pack[1062].awake_at_load);
+    EXPECT_TRUE(with_pack[1062].awake)
+        << "the gallery wakes with the vault: the den's way up to the hall";
+    EXPECT_EQ(1u, with_pack[1062].turns);
 
     auto bare = start_the_mission_without_the_pack(6);
     ASSERT_TRUE(bare[1061].found && bare[1062].found);
     EXPECT_FALSE(bare[1061].awake) << "nobody of the company stands in the vault";
     EXPECT_EQ(0u, bare[1061].turns) << "the den sleeps without the pack";
     EXPECT_FALSE(bare[1062].awake);
+    EXPECT_EQ(0u, bare[1062].turns);
 }
 
 // The Wizard's Vale (14): the company besieges the tower from the ring
@@ -2638,7 +2690,8 @@ TEST_F(WestlandsFireSim, the_wizards_vale_wakes_the_towers_mustering_storeys)
     EXPECT_EQ((std::set<int>{1141, 1142}),
               levels_holding(with_pack, FAMILY_TOWER))
         << "the tower's generators stand on its first and second storeys";
-    expect_awake_where_the_foe_generators_stand(with_pack);
+    expect_awake_from_the_sources_to_the_entry(with_pack,
+                                               levels_with_foe_generators(with_pack));
     for (const int storey : {1141, 1142})
     {
         EXPECT_FALSE(with_pack[storey].awake_at_load) << "level " << storey;
@@ -2675,7 +2728,8 @@ TEST_F(WestlandsFireSim, the_tower_of_the_moon_wakes_its_two_alarms)
     EXPECT_EQ((std::set<int>{1221, 1222}),
               levels_holding(with_pack, FAMILY_TOWER))
         << "the two alarms stand on the tower's first and second storeys";
-    expect_awake_where_the_foe_generators_stand(with_pack);
+    expect_awake_from_the_sources_to_the_entry(with_pack,
+                                               levels_with_foe_generators(with_pack));
     for (const int storey : {1221, 1222})
     {
         EXPECT_FALSE(with_pack[storey].awake_at_load) << "level " << storey;

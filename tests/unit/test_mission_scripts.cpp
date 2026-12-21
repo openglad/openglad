@@ -233,6 +233,43 @@ TEST_F(MissionScripts, in_level_runs_fn_in_that_level_and_returns_what_it_return
     EXPECT_EQ(entities, ids.size()) << "every entity of the mission has its own id";
 }
 
+// og.living_count() answers the head-count of the whole mission, the livings
+// of every level asleep or awake, from whichever level asks: it is the count
+// that throttles spawning (design 4.2). A lone level answers its own.
+// Break: og.living_count answering the level being run alone.
+TEST_F(MissionScripts, living_count_answers_the_livings_of_every_level_of_the_mission)
+{
+    spawn(root(), 0, 64, 64);
+    lua("og.register_level_hooks(1, {\n"
+        "  on_tick = function(level, tick)\n"
+        "    if #og.mission_levels() == 1 then\n"
+        "      og.log('lone', og.living_count())\n"
+        "    else\n"
+        "      og.log('mission', og.living_count(), og.in_level(2, og.living_count),\n"
+        "             og.in_level(3, og.living_count))\n"
+        "    end\n"
+        "  end,\n"
+        "})\n");
+    dispatch_entry_tick();
+    EXPECT_TRUE(contains(vm_log(), "lone\t1")) << join(vm_log());
+
+    GameWorld& second = add_level(2);
+    GameWorld& third = add_level(3);
+    spawn(second, 1, 160, 160);
+    spawn(second, 1, 200, 160);
+    spawn(second, 2, 240, 160);
+    spawn(third, 2, 200, 200);
+    spawn(third, 2, 240, 200);
+    ASSERT_FALSE(og::mission::is_awake(second));
+    ASSERT_FALSE(og::mission::is_awake(third));
+    ASSERT_EQ(1, root().living_count);
+    dispatch_entry_tick();
+    EXPECT_TRUE(contains(vm_log(), "mission\t6\t6\t6"))
+        << "one living in the entry level, three and two in the sleeping levels\n"
+        << join(vm_log());
+    EXPECT_TRUE(root().scripts().host().errors().empty()) << vm_errors();
+}
+
 TEST_F(MissionScripts, in_level_on_a_sleeping_level_reads_the_missions_clock_and_settings)
 {
     spawn(root(), 0, 64, 64);

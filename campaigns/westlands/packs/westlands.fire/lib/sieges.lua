@@ -14,22 +14,19 @@
 --
 -- Each row is a mission's own number and the levels it wakes, numbered
 -- 1000 + 10 * mission + k, k counting its interior levels from the bottom
--- of the stack up. A row lists the levels that hold the attackers or the
--- pacing generators, and a level between them and the company only where
--- the mission needs its foes to pass through it from the first tick (7's
--- galleries).
+-- of the stack up. A foe travels through awake levels only, so a row lists
+-- the levels that hold the attackers or the pacing generators, and every
+-- level between them and the mission's entry level, where the company
+-- enters.
 local M = {}
 
 M.WAKES = {
   -- Under the Mountain (6): the deep den under the vault (level 1061)
   -- sends its skeletons up the stairs for as long as it stands; the den
-  -- paces the descent. The gallery between (1062) wakes when the company
-  -- comes down into it: until then the den's skeletons gather in the vault,
-  -- and from then on they climb through it. Woken here too, the gallery's
-  -- own watch would climb to the hall from the first tick, and the mission
-  -- measured farther from the one map than with the den alone (the README,
-  -- Sieges).
-  [6] = { 1061 },
+  -- paces the descent. They climb to the company in the hall through the
+  -- gallery between (1062), which wakes with the vault, so the gallery's
+  -- own watch acts from the first tick too.
+  [6] = { 1061, 1062 },
   -- The Frozen Wall (7): "Hold the Wall through the night." The Wild
   -- masses at the wall's foot (1071) and climbs the end stairs through the
   -- galleries (1072) to the company on the top. A foe goes only through
