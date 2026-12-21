@@ -12,7 +12,6 @@
  */
 #include <openglad/core/colors.h>
 #include <openglad/core/decordefs.h>
-#include <openglad/core/irandom.h>
 #include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/mission.h>
@@ -34,7 +33,6 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <cstdint>
 #include <cstdio>
 #include <format>
 #include <memory>
@@ -240,26 +238,37 @@ struct GlobalContextGuard
     GlobalContextGuard& operator=(const GlobalContextGuard&) = delete;
 };
 
-// A concealed forestwalker's fill dithers with the game's random numbers
-// (walkputbuffer's INVISIBLE_MODE): ctx().rng is a fixed stream for one
-// test, so what it draws does not hang on the tests that ran before it.
-class SeededRngGuard
+// A concealed forestwalker draws through INVISIBLE_MODE (walkputbuffer): a
+// flat outline halo of one colour, and each pixel of its fill survives the
+// dither 9 times in 1000, drawn from the game's random numbers, which the
+// tests before this one have moved. The changed pixels of `scene` over
+// `backdrop` that are not the most common changed colour are those
+// survivors. Of a walker of about a hundred pixels about one survives; a
+// tenth of the walker's pixels is a bound the dither does not reach, and a
+// walker drawn whole passes it many times over.
+int off_halo_pixels(const std::vector<RGB>& scene, const std::vector<RGB>& backdrop)
 {
-public:
-    explicit SeededRngGuard(std::uint32_t seed)
-        : random_(seed)
-        , saved_(ctx().rng)
+    std::vector<std::pair<RGB, int>> colours;
+    int changed = 0;
+    for (std::size_t i = 0; i < scene.size() && i < backdrop.size(); i++)
     {
-        ctx().rng = &random_;
+        if (same(scene[i], backdrop[i]))
+            continue;
+        ++changed;
+        const auto seen = std::find_if(colours.begin(), colours.end(),
+                                       [&](const std::pair<RGB, int>& c) {
+                                           return same(c.first, scene[i]);
+                                       });
+        if (seen == colours.end())
+            colours.emplace_back(scene[i], 1);
+        else
+            ++seen->second;
     }
-    ~SeededRngGuard() { ctx().rng = saved_; }
-    SeededRngGuard(const SeededRngGuard&) = delete;
-    SeededRngGuard& operator=(const SeededRngGuard&) = delete;
-
-private:
-    SeededRandom random_;
-    IRandom* saved_;
-};
+    int halo = 0;
+    for (const std::pair<RGB, int>& c : colours)
+        halo = std::max(halo, c.second);
+    return changed - halo;
+}
 
 // Pixel probes must not see the FX passes (shadows/weather/... darken or
 // overlay the probed cells, and earlier tests in this binary flip these keys
@@ -556,7 +565,6 @@ TEST_F(DecorRender, shrub_conceals_forestwalk_walker_sprite)
     ASSERT_NE(nullptr, vs);
     prepare_world();
     EffectsOffGuard effects_off;
-    SeededRngGuard seeded(1);
     GameWorld& world = scr()->world();
     fill_base(world, PIX_GRASS1);
 
@@ -609,8 +617,9 @@ TEST_F(DecorRender, shrub_conceals_forestwalk_walker_sprite)
     // The concealed walker draws through INVISIBLE_MODE: the sprite FILL is
     // dithered away (a fill pixel survives with probability 9/1000), leaving
     // only the flat single-color outline halo. So the walker's contribution
-    // to the concealed scene must collapse to (nearly) one distinct color,
-    // while the visible sprite carries real shading.
+    // to the concealed scene must collapse to one colour but for the rare
+    // survivors (off_halo_pixels), while the visible sprite carries real
+    // shading.
     auto changed_colors = [](const std::vector<RGB>& scene,
                              const std::vector<RGB>& backdrop) {
         std::vector<RGB> out;
@@ -632,7 +641,6 @@ TEST_F(DecorRender, shrub_conceals_forestwalk_walker_sprite)
         }
         return static_cast<int>(u.size());
     };
-    const std::vector<RGB> hidden_px = changed_colors(hidden, empty_shrub);
     const std::vector<RGB> visible_px = changed_colors(visible, empty_grass);
 
     EXPECT_GT(visible_pixels, 0) << "walker must draw on plain grass";
@@ -640,10 +648,11 @@ TEST_F(DecorRender, shrub_conceals_forestwalk_walker_sprite)
         << "shrub conceal must suppress sprite fill pixels";
     EXPECT_GE(distinct_colors(visible_px), 3)
         << "visible sprite must carry real shading";
-    EXPECT_LE(distinct_colors(hidden_px), 2)
+    const int survivors = off_halo_pixels(hidden, empty_shrub);
+    EXPECT_LE(survivors * 10, visible_pixels)
         << "concealed walker may contribute only the flat outline halo "
-        << "(plus rare dither survivors), got " << distinct_colors(hidden_px)
-        << " colors over " << hidden_px.size() << " pixels";
+        << "(plus rare dither survivors), got " << survivors
+        << " pixels off the halo colour; the walker draws " << visible_pixels;
 
     restore_world(vs);
 }
@@ -661,7 +670,6 @@ TEST_F(DecorRender, a_forestwalker_upstairs_is_hidden_only_by_its_own_level_s_tr
     ASSERT_NE(nullptr, vs);
     prepare_world();
     EffectsOffGuard effects_off;
-    SeededRngGuard seeded(1);
     GameWorld& world = scr()->world();
     fill_base(world, PIX_GRASS1);
     stack_a_level(world, PIX_GRASS1);
@@ -749,9 +757,11 @@ TEST_F(DecorRender, a_forestwalker_upstairs_is_hidden_only_by_its_own_level_s_tr
         return static_cast<int>(u.size());
     };
     EXPECT_GE(distinct_changed(plain_view, plain_empty), 3) << "visible elf: real shading";
-    EXPECT_LE(distinct_changed(trees_view, trees_empty), 2)
+    // Only the outline halo is left, but for the rare dither survivors.
+    const int elf_pixels = count_diff(plain_view, plain_empty);
+    EXPECT_LE(off_halo_pixels(trees_view, trees_empty) * 10, elf_pixels)
         << "draw_walker: in its own level's trees only the outline halo is left";
-    EXPECT_LE(distinct_changed(trees_tile, trees_empty), 2)
+    EXPECT_LE(off_halo_pixels(trees_tile, trees_empty) * 10, elf_pixels)
         << "draw_walker_tile: in its own level's trees only the outline halo is left";
 
     restore_world(vs);
