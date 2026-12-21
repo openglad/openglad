@@ -652,6 +652,69 @@ TEST_F(MissionScripts, send_to_level_refuses_a_hidden_walker)
     EXPECT_TRUE(root().scripts().host().errors().empty()) << vm_errors();
 }
 
+// A pack's script lays a marker in the effect list (og.add_fx_ob) and gives
+// it to a hero (set_owner), then sends him to another level. The marker
+// stays and remembers him. The next level's script sends him back: the
+// marker is his again on the tick he lands, and the first script reads it as
+// his on its next tick. Nothing in the effect list takes a turn, so only the
+// move that brings the two into one level can give it back.
+// Break: take_up_on_arrival not asking the effect list (the marker stays
+// nobody's).
+TEST_F(MissionScripts, an_effect_a_script_gave_a_hero_is_his_again_on_the_tick_he_comes_back)
+{
+    walker* hero = spawn(root(), 0, 64, 64);
+    GameWorld& second = add_level(2);
+    GameWorld& third = add_level(3);
+    spawn(third, 1, 400, 400);  // a foe in a sleeping level keeps the mission going
+    const std::string hero_id = std::to_string(hero->entity_id());
+    lua("local mark = nil\n"
+        "og.register_level_hooks(1, {\n"
+        "  on_tick = function(level, tick)\n"
+        "    if tick == 1 then\n"
+        "      local h = og.find_by_id(" + hero_id + ")\n"
+        "      mark = og.add_fx_ob('fx', " + std::to_string(FAMILY_MARKER) + ")\n"
+        "      mark:set_owner(h)\n"
+        "      og.log('sent', h:send_to_level(2, 96, 96))\n"
+        "    else\n"
+        "      local owner = mark:owner()\n"
+        "      og.log('owner', tick, owner and og.entity_id(owner) or 0)\n"
+        "    end\n"
+        "  end,\n"
+        "})\n"
+        "og.register_level_hooks(2, {\n"
+        "  on_tick = function(level, tick)\n"
+        "    if tick == 1 then\n"
+        "      og.log('back', og.find_by_id(" + hero_id + "):send_to_level(1, 64, 64))\n"
+        "    end\n"
+        "  end,\n"
+        "})\n");
+
+    tick();
+    ASSERT_TRUE(contains(vm_log(), "sent\ttrue")) << join(vm_log()) << vm_errors();
+    walker* mark = nullptr;
+    for (const auto& uptr : root().fxlist)
+        if (uptr != nullptr && uptr->query_order() == Order::FX &&
+            static_cast<int>(static_cast<unsigned char>(uptr->family())) == FAMILY_MARKER)
+            mark = uptr.get();
+    ASSERT_NE(nullptr, mark) << "the script laid it in the effect list";
+    ASSERT_EQ(&second, og::mission::level_of(*hero)) << "he goes";
+    ASSERT_EQ(nullptr, mark->owner());
+    ASSERT_EQ(hero->entity_id(), mark->remembered_owner_id()) << "the marker stays and remembers him";
+
+    tick();
+    ASSERT_TRUE(contains(vm_log(), "back\ttrue")) << join(vm_log()) << vm_errors();
+    ASSERT_EQ(&root(), og::mission::level_of(*hero)) << "he comes back";
+    EXPECT_TRUE(contains(vm_log(), "owner\t2\t0")) << "nobody's while he was away\n"
+                                                   << join(vm_log());
+    EXPECT_EQ(hero, mark->owner()) << "his again on the tick he lands";
+    EXPECT_EQ(0u, mark->remembered_owner_id());
+
+    tick();
+    EXPECT_TRUE(contains(vm_log(), "owner\t3\t" + hero_id)) << "the script reads it as his\n"
+                                                           << join(vm_log());
+    EXPECT_TRUE(root().scripts().host().errors().empty()) << vm_errors();
+}
+
 // A thing left by its owner in another level names him: his entity id and
 // the number of his level. A thing whose owner stands in its own level, a
 // thing that remembers nobody, and a thing whose remembered owner died

@@ -143,9 +143,6 @@ struct RouteMap
 // (Mission::move), so the taking up happens there, and of every walker before
 // the hand-out, where a dead or gone one is forgotten.
 void follow_memory(GameWorld& level, walker& w);
-// The owner half of follow_memory: `w`, which remembers an owner, takes him up
-// when he stands in `level`, and forgets him when he is dead or gone.
-void take_up_owner(GameWorld& level, walker& w);
 // After the hand-out left `w` with no foe: chooses its way (walker::set_way)
 // or drops it. `memory` is the walker's closest-ever distance
 // (statistics::last_distance) as it stood before the hand-out's foe search

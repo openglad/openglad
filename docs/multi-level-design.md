@@ -372,9 +372,18 @@ a hidden walker. Otherwise:
    mover its remembered leader or owner there, and every live thing of the
    arrival level that remembers the mover, in list order (objects, effects,
    weapons), so no seat's input and no turn of the next tick sees the two
-   unlinked. No setter ever stores a pointer to a walker in another level:
-   a foe there is refused, and a leader or owner there is remembered by id.
-4. A possessed host carries its hidden rider with it in the same step.
+   unlinked. Nothing in the effect list takes a turn, so for a thing there the
+   move is the only step that takes its owner up again. No shipped thing of
+   that list is led or owned by a walker that changes level (a teleporter
+   pad's leader is its partner pad, which never moves), but a pack's script
+   can give one an owner (`og.add_fx_ob`, then `set_owner`). No setter ever
+   stores a pointer to a walker in another level: a foe there is refused, and
+   a leader or owner there is remembered by id.
+4. A possessed host carries its hidden rider with it in the same step. The
+   move takes up for the rider what it takes up for the host (point 3): the
+   leader or owner it remembers there, and everything there that remembers
+   it. A hidden rider takes no turn, so a leader it remembers would otherwise
+   stay unlinked for as long as it rides.
 5. Belongings. Before the links are dropped, the things the mover (and its
    rider) owns are asked whether they go along (6.4).
 6. Falls. Each level fallen adds one to the count; the fall settles, and
