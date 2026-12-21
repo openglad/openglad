@@ -825,12 +825,18 @@ TEST_F(ModesMutant, a_mutant_crowned_in_another_level_of_the_mission_reigns_and_
     walker* victim = rig.fx.spawn_hero_in(*second, FAMILY_ORC, 1, 80, 64, 6);
     walker* hunter =
         rig.fx.spawn_hero_in(*second, FAMILY_SOLDIER, 2, 576, 896, 7, ACT_RANDOM);
+    // The hunter's sparring partner: a foe it can see beside it, so it never
+    // wanders on a walk order (which no director order preempts) while the
+    // Mutant is invisible.
+    walker* sparring = rig.fx.spawn_hero_in(*second, FAMILY_ORC, 3, 608, 896, 8);
     ASSERT_NE(nullptr, killer);
     ASSERT_NE(nullptr, victim);
     ASSERT_NE(nullptr, hunter);
+    ASSERT_NE(nullptr, sparring);
     victim->set_damage(0.0f);
     victim->stats()->set_hitpoints(1.0f);
     hunter->set_damage(0.0f);
+    sparring->set_damage(0.0f);
     rig.fx.tick(1);
     ASSERT_TRUE(rig.active());
     ASSERT_NE(-1, rig.slot_of(killer)) << "the heroes in the second level join the band";
