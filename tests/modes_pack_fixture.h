@@ -31,6 +31,7 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/lobby_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
@@ -915,12 +916,32 @@ struct ModesCtfWorld : TestGameWorld
 
     walker* spawn_anchor(int team, int x, int y)
     {
-        walker* marker = world().add_ob(Order::Special, FAMILY_RESERVED_TEAM);
+        return spawn_anchor_in(world(), team, x, y);
+    }
+
+    // The `_in` spawn helpers add the walker to `level`, this world or
+    // another level of its mission (add_level below), while that level is
+    // the level being run, as the level's own load would add it.
+    walker* spawn_anchor_in(GameWorld& level, int team, int x, int y)
+    {
+        og::mission::MissionLevelScope in_level(level);
+        walker* marker = level.add_ob(Order::Special, FAMILY_RESERVED_TEAM);
         if (marker == nullptr)
             return nullptr;
         marker->setxy(static_cast<short>(x), static_cast<short>(y));
         marker->set_team_num(static_cast<unsigned char>(team));
         return marker;
+    }
+
+    // Another level of this world's mission, numbered `id`: a bare grass
+    // grid that takes the entry level's entity services and settings.
+    GameWorld* add_level(int id)
+    {
+        auto made = std::make_unique<GameWorld>(static_cast<std::uint32_t>(id) * 977u);
+        made->clear();
+        made->create_new_grid();
+        made->id = id;
+        return og::mission::make_root(world()).add_level(std::move(made));
     }
 
     // A map teleporter pad (pads pair in fxlist order at matching level).
@@ -947,7 +968,14 @@ struct ModesCtfWorld : TestGameWorld
     walker* spawn_generator(int family, int team, int x, int y,
                             int gen_level = 1)
     {
-        walker* gen = world().add_ob(Order::Generator, family);
+        return spawn_generator_in(world(), family, team, x, y, gen_level);
+    }
+
+    walker* spawn_generator_in(GameWorld& level, int family, int team, int x,
+                               int y, int gen_level = 1)
+    {
+        og::mission::MissionLevelScope in_level(level);
+        walker* gen = level.add_ob(Order::Generator, family);
         if (gen == nullptr)
             return nullptr;
         gen->setxy(static_cast<short>(x), static_cast<short>(y));
@@ -962,7 +990,14 @@ struct ModesCtfWorld : TestGameWorld
     walker* spawn_living(int family, int team, int x, int y,
                          int act_type = ACT_CONTROL)
     {
-        walker* w = world().add_ob(Order::Living, family);
+        return spawn_living_in(world(), family, team, x, y, act_type);
+    }
+
+    walker* spawn_living_in(GameWorld& level, int family, int team, int x,
+                            int y, int act_type = ACT_CONTROL)
+    {
+        og::mission::MissionLevelScope in_level(level);
+        walker* w = level.add_ob(Order::Living, family);
         if (w == nullptr)
             return nullptr;
         w->setxy(static_cast<short>(x), static_cast<short>(y));
@@ -975,7 +1010,13 @@ struct ModesCtfWorld : TestGameWorld
     walker* spawn_hero(int family, int team, int x, int y, int guy_id,
                        int act_type = ACT_CONTROL)
     {
-        walker* w = spawn_living(family, team, x, y, act_type);
+        return spawn_hero_in(world(), family, team, x, y, guy_id, act_type);
+    }
+
+    walker* spawn_hero_in(GameWorld& level, int family, int team, int x, int y,
+                          int guy_id, int act_type = ACT_CONTROL)
+    {
+        walker* w = spawn_living_in(level, family, team, x, y, act_type);
         if (w == nullptr)
             return nullptr;
         w->set_owned_myguy(std::make_unique<guy>(family));

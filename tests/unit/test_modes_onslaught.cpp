@@ -19,6 +19,7 @@
 #include <openglad/gameplay/event.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/lobby_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/script/family_hooks.h>
 #include <openglad/gameplay/script/pack_scripts.h>
@@ -70,6 +71,7 @@ inline constexpr int kGraceTicks = 600;         // T.no_gen_grace_ticks
 inline constexpr int kWpHoldTicks = 36;         // T.wp_hold_ticks
 inline constexpr int kPauseFireFrequency = 16384;
 inline constexpr int kSpawnMarkBit = 32768;
+inline constexpr int kOnsMissionLevel = 9450;  // a second level, no mode row of its own
 
 int count_notifications(const og::sim::SimEventLog& log,
                         const std::string& needle)
@@ -351,6 +353,51 @@ TEST_F(ModesOnslaught, genless_active_team_starts_its_grace_clock)
     EXPECT_EQ(0, fx.team_var(kOnsZeroSince, 0));
     EXPECT_GT(fx.team_var(kOnsZeroSince, 1), 0)
         << "a genless team is on the clock from init";
+}
+
+// In a mission of two levels a team's generators and its spawn cap count
+// over both levels: green's only tent stands in the second level, so green
+// is never on the no-engine clock, and green's marked spawns there fill its
+// cap and pause that tent.
+// Break: the mode tick counting generators in the entry level only (green
+// goes on the clock and is warned on the first tick).
+TEST_F(ModesOnslaught, a_tent_in_another_level_of_the_mission_keeps_its_team_off_the_clock)
+{
+    ModesCtfWorld fx(kOnsLevelA);
+    GameWorld* second = fx.add_level(kOnsMissionLevel);
+    ASSERT_NE(nullptr, second);
+    fx.spawn_anchor(0, 96, 128);
+    fx.spawn_anchor(1, 528, 128);
+    fx.spawn_generator(FAMILY_TENT, 0, 128, 320);
+    fx.spawn_living(FAMILY_SOLDIER, 0, 96, 96);
+    fx.spawn_living(FAMILY_SOLDIER, 1, 528, 96);
+    walker* green_gen = fx.spawn_generator_in(*second, FAMILY_TENT, 1, 480, 480);
+    ASSERT_NE(nullptr, green_gen);
+    fx.tick(1);
+
+    ASSERT_TRUE(fx.world().mode.active);
+    EXPECT_EQ(1, fx.team_var(kOnsGenCount, 1)) << "the tent in the second level counts";
+    EXPECT_EQ(0, fx.team_var(kOnsZeroSince, 1)) << "green is not on the clock";
+    EXPECT_FALSE(has_notification(fx.events, "HAS NO ENGINES"));
+
+    // Green's cap is three: two marked spawns in the second level and one
+    // in the entry level fill it.
+    for (int i = 0; i < 2; ++i)
+    {
+        walker* troop = fx.spawn_living_in(*second, FAMILY_SKELETON, 1, 250, 320 + 30 * i,
+                                           ACT_GUARD);
+        ASSERT_NE(nullptr, troop);
+        troop->stats()->set_bit_flags(kSpawnMarkBit, 1);
+    }
+    walker* home_troop = fx.spawn_living(FAMILY_SKELETON, 1, 400, 320, ACT_GUARD);
+    ASSERT_NE(nullptr, home_troop);
+    home_troop->stats()->set_bit_flags(kSpawnMarkBit, 1);
+    align_before_cadence(fx.world());
+    fx.tick(1);
+    EXPECT_GE(green_gen->fire_frequency(), static_cast<float>(kPauseFireFrequency))
+        << "the spawns of both levels fill green's cap";
+    EXPECT_EQ(0, fx.team_var(kOnsZeroSince, 1));
+    EXPECT_FALSE(has_script_error(fx.world(), ""));
 }
 
 TEST_F(ModesOnslaught, map_units_box_takes_a_side_and_its_foundries)

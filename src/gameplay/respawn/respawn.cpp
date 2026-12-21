@@ -1193,7 +1193,8 @@ void respawn_flush_revive_all(GameWorld& world)
     // tests: RespawnEngine.win_latch_flush_revives_an_unqueued_player_and_scrubs_stain
     // tests: RespawnEngine.win_latch_flush_scrubs_an_unqueued_duplicate_corpse
     // tests: SemRespawn.the_win_flush_fields_queued_bots_and_restores_true_teams_without_lua
-    // tests: MissionTeam.the_win_flush_revives_unqueued_heroes_in_every_level
+    // tests: MissionScripts.a_winner_declared_on_the_mode_tick_counts_a_hero_in_an_interior_level
+    // tests: MissionScripts.a_winner_declared_in_an_interior_levels_turn_names_the_level_after_the_entry
     for (int index = 0; index < og::mission::level_count(world); ++index)
     {
         GameWorld& level = *og::mission::level_at(world, index);

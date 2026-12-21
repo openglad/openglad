@@ -902,36 +902,6 @@ TEST_F(MissionTeam, respawn_anchors_are_the_start_markers_of_every_level)
     EXPECT_EQ(1, r.anchor_level[1][0]);
 }
 
-// A decided scripted match revives every hero in every level: queued ones
-// where they lie (never moved home across levels), unqueued ones in place.
-// Break: the unqueued revive running over the entry level only.
-TEST_F(MissionTeam, the_win_flush_revives_unqueued_heroes_in_every_level)
-{
-    GameWorld& inner = add_level(2);
-    walker* unqueued = hero(inner, 0, 320, 320, 41);
-    walker* queued = hero(inner, 0, 420, 420, 42);
-    queued->set_spawn_point(128, 128, 0);
-    kill(unqueued);
-    kill(queued);
-    og::sim::RespawnEntry entry;
-    entry.kind = 0;
-    entry.team = 0;
-    entry.walker_entity_id = queued->entity_id();
-    entry.ticks_left = 100;
-    entry.x = 128;
-    entry.y = 128;
-    root().respawn.respawn_queue.push_back(entry);
-
-    og::sim::respawn_flush_revive_all(root());
-
-    EXPECT_FALSE(unqueued->dead()) << "the unqueued hero inside is revived";
-    EXPECT_EQ(&inner, og::mission::level_of(*unqueued));
-    EXPECT_FALSE(queued->dead());
-    EXPECT_EQ(&inner, og::mission::level_of(*queued)) << "the flush moves nobody home";
-    EXPECT_EQ(420, queued->xpos());
-    EXPECT_TRUE(root().respawn.respawn_queue.empty());
-}
-
 // --- The protected characters --------------------------------------------------
 
 // On a save-everyone mission a protected character with no name dies in an

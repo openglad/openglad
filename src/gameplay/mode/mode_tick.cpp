@@ -191,8 +191,8 @@ void mode_declare_winner(GameWorld& world, int team)
     // tests: ModeBindings.declare_winner_accepts_band_rejects_gap_and_beyond
     // tests: ModesTdm.bot_only_win_is_rematch_shape
     // tests: SemMode.a_declared_winner_is_the_players_only_with_a_live_hero_on_that_team
-    // tests: MissionTeam.a_winner_declared_on_the_mode_tick_counts_a_hero_in_an_interior_level
-    // tests: MissionTeam.a_winner_declared_in_an_interior_levels_turn_names_the_level_after_the_entry
+    // tests: MissionScripts.a_winner_declared_on_the_mode_tick_counts_a_hero_in_an_interior_level
+    // tests: MissionScripts.a_winner_declared_in_an_interior_levels_turn_names_the_level_after_the_entry
     world.mode.winner_is_player = winner_is_player;
     world.mode.win_latched = true;
     world.mode.win_ending = 0;

@@ -88,6 +88,22 @@ public:
     ScopedWorldBudget& operator=(const ScopedWorldBudget&) = delete;
 };
 
+// A mode tick's death scan for the tests below: every dead walker of the
+// level being run that is not queued yet is scheduled to come back in three
+// ticks.
+constexpr const char* kScheduleTheDead =
+    "local function schedule_the_dead()\n"
+    "  local obs = og.oblist()\n"
+    "  for k = 1, #obs do\n"
+    "    local w = obs[k]\n"
+    "    if w:dead() ~= 0 then\n"
+    "      if not og.respawn_pending(w) then\n"
+    "        og.respawn_schedule(w, 3)\n"
+    "      end\n"
+    "    end\n"
+    "  end\n"
+    "end\n";
+
 // A Lua helper every test chunk shares: whether a pcall's error is the
 // stale-handle error.
 constexpr const char* kStaleHelper =
@@ -134,6 +150,28 @@ protected:
         w->setxy(x, y);
         return w;
     }
+
+    // A hero (character record `guy_id`) of `team` at (x, y) in `level`.
+    walker* hero(GameWorld& level, int team, short x, short y, int guy_id)
+    {
+        walker* w = spawn(level, team, x, y);
+        w->set_owned_myguy(std::make_unique<guy>(FAMILY_SOLDIER));
+        w->myguy->id = guy_id;
+        return w;
+    }
+
+    // Kills `w` the way the sim does, in the level it stands in.
+    void kill(walker* w)
+    {
+        GameWorld* level = og::mission::level_of(*w);
+        ASSERT_NE(nullptr, level);
+        MissionLevelScope in_level(*level);
+        w->set_dead(1);
+        w->death();
+    }
+
+    // Makes the entry level a scripted (mode) level.
+    void scripted() { root().type = static_cast<char>(root().type | GameWorld::TYPE_SCRIPTED); }
 
     void lua(const std::string& source, const char* chunk = "mission.lua")
     {
@@ -842,16 +880,28 @@ TEST_F(MissionScripts, a_lone_world_is_a_mission_of_one_level)
 
 // --- Hooks -------------------------------------------------------------------------
 
+// The mission's own hooks are the entry level's in every level. A scripted
+// mission runs the entry level's on_mode_init and on_mode_tick on its tick,
+// handed the entry level's number and tick count; for a hero revived in the
+// second level it runs the entry level's on_respawn inside the second level;
+// and the lineup step, handed the second level, runs the entry level's hook.
+// The second level's own table of the four never runs.
+// Break: level_respawn looking on_respawn up by the number of the level being
+// run (the second level's hook runs).
 TEST_F(MissionScripts, the_missions_own_hooks_are_the_entry_levels_in_every_level)
 {
-    spawn(root(), 0, 64, 64);
+    scripted();
     GameWorld& second = add_level(2);
-    walker* red = spawn(second, 1, 160, 160);
-    root().set_level_tick_count(7);
-    second.set_level_tick_count(3);
-    lua("og.register_level_hooks(1, {\n"
+    second.set_level_tick_count(30);
+    walker* home_in_second = hero(root(), 0, 64, 64, 41);
+    home_in_second->set_spawn_point(160, 160, 1);
+    lua(std::string(kScheduleTheDead) +
+        "og.register_level_hooks(1, {\n"
         "  on_mode_init = function(level) og.log('init', level, og.level_id()) end,\n"
-        "  on_mode_tick = function(level, tick) og.log('mode tick', level, tick, og.level_id()) end,\n"
+        "  on_mode_tick = function(level, tick)\n"
+        "    og.log('mode tick', level, tick, og.level_id())\n"
+        "    schedule_the_dead()\n"
+        "  end,\n"
         "  on_respawn = function(ent) og.log('respawn', og.entity_id(ent), og.level_id()) end,\n"
         "  on_lineup_stage = function(level) og.log('lineup', level, og.level_id()) end,\n"
         "})\n"
@@ -862,20 +912,150 @@ TEST_F(MissionScripts, the_missions_own_hooks_are_the_entry_levels_in_every_leve
         "  on_lineup_stage = function(level) og.log('level 2 lineup') end,\n"
         "})\n");
 
-    {
-        MissionLevelScope in_second(second);
-        EXPECT_TRUE(hooks::level_mode_init(&second));
-        hooks::level_mode_tick(&second);
-        hooks::level_respawn(&second, red);
-        EXPECT_TRUE(hooks::level_lineup_stage(&second));
-    }
-    EXPECT_TRUE(contains(vm_log(), "init\t1\t2")) << join(vm_log());
-    EXPECT_TRUE(contains(vm_log(), "mode tick\t1\t7\t2")) << "the entry level's tick count\n"
-                                                         << join(vm_log());
-    EXPECT_TRUE(contains(vm_log(), "respawn\t" + std::to_string(red->entity_id()) + "\t2"))
+    tick();
+    EXPECT_TRUE(contains(vm_log(), "init\t1\t1")) << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "mode tick\t1\t" + std::to_string(root().level_tick_count()) +
+                                       "\t1"))
+        << "the entry level's tick count\n"
         << join(vm_log());
-    EXPECT_TRUE(contains(vm_log(), "lineup\t1\t2")) << join(vm_log());
+    kill(home_in_second);
+    for (int i = 0; i < 20 && home_in_second->dead(); ++i)
+        tick();
+    ASSERT_FALSE(home_in_second->dead()) << vm_errors();
+    ASSERT_EQ(&second, og::mission::level_of(*home_in_second)) << "revived at home";
+    EXPECT_TRUE(contains(vm_log(), "respawn\t" + std::to_string(home_in_second->entity_id()) +
+                                       "\t2"))
+        << join(vm_log());
+    EXPECT_TRUE(hooks::level_lineup_stage(&second));
+    EXPECT_TRUE(contains(vm_log(), "lineup\t1\t1")) << join(vm_log());
     EXPECT_EQ(0, count_prefixed(vm_log(), "level 2")) << join(vm_log());
+}
+
+// A hero whose home is the second level dies in the entry level. When its
+// respawn fires it stands up at home, in the second level, and on_respawn
+// reads it there (its team and its level) with no script error.
+// Break: respawn_run_timers dispatching on_respawn with the entry level being
+// run (every read of the handle raises "stale or dead entity handle").
+TEST_F(MissionScripts, on_respawn_reads_a_hero_revived_in_an_interior_level)
+{
+    scripted();
+    GameWorld& second = add_level(2);
+    walker* h = hero(root(), 3, 64, 64, 41);
+    h->set_spawn_point(160, 160, 1);
+    lua(std::string(kScheduleTheDead) +
+        "og.register_level_hooks(1, {\n"
+        "  on_mode_init = function(level) end,\n"
+        "  on_mode_tick = function(level, tick) schedule_the_dead() end,\n"
+        "  on_respawn = function(ent)\n"
+        "    og.log('respawn', ent:team_num(), ent:level_id(), og.level_id())\n"
+        "  end,\n"
+        "})\n");
+    tick();
+    kill(h);
+    for (int i = 0; i < 20 && h->dead(); ++i)
+        tick();
+    ASSERT_FALSE(h->dead()) << vm_errors();
+    EXPECT_EQ(&second, og::mission::level_of(*h));
+    EXPECT_EQ(160, h->xpos());
+    EXPECT_EQ(160, h->ypos());
+    EXPECT_TRUE(contains(vm_log(), "respawn\t3\t2\t2")) << join(vm_log()) << vm_errors();
+    EXPECT_TRUE(root().scripts().host().errors().empty()) << vm_errors();
+}
+
+// og.declare_winner on the mode tick counts the heroes of every level: team
+// 0's only live hero stands in the second level, so the win is the players'
+// and the next level is the one after the entry level. The flush before it
+// revives the second level's dead heroes where they lie, the queued one
+// included (never moved home), and empties the queue.
+// Break: mode_declare_winner looking for the hero in the entry level's list
+// only (the players' win reads as a rematch of the entry level).
+TEST_F(MissionScripts, a_winner_declared_on_the_mode_tick_counts_a_hero_in_an_interior_level)
+{
+    scripted();
+    GameWorld& second = add_level(5);
+    spawn(root(), 1, 400, 400);
+    hero(second, 0, 160, 160, 41);
+    walker* unqueued = hero(second, 0, 320, 320, 42);
+    walker* queued = hero(second, 0, 420, 420, 43);
+    queued->set_spawn_point(128, 128, 0);
+    kill(unqueued);
+    kill(queued);
+    lua("og.register_level_hooks(1, {\n"
+        "  on_mode_init = function(level) end,\n"
+        "  on_mode_tick = function(level, tick)\n"
+        "    og.in_level(5, function()\n"
+        "      og.respawn_schedule(og.find_by_id(" + std::to_string(queued->entity_id()) + "), 100)\n"
+        "    end)\n"
+        "    og.log('queued', og.respawn_pending_count(0))\n"
+        "    og.declare_winner(0)\n"
+        "  end,\n"
+        "})\n");
+
+    tick();
+    ASSERT_TRUE(contains(vm_log(), "queued\t1")) << join(vm_log()) << vm_errors();
+    ASSERT_TRUE(root().mode.win_latched) << vm_errors();
+    EXPECT_TRUE(root().mode.winner_is_player) << "the hero in the second level counts";
+    EXPECT_EQ(2, root().mode.win_next_level) << "the level after the entry level";
+    EXPECT_EQ(2, root().next_level);
+    EXPECT_FALSE(unqueued->dead()) << "the unqueued hero is revived";
+    EXPECT_EQ(&second, og::mission::level_of(*unqueued));
+    EXPECT_EQ(320, unqueued->xpos());
+    EXPECT_FALSE(queued->dead()) << "the queued hero is revived";
+    EXPECT_EQ(&second, og::mission::level_of(*queued)) << "where it lay, not at home";
+    EXPECT_EQ(420, queued->xpos());
+    EXPECT_TRUE(root().respawn.respawn_queue.empty());
+}
+
+// og.declare_winner called from a hook that runs in an interior level's turn
+// names the level after the entry level (not after the interior one) and
+// counts the heroes of every level; the flush revives that level's dead
+// heroes where they lie and empties the queue.
+// Break: mode_declare_winner naming the next level from the number of the
+// level being run (6, the level after the interior one).
+TEST_F(MissionScripts, a_winner_declared_in_an_interior_levels_turn_names_the_level_after_the_entry)
+{
+    scripted();
+    GameWorld& second = add_level(5);
+    spawn(root(), 1, 400, 400);
+    hero(second, 0, 160, 160, 41);
+    walker* unqueued = hero(second, 0, 320, 320, 42);
+    walker* queued = hero(second, 0, 420, 420, 43);
+    queued->set_spawn_point(128, 128, 0);
+    kill(unqueued);
+    kill(queued);
+    lua("local function schedule_queued()\n"
+        "  local w = og.find_by_id(" + std::to_string(queued->entity_id()) + ")\n"
+        "  if not og.respawn_pending(w) then\n"
+        "    og.respawn_schedule(w, 100)\n"
+        "  end\n"
+        "end\n"
+        "og.register_level_hooks(1, {\n"
+        "  on_mode_init = function(level) end,\n"
+        "  on_mode_tick = function(level, tick) og.in_level(5, schedule_queued) end,\n"
+        "})\n"
+        "og.register_level_hooks(5, {\n"
+        "  on_tick = function(level, tick)\n"
+        "    og.log('declared in', og.level_id())\n"
+        "    og.declare_winner(0)\n"
+        "  end,\n"
+        "})\n");
+
+    tick();
+    ASSERT_FALSE(root().mode.win_latched) << "the second level wakes at the end of the first tick";
+    ASSERT_EQ(1u, root().respawn.respawn_queue.size()) << vm_errors();
+    tick();
+    EXPECT_TRUE(contains(vm_log(), "declared in\t5")) << join(vm_log()) << vm_errors();
+    ASSERT_TRUE(root().mode.win_latched);
+    EXPECT_TRUE(root().mode.winner_is_player);
+    EXPECT_EQ(2, root().mode.win_next_level) << "the level after the entry level";
+    EXPECT_EQ(2, root().next_level);
+    EXPECT_FALSE(unqueued->dead());
+    EXPECT_EQ(&second, og::mission::level_of(*unqueued));
+    EXPECT_EQ(320, unqueued->xpos());
+    EXPECT_FALSE(queued->dead());
+    EXPECT_EQ(&second, og::mission::level_of(*queued)) << "where it lay, not at home";
+    EXPECT_EQ(420, queued->xpos());
+    EXPECT_TRUE(root().respawn.respawn_queue.empty());
 }
 
 TEST_F(MissionScripts, the_level_hooks_run_for_the_level_they_happen_in)

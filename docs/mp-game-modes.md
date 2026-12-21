@@ -474,6 +474,15 @@ generates the shipped campaign and is the reference for authoring:
    bot-fill target, and there is nothing else to author — no bases, no
    objective props.
 6. Remove exits (mode maps should not have portals).
+7. A mode can also be played over a mission of several levels (stairs and
+   doors between them, `docs/multi-level-design.md`); the mode is the
+   entry level's row. Over the whole mission it schedules and revives the
+   dead, scores kills, counts each team's tents, its spawn cap and its
+   live fighters, and places a revived fighter at any of its team's start
+   markers, in whatever level the marker stands. Everything else stays in
+   the entry level: the start-of-match census and strips, flags, waypoints,
+   items, hoops, the bots' director and the HUD beacons. A ball never
+   takes an exit, so a soccer or basketball match stays in the entry level.
 
 The mode's Lua validates maps at match start; a scripted map whose mode
 fails to activate (or that registers no hooks) falls back to classic

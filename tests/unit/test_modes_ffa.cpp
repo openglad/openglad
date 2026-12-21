@@ -16,6 +16,7 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/lobby_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/respawn/respawn_state.h>
 #include <openglad/gameplay/script/family_hooks.h>
@@ -56,6 +57,7 @@ inline constexpr int kModeIdFfa = 7;  // mode_core.MODE.FFA
 inline constexpr int kFfaCadence = 15;
 inline constexpr int kBandBase = kFfaTeamBase;    // 16
 inline constexpr int kBandCount = kFfaTeamCount;  // 16
+inline constexpr int kFfaMissionLevel = 9850;  // a second level, no mode row of its own
 
 int count_notifications(const og::sim::SimEventLog& log,
                         const std::string& needle)
@@ -998,6 +1000,40 @@ TEST_F(ModesFfa, silent_corpse_backstop_schedules_and_revives)
         << "the per-tick backstop schedules silent corpses";
     rig.fx.tick(11);
     EXPECT_FALSE(a->dead());
+}
+
+// A free-for-all over a mission of two levels: a hero standing in the second
+// level joins the band, and when it lies dead there the per-tick backstop
+// finds it by its slot's id, schedules it, and it comes back and is sent to
+// an anchor of the entry level.
+// Break: mode_core.with_entity looking the slot's id up in the level being
+// run only (the dead fighter in the second level is never scheduled).
+TEST_F(ModesFfa, a_fighter_in_another_level_of_the_mission_joins_and_comes_back)
+{
+    FfaRig rig(850, 2);
+    GameWorld* second = rig.fx.add_level(kFfaMissionLevel);
+    ASSERT_NE(nullptr, second);
+    walker* joiner = rig.fx.spawn_hero_in(*second, FAMILY_SOLDIER, 1, 320, 320, 500);
+    ASSERT_NE(nullptr, joiner);
+    rig.fx.world().ctf_requested_respawn_ticks = 10;
+    rig.fx.tick(1);
+    ASSERT_TRUE(rig.active());
+
+    const int slot = rig.slot_of(joiner);
+    ASSERT_NE(-1, slot) << "the hero in the second level joins the band";
+    EXPECT_EQ(kBandBase + slot, joiner->team_num());
+
+    joiner->set_dead(1);  // bypasses walker::death and the death hook
+    rig.fx.tick(1);
+    EXPECT_TRUE(queue_holds(rig.fx.world(), joiner))
+        << "the per-tick backstop finds the dead fighter in the second level";
+    rig.fx.tick(10);
+    ASSERT_FALSE(joiner->dead()) << "the fighter comes back";
+    EXPECT_EQ(kBandBase + slot, joiner->team_num());
+    rig.fx.tick(1);
+    EXPECT_EQ(&rig.fx.world(), og::mission::level_of(*joiner))
+        << "sent to an anchor of the entry level";
+    EXPECT_FALSE(has_script_error(rig.fx.world(), ""));
 }
 
 TEST_F(ModesFfa, no_anchor_respawn_revives_in_place)
