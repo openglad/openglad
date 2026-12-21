@@ -486,7 +486,9 @@ TEST_F(MissionBelongings, a_skeleton_digging_in_on_a_stair_is_never_left_buried_
                 any_moved_hidden = any_moved_hidden || where(s) == &upper;
             }
             if (burrow_of(s) == nullptr)
+            {
                 ASSERT_FALSE(channelling(s)) << "never the channel bit without the burrow";
+            }
         }
     }
     EXPECT_FALSE(any_moved_hidden) << "a buried skeleton stays in the ground";
