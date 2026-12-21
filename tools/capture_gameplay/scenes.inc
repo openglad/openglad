@@ -166,7 +166,9 @@ void record(const char* scene, int scen, WeatherKind kind,
         // The transport shadow re-assigns viewport control every tick; the
         // manual camera only holds while control is null, so clear it both
         // before the sim tick and before the redraw. The pane shows the
-        // keyframe's level of the mission.
+        // keyframe's level of the mission, drawn as a player's pane draws
+        // it: it shakes on a detonation in that level, its stairs pulse,
+        // and a walker that has not woken yet does not show.
         vs->editor_level_ = og::mission::index_of(level_for(s->world(), level));
         vs->control = nullptr;
         s->set_level_draw_pos(topx, topy);
@@ -992,8 +994,10 @@ TEST(GameLoop, zz_capture_imaginations_moments)
 // scale with its placed units, as a grid of 320x200 camera tiles for
 // stitching. Same setup as epic_rec::record (save, glad_init, free spectator
 // camera); one sim tick deploys the crew, then nothing moves while the
-// camera steps across each level's map. The notification lines are cleared
-// off every tile.
+// camera steps across each level's map. The tiles are drawn as the level
+// editor draws them (its authoring view), so the dormant waves show too,
+// and nothing shakes or pulses over the map; the notification lines are
+// cleared off every tile.
 // Tiles land in $OG_FX_CAPTURE_DIR/<scene>/l<index>_x<topx>_y<topy>.ppm, the
 // index the level's in the mission (0 the entry level).
 // ---------------------------------------------------------------------------
@@ -1052,6 +1056,17 @@ void record(const char* scene, int scen, const char* campaign)
               game_frame_with_result(*s, st, deps));
     gameplay_rec::force_weather(WeatherKind::None);
 
+    // The level editor's view of a level, for the overview only.
+    struct AuthoringView
+    {
+        viewscreen* view;
+        ~AuthoringView()
+        {
+            view->editor_authoring_view_ = false;
+            view->editor_level_ = -1;
+        }
+    } authoring{vs};
+    vs->editor_authoring_view_ = true;
     const int levels = og::mission::level_count(s->world());
     for (int index = 0; index < levels; ++index)
     {
@@ -1073,7 +1088,6 @@ void record(const char* scene, int scen, const char* campaign)
                     return;
             }
     }
-    vs->editor_level_ = -1;
     s->world().end = 0;
     s->world().delete_objects();
 }
