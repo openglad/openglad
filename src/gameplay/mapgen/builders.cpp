@@ -336,12 +336,6 @@ void place_exit(GameWorld& w, int /*floor*/, int tx, int ty, int destination)
     place_exit_at(WorldSpot{w}, tx, ty, destination);
 }
 
-bool cell_near_entity(const GameWorld& w, int /*floor*/, int tx, int ty,
-                      int margin)
-{
-    return cell_near_entity_on(Plane{const_cast<GameWorld&>(w)}, tx, ty, margin);
-}
-
 // --- Standability / fall-line support (shared with audits.cpp). --------------
 
 // Single-cell ground passability: the Living arm of

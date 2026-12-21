@@ -117,10 +117,6 @@ walker* place_generator(GameWorld& w, int family, int team, int floor, int tx,
 void place_start(GameWorld& w, int floor, int tx, int ty);
 // An exit that names its destination level (campaign chaining).
 void place_exit(GameWorld& w, int floor, int tx, int ty, int destination);
-// True when the tile (tx, ty) is covered by (or within 'margin' tiles of)
-// any already-placed entity's footprint.
-[[nodiscard]] bool cell_near_entity(const GameWorld& w, int floor, int tx,
-                                    int ty, int margin);
 
 // --- Seeded scatters. ----------------------------------------------------------
 // Boulder / jagged-litter scatter over a rectangle. Runs AFTER army placement
@@ -219,6 +215,8 @@ walker* place_generator(StackDraft& draft, int family, int team, int storey,
                         int tx, int ty, int level);
 void place_start(StackDraft& draft, int storey, int tx, int ty);
 void place_exit(StackDraft& draft, int storey, int tx, int ty, int destination);
+// True when the tile (tx, ty) of a storey is covered by (or within 'margin'
+// tiles of) the footprint of an entity already placed in that storey's level.
 [[nodiscard]] bool cell_near_entity(const StackDraft& draft, int storey, int tx,
                                     int ty, int margin);
 void scatter_boulders(StackDraft& draft, std::uint32_t seed, int storey,
