@@ -380,6 +380,7 @@ walker* sim_cycle_next_character_in_mission(
     // tests: MissionTeam.switch_character_walks_the_whole_mission_as_one_ring
     // tests: MissionTeam.switch_character_crosses_to_another_level_when_the_own_level_has_nobody
     // tests: MissionTeam.a_spectator_follows_heroes_in_every_level
+    // tests: MissionTeam.a_spectator_watching_a_retired_body_cycles_on_from_the_next_level
     if (placed)
         take(std::next(mine), own.end());
     const int here = og::mission::index_of(level);
@@ -391,6 +392,7 @@ walker* sim_cycle_next_character_in_mission(
     }
     // rule: (the same rule: the seat's level's bodies before the current one come last)
     // tests: MissionTeam.switch_character_walks_the_whole_mission_as_one_ring
+    // tests: MissionTeam.a_spectator_watching_a_retired_body_cycles_on_from_the_next_level
     if (placed)
         take(own.begin(), mine);
     // rule: (the same rule: Shift walks the same ring backwards)

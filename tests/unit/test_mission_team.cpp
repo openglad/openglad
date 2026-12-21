@@ -620,6 +620,32 @@ TEST_F(MissionTeam, a_spectator_follows_heroes_in_every_level)
     (void)troop;
 }
 
+// A spectator watching a body gone from its level's list (dead and retired)
+// has no place in that level's part of the ring: the level offers nobody, and
+// the ring goes on from the next level, either way.
+// Break: the ring taking the whole of the watched body's level first when the
+// body is not in its list (the spectator stays in that level).
+TEST_F(MissionTeam, a_spectator_watching_a_retired_body_cycles_on_from_the_next_level)
+{
+    GameWorld& second = add_level(2);
+    GameWorld& third = add_level(3);
+    living(root(), 1, 480, 760);
+    walker* x = hero(root(), 0, 300, 300, 41);
+    walker* y = hero(second, 0, 300, 300, 42);
+    walker* z = hero(third, 0, 300, 300, 43);
+    walker* gone = living(second, 0, 400, 400);
+    kill(gone);
+    tick();
+    ASSERT_TRUE(in_list(second.dead_list, gone)) << "the staging: the body is retired";
+    ASSERT_EQ(&second, og::mission::level_of(*gone));
+
+    EXPECT_EQ(z->entity_id(), og::sim::next_follow_target_id(root(), gone, false))
+        << "on from the next level, not the body's own";
+    EXPECT_EQ(x->entity_id(), og::sim::next_follow_target_id(root(), gone, true))
+        << "back from the level before";
+    (void)y;
+}
+
 // The team is wiped only when no level holds a living member: a seat whose
 // hero dies while a teammate of another seat stands in an interior level
 // does not end the game; when that teammate dies too, it does.
