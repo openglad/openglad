@@ -946,15 +946,14 @@ const char* dropped_link_reason(og::data::MissionLoadError why)
 // once written, or the copy would replace a level a mission needs.
 std::string save_as_refusal(GameWorld& root, int id)
 {
-    // The band holds the levels made in memory from the floors of an old
-    // file: no file has such a number, and a link to one is written as none.
+    // The band holds the levels made in memory from an old file: no file
+    // has such a number, and a link to one is written as none.
     if (id >= kImportedInteriorLevelFirst && id <= kImportedInteriorLevelLast)
         return std::format("Level numbers {} to {} are kept for the levels of old files.",
                            kImportedInteriorLevelFirst, kImportedInteriorLevelLast);
     // The links of the other levels would name the copy's entry level, and a
     // link cannot hold a number above 32767.
-    if (id > kMaxLinkedLevelNumber &&
-        (og::mission::level_count(root) > 1 || og::mission::has_stack_link(root)))
+    if (id > kMaxLinkedLevelNumber && og::mission::level_count(root) > 1)
         return std::format("A level joined to other levels needs a number from 1 to {}.",
                            kMaxLinkedLevelNumber);
     // The copy is written over the mission's own levels before they are
@@ -1193,9 +1192,9 @@ bool LevelEditorData::write_mission()
     };
     for (const auto& [number, grid] : removed_levels)
     {
-        // A level numbered in the import band is a floor of an old file,
-        // made in memory: it never had a file, and a file of that number is
-        // another level's.
+        // A level numbered in the import band was made in memory from an old
+        // file: it never had a file, and a file of that number is another
+        // level's.
         if (!in_import_band(number))
             remove_unpacked_level_files(number, grid);
     }

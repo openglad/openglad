@@ -386,8 +386,8 @@ TEST(LevelProgress, classic_progress_report_still_counts_what_was_cleared)
 
 // The PROGRESS report's Foes column counts the foes of every level of the
 // mission a row starts: Under the Mountain (westlands 6) keeps all 21 of its
-// foes in its two interior levels, and its row says 21, as the old
-// three-floor file's did.
+// foes in its two interior levels, and its row says 21, as it did before the
+// level was a mission.
 // Break: getLevelStats walking the entry level's own lists (the row says 0).
 TEST(LevelProgress, the_progress_report_counts_the_foes_of_every_level_of_a_mission)
 {

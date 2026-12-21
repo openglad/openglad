@@ -897,7 +897,7 @@ TEST_F(SdlMission, the_level_browser_counts_the_foes_and_lists_the_exits_of_ever
 
 // Under the Mountain (westlands 6) keeps all 21 of its foes and both of its
 // ways out (to levels 8 and 9) in its two interior levels: the browser shows
-// what the old three-floor file showed.
+// what it showed before the level was a mission.
 // Break: getLevelStats walking the entry level's own lists (Enemies: 0, no
 // Exits line).
 TEST(SdlMissionScreens, the_level_browser_shows_the_foes_and_exits_of_under_the_mountain)

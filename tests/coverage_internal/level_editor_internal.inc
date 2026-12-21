@@ -1345,16 +1345,16 @@ int level_editor_test_mission_save_flows()
     check(og::mission::level_count(data.level->world()) == 1);
     eds().levelchanged = 0;
 
-    // A level taken out of a mission while numbered in the band (a floor of
-    // an old file, made in memory) never had a file: the save that forgets
-    // it leaves the file of that number, the lone level's, alone.
+    // A level taken out of a mission while numbered in the band (made in
+    // memory from an old file) never had a file: the save that forgets it
+    // leaves the file of that number, the lone level's, alone.
     check(data.loadLevel(8));
     check(data.add_level_above());
     {
-        GameWorld& floor = data.edited_level();
-        GameWorld* under = og::mission::level_below(floor);
+        GameWorld& made = data.edited_level();
+        GameWorld* under = og::mission::level_below(made);
         check(under != nullptr);
-        floor.id = lone_band;
+        made.id = lone_band;
         if (under != nullptr)
             under->above_link.level_id = static_cast<short>(lone_band);
     }
