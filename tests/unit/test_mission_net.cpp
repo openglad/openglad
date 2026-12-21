@@ -1252,3 +1252,202 @@ TEST(MissionNet, a_replay_of_a_mission_records_and_verifies)
               difference(og::sim::find_first_snapshot_difference(30, recorded, replayed)));
     EXPECT_FALSE(playback.level(1).oblist.empty());
 }
+
+// --- The snapshot hash ----------------------------------------------------------------
+
+// The snapshot hash covers the tail (design 10): a keyframe of a mission of
+// two levels hashes differently when any one field of its interior level's
+// entry changes (its number, awake flag, random state, tick count, living
+// count, or one cell of its grid). A mirror whose interior level drifted from
+// the server's therefore reports a hash the server's does not match, and is
+// sent the keyframe that repairs it.
+// An incremental capture carries no grid for the interior level, so the hash
+// fills it in from the level's world: the capture's hash is the keyframe's,
+// and one tile changed in the interior level changes it.
+// Break: serialize_snapshot_payload_for_hash writing the member count and no
+// member (every hash below stays the keyframe's).
+// Break: the interior level's grid hashed as the capture carries it, never
+// read from its world (the incremental capture hashes as no grid).
+TEST(MissionNet, the_snapshot_hash_covers_every_field_of_an_interior_level)
+{
+    MissionSide host({2});
+    host.living(0, 0, 160, 160);
+    host.living(1, 0, 320, 320); // a friend: level 2 wakes
+    host.living(1, 1, 400, 200);
+    host.tick(3);
+    ASSERT_TRUE(host.awake(1));
+
+    // A consuming capture first, so the keyframe carries no removed ids.
+    const WorldSnapshot keyframe = host.run([&] {
+        (void)og::sim::capture_snapshot(host.root());
+        return og::sim::capture_keyframe_snapshot(host.root());
+    });
+    ASSERT_EQ(1u, keyframe.members.size());
+    ASSERT_EQ(grid_of(host.level(1)), keyframe.members[0].full_grid_data)
+        << "a keyframe carries the interior level's whole grid";
+    const std::uint32_t hash = og::sim::compute_snapshot_hash(keyframe);
+    ASSERT_EQ(keyframe.snapshot_hash, hash);
+
+    struct Change
+    {
+        const char* field;
+        void (*apply)(og::sim::MemberSnapshot&);
+    };
+    const Change changes[] = {
+        {"level_id", [](og::sim::MemberSnapshot& m) { m.level_id = 3; }},
+        {"awake", [](og::sim::MemberSnapshot& m) { m.awake = !m.awake; }},
+        {"rng_state", [](og::sim::MemberSnapshot& m) { m.rng_state += 1u; }},
+        {"level_tick_count", [](og::sim::MemberSnapshot& m) { m.level_tick_count += 1u; }},
+        {"living_count", [](og::sim::MemberSnapshot& m) { m.living_count += 1; }},
+        {"grid cell (5, 6)", [](og::sim::MemberSnapshot& m) {
+             std::uint8_t& c = m.full_grid_data[static_cast<std::size_t>(5 + 6 * m.grid_width)];
+             c = (c == PIX_WALL2) ? static_cast<std::uint8_t>(PIX_GRASS1)
+                                  : static_cast<std::uint8_t>(PIX_WALL2);
+         }},
+    };
+    for (const Change& change : changes)
+    {
+        SCOPED_TRACE(change.field);
+        WorldSnapshot changed = keyframe;
+        change.apply(changed.members[0]);
+        ASSERT_TRUE(og::sim::find_first_snapshot_difference(0, keyframe, changed).has_value())
+            << "the change is a real one";
+        EXPECT_NE(hash, og::sim::compute_snapshot_hash(changed))
+            << "one field of the interior level moves the hash on its own";
+    }
+
+    host.run([&] {
+        const WorldSnapshot peeked = og::sim::peek_keyframe_snapshot(host.root());
+        ASSERT_EQ(hash, peeked.snapshot_hash) << "nothing changed since the keyframe";
+        const WorldSnapshot quiet = og::sim::capture_snapshot(host.root());
+        ASSERT_EQ(1u, quiet.members.size());
+        ASSERT_TRUE(quiet.members[0].full_grid_data.empty())
+            << "an incremental capture carries no grid for an unchanged level";
+        EXPECT_EQ(peeked.snapshot_hash, quiet.snapshot_hash)
+            << "the interior level's grid is filled in from its world";
+
+        unsigned char& tile = cell(host.level(1), 7, 8);
+        tile = (tile == PIX_WALL2) ? static_cast<unsigned char>(PIX_GRASS1)
+                                   : static_cast<unsigned char>(PIX_WALL2);
+        const WorldSnapshot changed = og::sim::capture_snapshot(host.root());
+        ASSERT_TRUE(changed.members[0].full_grid_data.empty());
+        EXPECT_NE(quiet.snapshot_hash, changed.snapshot_hash)
+            << "one tile changed in the interior level's world moves the hash";
+    });
+}
+
+// --- Replay ---------------------------------------------------------------------
+
+// A replay of a mission steers a seat's hero through it. The hero stands in
+// an interior level (number 2), walks right onto the stair up to the level
+// above (number 3) and throws a knife there; every tick's input is recorded
+// as the server took it, with a checkpoint every tick. Played back on a
+// mission rebuilt from the replay's first keyframe, through a server of its
+// own fed the frames the replay holds, the same input runs in the same
+// levels: every one of the 40 checkpoints is verified and matches, and the
+// hero ends in level 3 at the spot it reached in the recording.
+// Break: GameServer::apply_polled_inputs running each seat's input in the
+// entry level, whatever level holds the seat's hero (the knife is thrown into
+// the entry level).
+// Break: ReplayRecorder::record_input keeping no frame (the playback has no
+// input to feed and verifies no checkpoint).
+TEST(MissionNet, a_replay_steers_a_hero_through_interior_levels_and_verifies_every_tick)
+{
+    // Level 2 lies under level 3, offset 0; the stair up is tile (12, 10)
+    // of level 2, the paired stair down the same tile of level 3.
+    const auto stack_two_over_three = [](MissionSide& side) {
+        side.level(1).above_link = GameWorld::StackLink{3, 0, 0};
+        side.level(2).below_link = GameWorld::StackLink{2, 0, 0};
+        cell(side.level(1), 12, 10) = PIX_ZSTAIR_UP;
+        cell(side.level(2), 12, 10) = PIX_ZSTAIR_DOWN;
+    };
+    MissionSide host({2, 3});
+    stack_two_over_three(host);
+    host.living(0, 1, 560, 560); // a foe in the entry level: the mission goes on
+    walker* hero = host.living(1, 0, 160, 160);
+    const std::uint32_t hero_id = hero->entity_id();
+    Link link(host, nullptr);
+    link.bind(hero);
+    link.sync();
+    ASSERT_TRUE(host.awake(1));
+    ASSERT_FALSE(host.awake(2));
+
+    og::sim::ReplayHeader header;
+    header.campaign_id = "test";
+    header.level_id = 1;
+    og::sim::ReplayRecorder recorder(header);
+    host.run([&] { recorder.record_initial_world(host.root()); });
+    ASSERT_EQ(2u, recorder.initial_snapshot().members.size());
+
+    // Ticks 1-30 walk right, 31 throws, 32-40 stand.
+    constexpr std::uint32_t kTicks = 40;
+    const std::uint32_t first_tick = host.root().tick_count_ + 1u;
+    InputState idle;
+    idle.clear();
+    std::size_t knives_in_level_three = 0;
+    for (std::uint32_t step = 1; step <= kTicks; ++step)
+    {
+        const InputState input = step <= 30 ? holding(InputAction::MoveRight)
+                                 : step == 31 ? holding(InputAction::Fire)
+                                              : idle;
+        recorder.record_input(host.root().tick_count_ + 1u, input);
+        link.send(input);
+        link.step();
+        host.run([&] { recorder.record_world_keyframe(host.root().tick_count_, host.root()); });
+        if (step == 30)
+        {
+            ASSERT_EQ(&host.level(2), og::mission::level_of(*hero))
+                << "the walk took the hero up the stair to level 3";
+            ASSERT_TRUE(host.awake(2)) << "and its arrival woke level 3";
+        }
+        if (step == 31)
+        {
+            for (const auto& shot : host.level(2).weaplist)
+                if (shot->owner() == hero)
+                    ++knives_in_level_three;
+            for (int index : {0, 1})
+                for (const auto& shot : host.level(index).weaplist)
+                    EXPECT_NE(hero, shot->owner()) << "no knife of the hero's in level " << index;
+        }
+    }
+    ASSERT_EQ(1u, knives_in_level_three) << "the throw flew in the hero's own level";
+    ASSERT_EQ(first_tick + kTicks - 1u, host.root().tick_count_);
+
+    og::sim::ReplayPlayer player;
+    ASSERT_TRUE(player.load_bytes(recorder.serialize()));
+    player.set_checkpoints(recorder.checkpoints());
+    ASSERT_EQ(kTicks, player.frame_count());
+    ASSERT_EQ(kTicks, player.checkpoints().size());
+
+    MissionSide playback({2, 3});
+    stack_two_over_three(playback);
+    ASSERT_TRUE(playback.run(
+        [&] { return og::sim::apply_snapshot(playback.root(), player.initial_snapshot()); }));
+    walker* const replayed = og::mission::find_by_id(playback.root(), hero_id);
+    ASSERT_NE(nullptr, replayed);
+    ASSERT_EQ(&playback.level(1), og::mission::level_of(*replayed));
+    Link replay(playback, nullptr);
+    replay.bind(replayed);
+
+    std::uint32_t verified = 0;
+    while (const std::optional<og::sim::InputStateMessage> frame = player.next_frame())
+    {
+        ASSERT_EQ(playback.root().tick_count_ + 1u, frame->tick);
+        replay.send(frame->input);
+        replay.step();
+        ASSERT_EQ(frame->tick, playback.root().tick_count_);
+        const bool checkpointed =
+            std::any_of(player.checkpoints().begin(), player.checkpoints().end(),
+                        [&frame](const og::sim::ReplayCheckpoint& c) { return c.tick == frame->tick; });
+        const std::optional<og::sim::ReplayVerificationFailure> failure =
+            playback.run([&] { return player.verify_world(playback.root(), frame->tick); });
+        EXPECT_EQ("none", difference(failure)) << "tick " << frame->tick;
+        if (checkpointed && !failure.has_value())
+            ++verified;
+    }
+    EXPECT_EQ(kTicks, verified) << "a checkpoint verified on every tick";
+    EXPECT_FALSE(player.first_divergence().has_value());
+    EXPECT_EQ(&playback.level(2), og::mission::level_of(*replayed)) << "the hero ends in level 3";
+    EXPECT_EQ(hero->xpos(), replayed->xpos());
+    EXPECT_EQ(hero->ypos(), replayed->ypos());
+}

@@ -1061,3 +1061,54 @@ TEST_F(MissionTeam, the_win_fold_keeps_a_hero_who_ends_the_mission_in_an_interio
         og::progression::collect_deployed_contributors(root());
     EXPECT_EQ(2u, shares.size()) << "the hero inside shares the win";
 }
+
+// --- The time bonus ---------------------------------------------------------------
+
+// The time bonus of a mission is the entry level's par and limit against the
+// mission timer, the entry level's tick count (design 8), wherever the
+// mission ended. Here the entry level has par 5 and a limit of 1000 ticks,
+// the interior level par 2 and a limit of 200 (a generated mission gives
+// every level the same figures; one made in the editor need not). The last
+// foe falls in the interior level, where the hero stands, on the entry
+// level's 500th tick and the interior's 100th: the bonus the headless server
+// and the terminal client compute and fold is the score of 400 times
+// (1 + 5/10) times (1000 - 500) / 1000, 300. (With the interior level's
+// figures it would be 400 x 1.2 x 100 / 200 = 240.)
+// Break: calculate_win_time_bonus reading the par, the limit and the tick
+// count of the level the first hero stands in.
+TEST_F(MissionTeam, the_time_bonus_of_a_mission_is_the_entry_levels_par_and_limit_on_the_mission_timer)
+{
+    GameWorld& inner = add_level(2);
+    root().par_value = 5;
+    root().time_bonus_limit = 1000;
+    inner.par_value = 2;
+    inner.time_bonus_limit = 200;
+    walker* h = hero(inner, 0, 320, 320, 41, 0);
+    walker* last_foe = living(inner, 1, 480, 320);
+    tick(); // the interior wakes
+    ASSERT_TRUE(mission().awake(1));
+    root().set_level_tick_count(499);
+    inner.set_level_tick_count(99);
+
+    kill(last_foe);
+    tick();
+    ASSERT_EQ(2, root().level_done) << "no foe is left in any level and no exit leads out";
+    ASSERT_EQ(500u, root().level_tick_count()) << "the mission timer";
+    ASSERT_EQ(100u, inner.level_tick_count());
+    ASSERT_EQ(&inner, og::mission::level_of(*h)) << "the mission ended with the hero inside";
+
+    SaveData save;
+    save.reset();
+    save.current_campaign = "test_mission_team";
+    save.scen_num = 1;
+    save.m_score[0] = 400;
+    const std::uint32_t bonus = og::progression::calculate_win_time_bonus(root(), save, 0);
+    EXPECT_EQ(300u, bonus) << "the entry level's par and limit on the mission timer";
+
+    og::progression::WinFoldContext ctx;
+    ctx.time_bonus[0] = bonus;
+    ctx.outcome.ending = 0;
+    ctx.outcome.next_level = 2;
+    og::progression::apply_win_fold(save, root(), ctx);
+    EXPECT_EQ(400u * 2u + 300u, save.m_totalcash[0]) << "the score paid twice and the bonus";
+}
