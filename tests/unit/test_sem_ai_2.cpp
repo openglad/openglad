@@ -313,69 +313,6 @@ TEST_F(SemAi2, a_forestwalker_in_the_trees_steps_shorter_by_its_dexterity_or_lev
     EXPECT_FLOAT_EQ(4.0f, elf->stepsize()) << "on grass: the normal step";
 }
 
-// living.cpp:318 (#459). The forest pace reads the trees of the walker's own
-// floor, as the SHRUB half of the same test already did. On a two-floor map
-// a forestwalker upstairs walks at its normal step, and pays no point of
-// magic, over floor 0's trees, and slows in floor 1's own trees. Before the
-// fix the tree test read floor 0 whatever the walker's floor. The control: a
-// forestwalker on floor 0 slows over floor 0's trees.
-TEST_F(SemAi2, a_forestwalker_upstairs_is_slowed_only_by_its_own_floors_trees)
-{
-    auto two_floor_world = [&]() {
-        fresh_world();
-        tile(10, 10, PIX_TREE_B1);  // floor 0: trees under (165, 165)
-        GameWorld& w = world();
-        w.set_floor_count(2);
-        const std::size_t cells = static_cast<std::size_t>(w.grid.w) * w.grid.h;
-        auto* buf = new unsigned char[cells];
-        std::fill(buf, buf + cells, static_cast<unsigned char>(PIX_GRASS1));
-        buf[static_cast<std::size_t>(20 + w.grid.w * 20)] = PIX_TREE_B1;  // floor 1: trees under (325, 325)
-        w.grid_for_floor(1) = PixieData(1, w.grid.w, w.grid.h, buf);
-        w.smoother_for_floor(1).set_target(w.grid_for_floor(1));
-    };
-    // A level-4 NPC forestwalker (penalty 2) on its 4 px step with 10 MP.
-    auto forestwalker = [&](short floor, short x, short y) {
-        living* elf = living_at(FAMILY_SOLDIER, 0, x, y);
-        if (elf == nullptr)
-            return elf;
-        elf->change_floor(floor);
-        elf->stats()->set_bit_flags(BIT_FORESTWALK, 1);
-        elf->set_act_type(ACT_CONTROL);
-        elf->set_normal_stepsize(4.0f);
-        elf->set_stepsize(4.0f);
-        elf->set_speed_bonus_left(0);
-        elf->stats()->set_max_magicpoints(10.0f);
-        elf->stats()->set_magicpoints(10.0f);
-        elf->stats()->set_current_magic_delay(0);
-        elf->stats()->set_max_magic_delay(1000);
-        return elf;
-    };
-
-    two_floor_world();
-    living* over = forestwalker(1, 165, 165);
-    ASSERT_NE(nullptr, over);
-    ASSERT_EQ(1, static_cast<int>(over->floor()));
-    (void)over->act();
-    EXPECT_FLOAT_EQ(4.0f, over->stepsize()) << "floor 1 over floor 0's trees: the normal step";
-    EXPECT_FLOAT_EQ(10.0f, over->stats()->magicpoints()) << "floor 1 over floor 0's trees: no forest charge";
-
-    two_floor_world();
-    living* in = forestwalker(1, 325, 325);
-    ASSERT_NE(nullptr, in);
-    ASSERT_EQ(1, static_cast<int>(in->floor()));
-    (void)in->act();
-    EXPECT_FLOAT_EQ(2.0f, in->stepsize()) << "floor 1 in its own trees: 4 - 2";
-    EXPECT_FLOAT_EQ(9.0f, in->stats()->magicpoints()) << "floor 1 in its own trees: one point of magic";
-
-    two_floor_world();
-    living* ground = forestwalker(0, 165, 165);
-    ASSERT_NE(nullptr, ground);
-    ASSERT_EQ(0, static_cast<int>(ground->floor()));
-    (void)ground->act();
-    EXPECT_FLOAT_EQ(2.0f, ground->stepsize()) << "floor 0 in its own trees: 4 - 2";
-    EXPECT_FLOAT_EQ(9.0f, ground->stats()->magicpoints()) << "floor 0 in its own trees: one point of magic";
-}
-
 // living.cpp:352 (fix AG, #462). With the Gameplay Fixes setting on, every
 // act in the trees takes the forest penalty off the forestwalker's NORMAL
 // step, so its step stays at normal - penalty (never below 1 px) for as long
@@ -1237,47 +1174,8 @@ TEST_F(SemAi2Randomer, act_random_fires_at_a_foe_in_sight_and_searches_for_one_o
 }
 
 // ---------------------------------------------------------------------------
-// obmap: the collision piles (OBRES 32 px cells; one band of 256 columns per
-// floor)
+// obmap: the collision piles (OBRES 32 px cells)
 // ---------------------------------------------------------------------------
-
-// obmap.cpp:49. A walker's floor picks its pile band: walkers on different
-// floors never block each other, floors below 0 collide as floor 0 and
-// floors above 120 as floor 120. set_floor is the raw setter (change_floor
-// clamps upstream), and the obmap registers a body when it is placed, so
-// each floor is set before the position.
-TEST_F(SemAi2, collision_piles_clamp_the_floor_to_zero_through_one_hundred_twenty)
-{
-    world().set_floor_count(2);
-    struct Case
-    {
-        const char* name;
-        short prober_floor;
-        short body_floor;
-        bool passable;
-    };
-    const Case cases[] = {
-        {"same floor: blocked", 0, 0, false},
-        {"different floors: passable", 1, 0, true},
-        {"floor -2 shares floor 0's pile", -2, 0, false},
-        {"floor 121 shares floor 120's pile", 121, 120, false},
-        {"floor 125 does not share floor 0's", 125, 0, true},
-    };
-    for (const Case& c : cases) {
-        SCOPED_TRACE(c.name);
-        fresh_world();
-        world().set_floor_count(2);
-        walker* a = world().add_ob(Order::Living, FAMILY_SOLDIER);
-        walker* b = world().add_ob(Order::Living, FAMILY_SOLDIER);
-        ASSERT_TRUE(a && b);
-        b->set_team_num(1);
-        a->set_floor(c.prober_floor);
-        b->set_floor(c.body_floor);
-        place(a, 300, 300);
-        place(b, 100, 100);
-        EXPECT_EQ(c.passable, world().query_object_passable(100, 100, a));
-    }
-}
 
 // obmap.cpp:134. A probe whose box spans several 32 px cells scans them
 // column by column and stops at the first cell that blocks: food in a later
@@ -1340,33 +1238,6 @@ TEST_F(SemAi2, a_walker_at_negative_coordinates_is_not_in_the_collision_map)
     EXPECT_EQ(2u, world().myobmap->walker_to_pos.at(a).size()) << "on the map: both covered cells";
     EXPECT_FALSE(world().query_object_passable(38, 40, b)) << "it blocks a probe in column 1 alone";
     EXPECT_FALSE(world().query_object_passable(10, 40, b)) << "and one in column 0 alone";
-}
-
-// obmap.cpp:306. Pile lookups by (x, y, floor) clamp the floor as a walker's
-// registration does: floor -3 reads floor 0's pile, floor 200 reads floor
-// 120's.
-TEST_F(SemAi2, pile_lookups_clamp_the_floor_like_registration_does)
-{
-    world().set_floor_count(2);
-    walker* low = world().add_ob(Order::Living, FAMILY_SOLDIER);
-    walker* high = world().add_ob(Order::Living, FAMILY_SOLDIER);
-    ASSERT_TRUE(low && high);
-    low->set_floor(0);
-    high->set_floor(120);
-    place(low, 100, 100);
-    place(high, 100, 100);
-    const auto holds = [](const std::list<walker*>* pile, const walker* w) {
-        return pile != nullptr && std::find(pile->begin(), pile->end(), w) != pile->end();
-    };
-    const std::list<walker*>* below = world().myobmap->find_list(100, 100, -3);
-    EXPECT_TRUE(holds(below, low)) << "floor -3: floor 0's pile";
-    EXPECT_FALSE(holds(below, high));
-    const std::list<walker*>* above = world().myobmap->find_list(100, 100, 200);
-    EXPECT_TRUE(holds(above, high)) << "floor 200: floor 120's pile";
-    EXPECT_FALSE(holds(above, low));
-    EXPECT_TRUE(holds(world().myobmap->find_list(100, 100, 0), low)) << "in range: its own pile";
-    EXPECT_TRUE(holds(&world().myobmap->obmap_get_list(100, 100, -3), low))
-        << "obmap_get_list clamps the same way";
 }
 
 // obmap.cpp:379. A dead walker never blocks, is never met (no collide()).

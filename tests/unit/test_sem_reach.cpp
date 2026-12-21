@@ -72,7 +72,7 @@ constexpr unsigned char kDoorTeam = 3;
 
 std::string cell_name(const Cell& c)
 {
-    return "(" + std::to_string(c.x) + "," + std::to_string(c.y) + "," + std::to_string(c.floor) + ")";
+    return "(" + std::to_string(c.x) + "," + std::to_string(c.y) + ")";
 }
 
 class SemReach : public ::testing::Test {
@@ -111,29 +111,14 @@ protected:
 
     // A grid byte the test paints. Painting a live level is no writer the game has, so the test
     // tells the maps itself (the game's writers are asserted one by one below).
-    void tile(int f, int cx, int cy, unsigned char pix)
+    void tile(int cx, int cy, unsigned char pix)
     {
-        PixieData& g = world().grid_for_floor(f);
+        PixieData& g = world().grid;
         g.data[static_cast<std::size_t>(cx + g.w * cy)] = pix;
         world().reach_maps.note_terrain();
     }
 
-    // Two floors; floor 1 a field of `fill`.
-    void two_floors(unsigned char fill = PIX_GRASS1)
-    {
-        GameWorld& w = world();
-        w.set_floor_count(2);
-        const int gw = w.grid.w;
-        const int gh = w.grid.h;
-        const std::size_t n = static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh);
-        auto* buf = new unsigned char[n];
-        std::fill(buf, buf + n, fill);
-        w.grid_for_floor(1) = PixieData(1, static_cast<unsigned char>(gw), static_cast<unsigned char>(gh), buf);
-        w.smoother_for_floor(1).set_target(w.grid_for_floor(1));
-        w.reach_maps.note_terrain();
-    }
-
-    // A decor plane on floor 0, of the grid's size, empty.
+    // A decor plane of the grid's size, empty.
     void decor_plane()
     {
         GameWorld& w = world();
@@ -158,7 +143,7 @@ protected:
     }
 
     // A level-4 bot (ACT_RANDOM, no seat), its family's box unless (sx, sy) is given.
-    walker* living_at(int family, unsigned char team, short x, short y, short sx = -1, short sy = -1, short floor = 0)
+    walker* living_at(int family, unsigned char team, short x, short y, short sx = -1, short sy = -1)
     {
         walker* w = world().add_ob(Order::Living, family);
         if (w == nullptr)
@@ -173,12 +158,11 @@ protected:
         w->stats()->set_magicpoints(500.0f);
         w->stats()->set_magic_per_round(0.0f);
         w->stats()->set_heal_per_round(0.0f);
-        w->set_floor(floor);
         return place(w, x, y, sx < 0 ? w->sizex() : sx, sy < 0 ? w->sizey() : sy);
     }
 
-    // A door of `team` and key level `level`, 16 x 16, at (x, y) on `floor`.
-    walker* door_at(short x, short y, unsigned char team = kDoorTeam, int level = 1, short floor = 0)
+    // A door of `team` and key level `level`, 16 x 16, at (x, y).
+    walker* door_at(short x, short y, unsigned char team = kDoorTeam, int level = 1)
     {
         walker* d = world().add_ob(Order::Weapon, FAMILY_DOOR);
         if (d == nullptr)
@@ -186,20 +170,19 @@ protected:
         d->set_team_num(team);
         d->set_act_type(ACT_SIT);
         d->stats()->set_level(level);
-        d->set_floor(floor);
         return place(d, x, y, 16, 16);
     }
 
-    // A wall of `pix` along a row of cells, x0..x1, on floor 0.
+    // A wall of `pix` along a row of cells, x0..x1.
     void wall_row(int y, int x0, int x1, unsigned char pix = PIX_H_WALL1)
     {
         for (int x = x0; x <= x1; ++x)
-            tile(0, x, y, pix);
+            tile(x, y, pix);
     }
     void wall_column(int x, int y0, int y1, unsigned char pix = PIX_H_WALL1)
     {
         for (int y = y0; y <= y1; ++y)
-            tile(0, x, y, pix);
+            tile(x, y, pix);
     }
     // A pen of walls whose border runs x0..x1, y0..y1, its top middle cell left open for a door.
     Cell pen(int x0, int y0, int x1, int y1)
@@ -207,12 +190,12 @@ protected:
         const int gap = (x0 + x1) / 2;
         for (int x = x0; x <= x1; ++x) {
             if (x != gap)
-                tile(0, x, y0, PIX_H_WALL1);
-            tile(0, x, y1, PIX_H_WALL1);
+                tile(x, y0, PIX_H_WALL1);
+            tile(x, y1, PIX_H_WALL1);
         }
         wall_column(x0, y0, y1);
         wall_column(x1, y0, y1);
-        return Cell{gap, y0, 0};
+        return Cell{gap, y0};
     }
 
     // The route finder's own answer: does solve_for_point find a route (or stand on the goal)?
@@ -222,7 +205,7 @@ protected:
         float cost = 0.0f;
         const auto state = [](Cell c) {
             return reinterpret_cast<PathState>(static_cast<intptr_t>(
-                static_cast<intptr_t>(c.floor) * FLOOR_STRIDE + c.y * MAP_WIDTH + c.x));
+                c.y * MAP_WIDTH + c.x));
         };
         ensure_pathfinding_state(*current_game)
             ->solve_for_point(w, static_cast<short>(to.x * GRID_SIZE), static_cast<short>(to.y * GRID_SIZE),
@@ -272,7 +255,7 @@ TEST_F(SemReach, a_door_bars_a_walker_as_the_loud_step_meets_it_row_by_row)
     {
         const char* name;
         bool bars;         // door_bars(mover, body)
-        bool box_bars;     // door_bars_at at the step's box, on the mover's floor
+        bool box_bars;     // door_bars_at at the step's box
         bool loud_passes;  // the loud step's answer
         bool body_dies;    // the loud step opened the door
     };
@@ -281,7 +264,6 @@ TEST_F(SemReach, a_door_bars_a_walker_as_the_loud_step_meets_it_row_by_row)
         {"an enemy door, its key held", false, false, false, true},
         {"a door of the mover's side", false, false, true, false},
         {"a dead door", false, false, true, false},
-        {"a door on another floor", true, false, true, false},
         {"a no-collide mover, no key", true, true, false, false},
         {"a no-collide mover, the key held", false, false, true, true},
         {"a golem (a living whose family number is a door's)", false, false, false, false},
@@ -292,7 +274,6 @@ TEST_F(SemReach, a_door_bars_a_walker_as_the_loud_step_meets_it_row_by_row)
             const std::string name = row.name;
             const auto build = [&](walker*& mover, walker*& body) {
                 fresh_world(fixes);
-                two_floors();
                 mover = living_at(FAMILY_SOLDIER, 1, 320, 320, 16, 16);
                 ASSERT_NE(nullptr, mover);
                 if (name == "a golem (a living whose family number is a door's)") {
@@ -300,8 +281,7 @@ TEST_F(SemReach, a_door_bars_a_walker_as_the_loud_step_meets_it_row_by_row)
                     ASSERT_NE(nullptr, body);
                     return;
                 }
-                body = door_at(335, 320, name == "a door of the mover's side" ? 1 : kDoorTeam, 2,
-                               name == "a door on another floor" ? 1 : 0);
+                body = door_at(335, 320, name == "a door of the mover's side" ? 1 : kDoorTeam, 2);
                 ASSERT_NE(nullptr, body);
                 if (name == "a dead door")
                     body->set_dead(1);
@@ -314,7 +294,7 @@ TEST_F(SemReach, a_door_bars_a_walker_as_the_loud_step_meets_it_row_by_row)
             walker* body = nullptr;
             ASSERT_NO_FATAL_FAILURE(build(mover, body));
             EXPECT_EQ(row.bars, og::reach::door_bars(mover, body)) << "door_bars";
-            EXPECT_EQ(row.box_bars, world().door_bars_at(321, 320, mover, mover->floor())) << "door_bars_at";
+            EXPECT_EQ(row.box_bars, world().door_bars_at(321, 320, mover)) << "door_bars_at";
             ASSERT_NO_FATAL_FAILURE(build(mover, body));
             const bool was_dead = body->dead() != 0;
             const bool passes = world().query_passable(321.0f, 320.0f, mover);
@@ -326,39 +306,32 @@ TEST_F(SemReach, a_door_bars_a_walker_as_the_loud_step_meets_it_row_by_row)
     }
 }
 
-// obmap.cpp, query_list: the doors-only question asks the piles of the floor it is given, not the
-// asker's, that floor filed as the body map files a body's (obmap::filed_floor: below 0 as floor 0,
-// past 120 as floor 120); and it changes nothing: no draw, no pile, no notice, the doors alive, the
-// asker's collide_ob kept, no door count moved. A seat's soldier (it would be told "Key N needed!")
-// at 320,320 on floor 0; enemy locked doors at 335,320 on floor 1, at 335,400 on floor 0 and at
-// 335,480 on floor 120. Both settings.
-// Fails when broken: query_list ignoring doors_only->floor (the floor-1 door is not met on floor 1,
-// the floor-120 door not on floor 300); obmap::filed_floor without its clamp (floor -5 and floor
-// 300 meet no door).
-TEST_F(SemReach, the_door_question_asks_the_floor_it_is_given_and_changes_nothing)
+// obmap.cpp, ob_pass_check's doors-only arm: the doors-only question changes nothing: no draw, no
+// pile, no notice, the doors alive, the asker's collide_ob kept, no door count moved. A seat's soldier
+// (it would be told "Key N needed!") at 320,320; enemy locked doors at 335,320 and at 335,400. Both
+// settings.
+// Fails when broken: the doors-only arm answering for every body it meets (the control at 321,400
+// meets the soldier's own box only, so no door: a body other than a door blocks it).
+TEST_F(SemReach, the_door_question_changes_nothing)
 {
     for (short fixes : {short{0}, short{1}}) {
         SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
         fresh_world(fixes);
-        two_floors();
         walker* mover = living_at(FAMILY_SOLDIER, 1, 320, 320, 16, 16);
-        walker* door = door_at(335, 320, kDoorTeam, 2, 1);
-        walker* ground_door = door_at(335, 400, kDoorTeam, 2, 0);
-        walker* high_door = door_at(335, 480, kDoorTeam, 2, 120);
+        walker* door = door_at(335, 320, kDoorTeam, 2);
+        walker* lower_door = door_at(335, 400, kDoorTeam, 2);
+        walker* soldier = living_at(FAMILY_SOLDIER, 2, 320, 480, 16, 16);
         ASSERT_NE(nullptr, mover);
         ASSERT_NE(nullptr, door);
-        ASSERT_NE(nullptr, ground_door);
-        ASSERT_NE(nullptr, high_door);
+        ASSERT_NE(nullptr, lower_door);
+        ASSERT_NE(nullptr, soldier);
         mover->set_user(0);
-        const Seen before = seen(mover, {door, ground_door, high_door});
-        EXPECT_FALSE(world().door_bars_at(321, 320, mover, 0)) << "floor 0: the floor-1 door is not in its piles";
-        EXPECT_TRUE(world().door_bars_at(321, 320, mover, 1)) << "floor 1: the door bars the box";
-        EXPECT_TRUE(world().door_bars_at(321, 400, mover, -5)) << "a floor below 0 is asked as floor 0";
-        EXPECT_FALSE(world().door_bars_at(321, 400, mover, 1)) << "control: no door there on floor 1";
-        EXPECT_TRUE(world().door_bars_at(321, 480, mover, 300)) << "a floor past 120 is asked as floor 120";
-        EXPECT_TRUE(world().door_bars_at(321, 480, mover, 120));
-        EXPECT_FALSE(world().door_bars_at(321, 480, mover, 119)) << "control: no door there on floor 119";
-        EXPECT_TRUE(before == seen(mover, {door, ground_door, high_door})) << "the questions changed nothing";
+        const Seen before = seen(mover, {door, lower_door, soldier});
+        EXPECT_TRUE(world().door_bars_at(321, 320, mover)) << "the door bars the box";
+        EXPECT_TRUE(world().door_bars_at(321, 400, mover)) << "the lower door bars the box";
+        EXPECT_FALSE(world().door_bars_at(321, 480, mover)) << "control: a soldier is no door";
+        EXPECT_FALSE(world().door_bars_at(321, 360, mover)) << "control: nobody there";
+        EXPECT_TRUE(before == seen(mover, {door, lower_door, soldier})) << "the questions changed nothing";
         EXPECT_EQ(0u, tw_->events.size()) << "no 'Key N needed!' for the seat";
     }
 }
@@ -374,69 +347,59 @@ TEST_F(SemReach, the_door_question_leaves_the_walkers_own_foe_out)
     ASSERT_NE(nullptr, bot);
     ASSERT_NE(nullptr, door);
     const std::vector<Cell> closed = og::reach::closed_cells(*bot, *door);
-    EXPECT_TRUE(world().door_bars_at(321, 320, bot, 0));
+    EXPECT_TRUE(world().door_bars_at(321, 320, bot));
     bot->set_foe(door);
-    EXPECT_FALSE(world().door_bars_at(321, 320, bot, 0)) << "the bot's own foe is left out of the box question";
+    EXPECT_FALSE(world().door_bars_at(321, 320, bot)) << "the bot's own foe is left out of the box question";
     EXPECT_TRUE(og::reach::door_bars(bot, door)) << "door_bars has no foe exception";
     EXPECT_EQ(closed, og::reach::closed_cells(*bot, *door)) << "nor do the maps";
-    EXPECT_EQ((std::vector<Cell>{{21, 20, 0}}), closed)
+    EXPECT_EQ((std::vector<Cell>{{21, 20}}), closed)
         << "the staging: the door at 335,320 meets a 16 px box only on cell (21,20)";
 }
 
 // og::reach's maps against the route finder (PathingMap::adjacent_cost, which walks the same
 // passability half, og::reach::for_each_step, with the terrain's answers, terrain_passes). Six kinds
-// on a painted two-floor field holding a wall, water, tree crowns, a boulder of the decor plane, an
-// air row, three stairs (one landing on air, one landing in a walled pocket of floor 1), a pocket
-// of floor 0 whose only way in is a diagonal between two walls that meet at a corner, and a door
-// off the grid: (1) every cell's two answers in the open mode are the terrain's, and in the shut
-// mode the same except where a barring door meets the box (door_bars_at); a cell's stair-landing
-// answer is the terrain's alone in the open mode (a landing on air is one) and none where a barring
-// door meets the box in the shut mode (Gameplay Fixes BI, a door a bot cannot open is a wall to
-// it); the kind's view
-// (Asker::cells) answers as the cells do, and for_each_step over the view's open layer emits from
-// every cell exactly the steps it emits over the terrain's answers (adjacent_cost's), over its shut
-// layer the steps of the shut answers; (2) "the goal's region is one the start gets to" equals
-// "the solve finds a route or stands on its goal" for a sample naming a start on air, inside
-// terrain, beside the door, start equal to goal, a stair landing on air, the corner pocket and the
-// up-stair's link walked backwards; (3) a door's death and a key open the shut route, a snapshot
-// applied puts it back; a snapshot's bytes are equal with and without maps built.
-// Why no pair for a diagonal past an air flank on a one-floor field: the flank test refuses only
-// what the step test refuses or air (terrain_passes), and an air cell a step may end on is itself a
-// way round the diagonal (two straight steps through it), so it never changes a region; only a
-// flank the step test also refuses (the corner pocket's walls) can.
-// Fails when broken: number_regions without the stair link (the stair pairs differ from the solver);
-// the regions' walk answering every flank test yes (the corner pocket is reached); a stair link
-// walked both ways (the pocket of floor 1 reaches floor 0); the door half without clearing the
-// closed cell (shut answers differ); a stored layer read with the step bit for a flank test (the
-// view of the one-floor air cell); the view's open layer read from the shut one (the door's cells);
-// a stored landing test read with the flank bit (the air landing's view); terrain_passes without
-// its landing arm (the stair landing on air has no route); a closed cell keeping its landing bit
-// (the view's shut landing).
+// on a painted field of a level with a stack link (the level below is level 2, so air refuses a step
+// of a walker that cannot fly) holding a wall, water, tree crowns, a boulder of the decor plane, an
+// air row with one gap, an air cell, a pocket whose only way in is a diagonal between two walls that
+// meet at a corner, and a door off the grid: (1) every cell's two answers in the open mode are the
+// terrain's, and in the shut mode the same except where a barring door meets the box (door_bars_at;
+// Gameplay Fixes BI, a door a bot cannot open is a wall to it); the kind's view (Asker::cells)
+// answers as the cells do, and for_each_step over the view's open layer emits from every cell exactly
+// the steps it emits over the terrain's answers (adjacent_cost's), over its shut layer the steps of
+// the shut answers; (2) "the goal's region is one the start gets to" equals "the solve finds a route
+// or stands on its goal" for a sample naming a start on air, inside terrain, beside the door, start
+// equal to goal, across the air row and the corner pocket; (3) a door's death and a key open the
+// shut route, a snapshot applied puts it back; a snapshot's bytes are equal with and without maps
+// built.
+// Why no pair for a diagonal past an air flank in a level with no stack link: the flank test refuses
+// only what the step test refuses or air (terrain_passes), and an air cell a step may end on is
+// itself a way round the diagonal (two straight steps through it), so it never changes a region; only
+// a flank the step test also refuses (the corner pocket's walls) can.
+// Fails when broken: the regions' walk answering every flank test yes (the corner pocket is reached);
+// the door half without clearing the closed cell (shut answers differ); a stored layer read with the
+// step bit for a flank test (the view of the air cell in a level with no stack link); the view's open
+// layer read from the shut one (the door's cells).
 TEST_F(SemReach, the_maps_steps_and_regions_are_the_route_finders_for_six_kinds)
 {
     const auto paint = [&]() {
-        two_floors();
+        world().below_link = GameWorld::StackLink{2, 0};
         decor_plane();
         wall_row(8, 5, 15);
         for (int x = 20; x <= 24; ++x)
             for (int y = 5; y <= 8; ++y)
-                tile(0, x, y, PIX_WATER1);
+                tile(x, y, PIX_WATER1);
         for (int x = 28; x <= 30; ++x)
             for (int y = 3; y <= 5; ++y)
-                tile(0, x, y, PIX_TREE_M1);
+                tile(x, y, PIX_TREE_M1);
         world().decor.data[static_cast<std::size_t>(12 + world().decor.w * 15)] = DECOR_BOULDER_1;
         world().reach_maps.note_terrain();
-        tile(0, 10, 20, PIX_ZSTAIR_UP);
-        tile(1, 10, 20, PIX_ZSTAIR_DOWN);
-        tile(0, 30, 30, PIX_ZSTAIR_UP);
-        tile(1, 30, 30, PIX_AIR);  // the landing of this stair is air
         for (int x = 0; x < kW; ++x)
             if (x != 18)
-                tile(1, x, 25, PIX_AIR);
-        tile(1, 5, 5, PIX_AIR);
+                tile(x, 25, PIX_AIR);
+        tile(5, 5, PIX_AIR);
         for (int x = 33; x <= 37; ++x) {
-            tile(0, x, 12, PIX_H_WALL1);
-            tile(0, x, 16, PIX_H_WALL1);
+            tile(x, 12, PIX_H_WALL1);
+            tile(x, 16, PIX_H_WALL1);
         }
         wall_column(33, 12, 16);
         wall_column(37, 12, 16);
@@ -444,13 +407,7 @@ TEST_F(SemReach, the_maps_steps_and_regions_are_the_route_finders_for_six_kinds)
         // and the diagonal from it passes between the walls at (16,34) and (17,35).
         const int pocket[][2] = {{15, 34}, {16, 34}, {15, 35}, {17, 35}, {15, 36}, {16, 36}, {17, 36}};
         for (const auto& c : pocket)
-            tile(0, c[0], c[1], PIX_H_WALL1);
-        // An up-stair at (25,36) whose landing on floor 1 is walled on all eight sides.
-        tile(0, 25, 36, PIX_ZSTAIR_UP);
-        for (int x = 24; x <= 26; ++x)
-            for (int y = 35; y <= 37; ++y)
-                if (x != 25 || y != 36)
-                    tile(1, x, y, PIX_H_WALL1);
+            tile(c[0], c[1], PIX_H_WALL1);
     };
     paint();
     walker* door = door_at(178, 150);
@@ -467,7 +424,6 @@ TEST_F(SemReach, the_maps_steps_and_regions_are_the_route_finders_for_six_kinds)
     const Kind kinds[] = {{"a plain walker", 0, 16},       {"a flyer", BIT_FLYING, 16},
                           {"a forest-walker", BIT_FORESTWALK, 16}, {"a swimmer", BIT_SWIMMING, 16},
                           {"an ethereal walker", BIT_ETHEREAL, 16}, {"a 32 px walker", 0, 32}};
-    const bool multifloor = true;
     struct Pair
     {
         const char* name;
@@ -475,22 +431,19 @@ TEST_F(SemReach, the_maps_steps_and_regions_are_the_route_finders_for_six_kinds)
         Cell to;
     };
     const Pair pairs[] = {
-        {"a start on air", {5, 5, 1}, {8, 5, 1}},
-        {"a start inside terrain", {10, 8, 0}, {10, 12, 0}},
-        {"a start beside the door off the grid", {10, 10, 0}, {14, 12, 0}},
-        {"start equal to goal", {3, 3, 0}, {3, 3, 0}},
-        {"a stair landing on air", {25, 30, 0}, {30, 30, 1}},
-        {"across water", {18, 6, 0}, {26, 6, 0}},
-        {"up a stair", {5, 20, 0}, {15, 20, 1}},
-        {"across the air row", {5, 23, 1}, {5, 28, 1}},
-        {"round the trees", {27, 4, 0}, {32, 4, 0}},
-        {"into a walled box", {31, 14, 0}, {35, 14, 0}},
-        {"into the corner pocket", {19, 33, 0}, {16, 35, 0}},
-        {"down the up-stair's link", {25, 36, 1}, {25, 38, 0}},
+        {"a start on air", {5, 5}, {8, 5}},
+        {"a start inside terrain", {10, 8}, {10, 12}},
+        {"a start beside the door off the grid", {10, 10}, {14, 12}},
+        {"start equal to goal", {3, 3}, {3, 3}},
+        {"across water", {18, 6}, {26, 6}},
+        {"across the air row", {5, 23}, {5, 28}},
+        {"round the trees", {27, 4}, {32, 4}},
+        {"into a walled box", {31, 14}, {35, 14}},
+        {"into the corner pocket", {19, 33}, {16, 35}},
     };
-    // The plain walker's answers, worked out from the paint: every pair has a route but the box,
-    // the corner pocket and the walled landing.
-    const bool plain[] = {true, true, true, true, true, true, true, true, true, false, false, false};
+    // The plain walker's answers, worked out from the paint: every pair has a route but the box and
+    // the corner pocket.
+    const bool plain[] = {true, true, true, true, true, true, true, false, false};
     for (const Kind& k : kinds) {
         SCOPED_TRACE(k.name);
         w->stats()->set_bit_flags(BIT_FLYING | BIT_FORESTWALK | BIT_SWIMMING | BIT_ETHEREAL, 0);
@@ -500,45 +453,32 @@ TEST_F(SemReach, the_maps_steps_and_regions_are_the_route_finders_for_six_kinds)
         w->set_sizey(k.size);
         const bool nonflyer = !w->flies();
         const og::reach::CellsView view = og::reach::Asker(*w).cells();
-        std::vector<CellAnswer> shut_answers(static_cast<std::size_t>(2 * kW * kW));
-        std::vector<char> shut_landings(static_cast<std::size_t>(2 * kW * kW), 0);
+        std::vector<CellAnswer> shut_answers(static_cast<std::size_t>(kW * kW));
         int closed = 0;
-        for (int f = 0; f < 2; ++f) {
-            for (int y = 0; y < kW; ++y) {
-                for (int x = 0; x < kW; ++x) {
-                    const Cell c{x, y, f};
-                    CellAnswer terrain;
-                    terrain.step = og::reach::terrain_passes(world(), *w, x * GRID_SIZE, y * GRID_SIZE, f,
-                                                             og::reach::StepTest::Step, multifloor, nonflyer);
-                    terrain.flank = og::reach::terrain_passes(world(), *w, x * GRID_SIZE, y * GRID_SIZE, f,
-                                                              og::reach::StepTest::Flank, multifloor, nonflyer);
-                    ASSERT_EQ(terrain, og::reach::cell_answer(*w, c, Mode::Open)) << cell_name(c);
-                    const bool door_meets = world().door_bars_at(static_cast<short>(x * GRID_SIZE),
-                                                                 static_cast<short>(y * GRID_SIZE), w, f);
-                    const CellAnswer shut = og::reach::cell_answer(*w, c, Mode::Shut);
-                    const CellAnswer want_shut = (terrain.step && door_meets) ? CellAnswer{} : terrain;
-                    ASSERT_EQ(want_shut, shut) << cell_name(c) << " shut";
-                    shut_answers[static_cast<std::size_t>((f * kW + y) * kW + x)] = want_shut;
-                    closed += (terrain.step && door_meets) ? 1 : 0;
-                    ASSERT_EQ(shut.step, view(x * GRID_SIZE, y * GRID_SIZE, f, og::reach::StepTest::Step))
-                        << cell_name(c) << " the view, shut";
-                    ASSERT_EQ(shut.flank, view(x * GRID_SIZE, y * GRID_SIZE, f, og::reach::StepTest::Flank))
-                        << cell_name(c) << " the view, shut";
-                    ASSERT_EQ(terrain.step, view.passes(Mode::Open, x * GRID_SIZE, y * GRID_SIZE, f, og::reach::StepTest::Step))
-                        << cell_name(c) << " the view, open";
-                    ASSERT_EQ(terrain.flank, view.passes(Mode::Open, x * GRID_SIZE, y * GRID_SIZE, f, og::reach::StepTest::Flank))
-                        << cell_name(c) << " the view, open";
-                    // A stair's landing test: the terrain's alone (a landing on air is a link); a
-                    // cell a barring door closes is no landing in the shut layer.
-                    const bool landing = og::reach::terrain_passes(world(), *w, x * GRID_SIZE, y * GRID_SIZE, f,
-                                                                   og::reach::StepTest::Landing, multifloor, nonflyer);
-                    const bool want_landing = landing && !(terrain.step && door_meets);
-                    shut_landings[static_cast<std::size_t>((f * kW + y) * kW + x)] = want_landing ? 1 : 0;
-                    ASSERT_EQ(landing, view.passes(Mode::Open, x * GRID_SIZE, y * GRID_SIZE, f, og::reach::StepTest::Landing))
-                        << cell_name(c) << " the view's landing, open";
-                    ASSERT_EQ(want_landing, view(x * GRID_SIZE, y * GRID_SIZE, f, og::reach::StepTest::Landing))
-                        << cell_name(c) << " the view's landing, shut";
-                }
+        for (int y = 0; y < kW; ++y) {
+            for (int x = 0; x < kW; ++x) {
+                const Cell c{x, y};
+                CellAnswer terrain;
+                terrain.step = og::reach::terrain_passes(world(), *w, x * GRID_SIZE, y * GRID_SIZE,
+                                                         og::reach::StepTest::Step, nonflyer);
+                terrain.flank = og::reach::terrain_passes(world(), *w, x * GRID_SIZE, y * GRID_SIZE,
+                                                          og::reach::StepTest::Flank, nonflyer);
+                ASSERT_EQ(terrain, og::reach::cell_answer(*w, c, Mode::Open)) << cell_name(c);
+                const bool door_meets = world().door_bars_at(static_cast<short>(x * GRID_SIZE),
+                                                             static_cast<short>(y * GRID_SIZE), w);
+                const CellAnswer shut = og::reach::cell_answer(*w, c, Mode::Shut);
+                const CellAnswer want_shut = (terrain.step && door_meets) ? CellAnswer{} : terrain;
+                ASSERT_EQ(want_shut, shut) << cell_name(c) << " shut";
+                shut_answers[static_cast<std::size_t>(y * kW + x)] = want_shut;
+                closed += (terrain.step && door_meets) ? 1 : 0;
+                ASSERT_EQ(shut.step, view(x * GRID_SIZE, y * GRID_SIZE, og::reach::StepTest::Step))
+                    << cell_name(c) << " the view, shut";
+                ASSERT_EQ(shut.flank, view(x * GRID_SIZE, y * GRID_SIZE, og::reach::StepTest::Flank))
+                    << cell_name(c) << " the view, shut";
+                ASSERT_EQ(terrain.step, view.passes(Mode::Open, x * GRID_SIZE, y * GRID_SIZE, og::reach::StepTest::Step))
+                    << cell_name(c) << " the view, open";
+                ASSERT_EQ(terrain.flank, view.passes(Mode::Open, x * GRID_SIZE, y * GRID_SIZE, og::reach::StepTest::Flank))
+                    << cell_name(c) << " the view, open";
             }
         }
         EXPECT_EQ(k.size == 16 ? 4 : 6, closed)
@@ -546,39 +486,34 @@ TEST_F(SemReach, the_maps_steps_and_regions_are_the_route_finders_for_six_kinds)
                "32 px kind the six of (10..12, 9..10), row 8 under the 32 px box being wall";
         // The steps for_each_step emits from every cell: over the terrain's answers (adjacent_cost's
         // own Cells) and over the view's open layer; over the shut answers and the view itself.
-        using Step = std::tuple<int, int, int, og::reach::StepKind>;
-        const auto steps = [&](int x, int y, int f, const auto& cells) {
+        using Step = std::tuple<int, int, og::reach::StepKind>;
+        const auto steps = [&](int x, int y, const auto& cells) {
             std::vector<Step> out;
-            og::reach::for_each_step(world(), x * GRID_SIZE, y * GRID_SIZE, f, multifloor, nonflyer, cells,
-                                     [&out](int ax, int ay, int af, og::reach::StepKind kind) {
-                                         out.emplace_back(ax, ay, af, kind);
+            og::reach::for_each_step(x * GRID_SIZE, y * GRID_SIZE, cells,
+                                     [&out](int ax, int ay, og::reach::StepKind kind) {
+                                         out.emplace_back(ax, ay, kind);
                                      });
             return out;
         };
-        const auto terrain_cells = [&](int px, int py, int pf, og::reach::StepTest test) {
-            return og::reach::terrain_passes(world(), *w, px, py, pf, test, multifloor, nonflyer);
+        const auto terrain_cells = [&](int px, int py, og::reach::StepTest test) {
+            return og::reach::terrain_passes(world(), *w, px, py, test, nonflyer);
         };
-        const auto open_view = [&view](int px, int py, int pf, og::reach::StepTest test) {
-            return view.passes(Mode::Open, px, py, pf, test);
+        const auto open_view = [&view](int px, int py, og::reach::StepTest test) {
+            return view.passes(Mode::Open, px, py, test);
         };
-        const auto shut_cells = [&shut_answers, &shut_landings](int px, int py, int pf, og::reach::StepTest test) {
-            if (px < 0 || py < 0 || pf < 0 || px / GRID_SIZE >= kW || py / GRID_SIZE >= kW || pf >= 2)
+        const auto shut_cells = [&shut_answers](int px, int py, og::reach::StepTest test) {
+            if (px < 0 || py < 0 || px / GRID_SIZE >= kW || py / GRID_SIZE >= kW)
                 return false;
-            const std::size_t i = static_cast<std::size_t>((pf * kW + py / GRID_SIZE) * kW + px / GRID_SIZE);
-            const CellAnswer& a = shut_answers[i];
-            if (test == og::reach::StepTest::Landing)
-                return shut_landings[i] != 0;
+            const CellAnswer& a = shut_answers[static_cast<std::size_t>((py / GRID_SIZE) * kW + px / GRID_SIZE)];
             return test == og::reach::StepTest::Step ? a.step : a.flank;
         };
         std::size_t emitted = 0;
-        for (int f = 0; f < 2; ++f) {
-            for (int y = 0; y < kW; ++y) {
-                for (int x = 0; x < kW; ++x) {
-                    const std::vector<Step> by_terrain = steps(x, y, f, terrain_cells);
-                    ASSERT_EQ(by_terrain, steps(x, y, f, open_view)) << cell_name(Cell{x, y, f}) << " open steps";
-                    ASSERT_EQ(steps(x, y, f, shut_cells), steps(x, y, f, view)) << cell_name(Cell{x, y, f}) << " shut steps";
-                    emitted += by_terrain.size();
-                }
+        for (int y = 0; y < kW; ++y) {
+            for (int x = 0; x < kW; ++x) {
+                const std::vector<Step> by_terrain = steps(x, y, terrain_cells);
+                ASSERT_EQ(by_terrain, steps(x, y, open_view)) << cell_name(Cell{x, y}) << " open steps";
+                ASSERT_EQ(steps(x, y, shut_cells), steps(x, y, view)) << cell_name(Cell{x, y}) << " shut steps";
+                emitted += by_terrain.size();
             }
         }
         EXPECT_GT(emitted, static_cast<std::size_t>(kW * kW)) << "the staging: steps to compare";
@@ -601,8 +536,8 @@ TEST_F(SemReach, the_maps_steps_and_regions_are_the_route_finders_for_six_kinds)
     const Cell gap = pen(2, 30, 6, 34);
     walker* pen_door = door_at(static_cast<short>(gap.x * GRID_SIZE), static_cast<short>(gap.y * GRID_SIZE));
     ASSERT_NE(nullptr, pen_door);
-    const Cell outside{4, 27, 0};
-    const Cell inside{4, 32, 0};
+    const Cell outside{4, 27};
+    const Cell inside{4, 32};
     EXPECT_FALSE(og::reach::reaches(*w, outside, inside, Mode::Shut));
     EXPECT_TRUE(og::reach::reaches(*w, outside, inside, Mode::Open));
     const og::sim::WorldSnapshot alive = og::sim::capture_keyframe_snapshot(world());
@@ -627,27 +562,27 @@ TEST_F(SemReach, the_maps_steps_and_regions_are_the_route_finders_for_six_kinds)
         ASSERT_NE(nullptr, d2);
         ASSERT_NE(nullptr, w2);
         if (ask) {
-            EXPECT_TRUE(og::reach::reaches(*w2, {3, 3, 0}, {14, 12, 0}, Mode::Shut));
+            EXPECT_TRUE(og::reach::reaches(*w2, {3, 3}, {14, 12}, Mode::Shut));
             EXPECT_EQ(2u, world().reach_maps.builds()) << "the staging: a terrain half and a door half built";
         }
         bytes.push_back(og::sim::serialize_snapshot(og::sim::peek_keyframe_snapshot(world())));
     }
     EXPECT_EQ(bytes[0], bytes[1]) << "no map is part of a snapshot";
 
-    // On a level of one floor an air tile answers the two tests apart for a walker that cannot
-    // fly: a step may end on it (the air test of a step is for stacked levels), no diagonal passes
-    // beside it (the flank's air test is on every level); a flyer passes both.
+    // In a level with no stack link an air tile answers the two tests apart for a walker that cannot
+    // fly: a step may end on it (the air test of a step is for a level with a stack link), no
+    // diagonal passes beside it (the flank's air test is on every level); a flyer passes both.
     fresh_world(1);
-    tile(0, 8, 8, PIX_AIR);
+    tile(8, 8, PIX_AIR);
     walker* walker1 = living_at(FAMILY_SOLDIER, 1, 48, 48, 16, 16);
     ASSERT_NE(nullptr, walker1);
-    EXPECT_EQ((CellAnswer{true, false}), og::reach::cell_answer(*walker1, {8, 8, 0}, Mode::Open));
-    EXPECT_EQ((CellAnswer{true, false}), og::reach::cell_answer(*walker1, {8, 8, 0}, Mode::Shut));
+    EXPECT_EQ((CellAnswer{true, false}), og::reach::cell_answer(*walker1, {8, 8}, Mode::Open));
+    EXPECT_EQ((CellAnswer{true, false}), og::reach::cell_answer(*walker1, {8, 8}, Mode::Shut));
     const og::reach::CellsView air_view = og::reach::Asker(*walker1).cells();
-    EXPECT_TRUE(air_view(8 * GRID_SIZE, 8 * GRID_SIZE, 0, og::reach::StepTest::Step)) << "the view reads the step bit";
-    EXPECT_FALSE(air_view(8 * GRID_SIZE, 8 * GRID_SIZE, 0, og::reach::StepTest::Flank)) << "and the flank bit";
+    EXPECT_TRUE(air_view(8 * GRID_SIZE, 8 * GRID_SIZE, og::reach::StepTest::Step)) << "the view reads the step bit";
+    EXPECT_FALSE(air_view(8 * GRID_SIZE, 8 * GRID_SIZE, og::reach::StepTest::Flank)) << "and the flank bit";
     walker1->stats()->set_bit_flags(BIT_FLYING, 1);
-    EXPECT_EQ((CellAnswer{true, true}), og::reach::cell_answer(*walker1, {8, 8, 0}, Mode::Open));
+    EXPECT_EQ((CellAnswer{true, true}), og::reach::cell_answer(*walker1, {8, 8}, Mode::Open));
 }
 
 // The writers of the two counts (reach.h, Maps). Each bumps its count, and a question asked after
@@ -655,8 +590,7 @@ TEST_F(SemReach, the_maps_steps_and_regions_are_the_route_finders_for_six_kinds)
 // moved, taken out (also by its dormant, hidden and ignore states, which file and unfile it), the
 // doors an external clear dropped; a non-door files and unfiles nothing it counts. The world's
 // door count: a door's dead, team and level setters (sim_entity.cpp, statistics). The terrain
-// count: rebind_smoothers, set_floor_count, resize_grid, create_new_grid, delete_grid, a snapshot's
-// grid. The blast's charred grass bumps nothing: it answers as grass for every kind (the named rule
+// count: rebind_smoothers, resize_grid, create_new_grid, delete_grid, a snapshot's grid. The blast's charred grass bumps nothing: it answers as grass for every kind (the named rule
 // in reach.cpp). Setting on.
 // Fails when broken: SimEntity::door_state_written without its bump (the dead/team rows); obmap::add
 // without its door test (the filing row); GameWorld::grid_replaced without note_terrain.
@@ -673,7 +607,7 @@ TEST_F(SemReach, every_writer_of_the_doors_and_the_terrain_bumps_its_count)
     std::uint64_t writes = om.door_writes();
     ASSERT_EQ(1, om.add(door, 160, 160));
     EXPECT_EQ(writes + 1, om.door_writes()) << "filed";
-    EXPECT_EQ((std::vector<Cell>{{10, 10, 0}}), og::reach::closed_cells(*bot, *door));
+    EXPECT_EQ((std::vector<Cell>{{10, 10}}), og::reach::closed_cells(*bot, *door));
     EXPECT_TRUE(om.files_a_door());
     ASSERT_EQ(1, om.remove(door));
     EXPECT_EQ(writes + 2, om.door_writes()) << "taken out";
@@ -692,7 +626,7 @@ TEST_F(SemReach, every_writer_of_the_doors_and_the_terrain_bumps_its_count)
     writes = om.door_writes();
     door->setxy(static_cast<short>(192), static_cast<short>(160));
     EXPECT_EQ(writes + 2, om.door_writes()) << "moved: taken out of its cells and filed in new ones";
-    EXPECT_EQ((std::vector<Cell>{{12, 10, 0}}), og::reach::closed_cells(*bot, *door)) << "the move is seen";
+    EXPECT_EQ((std::vector<Cell>{{12, 10}}), og::reach::closed_cells(*bot, *door)) << "the move is seen";
 
     writes = om.door_writes();
     door->set_dormant(true);
@@ -746,28 +680,24 @@ TEST_F(SemReach, every_writer_of_the_doors_and_the_terrain_bumps_its_count)
     // The terrain writers.
     bot = living_at(FAMILY_SOLDIER, 1, 100, 100, 16, 16);
     ASSERT_NE(nullptr, bot);
-    EXPECT_TRUE(og::reach::cell_answer(*bot, {7, 7, 0}, Mode::Open).step);
-    tile(0, 7, 7, PIX_H_WALL1);  // painted, the count bumped (tile tells the maps)
-    EXPECT_FALSE(og::reach::cell_answer(*bot, {7, 7, 0}, Mode::Open).step) << "a terrain count bump is seen";
-    tile(0, 7, 7, PIX_GRASS1);
+    EXPECT_TRUE(og::reach::cell_answer(*bot, {7, 7}, Mode::Open).step);
+    tile(7, 7, PIX_H_WALL1);  // painted, the count bumped (tile tells the maps)
+    EXPECT_FALSE(og::reach::cell_answer(*bot, {7, 7}, Mode::Open).step) << "a terrain count bump is seen";
+    tile(7, 7, PIX_GRASS1);
     std::uint64_t terrain = maps.terrain_count();
     world().rebind_smoothers();
     EXPECT_EQ(terrain + 1, maps.terrain_count()) << "grids moved in";
-    world().set_floor_count(2);
-    EXPECT_EQ(terrain + 2, maps.terrain_count()) << "a floor added";
-    world().set_floor_count(1);
-    EXPECT_EQ(terrain + 3, maps.terrain_count()) << "a floor dropped";
     const og::sim::WorldSnapshot snap = og::sim::capture_keyframe_snapshot(world());
     world().grid.data[static_cast<std::size_t>(7 + world().grid.w * 7)] = PIX_H_WALL1;  // no writer: the snapshot puts it back
     ASSERT_TRUE(og::sim::apply_snapshot(world(), snap));
-    EXPECT_EQ(terrain + 4, maps.terrain_count()) << "a snapshot's grid";
-    EXPECT_TRUE(og::reach::cell_answer(*bot, {7, 7, 0}, Mode::Open).step) << "the grass the snapshot wrote back stands";
+    EXPECT_EQ(terrain + 2, maps.terrain_count()) << "a snapshot's grid";
+    EXPECT_TRUE(og::reach::cell_answer(*bot, {7, 7}, Mode::Open).step) << "the grass the snapshot wrote back stands";
     world().resize_grid(kW, kW);
-    EXPECT_EQ(terrain + 5, maps.terrain_count()) << "resized";
+    EXPECT_EQ(terrain + 3, maps.terrain_count()) << "resized";
     world().create_new_grid();
-    EXPECT_EQ(terrain + 6, maps.terrain_count()) << "a new grid";
+    EXPECT_EQ(terrain + 4, maps.terrain_count()) << "a new grid";
     world().delete_grid();
-    EXPECT_EQ(terrain + 7, maps.terrain_count()) << "the grid freed";
+    EXPECT_EQ(terrain + 5, maps.terrain_count()) << "the grid freed";
 
     // The charred grass: no writer, and it answers as grass for every kind.
     fresh_world(1);
@@ -783,7 +713,7 @@ TEST_F(SemReach, every_writer_of_the_doors_and_the_terrain_bumps_its_count)
             w->set_sizex(size);
             w->set_sizey(size);
             for (int x = 4; x <= 6; ++x)
-                before.push_back(og::reach::cell_answer(*w, {x, 4, 0}, Mode::Open));
+                before.push_back(og::reach::cell_answer(*w, {x, 4}, Mode::Open));
         }
     }
     terrain = world().reach_maps.terrain_count();  // the fresh world's maps: `maps` names the world fresh_world dropped
@@ -801,10 +731,10 @@ TEST_F(SemReach, every_writer_of_the_doors_and_the_terrain_bumps_its_count)
             for (int x = 4; x <= 6; ++x) {
                 const bool nonflyer = !w->flies();
                 CellAnswer terrain_now;
-                terrain_now.step = og::reach::terrain_passes(world(), *w, x * GRID_SIZE, 4 * GRID_SIZE, 0,
-                                                             og::reach::StepTest::Step, false, nonflyer);
-                terrain_now.flank = og::reach::terrain_passes(world(), *w, x * GRID_SIZE, 4 * GRID_SIZE, 0,
-                                                              og::reach::StepTest::Flank, false, nonflyer);
+                terrain_now.step = og::reach::terrain_passes(world(), *w, x * GRID_SIZE, 4 * GRID_SIZE,
+                                                             og::reach::StepTest::Step, nonflyer);
+                terrain_now.flank = og::reach::terrain_passes(world(), *w, x * GRID_SIZE, 4 * GRID_SIZE,
+                                                              og::reach::StepTest::Flank, nonflyer);
                 after.push_back(terrain_now);
             }
         }
@@ -829,7 +759,7 @@ TEST_F(SemReach, a_door_changed_behind_the_writers_back_stops_the_test_build)
     ASSERT_EQ(1u, og::reach::closed_cells(*bot, *door).size());
     door->setxy(static_cast<short>(224), static_cast<short>(160));
     world().tick_count_ += 1;
-    EXPECT_EQ((std::vector<Cell>{{14, 10, 0}}), og::reach::closed_cells(*bot, *door))
+    EXPECT_EQ((std::vector<Cell>{{14, 10}}), og::reach::closed_cells(*bot, *door))
         << "control: a writer's move survives the check and is seen";
     door->set_xpos(static_cast<short>(288));  // behind the writers' back
     world().tick_count_ += 1;
@@ -1010,19 +940,19 @@ TEST_F(SemReach, a_door_off_the_grid_closes_exactly_the_cells_its_box_meets)
                 if (x * GRID_SIZE + size < kW * GRID_SIZE && y * GRID_SIZE + size < kW * GRID_SIZE &&
                     ::collide(static_cast<short>(x * GRID_SIZE), static_cast<short>(y * GRID_SIZE), size, size,
                               door->xpos(), door->ypos(), door->sizex(), door->sizey()))
-                    want.push_back(Cell{x, y, 0});
+                    want.push_back(Cell{x, y});
         const std::size_t expect = size == 16 ? 4u : 9u;
         EXPECT_EQ(expect, want.size()) << "the staging, worked out from collide's one-pixel shrink";
         const Seen before = seen(w, {door});
         EXPECT_EQ(want, og::reach::closed_cells(*w, *door));
         for (int y = 5; y <= 13; ++y)
             for (int x = 7; x <= 15; ++x)
-                EXPECT_EQ(std::find(want.begin(), want.end(), Cell{x, y, 0}) != want.end(),
-                          world().door_bars_at(static_cast<short>(x * GRID_SIZE), static_cast<short>(y * GRID_SIZE), w, 0))
-                    << cell_name(Cell{x, y, 0});
+                EXPECT_EQ(std::find(want.begin(), want.end(), Cell{x, y}) != want.end(),
+                          world().door_bars_at(static_cast<short>(x * GRID_SIZE), static_cast<short>(y * GRID_SIZE), w))
+                    << cell_name(Cell{x, y});
         for (int px = 140; px <= 200; ++px)
             EXPECT_EQ(::collide(static_cast<short>(px), 150, size, size, 178, 150, 16, 16) != 0,
-                      world().door_bars_at(static_cast<short>(px), 150, w, 0))
+                      world().door_bars_at(static_cast<short>(px), 150, w))
                 << "x " << px;
         EXPECT_TRUE(before == seen(w, {door})) << "nothing drawn, filed, opened, collided or told";
         world().remove_ob(w);
@@ -1059,25 +989,25 @@ TEST_F(SemReach, nothing_is_asked_or_built_with_the_setting_off)
         EXPECT_EQ(!on, og::reach::walks_to(*orc, *foe, Mode::Shut));
         EXPECT_TRUE(og::reach::walks_to(*orc, *foe, Mode::Open));
         EXPECT_EQ(!on, og::reach::shoots_at(*archer, *foe)) << "off: not judged (yes); on: outside the firing box";
-        EXPECT_EQ((Cell{12, 12, 0}), og::reach::start_cell(*orc));
+        EXPECT_EQ((Cell{12, 12}), og::reach::start_cell(*orc));
         EXPECT_EQ(on ? 1u : 0u, og::reach::closed_cells(*orc, *door).size());
-        EXPECT_EQ(!on, og::reach::reaches(*orc, {12, 12, 0}, {12, 5, 0}, Mode::Shut));
-        EXPECT_EQ(on, og::reach::region_of(*orc, {12, 5, 0}, Mode::Shut) >= 0);
+        EXPECT_EQ(!on, og::reach::reaches(*orc, {12, 12}, {12, 5}, Mode::Shut));
+        EXPECT_EQ(on, og::reach::region_of(*orc, {12, 5}, Mode::Shut) >= 0);
         EXPECT_EQ(on, !og::reach::approach_cells(*orc, *foe, Mode::Open).empty());
         Cell near{};
         EXPECT_EQ(on, og::reach::nearest_approach(*orc, *foe, Mode::Open, near));
-        EXPECT_EQ((CellAnswer{}), og::reach::cell_answer(*orc, {10, 12, 0}, Mode::Shut)) << "the pen's wall, either way";
+        EXPECT_EQ((CellAnswer{}), og::reach::cell_answer(*orc, {10, 12}, Mode::Shut)) << "the pen's wall, either way";
         EXPECT_EQ((on ? CellAnswer{} : CellAnswer{true, true}), og::reach::cell_answer(*orc, gap, Mode::Shut))
             << "the door's cell: closed with the setting on, the terrain's grass with it off";
         og::reach::Asker asker(*orc);
         const og::reach::CellsView view = asker.cells();
         EXPECT_EQ(on, view.shut != nullptr);
-        EXPECT_EQ(on, view.passes(Mode::Open, 12 * GRID_SIZE, 5 * GRID_SIZE, 0, og::reach::StepTest::Step))
+        EXPECT_EQ(on, view.passes(Mode::Open, 12 * GRID_SIZE, 5 * GRID_SIZE, og::reach::StepTest::Step))
             << "off: the empty view holds no standing cell";
-        EXPECT_EQ(on ? (std::vector<const walker*>{door, door2}) : std::vector<const walker*>{}, asker.barring_doors(0));
+        EXPECT_EQ(on ? (std::vector<const walker*>{door, door2}) : std::vector<const walker*>{}, asker.barring_doors());
         EXPECT_EQ(on, !asker.regions_touched(*door).empty());
         EXPECT_EQ(on ? (std::vector<const walker*>{door2}) : std::vector<const walker*>{}, asker.doors_touched(*door));
-        const int outside = og::reach::region_of(*orc, {12, 5, 0}, Mode::Shut);
+        const int outside = og::reach::region_of(*orc, {12, 5}, Mode::Shut);
         EXPECT_EQ(on ? (std::vector<const walker*>{door2}) : std::vector<const walker*>{},
                   asker.doors_beside(on ? outside : 0));
         EXPECT_EQ(on ? 2u : 0u, maps.builds()) << "the orc's kind: a terrain half and a door half";
@@ -1116,9 +1046,9 @@ TEST_F(SemReach, with_no_door_nothing_is_door_shut_and_every_route_is_the_classi
         EXPECT_EQ(fixes ? Exit::NoBarringDoor : Exit::NotAsked, og::reach::door_shut_exit(*bot, *foe));
         EXPECT_FALSE(og::reach::door_shut(*bot, *foe));
         EXPECT_FALSE(og::reach::shut_out(*bot));
-        EXPECT_EQ((Cell{5, 5, 0}), og::reach::start_cell(*bot));
+        EXPECT_EQ((Cell{5, 5}), og::reach::start_cell(*bot));
         EXPECT_EQ(0u, world().reach_maps.builds()) << "no map built for these questions";
-        EXPECT_TRUE(og::reach::cell_answer(*bot, {5, 5, 0}, Mode::Shut).step) << "grass stands either way";
+        EXPECT_TRUE(og::reach::cell_answer(*bot, {5, 5}, Mode::Shut).step) << "grass stands either way";
         EXPECT_EQ(fixes ? 1u : 0u, world().reach_maps.builds())
             << "a cell's answer of a kind no door bars: the terrain half alone, no door half";
         bot->set_foe(foe);
@@ -1132,16 +1062,15 @@ TEST_F(SemReach, with_no_door_nothing_is_door_shut_and_every_route_is_the_classi
 // Each exit of door_shut answers "no door keeps it" but the last. Setting on unless
 // said. An orc bot (melee-only) in a pen of walls whose one gap holds an enemy door; its foe
 // outside. Exits: not asked (the setting off; a seat; a tower; a guard), no barring door (the door
-// of its side; its key held), not a fighter (a dead foe; a door), another floor, no region (it
-// stands inside a wall), walks shut (a foe inside the pen), no way open (a foe inside a closed
-// box of walls), the shot (an archer on the pen's floor shooting across water at a foe on an island
-// whose one bridge holds the door), and door-shut.
+// of its side; its key held), not a fighter (a dead foe; a door), no region (it stands inside a
+// wall), walks shut (a foe inside the pen), no way open (a foe inside a closed box of walls), the
+// shot (an archer on the shore shooting across water at a foe on an island whose one bridge holds
+// the door), and door-shut.
 // Fails when broken: door_shut_exit with its NoWayOpen exit removed (the walled foe reads DoorShut).
 TEST_F(SemReach, each_exit_of_door_shut_but_the_last_answers_no_door_keeps_it)
 {
     const auto scene = [&](short fixes, walker*& orc, walker*& foe, walker*& door) {
         fresh_world(fixes);
-        two_floors();
         const Cell gap = pen(10, 10, 14, 14);
         door = door_at(static_cast<short>(gap.x * GRID_SIZE), static_cast<short>(gap.y * GRID_SIZE));
         orc = living_at(FAMILY_ORC, 1, 12 * GRID_SIZE, 12 * GRID_SIZE, 16, 16);
@@ -1175,16 +1104,13 @@ TEST_F(SemReach, each_exit_of_door_shut_but_the_last_answers_no_door_keeps_it)
     EXPECT_EQ(Exit::NotAFighter, og::reach::door_shut_exit(*orc, *foe)) << "a dead foe";
     foe->set_dead(0);
     EXPECT_EQ(Exit::NotAFighter, og::reach::door_shut_exit(*orc, *door)) << "a door is no fighter";
-    foe->set_floor(1);
-    EXPECT_EQ(Exit::OtherFloor, og::reach::door_shut_exit(*orc, *foe)) << "another floor";
-    foe->set_floor(0);
     walker* inside = living_at(FAMILY_SOLDIER, 2, 13 * GRID_SIZE, 13 * GRID_SIZE, 16, 16);
     ASSERT_NE(nullptr, inside);
     EXPECT_EQ(Exit::WalksShut, og::reach::door_shut_exit(*orc, *inside)) << "a foe in the pen";
     world().remove_ob(inside);
     for (int x = 30; x <= 34; ++x) {
-        tile(0, x, 30, PIX_H_WALL1);
-        tile(0, x, 34, PIX_H_WALL1);
+        tile(x, 30, PIX_H_WALL1);
+        tile(x, 34, PIX_H_WALL1);
     }
     wall_column(30, 30, 34);
     wall_column(34, 30, 34);
@@ -1192,9 +1118,9 @@ TEST_F(SemReach, each_exit_of_door_shut_but_the_last_answers_no_door_keeps_it)
     ASSERT_NE(nullptr, boxed);
     EXPECT_EQ(Exit::NoWayOpen, og::reach::door_shut_exit(*orc, *boxed)) << "walls all round: no way even with the doors open";
     world().remove_ob(boxed);
-    tile(0, 12, 12, PIX_H_WALL1);
+    tile(12, 12, PIX_H_WALL1);
     EXPECT_EQ(Exit::NoRegion, og::reach::door_shut_exit(*orc, *foe)) << "it stands inside a wall";
-    tile(0, 12, 12, PIX_GRASS1);
+    tile(12, 12, PIX_GRASS1);
     EXPECT_EQ(Exit::DoorShut, og::reach::door_shut_exit(*orc, *foe));
 
     // The shot: an island ringed by water, its one bridge cell holding the door. An archer on the
@@ -1203,9 +1129,9 @@ TEST_F(SemReach, each_exit_of_door_shut_but_the_last_answers_no_door_keeps_it)
     for (int x = 4; x <= 14; ++x)
         for (int y = 4; y <= 14; ++y)
             if (x == 4 || x == 14 || y == 4 || y == 14 || x == 5 || x == 13 || y == 5 || y == 13)
-                tile(0, x, y, PIX_WATER1);
-    tile(0, 9, 4, PIX_GRASS1);
-    tile(0, 9, 5, PIX_GRASS1);
+                tile(x, y, PIX_WATER1);
+    tile(9, 4, PIX_GRASS1);
+    tile(9, 5, PIX_GRASS1);
     walker* bridge_door = door_at(9 * GRID_SIZE, 4 * GRID_SIZE);
     walker* islander = living_at(FAMILY_SOLDIER, 2, 9 * GRID_SIZE, 9 * GRID_SIZE, 16, 16);
     walker* archer = living_at(FAMILY_ARCHER, 1, 9 * GRID_SIZE, 15 * GRID_SIZE, 16, 16);
@@ -1245,28 +1171,28 @@ TEST_F(SemReach, approach_cells_ring_a_tent_a_big_asker_and_a_two_door_doorway)
         const int lo = size == 16 ? 9 : 8;
         for (int y = lo; y <= 12; ++y)
             for (int x = lo; x <= 12; ++x)
-                want.push_back(Cell{x, y, 0});
+                want.push_back(Cell{x, y});
         EXPECT_EQ(want, og::reach::approach_cells(*w, *tent, Mode::Open));
         Cell nearest{};
         ASSERT_TRUE(og::reach::nearest_approach(*w, *tent, Mode::Open, nearest));
-        EXPECT_EQ((Cell{12, 12, 0}), nearest) << "the corner cell nearest the asker at 25,25";
+        EXPECT_EQ((Cell{12, 12}), nearest) << "the corner cell nearest the asker at 25,25";
         world().remove_ob(w);
     }
     // A tie: the asker at (5,10), the approach cell (9,10) walled, so (9,9) and (9,11) are both
     // five cells off; the first in row order wins.
-    tile(0, 9, 10, PIX_H_WALL1);
+    tile(9, 10, PIX_H_WALL1);
     walker* west = living_at(FAMILY_SOLDIER, 1, 5 * GRID_SIZE, 10 * GRID_SIZE, 16, 16);
     ASSERT_NE(nullptr, west);
     Cell tie{};
     ASSERT_TRUE(og::reach::nearest_approach(*west, *tent, Mode::Open, tie));
-    EXPECT_EQ((Cell{9, 9, 0}), tie);
+    EXPECT_EQ((Cell{9, 9}), tie);
     world().remove_ob(west);
-    tile(0, 9, 10, PIX_GRASS1);
+    tile(9, 10, PIX_GRASS1);
     world().remove_ob(tent);
 
     wall_row(10, 0, kW - 1);
-    tile(0, 10, 10, PIX_GRASS1);
-    tile(0, 11, 10, PIX_GRASS1);
+    tile(10, 10, PIX_GRASS1);
+    tile(11, 10, PIX_GRASS1);
     walker* left = door_at(160, 160);
     walker* right = door_at(176, 160);
     walker* foe = living_at(FAMILY_SOLDIER, 2, 166, 178, 20, 20);
@@ -1274,10 +1200,10 @@ TEST_F(SemReach, approach_cells_ring_a_tent_a_big_asker_and_a_two_door_doorway)
     ASSERT_TRUE(left && right && foe && bot);
     const std::vector<Cell> open = og::reach::approach_cells(*bot, *foe, Mode::Open);
     const std::vector<Cell> shut = og::reach::approach_cells(*bot, *foe, Mode::Shut);
-    EXPECT_NE(open.end(), std::find(open.begin(), open.end(), Cell{10, 10, 0})) << "a door cell, the doors open";
-    EXPECT_NE(open.end(), std::find(open.begin(), open.end(), Cell{11, 10, 0}));
-    EXPECT_EQ(shut.end(), std::find(shut.begin(), shut.end(), Cell{10, 10, 0})) << "closed by its door, shut";
-    EXPECT_EQ(shut.end(), std::find(shut.begin(), shut.end(), Cell{11, 10, 0}));
+    EXPECT_NE(open.end(), std::find(open.begin(), open.end(), Cell{10, 10})) << "a door cell, the doors open";
+    EXPECT_NE(open.end(), std::find(open.begin(), open.end(), Cell{11, 10}));
+    EXPECT_EQ(shut.end(), std::find(shut.begin(), shut.end(), Cell{10, 10})) << "closed by its door, shut";
+    EXPECT_EQ(shut.end(), std::find(shut.begin(), shut.end(), Cell{11, 10}));
     EXPECT_EQ(open.size(), shut.size() + 2u) << "the two door cells and nothing else";
     EXPECT_EQ(14u, open.size())
         << "worked out from collide's shrink: x 9..12 of rows 11..13 (twelve) and the two door cells of row 10";
@@ -1285,7 +1211,7 @@ TEST_F(SemReach, approach_cells_ring_a_tent_a_big_asker_and_a_two_door_doorway)
     EXPECT_FALSE(og::reach::walks_to(*bot, *foe, Mode::Shut));
     Cell nearest{};
     ASSERT_TRUE(og::reach::nearest_approach(*bot, *foe, Mode::Open, nearest));
-    EXPECT_EQ((Cell{10, 10, 0}), nearest) << "the door cell straight below the bot, six cells off";
+    EXPECT_EQ((Cell{10, 10}), nearest) << "the door cell straight below the bot, six cells off";
     EXPECT_FALSE(og::reach::nearest_approach(*bot, *foe, Mode::Shut, nearest)) << "none reached with the doors shut";
 }
 
@@ -1300,20 +1226,20 @@ TEST_F(SemReach, the_start_cell_leaves_a_doors_cell_for_the_cell_the_box_overlap
     walker* door = door_at(160, 160);
     walker* bot = living_at(FAMILY_SOLDIER, 1, 160, 175, 16, 16);
     ASSERT_TRUE(door && bot);
-    EXPECT_EQ((Cell{10, 11, 0}), og::reach::start_cell(*bot))
+    EXPECT_EQ((Cell{10, 11}), og::reach::start_cell(*bot))
         << "its corner 1 px inside the door's cell: the cell below, which its box overlaps 15 rows";
-    EXPECT_LT(og::reach::region_of(*bot, {10, 10, 0}, Mode::Shut), 0) << "the staging: the door's cell is closed";
+    EXPECT_LT(og::reach::region_of(*bot, {10, 10}, Mode::Shut), 0) << "the staging: the door's cell is closed";
     bot->setxy(static_cast<short>(168), static_cast<short>(168));
-    EXPECT_EQ((Cell{11, 10, 0}), og::reach::start_cell(*bot)) << "three standing cells overlapped alike: the first of the scan";
+    EXPECT_EQ((Cell{11, 10}), og::reach::start_cell(*bot)) << "three standing cells overlapped alike: the first of the scan";
     bot->setxy(static_cast<short>(200), static_cast<short>(200));
-    EXPECT_EQ((Cell{12, 12, 0}), og::reach::start_cell(*bot)) << "away from the door: the corner's cell";
-    tile(0, 12, 12, PIX_H_WALL1);
-    EXPECT_EQ((Cell{12, 12, 0}), og::reach::start_cell(*bot)) << "in a wall: the corner's cell";
+    EXPECT_EQ((Cell{12, 12}), og::reach::start_cell(*bot)) << "away from the door: the corner's cell";
+    tile(12, 12, PIX_H_WALL1);
+    EXPECT_EQ((Cell{12, 12}), og::reach::start_cell(*bot)) << "in a wall: the corner's cell";
     EXPECT_LT(og::reach::region_of(*bot, og::reach::start_cell(*bot), Mode::Shut), 0) << "with no region";
-    tile(0, 12, 12, PIX_GRASS1);
+    tile(12, 12, PIX_GRASS1);
     door->set_team_num(1);
     bot->setxy(static_cast<short>(160), static_cast<short>(175));
-    EXPECT_EQ((Cell{10, 10, 0}), og::reach::start_cell(*bot)) << "the door of its side: the corner's cell";
+    EXPECT_EQ((Cell{10, 10}), og::reach::start_cell(*bot)) << "the door of its side: the corner's cell";
 }
 
 // The tick's memo (reach.cpp, walks_to_in): twelve orcs of one kind in one room asking about the
@@ -1350,13 +1276,12 @@ TEST_F(SemReach, twelve_askers_of_one_kind_in_one_room_are_answered_once_a_tick)
 }
 
 // shut_out (reach.cpp): a bot is shut out when some live, awake, visible hostile living or
-// generator on its floor is door-shut for it; cloaked or far makes no difference; a dormant or
-// hidden one, one of its side or on another floor does not count; with no barring door it is not.
+// generator is door-shut for it; cloaked or far makes no difference; a dormant or hidden one or one
+// of its side does not count; with no barring door it is not.
 // An orc bot in a pen whose gap holds an enemy door. Setting on.
 // Fails when broken: shut_out skipping hostiles past 100 px (the far foe does not count).
 TEST_F(SemReach, a_bot_is_shut_out_by_an_enemy_only_a_door_keeps_from_it)
 {
-    two_floors();
     const Cell gap = pen(10, 10, 14, 14);
     walker* door = door_at(static_cast<short>(gap.x * GRID_SIZE), static_cast<short>(gap.y * GRID_SIZE));
     walker* orc = living_at(FAMILY_ORC, 1, 12 * GRID_SIZE, 12 * GRID_SIZE, 16, 16);
@@ -1380,9 +1305,6 @@ TEST_F(SemReach, a_bot_is_shut_out_by_an_enemy_only_a_door_keeps_from_it)
     foe->set_team_num(1);
     EXPECT_FALSE(og::reach::shut_out(*orc)) << "of its side";
     foe->set_team_num(2);
-    foe->set_floor(1);
-    EXPECT_FALSE(og::reach::shut_out(*orc)) << "on another floor";
-    foe->set_floor(0);
     walker* in_pen = living_at(FAMILY_SOLDIER, 2, 13 * GRID_SIZE, 13 * GRID_SIZE, 16, 16);
     ASSERT_NE(nullptr, in_pen);
     EXPECT_TRUE(og::reach::shut_out(*orc)) << "an enemy it gets at changes nothing: some enemy is door-shut";
@@ -1423,14 +1345,14 @@ TEST_F(SemReach, a_walker_holding_no_key_is_asked_as_a_kind_of_its_own)
     EXPECT_FALSE(keyless.walks_to(*foe, Mode::Shut)) << "holding no key it would not walk to its foe";
     EXPECT_TRUE(keyless.walks_to(*foe, Mode::Open));
     EXPECT_EQ(Exit::DoorShut, keyless.door_shut_exit(*foe)) << "only the door keeps the keyless orc from its foe";
-    EXPECT_EQ((std::vector<Cell>{{gap.x, gap.y, 0}}), keyless.closed_cells(*door));
+    EXPECT_EQ((std::vector<Cell>{{gap.x, gap.y}}), keyless.closed_cells(*door));
     EXPECT_EQ(key, orc->keys()) << "asking changed no key";
 }
 
 // The door walk's facts, kept with each door half (reach.cpp, note_touches; Asker::barring_doors,
 // regions_touched, doors_touched, doors_beside). A wall band three cells deep (rows 10 to 12) across
-// the field; at column 20 a doorway two doors deep with no floor between them (door A in row 10,
-// door B in row 11, row 12 open); at column 30 a doorway with floor between (door C in row 10, the
+// the field; at column 20 a doorway two doors deep with no ground between them (door A in row 10,
+// door B in row 11, row 12 open); at column 30 a doorway with ground between (door C in row 10, the
 // cell of row 11 open, door D in row 12); two doors on one spot north of the band at (8,5), E and
 // F; a door of the bot's side at (25,5), G. A 16 px orc bot north of the band. Each barring door
 // closes its own cell. North of the band is region N, south of it S, the cell (30,11) between C
@@ -1440,17 +1362,17 @@ TEST_F(SemReach, a_walker_holding_no_key_is_asked_as_a_kind_of_its_own)
 // Fails when broken: note_touches reading the closed cell's own region instead of its
 // 4-neighbours' (no region is touched); only the closed cells themselves compared between doors (A
 // and B do not touch); only the 4-neighbours compared (E and F do not touch); the per-region list
-// left empty; barring_doors not asking the floor (floor 1 lists the doors of floor 0).
+// left empty.
 TEST_F(SemReach, the_door_half_keeps_the_regions_and_the_doors_each_barring_door_touches)
 {
     for (int y = 10; y <= 12; ++y)
         wall_row(y, 0, kW - 1);
-    tile(0, 20, 10, PIX_GRASS1);
-    tile(0, 20, 11, PIX_GRASS1);
-    tile(0, 20, 12, PIX_GRASS1);
-    tile(0, 30, 10, PIX_GRASS1);
-    tile(0, 30, 11, PIX_GRASS1);
-    tile(0, 30, 12, PIX_GRASS1);
+    tile(20, 10, PIX_GRASS1);
+    tile(20, 11, PIX_GRASS1);
+    tile(20, 12, PIX_GRASS1);
+    tile(30, 10, PIX_GRASS1);
+    tile(30, 11, PIX_GRASS1);
+    tile(30, 12, PIX_GRASS1);
     walker* a = door_at(20 * GRID_SIZE, 10 * GRID_SIZE);
     walker* b = door_at(20 * GRID_SIZE, 11 * GRID_SIZE);
     walker* c = door_at(30 * GRID_SIZE, 10 * GRID_SIZE);
@@ -1462,17 +1384,16 @@ TEST_F(SemReach, the_door_half_keeps_the_regions_and_the_doors_each_barring_door
     ASSERT_TRUE(a && b && c && d && e && f && g && orc);
     using Doors = std::vector<const walker*>;
     og::reach::Asker asker(*orc);
-    const int n = asker.region_of({5, 5, 0}, Mode::Shut);
-    const int s = asker.region_of({5, 15, 0}, Mode::Shut);
-    const int m = asker.region_of({30, 11, 0}, Mode::Shut);
+    const int n = asker.region_of({5, 5}, Mode::Shut);
+    const int s = asker.region_of({5, 15}, Mode::Shut);
+    const int m = asker.region_of({30, 11}, Mode::Shut);
     ASSERT_GE(n, 0);
     ASSERT_GE(s, 0);
     ASSERT_GE(m, 0);
     ASSERT_NE(n, s) << "the staging: the doors part the field";
     ASSERT_NE(n, m);
     ASSERT_NE(m, s);
-    EXPECT_EQ((Doors{a, b, c, d, e, f}), asker.barring_doors(0)) << "the world's order; G is of the orc's side";
-    EXPECT_EQ(Doors{}, asker.barring_doors(1)) << "no door is filed on floor 1";
+    EXPECT_EQ((Doors{a, b, c, d, e, f}), asker.barring_doors()) << "the world's order; G is of the orc's side";
     const auto sorted = [](std::vector<int> v) {
         std::sort(v.begin(), v.end());
         return v;
@@ -1484,9 +1405,9 @@ TEST_F(SemReach, the_door_half_keeps_the_regions_and_the_doors_each_barring_door
     EXPECT_EQ(std::vector<int>{n}, asker.regions_touched(*e));
     EXPECT_EQ(std::vector<int>{n}, asker.regions_touched(*f));
     EXPECT_TRUE(asker.regions_touched(*g).empty()) << "a door of its side bars nothing";
-    EXPECT_EQ(Doors{b}, asker.doors_touched(*a)) << "two doors in a row, no floor between";
+    EXPECT_EQ(Doors{b}, asker.doors_touched(*a)) << "two doors in a row, no ground between";
     EXPECT_EQ(Doors{a}, asker.doors_touched(*b));
-    EXPECT_EQ(Doors{}, asker.doors_touched(*c)) << "floor between C and D";
+    EXPECT_EQ(Doors{}, asker.doors_touched(*c)) << "ground between C and D";
     EXPECT_EQ(Doors{}, asker.doors_touched(*d));
     EXPECT_EQ(Doors{f}, asker.doors_touched(*e)) << "two doors closing the same cell";
     EXPECT_EQ(Doors{e}, asker.doors_touched(*f));
@@ -1521,13 +1442,13 @@ TEST_F(SemReach, an_asker_is_resolved_once_and_resolved_again_when_what_it_read_
     for (walker* foe : foes)
         EXPECT_EQ(Exit::DoorShut, asker.door_shut_exit(*foe));
     EXPECT_TRUE(asker.shut_out());
-    EXPECT_EQ((Cell{12, 12, 0}), asker.start_cell());
+    EXPECT_EQ((Cell{12, 12}), asker.start_cell());
     EXPECT_EQ(before + 1, maps.resolutions()) << "fourteen questions of one Asker, one resolution";
     EXPECT_EQ(Exit::DoorShut, og::reach::door_shut_exit(*orc, *foes[0]));
     EXPECT_EQ(before + 2, maps.resolutions()) << "a free question is one resolution";
 
     orc->setxy(static_cast<short>(12 * GRID_SIZE), static_cast<short>(5 * GRID_SIZE));
-    EXPECT_EQ((Cell{12, 5, 0}), asker.start_cell()) << "the walker moved out of the pen";
+    EXPECT_EQ((Cell{12, 5}), asker.start_cell()) << "the walker moved out of the pen";
     EXPECT_EQ(Exit::WalksShut, asker.door_shut_exit(*foes[0]));
     EXPECT_EQ(before + 3, maps.resolutions());
     orc->setxy(static_cast<short>(12 * GRID_SIZE), static_cast<short>(12 * GRID_SIZE));
@@ -1558,7 +1479,7 @@ protected:
     {
         std::vector<Cell> out;
         for (PathState s : w->path_to_foe)
-            out.push_back(Cell{GET_STATE_X(s) / GRID_SIZE, GET_STATE_Y(s) / GRID_SIZE, GET_STATE_FLOOR(s)});
+            out.push_back(Cell{GET_STATE_X(s) / GRID_SIZE, GET_STATE_Y(s) / GRID_SIZE});
         return out;
     }
     static bool holds(const std::vector<Cell>& route, Cell c)
@@ -1579,7 +1500,7 @@ protected:
         wall_row(y, 0, 35);
         std::vector<walker*> doors;
         for (int x : door_cells) {
-            tile(0, x, y, PIX_GRASS1);
+            tile(x, y, PIX_GRASS1);
             doors.push_back(door_at(static_cast<short>(x * GRID_SIZE), static_cast<short>(y * GRID_SIZE)));
         }
         return doors;
@@ -1625,16 +1546,16 @@ protected:
             ASSERT_NE(nullptr, living_at(FAMILY_ORC, 1, static_cast<short>((30 + k % 10) * GRID_SIZE),
                                          static_cast<short>((k / 10) * GRID_SIZE), 16, 16));
     }
-    // A wall ring of PIX_H_WALL1 round the interior [x0..x1] x [y0..y1] (cells), on floor 0.
+    // A wall ring of PIX_H_WALL1 round the interior [x0..x1] x [y0..y1] (cells).
     void room(int x0, int y0, int x1, int y1)
     {
         for (int x = x0 - 1; x <= x1 + 1; ++x) {
-            tile(0, x, y0 - 1, PIX_H_WALL1);
-            tile(0, x, y1 + 1, PIX_H_WALL1);
+            tile(x, y0 - 1, PIX_H_WALL1);
+            tile(x, y1 + 1, PIX_H_WALL1);
         }
         for (int y = y0 - 1; y <= y1 + 1; ++y) {
-            tile(0, x0 - 1, y, PIX_H_WALL1);
-            tile(0, x1 + 1, y, PIX_H_WALL1);
+            tile(x0 - 1, y, PIX_H_WALL1);
+            tile(x1 + 1, y, PIX_H_WALL1);
         }
     }
     // A bot of a real family and its own box for a played scene, ready to act (walking, not busy).
@@ -1669,7 +1590,7 @@ protected:
     walker* keyed_room(walker*& soldier)
     {
         room(16, 8, 26, 15);
-        tile(0, 21, 16, PIX_GRASS1);
+        tile(21, 16, PIX_GRASS1);
         soldier = living_at(FAMILY_SOLDIER, 2, 19 * GRID_SIZE, 14 * GRID_SIZE, 16, 16);
         return door_at(21 * GRID_SIZE, 16 * GRID_SIZE);
     }
@@ -1694,7 +1615,7 @@ protected:
     {
         DoorRoom r;
         room(16, 8, 29, 15);
-        tile(0, 25, 16, PIX_GRASS1);
+        tile(25, 16, PIX_GRASS1);
         r.door = door_at(400, 256, 2, 3);
         for (short y : {short{160}, short{192}, short{224}})
             for (short x : {short{368}, short{400}, short{432}, short{464}})
@@ -1776,8 +1697,8 @@ TEST_F(SemBotReach, the_route_goes_round_a_door_fence_and_never_through_it)
         bot->find_path_to_foe();
         const std::vector<Cell> route = route_of(bot);
         ASSERT_FALSE(route.empty()) << "the staging: a route on both settings";
-        EXPECT_EQ((Cell{20, 14, 0}), route.front());
-        EXPECT_EQ((Cell{20, 26, 0}), route.back()) << text(route);
+        EXPECT_EQ((Cell{20, 14}), route.front());
+        EXPECT_EQ((Cell{20, 26}), route.back()) << text(route);
         int through_doors = 0;
         int through_gap = 0;
         for (const Cell& c : route) {
@@ -1811,17 +1732,17 @@ TEST_F(SemBotReach, a_diagonal_past_a_doors_corner_is_not_planned)
         walker* foe = living_at(FAMILY_SOLDIER, 2, 11 * GRID_SIZE, 11 * GRID_SIZE, 16, 16);
         ASSERT_TRUE(door && bot && foe);
         if (fixes) {
-            ASSERT_FALSE(og::reach::cell_answer(*bot, {11, 10, 0}, Mode::Shut).flank) << "the staging: the door's cell is closed";
-            ASSERT_TRUE(og::reach::cell_answer(*bot, {10, 11, 0}, Mode::Shut).flank) << "the staging: the other flank stands";
-            ASSERT_TRUE(og::reach::cell_answer(*bot, {11, 11, 0}, Mode::Shut).step) << "the staging: the foe's cell stands";
+            ASSERT_FALSE(og::reach::cell_answer(*bot, {11, 10}, Mode::Shut).flank) << "the staging: the door's cell is closed";
+            ASSERT_TRUE(og::reach::cell_answer(*bot, {10, 11}, Mode::Shut).flank) << "the staging: the other flank stands";
+            ASSERT_TRUE(og::reach::cell_answer(*bot, {11, 11}, Mode::Shut).step) << "the staging: the foe's cell stands";
         }
         bot->set_foe(foe);
         bot->find_path_to_foe();
         const std::vector<Cell> route = route_of(bot);
         if (fixes) {
-            EXPECT_EQ((std::vector<Cell>{{10, 10, 0}, {10, 11, 0}, {11, 11, 0}}), route) << text(route);
+            EXPECT_EQ((std::vector<Cell>{{10, 10}, {10, 11}, {11, 11}}), route) << text(route);
         } else {
-            EXPECT_EQ((std::vector<Cell>{{10, 10, 0}, {11, 11, 0}}), route) << text(route);
+            EXPECT_EQ((std::vector<Cell>{{10, 10}, {11, 11}}), route) << text(route);
         }
     }
 }
@@ -1851,17 +1772,17 @@ TEST_F(SemBotReach, a_bot_under_a_door_is_routed_away_from_it_and_not_through_it
         bot->find_path_to_foe();
         const std::vector<Cell> route = route_of(bot);
         ASSERT_GE(route.size(), 2u) << text(route);
-        EXPECT_EQ((Cell{20, 4, 0}), route.back()) << text(route);
+        EXPECT_EQ((Cell{20, 4}), route.back()) << text(route);
         if (fixes) {
-            EXPECT_EQ((Cell{20, 11, 0}), route.front()) << "the cell its box overlaps most: " << text(route);
-            EXPECT_FALSE(holds(route, {20, 10, 0})) << "never the door's cell: " << text(route);
+            EXPECT_EQ((Cell{20, 11}), route.front()) << "the cell its box overlaps most: " << text(route);
+            EXPECT_FALSE(holds(route, {20, 10})) << "never the door's cell: " << text(route);
             int through_gap = 0;
             for (const Cell& c : route)
                 through_gap += (c.y == 10 && c.x >= 36) ? 1 : 0;
             EXPECT_EQ(1, through_gap) << text(route);
         } else {
-            EXPECT_EQ((Cell{20, 10, 0}), route[0]) << "classic: from its corner's cell, the door's";
-            EXPECT_EQ((Cell{20, 9, 0}), route[1]) << "classic: straight up through the door";
+            EXPECT_EQ((Cell{20, 10}), route[0]) << "classic: from its corner's cell, the door's";
+            EXPECT_EQ((Cell{20, 9}), route[1]) << "classic: straight up through the door";
         }
     }
 }
@@ -1888,7 +1809,7 @@ TEST_F(SemBotReach, a_route_to_a_point_goes_round_a_door)
         bot->find_path_to_point(20 * GRID_SIZE, 26 * GRID_SIZE);
         const std::vector<Cell> route = route_of(bot);
         ASSERT_FALSE(route.empty()) << "the staging: a route on both settings";
-        EXPECT_EQ((Cell{20, 26, 0}), route.back()) << text(route);
+        EXPECT_EQ((Cell{20, 26}), route.back()) << text(route);
         int through_doors = 0;
         int through_gap = 0;
         for (const Cell& c : route) {
@@ -1910,17 +1831,17 @@ TEST_F(SemBotReach, a_route_to_a_point_goes_round_a_door)
         bot->find_path_to_point(20 * GRID_SIZE, 4 * GRID_SIZE);
         const std::vector<Cell> route = route_of(bot);
         ASSERT_GE(route.size(), 2u) << text(route);
-        EXPECT_EQ((Cell{20, 4, 0}), route.back()) << text(route);
+        EXPECT_EQ((Cell{20, 4}), route.back()) << text(route);
         if (fixes) {
-            EXPECT_EQ((Cell{20, 11, 0}), route.front()) << "the cell its box overlaps most: " << text(route);
-            EXPECT_FALSE(holds(route, {20, 10, 0})) << "never the door's cell: " << text(route);
+            EXPECT_EQ((Cell{20, 11}), route.front()) << "the cell its box overlaps most: " << text(route);
+            EXPECT_FALSE(holds(route, {20, 10})) << "never the door's cell: " << text(route);
             int through_gap = 0;
             for (const Cell& c : route)
                 through_gap += (c.y == 10 && c.x >= 36) ? 1 : 0;
             EXPECT_EQ(1, through_gap) << "row 10 crossed once, in the gap: " << text(route);
         } else {
-            EXPECT_EQ((Cell{20, 10, 0}), route[0]) << "classic: from its corner's cell, the door's";
-            EXPECT_EQ((Cell{20, 9, 0}), route[1]) << "classic: straight up through the door";
+            EXPECT_EQ((Cell{20, 10}), route[0]) << "classic: from its corner's cell, the door's";
+            EXPECT_EQ((Cell{20, 9}), route[1]) << "classic: straight up through the door";
         }
     }
 }
@@ -1943,7 +1864,7 @@ TEST_F(SemBotReach, a_search_that_must_fail_is_not_run)
         walker* foe = living_at(FAMILY_SOLDIER, 2, 12 * GRID_SIZE, 5 * GRID_SIZE, 16, 16);
         ASSERT_TRUE(door && bot && foe);
         bot->set_foe(foe);
-        const og::reach::RoutePlan plan = og::reach::plan_route(*bot, Cell{12, 5, 0}, foe);
+        const og::reach::RoutePlan plan = og::reach::plan_route(*bot, Cell{12, 5}, foe);
         EXPECT_EQ(fixes != 0, plan.judged);
         bot->find_path_to_foe();
         if (!fixes) {
@@ -1956,14 +1877,14 @@ TEST_F(SemBotReach, a_search_that_must_fail_is_not_run)
         float cost = 0.0f;
         const auto state = [](Cell c) {
             return reinterpret_cast<PathState>(static_cast<intptr_t>(
-                static_cast<intptr_t>(c.floor) * FLOOR_STRIDE + c.y * MAP_WIDTH + c.x));
+                c.y * MAP_WIDTH + c.x));
         };
         ensure_pathfinding_state(*current_game)->solve_for(bot, state(plan.start), state(plan.goal), path, cost, &plan.cells);
         EXPECT_TRUE(path.empty()) << "the solve on the plan's cells could only fail";
-        tile(0, 12, 12, PIX_H_WALL1);
+        tile(12, 12, PIX_H_WALL1);
         ASSERT_LT(og::reach::region_of(*bot, og::reach::start_cell(*bot), Mode::Shut), 0)
             << "the staging: the orc stands inside a wall, its start cell has no region";
-        const og::reach::RoutePlan walled = og::reach::plan_route(*bot, Cell{12, 5, 0}, foe);
+        const og::reach::RoutePlan walled = og::reach::plan_route(*bot, Cell{12, 5}, foe);
         EXPECT_TRUE(walled.judged);
         EXPECT_TRUE(walled.run) << "a start cell with no region: the search runs";
         bot->find_path_to_foe();
@@ -1993,29 +1914,29 @@ TEST_F(SemBotReach, a_foe_whose_cell_a_door_closes_is_routed_to_from_beside_it)
         walker* bot = bot_at(21 * GRID_SIZE, 20 * GRID_SIZE);
         ASSERT_TRUE(door && foe && bot);
         if (fixes) {
-            ASSERT_LT(og::reach::region_of(*bot, {21, 10, 0}, Mode::Shut), 0) << "the staging: the foe's cell is closed";
-            ASSERT_GE(og::reach::region_of(*bot, {21, 10, 0}, Mode::Open), 0) << "the staging: by the door alone";
+            ASSERT_LT(og::reach::region_of(*bot, {21, 10}, Mode::Shut), 0) << "the staging: the foe's cell is closed";
+            ASSERT_GE(og::reach::region_of(*bot, {21, 10}, Mode::Open), 0) << "the staging: by the door alone";
         }
         bot->set_foe(foe);
         bot->find_path_to_foe();
         const std::vector<Cell> route = route_of(bot);
         ASSERT_FALSE(route.empty()) << "a route on both settings";
-        EXPECT_EQ(fixes ? (Cell{21, 11, 0}) : (Cell{21, 10, 0}), route.back()) << text(route);
-        EXPECT_FALSE(fixes && (holds(route, {20, 10, 0}) || holds(route, {21, 10, 0}))) << text(route);
+        EXPECT_EQ(fixes ? (Cell{21, 11}) : (Cell{21, 10}), route.back()) << text(route);
+        EXPECT_FALSE(fixes && (holds(route, {20, 10}) || holds(route, {21, 10}))) << text(route);
 
         SCOPED_TRACE("the orc inside a wall cell");
-        tile(0, 21, 20, PIX_H_WALL1);
+        tile(21, 20, PIX_H_WALL1);
         bot->find_path_to_foe();
         if (!fixes) {
             ASSERT_FALSE(bot->path_to_foe.empty()) << "classic: a route from the wall cell";
-            EXPECT_EQ((Cell{21, 10, 0}), route_of(bot).back()) << text(route_of(bot));
+            EXPECT_EQ((Cell{21, 10}), route_of(bot).back()) << text(route_of(bot));
             continue;
         }
         ASSERT_LT(og::reach::region_of(*bot, og::reach::start_cell(*bot), Mode::Shut), 0)
             << "the staging: the orc stands inside a wall, its start cell has no region";
-        const og::reach::RoutePlan walled = og::reach::plan_route(*bot, Cell{21, 10, 0}, foe);
+        const og::reach::RoutePlan walled = og::reach::plan_route(*bot, Cell{21, 10}, foe);
         EXPECT_TRUE(walled.judged);
-        EXPECT_EQ((Cell{21, 10, 0}), walled.goal) << "from a start cell with no region the goal is not moved";
+        EXPECT_EQ((Cell{21, 10}), walled.goal) << "from a start cell with no region the goal is not moved";
         EXPECT_TRUE(walled.run) << "and the search runs";
         EXPECT_TRUE(bot->path_to_foe.empty()) << "and finds no route into the closed cell: " << text(route_of(bot));
     }
@@ -2040,7 +1961,7 @@ TEST_F(SemBotReach, a_bot_whose_foe_is_a_door_is_routed_into_that_door_and_no_ot
         SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
         fresh_world(fixes);
         wall_row(25, 0, 39);
-        tile(0, 20, 25, PIX_GRASS1);
+        tile(20, 25, PIX_GRASS1);
         walker* door_a = door_at(20 * GRID_SIZE, 25 * GRID_SIZE);
         const std::vector<walker*> fence = door_fence(15, {20});
         walker* door_b = fence[0];
@@ -2050,15 +1971,15 @@ TEST_F(SemBotReach, a_bot_whose_foe_is_a_door_is_routed_into_that_door_and_no_ot
         bot->find_path_to_foe();
         const std::vector<Cell> route = route_of(bot);
         ASSERT_FALSE(route.empty()) << "a route on both settings";
-        EXPECT_EQ((Cell{20, 25, 0}), route.back()) << "the route ends in door A: " << text(route);
+        EXPECT_EQ((Cell{20, 25}), route.back()) << "the route ends in door A: " << text(route);
         if (fixes) {
-            EXPECT_FALSE(holds(route, {20, 15, 0})) << "never through door B: " << text(route);
+            EXPECT_FALSE(holds(route, {20, 15})) << "never through door B: " << text(route);
             int through_gap = 0;
             for (const Cell& c : route)
                 through_gap += (c.y == 15 && c.x >= 36) ? 1 : 0;
             EXPECT_EQ(1, through_gap) << text(route);
         } else {
-            EXPECT_TRUE(holds(route, {20, 15, 0})) << "classic: through door B: " << text(route);
+            EXPECT_TRUE(holds(route, {20, 15})) << "classic: through door B: " << text(route);
         }
     }
     for (short fixes : {short{0}, short{1}}) {
@@ -2070,13 +1991,13 @@ TEST_F(SemBotReach, a_bot_whose_foe_is_a_door_is_routed_into_that_door_and_no_ot
         walker* bot = bot_at(12 * GRID_SIZE, 12 * GRID_SIZE);
         ASSERT_TRUE(door_a && door_b && bot);
         bot->set_foe(door_a);
-        const og::reach::RoutePlan plan = og::reach::plan_route(*bot, Cell{12, 4, 0}, door_a);
+        const og::reach::RoutePlan plan = og::reach::plan_route(*bot, Cell{12, 4}, door_a);
         EXPECT_EQ(fixes != 0, plan.judged);
         bot->find_path_to_foe();
         if (!fixes) {
             ASSERT_FALSE(bot->path_to_foe.empty()) << "classic: a route through door B";
-            EXPECT_TRUE(holds(route_of(bot), {12, 10, 0})) << text(route_of(bot));
-            EXPECT_EQ((Cell{12, 4, 0}), route_of(bot).back()) << text(route_of(bot));
+            EXPECT_TRUE(holds(route_of(bot), {12, 10})) << text(route_of(bot));
+            EXPECT_EQ((Cell{12, 4}), route_of(bot).back()) << text(route_of(bot));
             continue;
         }
         ASSERT_GE(og::reach::region_of(*bot, og::reach::start_cell(*bot), Mode::Shut), 0)
@@ -2088,52 +2009,10 @@ TEST_F(SemBotReach, a_bot_whose_foe_is_a_door_is_routed_into_that_door_and_no_ot
         float cost = 0.0f;
         const auto state = [](Cell c) {
             return reinterpret_cast<PathState>(static_cast<intptr_t>(
-                static_cast<intptr_t>(c.floor) * FLOOR_STRIDE + c.y * MAP_WIDTH + c.x));
+                c.y * MAP_WIDTH + c.x));
         };
         ensure_pathfinding_state(*current_game)->solve_for(bot, state(plan.start), state(plan.goal), path, cost, &plan.cells);
         EXPECT_TRUE(path.empty()) << "the solve on the plan's cells could only fail";
-    }
-}
-
-// The stair's landing (for_each_step's landing test, the shut layer). Two floors; an up-stair at
-// cell (10,20) of floor 0 whose landing on floor 1 holds an enemy door; the orc on floor 0 at
-// (5,20), its foe on floor 1 at (15,20). Setting on: a landing the door closes is no link: the orc
-// does not walk to its foe with the doors shut (it does with them open), its route is empty, and the
-// solve on the plan's cells, run anyway, plans no hop either. Setting off: the classic route climbs
-// the stair.
-// Fails when broken: for_each_step asking the stair's landing the terrain's test instead of its
-// Cells (the shut layer links the stair: the orc walks to its foe).
-TEST_F(SemBotReach, a_stair_whose_landing_a_door_closes_is_no_way_up)
-{
-    for (short fixes : {short{0}, short{1}}) {
-        SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
-        fresh_world(fixes);
-        two_floors();
-        tile(0, 10, 20, PIX_ZSTAIR_UP);
-        tile(1, 10, 20, PIX_ZSTAIR_DOWN);
-        walker* door = door_at(10 * GRID_SIZE, 20 * GRID_SIZE, kDoorTeam, 1, 1);
-        walker* bot = bot_at(5 * GRID_SIZE, 20 * GRID_SIZE);
-        walker* foe = living_at(FAMILY_SOLDIER, 2, 15 * GRID_SIZE, 20 * GRID_SIZE, 16, 16, 1);
-        ASSERT_TRUE(door && bot && foe);
-        bot->set_foe(foe);
-        bot->find_path_to_foe();
-        if (!fixes) {
-            EXPECT_TRUE(holds(route_of(bot), {10, 20, 1})) << "classic: up the stair: " << text(route_of(bot));
-            continue;
-        }
-        EXPECT_FALSE(og::reach::walks_to(*bot, *foe, Mode::Shut)) << "the landing the door closes is no link";
-        EXPECT_TRUE(og::reach::walks_to(*bot, *foe, Mode::Open)) << "with every door open the stair leads up";
-        EXPECT_TRUE(bot->path_to_foe.empty()) << text(route_of(bot));
-        const og::reach::RoutePlan plan = og::reach::plan_route(*bot, Cell{15, 20, 1}, foe);
-        ASSERT_TRUE(plan.judged);
-        std::vector<PathState> path;
-        float cost = 0.0f;
-        const auto state = [](Cell c) {
-            return reinterpret_cast<PathState>(static_cast<intptr_t>(
-                static_cast<intptr_t>(c.floor) * FLOOR_STRIDE + c.y * MAP_WIDTH + c.x));
-        };
-        ensure_pathfinding_state(*current_game)->solve_for(bot, state(plan.start), state(plan.goal), path, cost, &plan.cells);
-        EXPECT_TRUE(path.empty()) << "the route plans no hop onto the closed landing";
     }
 }
 
@@ -2186,32 +2065,32 @@ TEST_F(SemBotReach, the_straight_walk_takes_no_step_into_a_door_it_cannot_open)
     }
 }
 
-// The straight walk adds no air test (it keeps its terrain test and adds the door term alone). Two
-// floors and no door; the orc's diagonal step from (320,320) toward (420,220) sets its box corner in
-// the cell (20,19) of floor 0 and its box's right column over (21,19): both cells are air, so an
-// air test of the step's own cell (the route finder's, which reads the cell of the pixel it is
-// given) and one of any cell the box covers both see air. On both settings, to the foe and to the
-// point, the walk asks for the classic diagonal step onto it (read off enddir as in the test above;
-// the route finder's step test refuses the step's cell to a walker that cannot fly, asserted with
-// the setting on).
+// The straight walk adds no air test (it keeps its terrain test and adds the door term alone). A
+// level with a stack link (the level below is level 2) and no door; the orc's diagonal step from
+// (320,320) toward (420,220) sets its box corner in the cell (20,19) and its box's right column over
+// (21,19): both cells are air, so an air test of the step's own cell (the route finder's, which
+// reads the cell of the pixel it is given) and one of any cell the box covers both see air. On both
+// settings, to the foe and to the point, the walk asks for the classic diagonal step onto it (read
+// off enddir as in the test above; the route finder's step test refuses the step's cell to a walker
+// that cannot fly, asserted with the setting on).
 // Fails when broken: step_refused asking the route finder's air test of the step's cell (the air
 // refuses the step with the setting on).
-TEST_F(SemBotReach, on_a_level_with_floors_and_no_door_the_straight_walk_steps_onto_air_as_before)
+TEST_F(SemBotReach, in_a_linked_level_with_no_door_the_straight_walk_steps_onto_air_as_before)
 {
     for (short fixes : {short{0}, short{1}}) {
         for (int to_point = 0; to_point < 2; ++to_point) {
             SCOPED_TRACE(std::string(fixes ? "Gameplay Fixes on, " : "Gameplay Fixes off, ") +
                          (to_point ? "to a point" : "to the foe"));
             fresh_world(fixes);
-            two_floors();
-            tile(0, 20, 19, PIX_AIR);
-            tile(0, 21, 19, PIX_AIR);
+            world().below_link = GameWorld::StackLink{2, 0};
+            tile(20, 19, PIX_AIR);
+            tile(21, 19, PIX_AIR);
             walker* bot = bot_at(320, 320);
             walker* foe = living_at(FAMILY_SOLDIER, 2, 420, 220, 16, 16);
             ASSERT_TRUE(bot && foe);
             const float s = bot->stepsize();
-            const Cell stepped{static_cast<int>(320 + s) / GRID_SIZE, static_cast<int>(320 - s) / GRID_SIZE, 0};
-            ASSERT_EQ((Cell{20, 19, 0}), stepped) << "the staging: the diagonal step's corner lies in an air cell";
+            const Cell stepped{static_cast<int>(320 + s) / GRID_SIZE, static_cast<int>(320 - s) / GRID_SIZE};
+            ASSERT_EQ((Cell{20, 19}), stepped) << "the staging: the diagonal step's corner lies in an air cell";
             ASSERT_TRUE(world().query_grid_passable(320 + s, 320 - s, bot)) << "the staging: the terrain passes air";
             if (fixes) {
                 ASSERT_FALSE(og::reach::cell_answer(*bot, stepped, Mode::Shut).step)
@@ -2305,7 +2184,7 @@ TEST_F(SemBotReach, a_tower_and_a_guard_at_its_post_are_bots_to_this_rule)
         tower->find_path_to_foe();
         const std::vector<Cell> route = route_of(tower);
         ASSERT_FALSE(route.empty()) << "the staging: a route on both settings";
-        EXPECT_EQ((Cell{20, 26, 0}), route.back()) << text(route);
+        EXPECT_EQ((Cell{20, 26}), route.back()) << text(route);
         int through_doors = 0;
         int through_gap = 0;
         for (const Cell& c : route) {
@@ -2397,58 +2276,41 @@ TEST_F(SemBotReach, the_quick_search_passes_over_a_foe_in_a_ring_of_doors_after_
     }
 }
 
-// The full scan (GameWorld::find_nearest_foe) and its two picks (NearestFoePick). Two floors; an
-// orc bot at (320,320) on floor 0; R inside a ring of doors at (384,320), 64 px; F in the open at
-// (256,256), 128 px; G on floor 1 at (320,416), 96 px. G, R and F, in that list order, wear a cloak
-// of 20: each rolls one draw that always reveals it, so the scan draws three on both settings (it
-// rolls for every candidate before it offers it). A flying orc on a level with floors is answered
-// its own floor's pick: off R, on F (R passed over for the own-floor pick). A walking orc is answered
-// the any-floor pick: off R, on G (R passed over for that pick too; G is on another floor, which the
-// door question does not judge). A third staging moves G to (320,352), 32 px, nearer than R, so R
-// would replace only the flyer's own-floor pick: the flyer is still answered off R, on F.
-// Fails when broken: NearestFoePick::offer without its door rule (R answered with the setting on);
-// its door rule asked only of a candidate that would replace the any-floor pick (the third staging's
-// flyer answered R).
-TEST_F(SemBotReach, the_full_scan_passes_over_a_foe_in_a_ring_of_doors_for_both_picks)
+// The full scan (GameWorld::find_nearest_foe) and its pick (NearestFoePick). An orc bot at
+// (320,320); R inside a ring of doors at (384,320), 64 px; G in the open at (320,416), 96 px; F in the
+// open at (256,256), 128 px. G, R and F, in that list order, wear a cloak of 20: each rolls one draw
+// that always reveals it, so the scan draws three on both settings (it rolls for every candidate
+// before it offers it). Setting off: R, the nearest. Setting on: R is passed over and the scan goes
+// on: G, the nearest of the rest.
+// Fails when broken: NearestFoePick::offer without its door rule (R answered with the setting on).
+TEST_F(SemBotReach, the_full_scan_passes_over_a_foe_in_a_ring_of_doors)
 {
-    for (int staging = 0; staging < 3; ++staging) {
-        const bool flying = staging > 0;
-        const short g_y = staging == 2 ? 352 : 416;
-        for (short fixes : {short{0}, short{1}}) {
-            SCOPED_TRACE(std::string(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off") +
-                         (!flying ? ", a walking orc" : staging == 1 ? ", a flying orc" : ", a flying orc, G nearer than R"));
-            fresh_world(fixes);
-            two_floors();
-            walker* orc = bot_at(320, 320);
-            walker* upstairs = living_at(FAMILY_SOLDIER, 2, 320, g_y, 16, 16, 1);
-            walker* ringed = living_at(FAMILY_SOLDIER, 2, 24 * GRID_SIZE, 20 * GRID_SIZE, 16, 16);
-            walker* far_foe = living_at(FAMILY_SOLDIER, 2, 256, 256, 16, 16);
-            const std::vector<walker*> ring = ring_of_doors(24, 20);
-            ASSERT_TRUE(orc && upstairs && ringed && far_foe);
-            for (walker* d : ring) {
-                ASSERT_NE(nullptr, d);
-            }
-            if (flying)
-                orc->stats()->set_bit_flags(BIT_FLYING, 1);
-            ASSERT_EQ(flying, orc->flies());
-            for (walker* w : {upstairs, ringed, far_foe})
-                w->set_invisibility_left(20);
-            if (fixes) {
-                ASSERT_TRUE(og::reach::door_shut(*orc, *ringed)) << "the staging: only the ring keeps the orc from R";
-            }
-            const std::uint32_t s0 = world().rng_.state_;
-            walker* found = world().find_nearest_foe(orc);
-            og::sim::SimRandom expect(s0);
-            for (int k = 0; k < 3; ++k)
-                (void)expect.next(1);
-            EXPECT_EQ(expect.state_, world().rng_.state_) << "three cloak rolls on both settings";
-            if (!fixes) {
-                EXPECT_EQ(ringed, found);
-            }
-            else {
-                EXPECT_EQ(flying ? far_foe : upstairs, found);
-            }
+    for (short fixes : {short{0}, short{1}}) {
+        SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
+        fresh_world(fixes);
+        walker* orc = bot_at(320, 320);
+        walker* open_foe = living_at(FAMILY_SOLDIER, 2, 320, 416, 16, 16);
+        walker* ringed = living_at(FAMILY_SOLDIER, 2, 24 * GRID_SIZE, 20 * GRID_SIZE, 16, 16);
+        walker* far_foe = living_at(FAMILY_SOLDIER, 2, 256, 256, 16, 16);
+        const std::vector<walker*> ring = ring_of_doors(24, 20);
+        ASSERT_TRUE(orc && open_foe && ringed && far_foe);
+        for (walker* d : ring) {
+            ASSERT_NE(nullptr, d);
         }
+        for (walker* w : {open_foe, ringed, far_foe})
+            w->set_invisibility_left(20);
+        ASSERT_LT(orc->distance_to_ob(ringed), orc->distance_to_ob(open_foe)) << "the staging: R is the nearest";
+        ASSERT_LT(orc->distance_to_ob(open_foe), orc->distance_to_ob(far_foe)) << "the staging: then G";
+        if (fixes) {
+            ASSERT_TRUE(og::reach::door_shut(*orc, *ringed)) << "the staging: only the ring keeps the orc from R";
+        }
+        const std::uint32_t s0 = world().rng_.state_;
+        walker* found = world().find_nearest_foe(orc);
+        og::sim::SimRandom expect(s0);
+        for (int k = 0; k < 3; ++k)
+            (void)expect.next(1);
+        EXPECT_EQ(expect.state_, world().rng_.state_) << "three cloak rolls on both settings";
+        EXPECT_EQ(fixes ? open_foe : ringed, found);
     }
 }
 
@@ -2626,7 +2488,7 @@ TEST_F(SemBotReach, a_room_opened_by_its_doors_death_joins_both_sides_on_the_nex
         SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
         fresh_world(fixes);
         room(16, 8, 29, 15);
-        tile(0, 25, 16, PIX_GRASS1);
+        tile(25, 16, PIX_GRASS1);
         walker* door = door_at(400, 256, 2, 3);
         ASSERT_NE(nullptr, door);
         std::vector<walker*> orcs, crew;
@@ -2699,7 +2561,7 @@ TEST_F(SemBotReach, a_chaser_lets_its_foe_go_on_the_round_after_the_foe_passes_i
             SCOPED_TRACE(std::string(fixes ? "Gameplay Fixes on, seed " : "Gameplay Fixes off, seed ") + std::to_string(seed));
             fresh_world(fixes);
             room(20, 6, 27, 11);
-            tile(0, 23, 12, PIX_GRASS1);
+            tile(23, 12, PIX_GRASS1);
             walker* own_door = door_at(368, 192, 1, 3);
             ASSERT_NE(nullptr, own_door);
             walker* orc = scene_bot(FAMILY_ORC, 1, 368, 288);
@@ -2768,9 +2630,9 @@ TEST_F(SemBotReach, archers_behind_a_door_shoot_only_through_an_arrow_slit_and_n
             fresh_world(fixes);
             world().rng_.state_ = 42u;
             room(18, 8, 27, 13);
-            tile(0, 23, 14, PIX_GRASS1);
+            tile(23, 14, PIX_GRASS1);
             if (slit)
-                tile(0, 20, 14, PIX_WALL_ARROW_GRASS);
+                tile(20, 14, PIX_WALL_ARROW_GRASS);
             walker* door = door_at(368, 224, 2, 3);
             walker* in1 = scene_bot(FAMILY_ARCHER, 1, 368, 144);
             walker* in2 = scene_bot(FAMILY_ARCHER, 1, 320, 144);
@@ -2862,9 +2724,9 @@ TEST_F(SemBotReach, a_bot_kept_only_by_its_shot_faces_its_foe_and_shoots_without
             for (int x = 4; x <= 14; ++x)
                 for (int y = 4; y <= 14; ++y)
                     if (x == 4 || x == 14 || y == 4 || y == 14 || x == 5 || x == 13 || y == 5 || y == 13)
-                        tile(0, x, y, PIX_WATER1);
-            tile(0, 9, 4, PIX_GRASS1);
-            tile(0, 9, 5, PIX_GRASS1);
+                        tile(x, y, PIX_WATER1);
+            tile(9, 4, PIX_GRASS1);
+            tile(9, 5, PIX_GRASS1);
             walker* bridge_door = door_at(9 * GRID_SIZE, 4 * GRID_SIZE);
             walker* islander = living_at(FAMILY_SOLDIER, 2, 144, 144, 16, 16);
             walker* archer = living_at(FAMILY_ARCHER, 1, 144, 256, 16, 16);
@@ -2938,11 +2800,11 @@ TEST_F(SemBotReach, the_shot_term_takes_an_arrow_slit_and_water_and_stops_at_a_d
         const bool water = row == Row::WaterDoorBeside || row == Row::WaterDoorOnLine;
         wall_row(17, 0, 39, water ? PIX_WATER1 : PIX_H_WALL1);
         if (row == Row::Slit)
-            tile(0, 10, 17, PIX_WALL_ARROW_GRASS);
+            tile(10, 17, PIX_WALL_ARROW_GRASS);
         walker* door = nullptr;
         if (water) {
             const int door_cell = row == Row::WaterDoorBeside ? 11 : 10;
-            tile(0, door_cell, 17, PIX_GRASS1);
+            tile(door_cell, 17, PIX_GRASS1);
             door = door_at(static_cast<short>(door_cell * GRID_SIZE), 17 * GRID_SIZE);
             ASSERT_NE(nullptr, door);
         }
@@ -3202,8 +3064,8 @@ TEST_F(SemBotReach, a_foe_behind_a_wall_keeps_the_classic_walk_step_for_step)
         fresh_world(1);
         world().rng_.state_ = 42u;
         for (int x = 10; x <= 14; ++x) {
-            tile(0, x, 10, PIX_H_WALL1);
-            tile(0, x, 14, PIX_H_WALL1);
+            tile(x, 10, PIX_H_WALL1);
+            tile(x, 14, PIX_H_WALL1);
         }
         wall_column(10, 10, 14);
         wall_column(14, 10, 14);
@@ -3459,7 +3321,7 @@ TEST_F(SemBotReach, a_key_holder_whose_way_runs_through_its_door_plans_its_route
             EXPECT_FALSE(attack_queued(orc)) << "the near branch is not taken";
             EXPECT_EQ(COMMAND_SEARCH, orc->stats()->commands.front().commandtype);
             EXPECT_EQ(9, orc->stats()->commands.front().commandcount) << "its order stands";
-            EXPECT_TRUE(holds(route, Cell{21, 16, 0})) << "its route runs through the door: " << text(route);
+            EXPECT_TRUE(holds(route, Cell{21, 16})) << "its route runs through the door: " << text(route);
         } else if (!c.crowded) {
             EXPECT_TRUE(attack_queued(orc)) << "classic: the near branch";
             EXPECT_TRUE(route.empty()) << text(route);
@@ -3482,24 +3344,21 @@ TEST_F(SemBotReach, a_key_holder_whose_way_runs_through_its_door_plans_its_route
 // stays outside, though from the door's cell it would step into the room (asserted). No, each by its
 // own exit: the setting off; a seat's fighter and a guard at its post (each would walk to the soldier
 // with the key and not without, asserted); the orc holding no key, and the orc holding only the key
-// of a door on floor 1 (both answered before any Asker is resolved: Maps::resolutions does not
+// of a door that is dead (both answered before any Asker is resolved: Maps::resolutions does not
 // move); a second gap in the room's wall at cell (15,12) (the keyless kind walks in by it,
-// asserted); the soldier walled in on its cell (no way even with the key); the orc standing inside a
-// wall tile at cell (18,19) (its start cell has no region, asserted, though from inside the wall it
-// would reach the open ground and, with the key, the room, asserted); and, on two floors, the orc
-// inside the room at cell (19,12) and its foe on floor 1 at cell (21,24), beyond an up-stair outside
-// the room at cell (21,20) (with the key it would walk to that foe and without it not, asserted).
-// Every question draws nothing.
+// asserted); the soldier walled in on its cell (no way even with the key); and the orc standing
+// inside a wall tile at cell (18,19) (its start cell has no region, asserted, though from inside the
+// wall it would reach the open ground and, with the key, the room, asserted). Every question draws
+// nothing.
 // Fails when broken: opens_way without its asks test (the seat's fighter and the guard: yes); without
-// its floor test (the foe upstairs: yes); without its key test (a resolution for the orc with no
-// key); holds_door_key counting a door on another floor (a resolution for the orc holding the key
-// upstairs); without its start-region test (the orc inside the wall: yes); without its walks_to test
+// its key test (a resolution for the orc with no key); holds_door_key counting a dead door (a
+// resolution for the orc holding the dead door's key); without its start-region test (the orc inside the wall: yes); without its walks_to test
 // (the walled-in soldier: yes); without its keyless test (the second gap: yes); the keyless walk
 // started from the key holder's own start cell instead of the keyless kind's (the orc against the
 // door: no).
 TEST_F(SemBotReach, the_key_opens_the_way_only_for_a_bot_that_holds_it_and_has_no_keyless_way)
 {
-    enum class V { Yes, AgainstDoor, Off, Seat, Guard, NoKey, KeyUpstairs, NeedsNoKey, NoWay, NoRegion, FoeUpstairs };
+    enum class V { Yes, AgainstDoor, Off, Seat, Guard, NoKey, KeyOfADeadDoor, NeedsNoKey, NoWay, NoRegion };
     const std::pair<V, const char*> cases[] = {
         {V::Yes, "the key opens the only way"},
         {V::AgainstDoor, "resting against the door from below: the keyless walk from its own start cell"},
@@ -3507,17 +3366,14 @@ TEST_F(SemBotReach, the_key_opens_the_way_only_for_a_bot_that_holds_it_and_has_n
         {V::Seat, "a seat's fighter"},
         {V::Guard, "a guard at its post"},
         {V::NoKey, "no key"},
-        {V::KeyUpstairs, "only the key of a door on floor 1"},
+        {V::KeyOfADeadDoor, "only the key of a dead door"},
         {V::NeedsNoKey, "a second gap: a way that needs no key"},
         {V::NoWay, "the soldier walled in: no way even with the key"},
         {V::NoRegion, "the orc inside a wall tile: no region"},
-        {V::FoeUpstairs, "its foe on floor 1, beyond a stair"},
     };
     for (const auto& [v, name] : cases) {
         SCOPED_TRACE(name);
         fresh_world(v == V::Off ? 0 : 1);
-        if (v == V::KeyUpstairs || v == V::FoeUpstairs)
-            two_floors();
         walker* soldier = nullptr;
         ASSERT_NE(nullptr, keyed_room(soldier));
         ASSERT_NE(nullptr, soldier);
@@ -3533,30 +3389,25 @@ TEST_F(SemBotReach, the_key_opens_the_way_only_for_a_bot_that_holds_it_and_has_n
         case V::NoKey:
             keys = 0;
             break;
-        case V::KeyUpstairs:
+        case V::KeyOfADeadDoor: {
             keys = static_cast<std::uint32_t>(key_level_mask(2));
-            ASSERT_NE(nullptr, door_at(5 * GRID_SIZE, 5 * GRID_SIZE, kDoorTeam, 2, 1));
+            walker* dead_door = door_at(5 * GRID_SIZE, 5 * GRID_SIZE, kDoorTeam, 2);
+            ASSERT_NE(nullptr, dead_door);
+            dead_door->set_dead(1);
             break;
+        }
         case V::NeedsNoKey:
-            tile(0, 15, 12, PIX_GRASS1);
+            tile(15, 12, PIX_GRASS1);
             break;
         case V::NoWay:
             for (int dy = -1; dy <= 1; ++dy)
                 for (int dx = -1; dx <= 1; ++dx)
                     if (dx != 0 || dy != 0)
-                        tile(0, 19 + dx, 14 + dy, PIX_H_WALL1);
+                        tile(19 + dx, 14 + dy, PIX_H_WALL1);
             break;
         case V::NoRegion:
             oy = 19 * GRID_SIZE;
-            tile(0, 18, 19, PIX_H_WALL1);
-            break;
-        case V::FoeUpstairs:
-            ox = 19 * GRID_SIZE;
-            oy = 12 * GRID_SIZE;
-            tile(0, 21, 20, PIX_ZSTAIR_UP);
-            tile(1, 21, 20, PIX_ZSTAIR_DOWN);
-            foe = living_at(FAMILY_SOLDIER, 2, 21 * GRID_SIZE, 24 * GRID_SIZE, 16, 16, 1);
-            ASSERT_NE(nullptr, foe);
+            tile(18, 19, PIX_H_WALL1);
             break;
         default:
             break;
@@ -3572,10 +3423,10 @@ TEST_F(SemBotReach, the_key_opens_the_way_only_for_a_bot_that_holds_it_and_has_n
         const std::uint32_t s0 = world().rng_.state_;
         EXPECT_EQ(v == V::Yes || v == V::AgainstDoor, og::reach::opens_way(*orc, *foe));
         EXPECT_EQ(s0, world().rng_.state_) << "the question draws nothing";
-        if (v == V::Off || v == V::Seat || v == V::Guard || v == V::NoKey || v == V::KeyUpstairs) {
+        if (v == V::Off || v == V::Seat || v == V::Guard || v == V::NoKey || v == V::KeyOfADeadDoor) {
             EXPECT_EQ(r0, world().reach_maps.resolutions()) << "answered before any Asker is resolved";
         }
-        if (v == V::Off || v == V::NoKey || v == V::KeyUpstairs)
+        if (v == V::Off || v == V::NoKey || v == V::KeyOfADeadDoor)
             continue;
         // The staging: what the other exits would answer, so the case's own exit is the one that
         // says no.
@@ -3593,17 +3444,17 @@ TEST_F(SemBotReach, the_key_opens_the_way_only_for_a_bot_that_holds_it_and_has_n
             EXPECT_FALSE(keyless.walks_to(*foe, Mode::Shut));
             break;
         case V::AgainstDoor: {
-            EXPECT_EQ((Cell{21, 16, 0}), og::reach::start_cell(*orc)) << "with the key: the door's own cell, which stands for it";
-            EXPECT_EQ((Cell{21, 17, 0}), keyless.start_cell()) << "holding no key: the cell below, which its box overlaps 15 rows";
+            EXPECT_EQ((Cell{21, 16}), og::reach::start_cell(*orc)) << "with the key: the door's own cell, which stands for it";
+            EXPECT_EQ((Cell{21, 17}), keyless.start_cell()) << "holding no key: the cell below, which its box overlaps 15 rows";
             EXPECT_TRUE(og::reach::walks_to(*orc, *foe, Mode::Shut)) << "with the key";
             EXPECT_FALSE(keyless.walks_to(*foe, Mode::Shut)) << "with no key, from its own start cell";
             bool from_the_door = false;
             for (const Cell& c : keyless.approach_cells(*foe, Mode::Shut))
-                from_the_door = from_the_door || keyless.reaches(Cell{21, 16, 0}, c, Mode::Shut);
+                from_the_door = from_the_door || keyless.reaches(Cell{21, 16}, c, Mode::Shut);
             EXPECT_TRUE(from_the_door) << "started from the door's cell, the keyless walk would step into the room";
             break;
         }
-        default:  // Yes, Seat, Guard, FoeUpstairs
+        default:  // Yes, Seat, Guard
             EXPECT_TRUE(og::reach::walks_to(*orc, *foe, Mode::Shut)) << "with the key";
             EXPECT_FALSE(keyless.walks_to(*foe, Mode::Shut)) << "with no key";
             break;
@@ -3649,13 +3500,13 @@ TEST_F(SemBotReach, a_far_replan_does_not_ask_whether_a_key_opens_the_way)
             if (!fixes) {
                 EXPECT_EQ(0u, world().reach_maps.builds()) << "nothing is built with the setting off";
                 if (!near) {
-                    EXPECT_TRUE(holds(route_of(orc), Cell{21, 16, 0})) << "classic: " << text(route_of(orc));
+                    EXPECT_TRUE(holds(route_of(orc), Cell{21, 16})) << "classic: " << text(route_of(orc));
                 }
                 continue;
             }
             EXPECT_EQ(b0 + (near ? 1u : 0u), world().reach_maps.builds())
                 << (near ? "the near re-plan asked: the keyless kind's door half" : "the far re-plan asked nothing");
-            EXPECT_TRUE(holds(route_of(orc), Cell{21, 16, 0})) << text(route_of(orc));
+            EXPECT_TRUE(holds(route_of(orc), Cell{21, 16})) << text(route_of(orc));
             EXPECT_FALSE(attack_queued(orc));
             if (!near) {
                 EXPECT_TRUE(og::reach::opens_way(*orc, *soldier));
@@ -3935,7 +3786,7 @@ protected:
     // A door in a wall cell of the painted map (the wall cell made grass under it).
     walker* door_in(int cx, int cy, unsigned char team = kDoorTeam, int level = 1)
     {
-        tile(0, cx, cy, PIX_GRASS1);
+        tile(cx, cy, PIX_GRASS1);
         return door_at(static_cast<short>(cx * GRID_SIZE), static_cast<short>(cy * GRID_SIZE), team, level);
     }
     // A soldier of team 2 sitting at the cell (cx, cy): the enemy of the orc bots (team 1).
@@ -3992,7 +3843,7 @@ protected:
     {
         PlainMove m;
         m.left = route_of(w);
-        const Cell corner{w->xpos() / GRID_SIZE, w->ypos() / GRID_SIZE, w->floor()};
+        const Cell corner{w->xpos() / GRID_SIZE, w->ypos() / GRID_SIZE};
         while (!m.left.empty() && m.left.front() == corner)
             m.left.erase(m.left.begin());
         if (m.left.empty())
@@ -4120,7 +3971,7 @@ TEST_F(SemBotBreak, on_the_first_tick_every_shut_out_bot_of_both_sides_is_handed
             w->find_path_to_foe();
             const std::vector<Cell> route = route_of(w);
             ASSERT_FALSE(route.empty()) << "bot " << i;
-            EXPECT_EQ((Cell{25, 16, 0}), route.back()) << "bot " << i << "'s route ends in the door: " << text(route);
+            EXPECT_EQ((Cell{25, 16}), route.back()) << "bot " << i << "'s route ends in the door: " << text(route);
         }
     }
     for (std::uint32_t seed : {42u, 1337u, 2025u}) {
@@ -4206,7 +4057,7 @@ TEST_F(SemBotBreak, a_closets_door_is_handed_to_nobody_and_takes_no_blow)
         }
         for (walker* c : {r.crew[0], r.crew[1]}) {
             const Cell start = og::reach::start_cell(*c);
-            ASSERT_LT(manhattan(start, Cell{20, 26, 0}), manhattan(start, Cell{25, 16, 0}))
+            ASSERT_LT(manhattan(start, Cell{20, 26}), manhattan(start, Cell{25, 16}))
                 << "the staging: the closet's door is the nearer";
         }
         const std::uint32_t closet_id = closet->entity_id();
@@ -4381,15 +4232,15 @@ TEST_F(SemBotBreak, guards_far_off_are_handed_nothing_and_the_orcs_inside_are)
 
 // The door walk counts every door entered (og::reach::breaks; painted maps, walls round the room's
 // interior x 10..14, y 10..14, a soldier of team 2 sitting far off in the field at (30,30), the orc
-// bot in the room at cell (12,10)). (1) Two doors in a row with no floor between: door T1 in the top
+// bot in the room at cell (12,10)). (1) Two doors in a row with no ground between: door T1 in the top
 // wall at (12,9), door T2 at (12,8) between walls (T1 touches T2, asserted); door B in the bottom
 // wall at (12,15). T1 is nearer (1 cell against 5), but through it two doors are entered and
 // through B one: B is handed. Without B: T1, the first of the two (T2 touches no region the orc gets
-// to, so it is no edge door). (2) The same with floor between: T1 at (12,9), a vestibule cell
+// to, so it is no edge door). (2) The same with ground between: T1 at (12,9), a vestibule cell
 // (12,8) between walls, T2 at (12,7) between walls; door L in the left wall at (9,12), 5 cells off:
 // L is handed (one door against two). Without L: T1. Setting off: breaks answers nothing.
 // Fails when broken: the walk counting nothing for a door entered from a door (the pair counts one:
-// with no floor between, T1 is handed against B); the walk entering a door from a region at no cost
+// with no ground between, T1 is handed against B); the walk entering a door from a region at no cost
 // (the vestibule's pair counts one: T1 against L); a door that touches no region the orc gets to
 // taken for an edge door (without the single door, T2 is handed).
 TEST_F(SemBotBreak, the_door_walk_counts_every_door_entered_and_takes_the_fewest_before_the_nearest)
@@ -4397,7 +4248,7 @@ TEST_F(SemBotBreak, the_door_walk_counts_every_door_entered_and_takes_the_fewest
     for (int between = 0; between < 2; ++between) {
         for (int single = 1; single >= 0; --single) {
             for (short fixes : {short{0}, short{1}}) {
-                SCOPED_TRACE(std::string(between ? "floor between, " : "no floor between, ") +
+                SCOPED_TRACE(std::string(between ? "ground between, " : "no ground between, ") +
                              (single ? "with the single door, " : "the pair alone, ") + (fixes ? "Gameplay Fixes on" : "Gameplay Fixes off"));
                 fresh_world(fixes);
                 walk_room();
@@ -4405,7 +4256,7 @@ TEST_F(SemBotBreak, the_door_walk_counts_every_door_entered_and_takes_the_fewest
                 walker* t2 = nullptr;
                 if (between) {
                     wall_row(8, 11, 13);
-                    tile(0, 12, 8, PIX_GRASS1);
+                    tile(12, 8, PIX_GRASS1);
                     wall_row(7, 11, 13);
                     t2 = door_in(12, 7);
                 } else {
@@ -4424,8 +4275,8 @@ TEST_F(SemBotBreak, the_door_walk_counts_every_door_entered_and_takes_the_fewest
                 }
                 const Cell start = og::reach::start_cell(*orc);
                 if (single) {
-                    ASSERT_LT(manhattan(start, Cell{12, 9, 0}),
-                              manhattan(start, Cell{one->xpos() / GRID_SIZE, one->ypos() / GRID_SIZE, 0}))
+                    ASSERT_LT(manhattan(start, Cell{12, 9}),
+                              manhattan(start, Cell{one->xpos() / GRID_SIZE, one->ypos() / GRID_SIZE}))
                         << "the staging: the pair's first door is the nearer";
                 }
                 og::reach::Asker a(*orc);
@@ -4581,7 +4432,7 @@ TEST_F(SemBotBreak, a_bot_standing_inside_a_wall_or_not_shut_out_is_handed_nothi
         EXPECT_EQ(fixes ? b : nullptr, og::reach::breaks(*orc)) << "(1) the control";
         if (!fixes)
             continue;
-        tile(0, 16, 12, PIX_H_WALL1);
+        tile(16, 12, PIX_H_WALL1);
         orc->setxy(static_cast<short>(16 * GRID_SIZE), static_cast<short>(12 * GRID_SIZE));
         ASSERT_LT(og::reach::region_of(*orc, og::reach::start_cell(*orc), Mode::Shut), 0) << "the staging: no region";
         EXPECT_EQ(nullptr, og::reach::breaks(*orc)) << "(2) inside a wall";
@@ -4600,49 +4451,8 @@ TEST_F(SemBotBreak, a_bot_standing_inside_a_wall_or_not_shut_out_is_handed_nothi
     EXPECT_EQ(nullptr, og::reach::breaks(*orc)) << "(4) no door bars the orc";
 }
 
-// The door walk follows stair links at no cost and one way (og::reach::breaks; two floors, floor 1 a
-// field of grass). On floor 0: room A (walls round the interior x 4..8, y 4..8) with an up-stair at
-// (5,5); room C (walls round the interior x 14..18, y 4..8), into which floor 1's down-stair at
-// (16,5) lands; C's bottom wall holds door D at (16,9) and, below it between walls, door D2 at
-// (16,10): two doors in a row to the field, where a soldier of team 2 sits at (16,20). (1) An orc bot
-// in A at cell (6,6) gets to C only by the stairs (up from A, down into C) and is handed D. (2) With
-// a door Db in A's bottom wall at (6,9), one door to the field: the orc in A is handed Db (one door
-// against two), and an orc in C at cell (16,6), whom no stair takes back up, is handed D: A, and Db
-// with it, is no region it gets to.
-// Fails when broken: the regions the bot gets to read without the stair links ((1): nothing is
-// handed); the stair links read both ways ((2): the orc in C is handed Db).
-TEST_F(SemBotBreak, the_door_walk_follows_stair_links_at_no_cost_and_one_way)
-{
-    for (int with_db = 0; with_db < 2; ++with_db) {
-        SCOPED_TRACE(with_db ? "(2) with Db" : "(1) without Db");
-        fresh_world(1);
-        two_floors();
-        room(4, 4, 8, 8);
-        room(14, 4, 18, 8);
-        tile(0, 5, 5, PIX_ZSTAIR_UP);
-        tile(1, 16, 5, PIX_ZSTAIR_DOWN);
-        walker* d = door_in(16, 9);
-        tile(0, 15, 10, PIX_H_WALL1);
-        tile(0, 17, 10, PIX_H_WALL1);
-        walker* d2 = door_in(16, 10);
-        walker* db = with_db ? door_in(6, 9) : nullptr;
-        ASSERT_NE(nullptr, sitter_at(16, 20));
-        walker* in_a = bot_at(6 * GRID_SIZE, 6 * GRID_SIZE);
-        ASSERT_TRUE(d && d2 && in_a && (!with_db || db));
-        if (!with_db) {
-            ASSERT_TRUE(og::reach::shut_out(*in_a)) << "the staging";
-            EXPECT_EQ(d, og::reach::breaks(*in_a)) << "(1) C is got to by the stairs";
-            continue;
-        }
-        walker* in_c = bot_at(16 * GRID_SIZE, 6 * GRID_SIZE);
-        ASSERT_NE(nullptr, in_c);
-        EXPECT_EQ(db, og::reach::breaks(*in_a)) << "(2) the orc in A";
-        EXPECT_EQ(d, og::reach::breaks(*in_c)) << "(2) the orc in C";
-    }
-}
-
 // The keep (og::reach::keeps_door and statistics::keeps_door). The room of the door walk with the
-// pair T1 (12,9), T2 (12,8) (no floor between) in its top wall and door B in its bottom wall at
+// pair T1 (12,9), T2 (12,8) (no ground between) in its top wall and door B in its bottom wall at
 // (12,15) opening into a pocket (walls round the interior x 10..14, y 16..18); soldier S1 of team 2
 // sitting in the field at (12,4); the orc bot at cell (12,12). The pocket empty: B leads to no
 // hostile, so T1 is handed (breaks) and held. (1) A soldier S2 appears in the pocket at (12,17):
@@ -5192,7 +5002,7 @@ TEST_F(SemBotBreak, door_bots_on_all_four_sides_strike_their_door_from_their_own
                         ASSERT_EQ(doors[i], now) << "the orc " << sides[i].name << " holds its own door, tick " << tick;
                         const bool rose = o->busy() > busy[i];
                         busy[i] = o->busy();
-                        const std::vector<Cell> last_hop{Cell{now->xpos() / GRID_SIZE, now->ypos() / GRID_SIZE, 0}};
+                        const std::vector<Cell> last_hop{Cell{now->xpos() / GRID_SIZE, now->ypos() / GRID_SIZE}};
                         if (touches(o, now)) {
                             if (first_met[i] < 0 && route_of(o) == last_hop)
                                 first_met[i] = tick;
@@ -5246,9 +5056,8 @@ TEST_F(SemBotBreak, door_bots_on_all_four_sides_strike_their_door_from_their_own
 // A wall across row 20 from x 0 to 35 (the way round the gap of cells 36 to 39) holds two doors of
 // team 3 side by side in its cells 20 and 21. A bot of team 1 with a 32 x 32 box at (320,400), door
 // A in cell 20 its foe. Setting on: its box set on A's corner cell meets door B as well, so the
-// cells the route reads refuse that cell both as a step's end and as a stair's landing (asserted),
-// and although the bot walks to A with the doors shut (asserted) the search is not run (the route
-// finder enters a cell only by those two tests, so it would only fail): the plan is judged and not
+// cells the route reads refuse that cell as a step's end (asserted), and although the bot walks to A with the doors shut (asserted) the search is not run (the route
+// finder enters a cell only by that test, so it would only fail): the plan is judged and not
 // run, and the solve on the plan's cells, run anyway, is empty. A 16 px orc in its place: the plan
 // runs and its route ends in A's cell. Setting off: not judged.
 // Fails when broken: the door branch without its test of the goal cell (the big bot's plan reads
@@ -5257,7 +5066,7 @@ TEST_F(SemBotBreak, a_big_bot_whose_foe_is_one_door_of_a_two_door_doorway_runs_n
 {
     const auto state = [](Cell c) {
         return reinterpret_cast<PathState>(static_cast<intptr_t>(
-            static_cast<intptr_t>(c.floor) * FLOOR_STRIDE + c.y * MAP_WIDTH + c.x));
+            c.y * MAP_WIDTH + c.x));
     };
     for (int big = 1; big >= 0; --big) {
         for (short fixes : {short{0}, short{1}}) {
@@ -5269,13 +5078,12 @@ TEST_F(SemBotBreak, a_big_bot_whose_foe_is_one_door_of_a_two_door_doorway_runs_n
             walker* bot = living_at(FAMILY_ORC, 1, 320, 400, size, size);
             ASSERT_TRUE(a && fence[1] && bot);
             bot->set_foe(a);
-            const og::reach::RoutePlan plan = og::reach::plan_route(*bot, Cell{20, 20, 0}, a);
+            const og::reach::RoutePlan plan = og::reach::plan_route(*bot, Cell{20, 20}, a);
             EXPECT_EQ(fixes != 0, plan.judged);
             if (!fixes)
                 continue;
             ASSERT_TRUE(og::reach::walks_to(*bot, *a, Mode::Shut)) << "the staging: the bot walks to A";
-            ASSERT_EQ(!big, plan.cells(320, 320, 0, og::reach::StepTest::Step)) << "the staging: A's corner cell as a step's end";
-            ASSERT_EQ(!big, plan.cells(320, 320, 0, og::reach::StepTest::Landing)) << "the staging: and as a landing";
+            ASSERT_EQ(!big, plan.cells(320, 320, og::reach::StepTest::Step)) << "the staging: A's corner cell as a step's end";
             EXPECT_EQ(!big, plan.run);
             std::vector<PathState> path;
             float cost = 0.0f;
@@ -5284,7 +5092,7 @@ TEST_F(SemBotBreak, a_big_bot_whose_foe_is_one_door_of_a_two_door_doorway_runs_n
                 EXPECT_TRUE(path.empty()) << "the solve on the plan's cells could only fail";
             } else {
                 ASSERT_FALSE(path.empty());
-                EXPECT_EQ((Cell{20, 20, 0}), (Cell{GET_STATE_X(path.back()) / GRID_SIZE, GET_STATE_Y(path.back()) / GRID_SIZE, 0}));
+                EXPECT_EQ((Cell{20, 20}), (Cell{GET_STATE_X(path.back()) / GRID_SIZE, GET_STATE_Y(path.back()) / GRID_SIZE}));
             }
         }
     }
@@ -5394,7 +5202,7 @@ TEST_F(SemBotBreak, a_melee_door_holder_skips_the_near_branch_and_plans_its_rout
             EXPECT_EQ(9, bot->stats()->commands.front().commandcount) << "its order stands";
             EXPECT_FALSE(route.empty()) << "its route is planned";
             if (!route.empty()) {
-                EXPECT_EQ((Cell{12, 10, 0}), route.back()) << "and ends in the door's cell: " << text(route);
+                EXPECT_EQ((Cell{12, 10}), route.back()) << "and ends in the door's cell: " << text(route);
             }
             EXPECT_EQ(after_a_replans_draws(s0), world().rng_.state_) << "the round draws its rng(300) and the cadence, nothing else";
         } else if (c.fighter_foe) {
@@ -5434,7 +5242,7 @@ TEST_F(SemBotBreak, an_enemy_a_melee_door_holder_cannot_get_at_does_not_pull_it_
             for (int cy = 5; cy <= 7; ++cy)
                 for (int cx = 13; cx <= 15; ++cx)
                     if (cx != 14 || cy != 6)
-                        tile(0, cx, cy, water ? PIX_WATER1 : PIX_H_WALL1);
+                        tile(cx, cy, water ? PIX_WATER1 : PIX_H_WALL1);
             walker* u = living_at(FAMILY_SOLDIER, 2, 14 * GRID_SIZE, 6 * GRID_SIZE, 16, 16);
             walker* orc = bot_at(12 * GRID_SIZE, 6 * GRID_SIZE);
             ASSERT_TRUE(door && inside && u && orc);
@@ -5457,7 +5265,7 @@ TEST_F(SemBotBreak, an_enemy_a_melee_door_holder_cannot_get_at_does_not_pull_it_
                 EXPECT_EQ(9, orc->stats()->commands.front().commandcount) << "its order stands";
                 EXPECT_FALSE(route.empty()) << "its route is planned";
                 if (!route.empty()) {
-                    EXPECT_EQ((Cell{12, 10, 0}), route.back()) << text(route);
+                    EXPECT_EQ((Cell{12, 10}), route.back()) << text(route);
                 }
                 EXPECT_EQ(after_a_replans_draws(s0), world().rng_.state_) << "only walk_to_foe's rng(300) and the cadence are drawn";
             } else {
@@ -5516,7 +5324,7 @@ TEST_F(SemBotBreak, a_melee_bot_handed_a_door_replans_on_its_next_chase_at_each_
                 bot->set_path_check_counter(7);
                 EXPECT_EQ(statistics::FoeKeep::Kept, bot->stats()->keeps_door(*bot));
                 handed = b;
-                door_cell = Cell{12, 15, 0};
+                door_cell = Cell{12, 15};
             } else {
                 walker* door = pen_with_a_door();
                 ASSERT_NE(nullptr, pen_enemy());
@@ -5534,7 +5342,7 @@ TEST_F(SemBotBreak, a_melee_bot_handed_a_door_replans_on_its_next_chase_at_each_
                     ASSERT_EQ(COMMAND_WALK, bot->stats()->commands.front().commandtype) << "the staging: its act ran the order";
                 }
                 handed = door;
-                door_cell = Cell{12, 10, 0};
+                door_cell = Cell{12, 10};
             }
             ASSERT_EQ(handed, bot->foe()) << "the door is handed";
             if (archer) {
@@ -5626,8 +5434,8 @@ TEST_F(SemBotBreak, a_melee_door_holder_below_or_right_of_its_door_steps_from_it
             const Side& s = sides[i];
             SCOPED_TRACE(std::string(fixes ? "Gameplay Fixes on, the orc " : "Gameplay Fixes off, the orc ") + s.name);
             walker* o = orcs[i];
-            const Cell door_cell{s.door[0], s.door[1], 0};
-            const Cell corner{o->xpos() / GRID_SIZE, o->ypos() / GRID_SIZE, 0};
+            const Cell door_cell{s.door[0], s.door[1]};
+            const Cell corner{o->xpos() / GRID_SIZE, o->ypos() / GRID_SIZE};
             const bool inside = i == 1 || i == 3;
             ASSERT_EQ(inside, corner == door_cell) << "the staging: the corner one pixel inside the door's cell";
             o->set_foe(doors[i]);
@@ -5640,8 +5448,8 @@ TEST_F(SemBotBreak, a_melee_door_holder_below_or_right_of_its_door_steps_from_it
             const float step = o->stepsize();
             if (fixes) {
                 EXPECT_TRUE(statistics::walks_into_door(*o, doors[i]));
-                ASSERT_EQ((Cell{s.start[0], s.start[1], 0}), og::reach::start_cell(*o)) << "the staging";
-                ASSERT_EQ((std::vector<Cell>{Cell{s.start[0], s.start[1], 0}, door_cell}), route_of(o)) << text(route_of(o));
+                ASSERT_EQ((Cell{s.start[0], s.start[1]}), og::reach::start_cell(*o)) << "the staging";
+                ASSERT_EQ((std::vector<Cell>{Cell{s.start[0], s.start[1]}, door_cell}), route_of(o)) << text(route_of(o));
                 o->follow_path_to_foe();
                 EXPECT_EQ((std::vector<Cell>{door_cell}), route_of(o)) << "the start node dropped, the door's node kept: " << text(route_of(o));
                 EXPECT_EQ(static_cast<float>(s.hop[0]) * step, o->lastx()) << "the hop from its start cell into the door";
@@ -5695,7 +5503,7 @@ TEST_F(SemBotBreak, a_melee_door_holder_below_or_right_of_its_door_steps_from_it
                 break;
             const float nx = static_cast<float>(w->xpos()) + static_cast<float>(m.sx) * step;
             const float ny = static_cast<float>(w->ypos()) + static_cast<float>(m.sy) * step;
-            if (!world().query_passable(nx, ny, w, w->floor(), true))
+            if (!world().query_passable(nx, ny, w, 0, true))
                 break;
             const short dir = w->facing(static_cast<short>(m.sx), static_cast<short>(m.sy));
             w->set_curdir(static_cast<signed char>(dir));
@@ -5810,7 +5618,7 @@ TEST_F(SemBotBreak, a_bot_wider_than_a_cell_made_melee_only_at_a_one_cell_and_a_
             big->stats()->set_bit_flags(BIT_NO_RANGED, 1);
             big->stats()->set_max_magicpoints(0.0f);  // no SPLIT: it stays one 32 px body
             big->stats()->set_magicpoints(0.0f);
-            const Cell a_cell{a->xpos() / GRID_SIZE, a->ypos() / GRID_SIZE, 0};
+            const Cell a_cell{a->xpos() / GRID_SIZE, a->ypos() / GRID_SIZE};
             if (stage == 1) {
                 EXPECT_EQ(Exit::NoWayOpen, og::reach::door_shut_exit(*big, *soldier));
                 EXPECT_FALSE(og::reach::shut_out(*big));
@@ -5912,7 +5720,7 @@ TEST_F(SemBotBreak, a_door_holder_keeps_its_door_through_the_one_in_eighty_of_it
                 ASSERT_TRUE(r.bot && r.top && r.left && r.soldier);
                 ASSERT_EQ(16, r.bot->sizex()) << "the staging: a 16 px bot";
                 ASSERT_EQ(16, r.bot->sizey()) << "the staging: a 16 px bot";
-                ASSERT_EQ((Cell{18, 19, 0}), og::reach::start_cell(*r.bot)) << "the staging";
+                ASSERT_EQ((Cell{18, 19}), og::reach::start_cell(*r.bot)) << "the staging";
                 if (fixes) {
                     ASSERT_EQ(r.top, og::reach::breaks(*r.bot)) << "the staging: afresh it would be handed the other door, the top one";
                     ASSERT_EQ(r.left, og::reach::keeps_door(*r.bot, *r.left)) << "the staging: the keep keeps the door it holds";

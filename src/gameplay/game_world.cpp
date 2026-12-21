@@ -1889,11 +1889,10 @@ walker* GameWorld::find_near_foe(walker* ob)
 
     // rule: The quick foe search walks an outward square spiral of obmap cells (one obmap
     //   resolution per step, legs growing 1,1,2,2,... up to MAX_SPREAD 10) from the searcher's own
-    //   position, on its own floor. If the spiral touches the map edge, is exhausted, or the world
-    //   has no obmap, it falls back to the full nearest-foe scan (below; floor-blind but for a
-    //   flyer, #512). So the answer is the first foe in spiral order, not necessarily the nearest.
+    //   position. If the spiral touches the map edge, is exhausted, or the world has no obmap, it
+    //   falls back to the full nearest-foe scan (below). So the answer is the first foe in spiral
+    //   order, not necessarily the nearest.
     // tests: LevelDataCoverage.level_data_round6_find_near_foe_boundary_fallback_path
-    // tests: ZAxis.find_near_foe_probes_the_searchers_floor
     // tests: SemWorld.the_quick_foe_search_answers_the_first_foe_in_spiral_order
     // tests: SemWorld.the_quick_foe_search_falls_back_when_the_spiral_is_exhausted
     // tests: SemWorld.the_quick_foe_search_without_an_obmap_answers_the_nearest
@@ -1915,7 +1914,6 @@ walker* GameWorld::find_near_foe(walker* ob)
             // rule: The quick foe search walks an outward square spiral of obmap cells (one obmap
             //   resolution per step, legs growing 1,1,2,2,...
             // tests: LevelDataCoverage.level_data_round6_find_near_foe_boundary_fallback_path
-            // tests: ZAxis.find_near_foe_probes_the_searchers_floor
             // tests: SemWorld.the_quick_foe_search_answers_the_first_foe_in_spiral_order
             // tests: SemWorld.the_quick_foe_search_falls_back_when_the_spiral_is_exhausted
             // tests: SemWorld.the_quick_foe_search_without_an_obmap_answers_the_nearest
@@ -1925,7 +1923,6 @@ walker* GameWorld::find_near_foe(walker* ob)
                 // rule: The quick foe search walks an outward square spiral of obmap cells (one
                 //   obmap resolution per step, legs growing 1,1,2,2,...
                 // tests: LevelDataCoverage.level_data_round6_find_near_foe_boundary_fallback_path
-                // tests: ZAxis.find_near_foe_probes_the_searchers_floor
                 // tests: SemWorld.the_quick_foe_search_answers_the_first_foe_in_spiral_order
                 // tests: SemWorld.the_quick_foe_search_falls_back_when_the_spiral_is_exhausted
                 // tests: SemWorld.the_quick_foe_search_without_an_obmap_answers_the_nearest
@@ -1938,7 +1935,6 @@ walker* GameWorld::find_near_foe(walker* ob)
                 // rule: The quick foe search walks an outward square spiral of obmap cells (one
                 //   obmap resolution per step, legs growing 1,1,2,2,...
                 // tests: LevelDataCoverage.level_data_round6_find_near_foe_boundary_fallback_path
-                // tests: ZAxis.find_near_foe_probes_the_searchers_floor
                 // tests: SemWorld.the_quick_foe_search_answers_the_first_foe_in_spiral_order
                 // tests: SemWorld.the_quick_foe_search_falls_back_when_the_spiral_is_exhausted
                 // tests: SemWorld.the_quick_foe_search_without_an_obmap_answers_the_nearest
@@ -1946,14 +1942,6 @@ walker* GameWorld::find_near_foe(walker* ob)
                     return find_nearest_foe(ob);
             }
 
-            // Probe the SEARCHER's floor. obmap_get_list's floor parameter
-            // defaults to 0, so this spiral used to scan the ground floor's
-            // piles no matter where `ob` stood: upper-floor walkers were
-            // blind to foes standing beside them and latched whatever was on
-            // the ground floor beneath their 2D position instead. Cross-floor
-            // acquisition stays available via find_nearest_foe (the full-list
-            // scan, floor-blind but for a flyer: #512). ob->floor()==0 on
-            // single-floor levels, so legacy behavior is byte-identical.
             // #427: the pile first forgets every walker the world no longer
             //   holds (out of every pile and walker_to_pos, a stale pointer
             //   never read), then the search reads it with find_list, which
@@ -2005,7 +1993,6 @@ walker* GameWorld::find_near_foe(walker* ob)
         // rule: The quick foe search walks an outward square spiral of obmap cells (one obmap
         //   resolution per step, legs growing 1,1,2,2,...
         // tests: LevelDataCoverage.level_data_round6_find_near_foe_boundary_fallback_path
-        // tests: ZAxis.find_near_foe_probes_the_searchers_floor
         // tests: SemWorld.the_quick_foe_search_answers_the_first_foe_in_spiral_order
         // tests: SemWorld.the_quick_foe_search_falls_back_when_the_spiral_is_exhausted
         // tests: SemWorld.the_quick_foe_search_without_an_obmap_answers_the_nearest
@@ -2032,7 +2019,7 @@ walker* GameWorld::find_nearest_foe(walker* ob)
 
     // Set our 'default' foe to NULL
     NearestFoePick pick;
-    pick.set_searcher(*ob, floor_count());
+    pick.set_searcher(*ob);
     ob->stats()->set_last_distance(10000);
     sanitize_owner_chain_link(*this, ob);
 
@@ -2043,16 +2030,15 @@ walker* GameWorld::find_nearest_foe(walker* ob)
         // rule: The full foe search (also the fallback of find_near_foe and the per-tick foe force
         //   below) returns the nearest-by-distance walker in the object list that is alive, awake
         //   (not dormant), visible (not hidden), not friendly to the searcher, a Living or Generator,
-        //   and wins its cloak roll; it is floor-blind except for a flyer on a level with floors
-        //   (#512: NearestFoePick) and returns nothing when no foe qualifies. Ties keep the earlier
-        //   walker in list order (strict <). It also resets the searcher's last_distance to 10000.
+        //   and wins its cloak roll (NearestFoePick), and returns nothing when no foe qualifies. Ties
+        //   keep the earlier walker in list order (strict <). It also resets the searcher's
+        //   last_distance to 10000.
         // tests: LevelDataCoverage.level_data_round13_find_helpers_selection_and_filters
         // tests: LevelDataCoverage.level_data_round14_find_helper_exclusion_branches
         // tests: KitSeams.hidden_walker_is_inert_and_skipped_by_every_finder
         // tests: NpcScenarioFlags.dormant_walker_hidden_until_spawn_tick_then_enters_world
         // tests: SimWorldHeadless.foe_search_unchanged_for_non_negative_invisibility
         // tests: SemWorld.the_full_foe_scan_breaks_a_tie_by_list_order
-        // tests: SemWorld.the_full_foe_scan_finds_a_foe_on_another_floor
         if (foe == nullptr || foe->dead() || foe->dormant() || foe->hidden())
             continue;
 
@@ -2071,7 +2057,6 @@ walker* GameWorld::find_nearest_foe(walker* ob)
         // tests: NpcScenarioFlags.dormant_walker_hidden_until_spawn_tick_then_enters_world
         // tests: SimWorldHeadless.foe_search_unchanged_for_non_negative_invisibility
         // tests: SemWorld.the_full_foe_scan_breaks_a_tie_by_list_order
-        // tests: SemWorld.the_full_foe_scan_finds_a_foe_on_another_floor
         if (foe_candidate(*ob, *foe) &&
             (rng_.next(static_cast<std::uint32_t>(std::max<int>(foe->invisibility_left(), 0) / 20)) == 0))  // same clamp as find_near_foe: a negative cloak counter must not wrap into a ~4e9 next() bound.
         {
@@ -2080,17 +2065,13 @@ walker* GameWorld::find_nearest_foe(walker* ob)
             //   force below) returns the nearest-by-distance walker in the object list that is
             //   alive, awake (not dormant), visible (not hidden), not friendly to the searcher, a
             //   Living or Generator, and wins its cloak roll. Here: the strictly nearer is kept
-            //   (NearestFoePick::offer). #512 (this game only, both settings): on a level with more
-            //   than one floor a living that flies is answered the nearest foe on its own floor
-            //   when the pass met one, however far, else the nearest on any floor.
+            //   (NearestFoePick::offer).
             // tests: LevelDataCoverage.level_data_round13_find_helpers_selection_and_filters
             // tests: LevelDataCoverage.level_data_round14_find_helper_exclusion_branches
             // tests: KitSeams.hidden_walker_is_inert_and_skipped_by_every_finder
             // tests: NpcScenarioFlags.dormant_walker_hidden_until_spawn_tick_then_enters_world
             // tests: SimWorldHeadless.foe_search_unchanged_for_non_negative_invisibility
             // tests: SemWorld.the_full_foe_scan_breaks_a_tie_by_list_order
-            // tests: SemWorld.the_full_foe_scan_finds_a_foe_on_another_floor
-            // tests: SemWorld.the_full_foe_scan_answers_a_flyer_the_nearest_foe_on_its_own_floor, SemWorld.the_own_floor_preference_is_for_a_living_that_flies_on_a_level_with_floors, SemWorld.the_own_floor_preference_draws_what_the_scan_always_drew, SemWorld.the_world_hands_a_flyer_with_no_foe_one_on_its_own_floor
             pick.offer(foe, tempdistance);
         }
     }
@@ -2112,21 +2093,19 @@ walker* GameWorld::find_nearest_blood(walker* who)
     for (auto& uptr : fxlist)
     {
         walker* w = uptr.get();
-        // rule: The corpse finder returns the nearest live blood stain in the effect list on the
-        //   finder's own floor whose squared centre distance from it is under 800 (about 28 px); a
-        //   stain on another floor is never answered and never hides one on the finder's floor
-        //   (#456); dead stains and non-stain treasures are ignored; ties keep fxlist order.
+        // rule: The corpse finder returns the nearest live blood stain in the effect list whose
+        //   squared centre distance from it is under 800 (about 28 px); dead stains and non-stain
+        //   treasures are ignored; ties keep fxlist order.
         // tests: QuietProbe.find_blood_in_reach_walks_the_finders_stains_nearest_first
         // tests: LevelDataCoverage.level_data_round14_find_helper_exclusion_branches
         // tests: SemWorld.the_corpse_finder_reaches_only_under_squared_distance_800
-        // tests: SemWorld.the_corpse_finder_reaches_only_a_stain_on_the_finders_floor
         if (w && w->query_order() == Order::Treasure &&
-            w->family() == FAMILY_STAIN && !w->dead() && w->floor() == who->floor())
+            w->family() == FAMILY_STAIN && !w->dead())
         {
             const std::int32_t newdistance =
                 static_cast<std::int32_t>(who->distance_to_ob_center(w));
-            // rule: The corpse finder returns the nearest live blood stain on its own floor whose
-            //   squared centre distance is under 800. Here: `newdistance < distance (start 800)`.
+            // rule: The corpse finder returns the nearest live blood stain whose squared centre
+            //   distance is under 800. Here: `newdistance < distance (start 800)`.
             // tests: QuietProbe.find_blood_in_reach_walks_the_finders_stains_nearest_first
             // tests: LevelDataCoverage.level_data_round14_find_helper_exclusion_branches
             // tests: SemWorld.the_corpse_finder_reaches_only_under_squared_distance_800
@@ -3964,7 +3943,7 @@ void GameWorld::adopt_scripts_from(GameWorld& source) noexcept
 }
 
 // The walk of find_nearest_blood, keeping every stain it would consider
-// instead of the nearest alone, on who's own floor, sorted nearest first by
+// instead of the nearest alone, sorted nearest first by
 // the same squared centre distance; a stable sort, so equal distances keep
 // fxlist order. find_nearest_blood answers the nearest alone (the classic
 // raises read it). Appended below the last parity canary pin in this file
@@ -3980,19 +3959,17 @@ std::vector<walker*> GameWorld::find_blood_in_reach(walker* who)
     for (auto& uptr : fxlist)
     {
         walker* w = uptr.get();
-        // rule: The new-specials raise finder lists every live blood stain on the finder's own
-        //   floor within squared centre distance under 800, nearest first, ties in effect-list
-        //   order, drawing no RNG. Like find_nearest_blood (above) it is floor-scoped.
+        // rule: The new-specials raise finder lists every live blood stain within squared centre
+        //   distance under 800, nearest first, ties in effect-list order, drawing no RNG.
         // tests: QuietProbe.find_blood_in_reach_walks_the_finders_stains_nearest_first
         if (w && w->query_order() == Order::Treasure &&
-            w->family() == FAMILY_STAIN && !w->dead() &&
-            w->floor() == who->floor())
+            w->family() == FAMILY_STAIN && !w->dead())
         {
             const std::int32_t distance =
                 static_cast<std::int32_t>(who->distance_to_ob_center(w));
-            // rule: The new-specials raise finder lists every live blood stain on the finder's own
-            //   floor within squared centre distance under 800, nearest first, ties in effect-list
-            //   order, drawing no RNG. Here: `distance < 800`.
+            // rule: The new-specials raise finder lists every live blood stain within squared
+            //   centre distance under 800, nearest first, ties in effect-list order, drawing no
+            //   RNG. Here: `distance < 800`.
             // tests: QuietProbe.find_blood_in_reach_walks_the_finders_stains_nearest_first
             if (distance < 800)
                 found.emplace_back(distance, w);
@@ -4011,61 +3988,36 @@ std::vector<walker*> GameWorld::find_blood_in_reach(walker* who)
 
 // The full foe scan's pick (find_nearest_foe, game_world.h). The scan offers
 // every foe that passed its filters and its cloak roll, in list order; the
-// pick only compares distances and floors, so it draws nothing. Appended at
+// pick only compares distances, so it draws nothing. Appended at
 // EOF so the parity canary pins above never shift.
-void GameWorld::NearestFoePick::set_searcher(walker& ob, int floors)
+void GameWorld::NearestFoePick::set_searcher(walker& ob)
 {
     asker.emplace(ob);
-    // rule: #447, #512 (this game only, both settings): on a level with more than one floor a
-    //   living that flies (walker::flies) never leaves its floor and prefers a foe on it. On a
-    //   level with one floor, and for every other searcher, the scan stays floor-blind.
-    // tests: SemWorld.the_full_foe_scan_answers_a_flyer_the_nearest_foe_on_its_own_floor
-    // tests: SemWorld.the_own_floor_preference_is_for_a_living_that_flies_on_a_level_with_floors
-    own_floor = (floors > 1 && ob.query_order() == Order::Living && ob.flies()) ? ob.floor() : -1;
 }
 
 void GameWorld::NearestFoePick::offer(walker* foe, std::int32_t distance)
 {
     const bool nearer = distance < any_distance;
-    const bool nearer_on_own_floor = own_floor >= 0 && foe->floor() == own_floor && distance < own_distance;
-    // rule: Gameplay Fixes BJ: a candidate that would replace either pick and that only a locked
+    // rule: Gameplay Fixes BJ: a candidate that would replace the pick and that only a locked
     //   door keeps the searcher from (og::reach::Asker::door_shut, asked last, of the scan's one
-    //   Asker) is passed over for both; its cloak roll is made already, and the scan goes on.
-    //   Classic, and for a walker og::reach::asks does not name, every candidate is offered.
-    // tests: SemBotReach.the_full_scan_passes_over_a_foe_in_a_ring_of_doors_for_both_picks
-    if ((nearer || nearer_on_own_floor) && asker.has_value() && asker->door_shut(*foe))
+    //   Asker) is passed over; its cloak roll is made already, and the scan goes on. Classic, and
+    //   for a walker og::reach::asks does not name, every candidate is offered.
+    // tests: SemBotReach.the_full_scan_passes_over_a_foe_in_a_ring_of_doors
+    if (nearer && asker.has_value() && asker->door_shut(*foe))
         return;
     // rule: The full foe search keeps the strictly nearest qualifying walker; ties keep the earlier
     //   one in list order.
     // tests: SemWorld.the_full_foe_scan_breaks_a_tie_by_list_order
-    // tests: SemWorld.the_full_foe_scan_finds_a_foe_on_another_floor
     if (nearer)
     {
         any_distance = distance;
         any = foe;
     }
-    // rule: #447, #512: in the same pass, with the same filters and cloak rolls, it keeps the
-    //   strictly nearest on the searcher's own floor (ties to list order). It does so only when
-    //   the searcher has a floor of its own (own_floor 0 or more): -1 says the rule is not for
-    //   this searcher, and a walker a script set on floor -1 (set_floor does not clamp) is not
-    //   on that searcher's floor.
-    // tests: SemWorld.the_full_foe_scan_answers_a_flyer_the_nearest_foe_on_its_own_floor
-    // tests: SemWorld.a_foe_on_floor_minus_one_is_not_on_the_floor_of_a_searcher_the_rule_is_not_for
-    if (nearer_on_own_floor)
-    {
-        own_distance = distance;
-        own = foe;
-    }
 }
 
 walker* GameWorld::NearestFoePick::answer() const
 {
-    // rule: #447, #512: a flyer on a level with floors is answered the nearest foe on its own
-    //   floor when there is one; with none, and for every other searcher, the nearest on any
-    //   floor, as before.
-    // tests: SemWorld.the_full_foe_scan_answers_a_flyer_the_nearest_foe_on_its_own_floor
-    // tests: SemWorld.the_own_floor_preference_draws_what_the_scan_always_drew
-    return own != nullptr ? own : any;
+    return any;
 }
 
 // The one test of a foe candidate (game_world.h): the quick foe search, the full scan, the range

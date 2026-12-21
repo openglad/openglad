@@ -53,12 +53,11 @@ namespace og::reach {
 // The two modes of a map: the doors that bar the kind shut, or every door open.
 enum class Mode : std::uint8_t { Shut, Open };
 
-// A cell of the 16 px grid (x, y in cells) on a floor.
+// A cell of the 16 px grid (x, y in cells).
 struct Cell
 {
     int x = 0;
     int y = 0;
-    int floor = 0;
     bool operator==(const Cell&) const = default;
 };
 
@@ -71,11 +70,10 @@ struct CellAnswer
     bool operator==(const CellAnswer&) const = default;
 };
 
-// The tests a step asks of a cell: a step may end on it, a diagonal may pass beside it, a stair's
-// hop may land on it.
-enum class StepTest : std::uint8_t { Step, Flank, Landing };
-// What a step is: to one of the eight neighbours on its floor, or a stair's hop to another floor.
-enum class StepKind : std::uint8_t { Straight, Diagonal, Stair };
+// The tests a step asks of a cell: a step may end on it, a diagonal may pass beside it.
+enum class StepTest : std::uint8_t { Step, Flank };
+// What a step is: to one of the eight neighbours, straight or diagonal.
+enum class StepKind : std::uint8_t { Straight, Diagonal };
 
 // Which exit door_shut answered from, in its order; only DoorShut is "a door keeps it".
 enum class Exit : std::uint8_t
@@ -83,7 +81,6 @@ enum class Exit : std::uint8_t
     NotAsked,       // not asks(w)
     NoBarringDoor,  // no live door bars w's kind
     NotAFighter,    // b is not a live living or generator
-    OtherFloor,     // b is on another floor
     NoRegion,       // start_cell(w) has no region
     WalksShut,      // walks_to(w, b, Shut)
     NoWayOpen,      // not walks_to(w, b, Open)
@@ -95,24 +92,20 @@ namespace detail {
 
 constexpr std::uint8_t kStep = 1;
 constexpr std::uint8_t kFlank = 2;
-constexpr std::uint8_t kLanding = 4;
 
-// A stored layer's answer to a step test of the cell whose corner is at pixels (x, y) on floor f:
-// the one reading of a layer, for the maps' own walks and for a route finder's view (CellsView).
-inline bool stored_passes(const std::uint8_t* bits, int w, int h, int floors, int x, int y, int f,
-                          StepTest test)
+// A stored layer's answer to a step test of the cell whose corner is at pixels (x, y): the one
+// reading of a layer, for the maps' own walks and for a route finder's view (CellsView).
+inline bool stored_passes(const std::uint8_t* bits, int w, int h, int x, int y, StepTest test)
 {
     // plumbing: no layer, or a cell off it, stands nowhere (a step's corner is a multiple of 16,
     //   so a negative one is off the layer)
-    if (bits == nullptr || x < 0 || y < 0 || f < 0 || x / GRID_SIZE >= w || y / GRID_SIZE >= h ||
-        f >= floors)
+    if (bits == nullptr || x < 0 || y < 0 || x / GRID_SIZE >= w || y / GRID_SIZE >= h)
         return false;
-    // rule: og::reach: a stored cell answers a step's test by its step bit, a diagonal's flank
-    //   test by its flank bit and a stair hop's landing test by its landing bit.
+    // rule: og::reach: a stored cell answers a step's test by its step bit and a diagonal's flank
+    //   test by its flank bit.
     // tests: SemReach.the_maps_steps_and_regions_are_the_route_finders_for_six_kinds
-    // tests: SemBotReach.a_stair_whose_landing_a_door_closes_is_no_way_up
-    const std::uint8_t want = test == StepTest::Step ? kStep : test == StepTest::Flank ? kFlank : kLanding;
-    return (bits[static_cast<std::size_t>((f * h + y / GRID_SIZE) * w + x / GRID_SIZE)] & want) != 0;
+    const std::uint8_t want = test == StepTest::Step ? kStep : kFlank;
+    return (bits[static_cast<std::size_t>((y / GRID_SIZE) * w + x / GRID_SIZE)] & want) != 0;
 }
 
 struct BarringSet;
@@ -128,7 +121,6 @@ struct Resolution
     std::uint64_t generation = 0;
     short x = 0;
     short y = 0;
-    short floor = 0;
     short sx = 0;
     short sy = 0;
     std::uint8_t order = 0;
@@ -158,16 +150,15 @@ struct CellsView
     const std::uint8_t* open = nullptr;
     int w = 0;
     int h = 0;
-    int floors = 0;
 
-    [[nodiscard]] bool operator()(int x, int y, int f, StepTest test) const
+    [[nodiscard]] bool operator()(int x, int y, StepTest test) const
     {
-        return detail::stored_passes(shut, w, h, floors, x, y, f, test);
+        return detail::stored_passes(shut, w, h, x, y, test);
     }
-    [[nodiscard]] bool passes(Mode mode, int x, int y, int f, StepTest test) const
+    [[nodiscard]] bool passes(Mode mode, int x, int y, StepTest test) const
     {
         // plumbing: the layer of the mode asked
-        return detail::stored_passes(mode == Mode::Shut ? shut : open, w, h, floors, x, y, f, test);
+        return detail::stored_passes(mode == Mode::Shut ? shut : open, w, h, x, y, test);
     }
 };
 
@@ -182,22 +173,22 @@ struct RouteCells
     CellsView view;
     walker* foe_door_of = nullptr;  // the bot, when its foe is a door that bars it; else none
 
-    [[nodiscard]] bool operator()(int x, int y, int f, StepTest test) const
+    [[nodiscard]] bool operator()(int x, int y, StepTest test) const
     {
         // rule: Gameplay Fixes BI, a door a bot cannot open is a wall to it: a bot's route reads
-        //   every step, flank and landing test from its kind's shut layer.
+        //   every step and flank test from its kind's shut layer.
         // tests: SemBotReach.the_route_goes_round_a_door_fence_and_never_through_it
-        if (view(x, y, f, test))
+        if (view(x, y, test))
             return true;
         // rule: Gameplay Fixes BI: for a bot whose foe is a door that bars it, a cell closed by no
         //   barring door but that foe stands for its route, so the route ends in the door.
         // tests: SemBotReach.a_bot_whose_foe_is_a_door_is_routed_into_that_door_and_no_other
-        if (foe_door_of == nullptr || !view.passes(Mode::Open, x, y, f, test))
+        if (foe_door_of == nullptr || !view.passes(Mode::Open, x, y, test))
             return false;
-        return only_the_foe_closes(x, y, f);
+        return only_the_foe_closes(x, y);
     }
-    // No barring door but the walker's own foe meets its box at (x, y) on floor f (reach.cpp).
-    [[nodiscard]] bool only_the_foe_closes(int x, int y, int f) const;
+    // No barring door but the walker's own foe meets its box at (x, y) (reach.cpp).
+    [[nodiscard]] bool only_the_foe_closes(int x, int y) const;
 };
 
 // The route of a bot (Gameplay Fixes BI), worked out before its solve: where the solve starts and
@@ -256,14 +247,13 @@ public:
     [[nodiscard]] bool shut_out();
     // The view of the kind's two layers for one solve (see CellsView).
     [[nodiscard]] CellsView cells();
-    // The barring doors of the kind filed on `floor` (obmap::filed_floor), in the order the world
-    // lists them (its weapons first).
-    [[nodiscard]] std::vector<const walker*> barring_doors(int floor);
+    // The barring doors of the kind, in the order the world lists them (its weapons first).
+    [[nodiscard]] std::vector<const walker*> barring_doors();
     // The regions of the shut layer that a barring door touches: one of the cells it closes has a
     // 4-neighbour standing cell (shut) in the region. Sorted; empty for a door that does not bar.
     [[nodiscard]] std::vector<int> regions_touched(const walker& door);
     // The barring doors a barring door touches: one of its closed cells is, or is a 4-neighbour
-    // of, one of theirs (two doors in a row with no floor between them). In the world's order.
+    // of, one of theirs (two doors in a row with no ground between them). In the world's order.
     [[nodiscard]] std::vector<const walker*> doors_touched(const walker& door);
     // The barring doors beside a region of the shut layer (each touches it), in the world's order.
     [[nodiscard]] std::vector<const walker*> doors_beside(int region);
@@ -308,8 +298,7 @@ private:
 // What `c` answers a step of w's kind in `mode` (with the setting off: the terrain's answer).
 [[nodiscard]] CellAnswer cell_answer(walker& w, Cell c, Mode mode);
 // Does a route of w's kind lead from `from` to `to` in `mode` (the route finder's question: true
-// for the same cell, else `to` lies in a region `from` gets to, or is a cell that is not a
-// standing cell but is reached, as a stair's landing on air)? Not judged: true.
+// for the same cell, else `to` lies in a region `from` gets to)? Not judged: true.
 [[nodiscard]] bool reaches(walker& w, Cell from, Cell to, Mode mode);
 // The approach cells of (w, b) in `mode`: every standing cell c of w's kind such that w's box set
 // on c, grown by one cell on every side, meets b's box (collide). Row by row, left to right.
@@ -333,30 +322,29 @@ bool nearest_approach(walker& w, const walker& b, Mode mode, Cell& out);
 [[nodiscard]] Exit door_shut_exit(walker& w, const walker& b);
 // Only a door keeps w from b: door_shut_exit(w, b) == Exit::DoorShut.
 [[nodiscard]] bool door_shut(walker& w, const walker& b);
-// asks(w), and some live, awake, visible hostile living or generator on w's floor is door_shut
-// for it (cloaked or not, at any distance, no roll, no draw).
+// asks(w), and some live, awake, visible hostile living or generator is door_shut for it (cloaked
+// or not, at any distance, no roll, no draw).
 [[nodiscard]] bool shut_out(walker& w);
 // Gameplay Fixes BK, a bot that holds the key to a door on its way walks its route into the door:
-// only a key w holds opens its way to b. asks(w), b on w's floor, and w holds the key of a live door
-// on its floor (the cheap tests, answered before any map is read or any Asker resolved); then
-// start_cell(w) has a region, w walks to b with the doors that bar it shut, and a walker of w's box,
-// flags and side holding no key (Asker(w, 0), the keyless kind) would not walk to b.
+// only a key w holds opens its way to b. asks(w), and w holds the key of a live door (the cheap
+// tests, answered before any map is read or any Asker resolved); then start_cell(w) has a region,
+// w walks to b with the doors that bar it shut, and a walker of w's box, flags and side holding no
+// key (Asker(w, 0), the keyless kind) would not walk to b.
 [[nodiscard]] bool opens_way(walker& w, const walker& b);
 // Gameplay Fixes BL, a bot with no enemy it can get at breaks down the locked door in its way: the
 // door w is handed as its foe, or none. None unless asks(w), shut_out(w), no live, awake, visible
-// hostile living or generator on w's floor is one w gets at (walks_to Shut, or shoots_at: the
-// words of "w gets at b", which only this question asks, from door_shut_exit's answer), and
-// start_cell(w) has a region; a key w holds changes nothing here (a door it can open bars it not,
-// so it is open in its map). The door walk: for w's kind a barring door closes the cells that stand
-// with the doors open and on which the kind's box meets it; it touches a region of the shut layer
-// when a closed cell has a 4-neighbour standing cell in that region, and touches another barring
-// door when a closed cell of one is, or is a 4-neighbour of, a closed cell of the other. The walk
-// goes region to door, door to door and door to region along the touches; every door entered costs
-// one; a region's stair links cost nothing and lead one way. The door: among the barring doors on
-// w's floor that touch a region w gets to (the edge doors), the one from which a region holding an
-// approach cell of such a hostile is reached at the least cost, that door counted; ties by
-// Manhattan cells from start_cell(w) to the door's corner cell, then row, then column. An edge door
-// that leads to no such region is never answered. Draws nothing.
+// hostile living or generator is one w gets at (walks_to Shut, or shoots_at: the words of "w gets
+// at b", which only this question asks, from door_shut_exit's answer), and start_cell(w) has a
+// region; a key w holds changes nothing here (a door it can open bars it not, so it is open in its
+// map). The door walk: for w's kind a barring door closes the cells that stand with the doors open
+// and on which the kind's box meets it; it touches a region of the shut layer when a closed cell
+// has a 4-neighbour standing cell in that region, and touches another barring door when a closed
+// cell of one is, or is a 4-neighbour of, a closed cell of the other. The walk goes region to door,
+// door to door and door to region along the touches; every door entered costs one. The door:
+// among the barring doors that touch a region w gets to (the edge doors), the one from which a
+// region holding an approach cell of such a hostile is reached at the least cost, that door
+// counted; ties by Manhattan cells from start_cell(w) to the door's corner cell, then row, then
+// column. An edge door that leads to no such region is never answered. Draws nothing.
 [[nodiscard]] walker* breaks(walker& w);
 // The keep of Gameplay Fixes BL, asked of a bot (asks) whose foe is the live door `held`, whether
 // that door bars it or not: `held` while breaks' conditions hold and `held` is an edge door that
@@ -370,8 +358,7 @@ struct MapsData;
 // The maps a world keeps (GameWorld::reach_maps). Built on first need, stale by the writers and
 // compared at every question: a door's body added to, moved in or removed from the body map (the
 // body map's own door count, obmap::door_writes), a door's dead, team and level setters
-// (note_doors), and a grid replaced, resized, moved in, written by a snapshot or a floor added or
-// dropped (note_terrain).
+// (note_doors), and a grid replaced, resized, moved in or written by a snapshot (note_terrain).
 class Maps
 {
 public:
@@ -406,12 +393,11 @@ private:
 // The route finder's neighbour rule, its passability half.
 // --------------------------------------------------------------------------------------------
 
-// The terrain's answer to a step test of the cell whose corner is at pixels (x, y) on floor f, for
-// walker w; `multifloor` and `nonflyer` are the level's and the walker's, read once by the caller.
-// The route finder asks it; the terrain half of a map stores its answers.
+// The terrain's answer to a step test of the cell whose corner is at pixels (x, y), for walker w;
+// `nonflyer` is the walker's, read once by the caller. The route finder asks it; the terrain half
+// of a map stores its answers.
 template <class World, class Walker>
-bool terrain_passes(World& world, Walker& w, int x, int y, int f, StepTest test, bool multifloor,
-                    bool nonflyer)
+bool terrain_passes(World& world, Walker& w, int x, int y, StepTest test, bool nonflyer)
 {
     // Any terrain in the way?  This checks boundaries too.
     // rule: The AI never plans a step into terrain the walker cannot enter (walls, trees for
@@ -419,43 +405,31 @@ bool terrain_passes(World& world, Walker& w, int x, int y, int f, StepTest test,
     // tests: Decor.grounder_routes_around_decor_boulder_strip_flyer_crosses
     // tests: NewTiles.grounder_routes_around_lava_strip_flyer_crosses
     // tests: SingleFloorPathing.astar_never_emits_diagonals_past_blocked_flanks
-    if (!world.query_grid_passable(static_cast<float>(x), static_cast<float>(y), &w, f))
+    if (!world.query_grid_passable(static_cast<float>(x), static_cast<float>(y), &w))
         return false;
-    // rule: A stair's hop asks its landing cell the terrain's test alone (a landing on air is a
-    //   link, as it always was).
-    // tests: SemPathing.a_non_flyer_plans_floor_changes_only_through_stairs_to_a_real_open_floor
-    // tests: SemReach.the_maps_steps_and_regions_are_the_route_finders_for_six_kinds
-    if (test == StepTest::Landing)
-        return true;
-    // Non-flyers avoid "air" holes in pathing (they would fall), so
-    // AI routes around pits and only changes floors via Z-stairs.
-    // Gated on multifloor so single-floor expansion is unchanged.
     // In a level of a mission air is an exit (og::mission, mission_exits.h)
-    // wherever the level has a stack link, so the same test asks for one.
-    // rule: On stacked levels, and in a level that has a stack link (where air drops a walker to the
-    //   level below, or is a pit), a walker that cannot fly never plans a step onto air (it would
-    //   fall); flyers (permanent or potion) may.
-    // tests: SemPathing.a_non_flyer_never_plans_a_step_onto_air_on_stacked_levels
+    // wherever the level has a stack link, so the step test asks for one.
+    // rule: In a level that has a stack link (where air drops a walker to the level below, or is a
+    //   pit), a walker that cannot fly never plans a step onto air (it would fall); flyers
+    //   (permanent or potion) may.
     // tests: MissionExits.a_non_flyers_route_goes_round_air_in_a_linked_level
     if (test == StepTest::Step)
-        return !((multifloor || og::mission::has_stack_link(world)) && nonflyer &&
-                 world.smoother_for_floor(f).query_genre_x_y(x / GRID_SIZE, y / GRID_SIZE) == TYPE_AIR);
+        return !(og::mission::has_stack_link(world) && nonflyer &&
+                 world.mysmoother.query_genre_x_y(x / GRID_SIZE, y / GRID_SIZE) == TYPE_AIR);
     // rule: A walker that cannot fly never plans a diagonal past an air flank, on every level (a
     //   body swept over an air flank can clip its center into the hole and fall).
     // tests: SemPathing.a_non_flyer_never_plans_a_diagonal_past_an_air_flank
     return !(nonflyer &&
-             world.smoother_for_floor(f).query_genre_x_y(x / GRID_SIZE, y / GRID_SIZE) == TYPE_AIR);
+             world.mysmoother.query_genre_x_y(x / GRID_SIZE, y / GRID_SIZE) == TYPE_AIR);
 }
 
-// The steps out of the cell whose corner is at pixels (x1, y1) on floor f: each of
-// the eight neighbours (in the route finder's order) whose cell passes `cells(x, y, f, Step)`, a
-// diagonal only when both flanking cells pass `cells(x, y, f, Flank)`; then a stair's hop, when
-// its landing passes `cells(x1, y1, tf, Landing)`.
-// `emit(x, y, f, kind)` is called for each, in that order. `cells` is the terrain's answer for
-// the route finder (terrain_passes) and a map's stored answer for a map.
-template <class World, class Cells, class Emit>
-void for_each_step(World& world, int x1, int y1, int f, bool multifloor, bool nonflyer, Cells&& cells,
-                   Emit&& emit)
+// The steps out of the cell whose corner is at pixels (x1, y1): each of the eight neighbours (in
+// the route finder's order) whose cell passes `cells(x, y, Step)`, a diagonal only when both
+// flanking cells pass `cells(x, y, Flank)`. `emit(x, y, kind)` is called for each, in that order.
+// `cells` is the terrain's answer for the route finder (terrain_passes) and a map's stored answer
+// for a map.
+template <class Cells, class Emit>
+void for_each_step(int x1, int y1, Cells&& cells, Emit&& emit)
 {
     // plumbing: 8-neighbour expansion (skip self); rules below,
     //   below
@@ -474,11 +448,11 @@ void for_each_step(World& world, int x1, int y1, int f, bool multifloor, bool no
             const int adj_y = y1 + j * GRID_SIZE;
 
             // rule: The AI never plans a step into a cell the cell's step test refuses (terrain the
-            //   walker cannot enter; air for a walker that cannot fly on stacked levels).
+            //   walker cannot enter; air for a walker that cannot fly in a level with a stack link).
             // tests: Decor.grounder_routes_around_decor_boulder_strip_flyer_crosses
             // tests: NewTiles.grounder_routes_around_lava_strip_flyer_crosses
-            // tests: SemPathing.a_non_flyer_never_plans_a_step_onto_air_on_stacked_levels
-            if (!cells(adj_x, adj_y, f, StepTest::Step))
+            // tests: MissionExits.a_non_flyers_route_goes_round_air_in_a_linked_level
+            if (!cells(adj_x, adj_y, StepTest::Step))
                 continue;
             // No corner cutting (2026-07, deliberate fix; see
             // docs/GAMEPLAY_FIXES_FROM_CLASSIC.md). A full-cell body can
@@ -492,11 +466,11 @@ void for_each_step(World& world, int x1, int y1, int f, bool multifloor, bool no
             // wedge). Flanks impose the same rules as targets: grid
             // passability plus the non-flyer air skip (a body swept over
             // an air flank can clip its center into the hole and fall).
-            // 2026-07-10: the multifloor gate is REMOVED — single-floor
-            // corridor mazes (Westlands L2 "The Forest Road") exhibit the
-            // same permanent corner seizures the gate was preserving, so
-            // corner-cut edges are now pruned on every level. This is an
-            // audited single-floor parity rebaseline (see the doc row);
+            // 2026-07-10: the gate that kept this to stacked levels is
+            // REMOVED — corridor mazes (Westlands L2 "The Forest Road")
+            // exhibit the same permanent corner seizures the gate was
+            // preserving, so corner-cut edges are now pruned on every
+            // level. This is an audited parity rebaseline (see the doc row);
             // the rule consumes no RNG, so drift is position/timing only.
             // rule: The AI never plans a diagonal step past a blocked corner: a diagonal needs
             //   both orthogonal neighbours open (and, for non-flyers, not air). Deliberate fix
@@ -514,42 +488,13 @@ void for_each_step(World& world, int x1, int y1, int f, bool multifloor, bool no
                 // tests: SingleFloorPathing.astar_never_emits_diagonals_past_blocked_flanks
                 // tests: ZAxis.multifloor_astar_never_emits_diagonals_past_blocked_flanks
                 // tests: SemPathing.a_non_flyer_never_plans_a_diagonal_past_an_air_flank
-                if (!cells(adj_x, y1, f, StepTest::Flank) || !cells(x1, adj_y, f, StepTest::Flank))
+                if (!cells(adj_x, y1, StepTest::Flank) || !cells(x1, adj_y, StepTest::Flank))
                     continue;
-                emit(adj_x, adj_y, f, StepKind::Diagonal);
+                emit(adj_x, adj_y, StepKind::Diagonal);
                 continue;
             }
-            emit(adj_x, adj_y, f, StepKind::Straight);
+            emit(adj_x, adj_y, StepKind::Straight);
         }
-    }
-
-    // Cross-floor Z-stair edge: if the current cell is a stair tile, add a
-    // vertical neighbor on the connected floor (positional: UP→f+1,
-    // DOWN→f-1). Non-flyers only; gated on multifloor so single-floor A*
-    // expansion is byte-identical.
-    // rule: On stacked levels a walker that cannot fly plans floor changes only through stairs:
-    //   an up-stair links to the floor above, a down-stair to the floor below, if that floor
-    //   exists and its cell passes the landing test (the terrain's; in a shut layer a landing a
-    //   barring door closes is no link); flyers never change floors.
-    // tests: SemPathing.a_non_flyer_plans_floor_changes_only_through_stairs_to_a_real_open_floor
-    // tests: SemBotReach.a_stair_whose_landing_a_door_closes_is_no_way_up
-    if (multifloor && nonflyer)
-    {
-        const int tile = world.smoother_for_floor(f).query_x_y(x1 / GRID_SIZE, y1 / GRID_SIZE);
-        int tf = -1;
-        // rule: On stacked levels a walker that cannot fly plans floor changes only through
-        //   stairs.
-        // tests: SemPathing.a_non_flyer_plans_floor_changes_only_through_stairs_to_a_real_open_floor
-        if (tile == PIX_ZSTAIR_UP && (f + 1) < world.floor_count())
-            tf = f + 1;
-        else if (tile == PIX_ZSTAIR_DOWN && f > 0)
-            tf = f - 1;
-        // rule: On stacked levels a walker that cannot fly plans floor changes only through
-        //   stairs, onto a landing that passes the landing test.
-        // tests: SemPathing.a_non_flyer_plans_floor_changes_only_through_stairs_to_a_real_open_floor
-        // tests: SemBotReach.a_stair_whose_landing_a_door_closes_is_no_way_up
-        if (tf >= 0 && cells(x1, y1, tf, StepTest::Landing))
-            emit(x1, y1, tf, StepKind::Stair);
     }
 }
 

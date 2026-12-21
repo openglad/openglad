@@ -400,8 +400,7 @@ void choose_way(GameWorld& level, walker& w)
         {
             const long d = std::abs(tile.x - mygx) + std::abs(tile.y - mygy);
             // rule: Of the stair tiles that start the route, the walker takes the nearest (Manhattan,
-            //   from the tile of its box's top-left corner), the first in row-major order on a tie,
-            //   as path_toward_stair does.
+            //   from the tile of its box's top-left corner), the first in row-major order on a tie.
             // tests: MissionRoutes.an_exit_tie_goes_below_then_above_then_to_the_first_pad
             if (best < 0 || d < best)
             {

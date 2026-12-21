@@ -221,34 +221,6 @@ int smooth_centre(unsigned char fill, unsigned char centre, const Around& a,
 // obmap.cpp
 // ===========================================================================
 
-// obmap.cpp:399 (ob_pass_check). Height only matters when BOTH have one: a
-// thing of height 0 is full height, so a knife flying 40 px up still hits a
-// body of height 0, and a knife of height 0 still hits a 16-tall body.
-TEST_F(SemAi3, a_thing_of_height_zero_is_full_height_and_a_high_knife_still_meets_it)
-{
-    walker* ground = living_at(FAMILY_SOLDIER, 1, 100, 100);
-    walker* knife = weapon_at(FAMILY_KNIFE, 0, 100, 100);
-    ASSERT_NE(nullptr, ground);
-    ASSERT_NE(nullptr, knife);
-    knife->set_real_team_num(255);
-
-    // Control: both sized, spans disjoint -> the knife flies over.
-    ground->set_sizez(16);
-    knife->set_sizez(4);
-    knife->set_worldz(40.0f);
-    ASSERT_TRUE(world().query_object_passable(100.0f, 100.0f, knife, 0, true))
-        << "control: a 4-tall knife at z 40 passes over a 16-tall body";
-
-    ground->set_sizez(0);
-    EXPECT_FALSE(world().query_object_passable(100.0f, 100.0f, knife, 0, true))
-        << "arm 'either sizez 0' (the body): a body of height 0 is full height";
-
-    ground->set_sizez(16);
-    knife->set_sizez(0);
-    EXPECT_FALSE(world().query_object_passable(100.0f, 100.0f, knife, 0, true))
-        << "arm 'either sizez 0' (the knife): a knife of height 0 is full height";
-}
-
 // obmap.cpp:467 (ob_pass_check). A locked door blocks; a seat walker bumping
 // it is told "Key N needed!" once per 10-tick cooldown; an NPC is never told.
 TEST_F(SemAi3, a_locked_door_tells_a_seat_once_per_cooldown_and_never_tells_an_npc)

@@ -51,15 +51,12 @@ inline constexpr int OBRES = 32; //GRID_SIZE
 // byte-identical to pre-Z. Clamped to keep the pos_to_walker short key in range.
 inline constexpr int OB_FLOOR_STRIDE = 256;
 // The floor a body is filed under (obmap.h): one rule for a walker's own registration
-// (floor_numx_offset), a pile lookup by floor (floor_cell), og::reach's doors-only question
-// (query_list) and og::reach's maps (reach.cpp), which close a door's cells on this floor.
+// (floor_numx_offset) and a pile lookup by floor (floor_cell).
 int obmap::filed_floor(int f)
 {
 	// rule: Walkers on different floors never share a collision pile, so they never block, hit or
 	//   eat each other; floors outside 0..120 collide as floor 0 / floor 120.
 	// tests: ZAxis.collision_is_floor_separated
-	// tests: SemAi2.collision_piles_clamp_the_floor_to_zero_through_one_hundred_twenty
-	// tests: SemReach.the_door_question_asks_the_floor_it_is_given_and_changes_nothing
 	if (f < 0) f = 0;
 	if (f > 120) f = 120;
 	return f;
@@ -146,11 +143,6 @@ short obmap::query_list(walker  *ob, short x, short y, bool quiet, bool weapons_
 		return 1;
 	}
 	short fo = floor_numx_offset(ob);
-	// rule: og::reach: the doors-only question asks the piles of the floor it is given (filed as a
-	//   walker's own registration is, obmap::filed_floor), not the asker's own floor.
-	// tests: SemReach.the_door_question_asks_the_floor_it_is_given_and_changes_nothing
-	if (doors_only != nullptr)
-		fo = floor_band(doors_only->floor);
 	startnumx = static_cast<short>(hash(x) + fo);
 	endnumx   = static_cast<short>(hash( static_cast<short>(x+ob->sizex()) ) + fo);
 	startnumy = hash(y);
@@ -383,7 +375,6 @@ static std::pair<short, short> floor_cell(short x, short y, int floor)
 	//   (floor_band, the same rule), so searches on an out-of-range floor see floor 0/120's
 	//   walkers.
 	// tests: ZAxis.find_near_foe_probes_the_searchers_floor
-	// tests: SemAi2.pile_lookups_clamp_the_floor_like_registration_does
 	return {static_cast<short>(obmap::hash(x) + floor_band(floor)), obmap::hash(y)};
 }
 
@@ -609,7 +600,6 @@ short ob_pass_check(short x, short y, walker* ob, const std::list<walker*>& pile
                 //   flies over a short walker); either one with sizez 0 is full-height (classic
                 //   single-floor collision).
                 // tests: ZAxis.cylinder_zoverlap_lets_high_projectile_pass
-                // tests: SemAi3.a_thing_of_height_zero_is_full_height_and_a_high_knife_still_meets_it
                 if (ob->sizez() > 0 && w->sizez() > 0)
                 {
                     const float oz1 = ob->worldz();
@@ -618,7 +608,6 @@ short ob_pass_check(short x, short y, walker* ob, const std::list<walker*>& pile
                     const float wz2 = wz1 + static_cast<float>(w->sizez());
                     // rule: Height matters only when both have a height.
                     // tests: ZAxis.cylinder_zoverlap_lets_high_projectile_pass
-                    // tests: SemAi3.a_thing_of_height_zero_is_full_height_and_a_high_knife_still_meets_it
                     if (oz2 <= wz1 || wz2 <= oz1)
                         continue;
                 }
@@ -637,7 +626,7 @@ short ob_pass_check(short x, short y, walker* ob, const std::list<walker*>& pile
                     //   the box meets answers "blocked" only when it is a door that bars the asker
                     //   (og::reach::door_bars) and is not the asker's own foe; every other body is
                     //   passed, and nothing is eaten, opened, collided or announced.
-                    // tests: SemReach.the_door_question_asks_the_floor_it_is_given_and_changes_nothing
+                    // tests: SemReach.the_door_question_changes_nothing
                     // tests: SemReach.a_door_bars_a_walker_as_the_loud_step_meets_it_row_by_row
                     if (doors_only)
                     {
