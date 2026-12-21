@@ -34,7 +34,8 @@ inline constexpr std::int32_t kNoGuyId = -1;
 inline constexpr std::uint8_t kNoPausePlayerIndex = 0xff;
 // Stayed 18 at protocol v23: BeltChange is a new client -> server message and
 // changed no snapshot byte (see the v23 note in net_transport.h). 19 at
-// protocol v24: the entity level byte and the levels' tail.
+// protocol v24: the entity level byte and the levels' tail, and no entity
+// floor or sizez byte.
 inline constexpr std::uint8_t kSnapshotFormatVersion = 19;
 inline constexpr std::uint8_t kSnapshotProtocolVersion = kNetworkProtocolVersion;
 inline constexpr std::uint8_t kDeltaPayloadUncompressedFlag = 0x01;
@@ -143,34 +144,33 @@ struct EntitySnapshot {
 
     std::int32_t do_bounce = 0;
 
-    // Z-axis / multi-floor (dirty bits 86-89). Defaults 0 so single-floor
-    // capture + serialization is byte-identical to pre-Z. floor is uint8 (caps
-    // at 255 floors, saves a wire byte) and is clamped to the valid range on
-    // apply for untrusted-peer safety.
+    // Height (dirty bits 86-87): how high above the ground the entity is
+    // drawn and how fast that changes, the arc of a thrown weapon. Defaults 0,
+    // the height of everything that is not in the air.
     float worldz = 0.0f;
     float vz = 0.0f;
-    std::int16_t sizez = 0;
-    std::uint8_t floor = 0;
 
-    // Level-entry spawn point (dirty bits 90-92). Defaults match the walker
-    // defaults (-1/-1 x/y sentinel = never recorded, floor 0), so capturing a
-    // pre-feature walker produces the sentinel and apply restores it exactly.
+    // Level-entry spawn point (dirty bits 88-90). Defaults match the walker
+    // defaults (-1/-1 x/y sentinel = never recorded, home level 0), so
+    // capturing a pre-feature walker produces the sentinel and apply restores
+    // it exactly. spawn_level is the home level: the index, in its mission,
+    // of the level the spawn point lies in (0 in a world that is no mission).
     std::int16_t spawn_x = -1;
     std::int16_t spawn_y = -1;
-    std::uint8_t spawn_floor = 0;
+    std::uint8_t spawn_level = 0;
 
-    // New Specials entity state (dirty bits 93-95, snapshot v15). All 0 on
+    // New Specials entity state (dirty bits 91-93, snapshot v15). All 0 on
     // every walker a New Specials kit never touched.
     std::uint32_t possess_link = 0;
     std::uint8_t kit_state = 0;
     std::int16_t possess_ticks = 0;
 
-    // A special's rest between casts (dirty bits 96-97, snapshot v16): ticks
+    // A special's rest between casts (dirty bits 94-95, snapshot v16): ticks
     // left and the 1-based rested slot (0 = none).
     std::int32_t special_rest_left = 0;
     std::int32_t special_rest_slot = 0;
 
-    // The level of the mission the entity is in (dirty bit 98, snapshot
+    // The level of the mission the entity is in (dirty bit 96, snapshot
     // v19): the level's index in its mission (og::mission), 0 for the entry
     // level and for a world that is no mission. A record whose index is not
     // below the mirror's level count is dropped on apply.
@@ -541,16 +541,12 @@ inline constexpr EntitySnapshotFieldDesc kEntitySnapshotFields[] = {
      static_cast<std::uint16_t>(offsetof(EntitySnapshot, worldz))},
     {og::dirty::BIT_VZ, sizeof(float),
      static_cast<std::uint16_t>(offsetof(EntitySnapshot, vz))},
-    {og::dirty::BIT_SIZEZ, sizeof(std::int16_t),
-     static_cast<std::uint16_t>(offsetof(EntitySnapshot, sizez))},
-    {og::dirty::BIT_FLOOR, sizeof(std::uint8_t),
-     static_cast<std::uint16_t>(offsetof(EntitySnapshot, floor))},
     {og::dirty::BIT_SPAWN_X, sizeof(std::int16_t),
      static_cast<std::uint16_t>(offsetof(EntitySnapshot, spawn_x))},
     {og::dirty::BIT_SPAWN_Y, sizeof(std::int16_t),
      static_cast<std::uint16_t>(offsetof(EntitySnapshot, spawn_y))},
-    {og::dirty::BIT_SPAWN_FLOOR, sizeof(std::uint8_t),
-     static_cast<std::uint16_t>(offsetof(EntitySnapshot, spawn_floor))},
+    {og::dirty::BIT_SPAWN_LEVEL, sizeof(std::uint8_t),
+     static_cast<std::uint16_t>(offsetof(EntitySnapshot, spawn_level))},
     {og::dirty::BIT_POSSESS_LINK, sizeof(std::uint32_t),
      static_cast<std::uint16_t>(offsetof(EntitySnapshot, possess_link))},
     {og::dirty::BIT_KIT_STATE, sizeof(std::uint8_t),

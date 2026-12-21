@@ -505,7 +505,7 @@ class walker : public og::sim::SimEntity
 		// eligible walkers here. -1/-1 = never recorded (legacy default).
 		OG_WALKER_DIRTY_FIELD(std::int16_t, spawn_x, og::dirty::BIT_SPAWN_X);
 		OG_WALKER_DIRTY_FIELD(std::int16_t, spawn_y, og::dirty::BIT_SPAWN_Y);
-		OG_WALKER_DIRTY_FIELD(std::uint8_t, spawn_floor, og::dirty::BIT_SPAWN_FLOOR);
+		OG_WALKER_DIRTY_FIELD(std::uint8_t, spawn_floor, og::dirty::BIT_SPAWN_LEVEL);
 		void set_spawn_point(short x, short y, std::uint8_t floor)
 		{
 			set_spawn_x(static_cast<std::int16_t>(x));

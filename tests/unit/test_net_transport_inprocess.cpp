@@ -146,7 +146,7 @@ og::sim::LobbyState make_lobby_state()
 std::pair<short, short> find_damageable_grid_tile(const GameWorld& world)
 {
     EXPECT_TRUE(world.grid.valid());
-    const PixieData& decor = world.decor_for_floor(0);
+    const PixieData& decor = world.decor;
     for (short y = 0; y < world.grid.h; ++y)
     {
         for (short x = 0; x < world.grid.w; ++x)
@@ -615,7 +615,7 @@ TEST(NetTransportInProcess,
     GameWorld& server_world = fixture.server_world();
     ASSERT_TRUE(server_world.grid.valid());
     server_world.grid.data[0] = PIX_GRASS1;
-    PixieData& corner_decor = server_world.decor_for_floor(0);
+    PixieData& corner_decor = server_world.decor;
     if (corner_decor.valid())
         corner_decor.data[0] = DECOR_NONE;
     ASSERT_EQ(PIX_GRASS1, read_grid_tile(server_world, 0, 0));

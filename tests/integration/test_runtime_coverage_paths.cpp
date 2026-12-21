@@ -1360,7 +1360,7 @@ TEST(RuntimeCoveragePaths, screen_dispatch_plays_a_sound_of_the_level_a_dead_her
     entry.walker_entity_id = hero->entity_id();
     entry.x = 60;
     entry.y = 60;
-    entry.floor = 0;  // the level the body lies in
+    entry.level_index = 0;  // the level the body lies in
     world.respawn.respawn_queue.push_back(entry);
 
     viewscreen& view = *s->viewob[0];

@@ -136,7 +136,7 @@ void populate_full_mode_state(GameWorld& world)
         entry.walker_entity_id = static_cast<std::uint32_t>(1000 + i);
         entry.x = static_cast<std::int16_t>(500 + i);
         entry.y = static_cast<std::int16_t>(600 + i);
-        entry.floor = static_cast<std::uint8_t>(i % 3);
+        entry.level_index = static_cast<std::uint8_t>(i % 3);
         respawn.respawn_queue.push_back(entry);
     }
 
@@ -216,7 +216,7 @@ void expect_snapshot_matches_world(const og::sim::WorldSnapshot& snapshot,
             << "entry " << i;
         EXPECT_EQ(expected.x, actual.x) << "entry " << i;
         EXPECT_EQ(expected.y, actual.y) << "entry " << i;
-        EXPECT_EQ(expected.floor, actual.floor) << "entry " << i;
+        EXPECT_EQ(expected.level_index, actual.level_index) << "entry " << i;
     }
 
     const og::sim::ModeState& mode = world.mode;
@@ -638,7 +638,7 @@ TEST(ModeSnapshot, deserializer_clamps_crafted_camera_style_byte)
 }
 
 // Per-entry hardening for the respawn queue: the queue drives
-// classic_fire_respawn, which spawns from family/level and revives at floor,
+// classic_fire_respawn, which spawns from family/level and revives at x/y,
 // so a crafted entry must not carry a value no reader can name.
 TEST(ModeSnapshot, deserializer_clamps_crafted_respawn_queue_entries)
 {
@@ -652,7 +652,7 @@ TEST(ModeSnapshot, deserializer_clamps_crafted_respawn_queue_entries)
     entry.walker_entity_id = 77;
     entry.x = 120;
     entry.y = 130;
-    entry.floor = 0;
+    entry.level_index = 0;
     snapshot.respawn.respawn_queue.push_back(entry);
 
     const std::vector<std::uint8_t> bytes = og::sim::serialize_snapshot(snapshot);
@@ -661,7 +661,7 @@ TEST(ModeSnapshot, deserializer_clamps_crafted_respawn_queue_entries)
         bytes.data() + og::sim::kTransportHeaderSize, payload_length);
 
     // The one queue entry follows the queue-size byte: kind, team, family,
-    // level, ticks_left u16, walker_entity_id u32, x i16, y i16, floor.
+    // level, ticks_left u16, walker_entity_id u32, x i16, y i16, level_index.
     constexpr std::size_t kEntry = kQueueSizeOffset + 1;
     ASSERT_GE(raw_payload.size(), kEntry + 15);
     ASSERT_EQ(1, raw_payload[kQueueSizeOffset]);
@@ -712,6 +712,11 @@ TEST(ModeSnapshot, deserializer_clamps_crafted_respawn_queue_entries)
         decode_patched(kEntry + 11, 0xffu);
     EXPECT_EQ(-1, half_negative.respawn.respawn_queue[0].x);
     EXPECT_EQ(-1, half_negative.respawn.respawn_queue[0].y);
+
+    // The level byte is kept as it came: every reader asks the mission for
+    // the level, and an index it does not hold names no level.
+    const og::sim::WorldSnapshot far_level = decode_patched(kEntry + 14, 0xffu);
+    EXPECT_EQ(255, far_level.respawn.respawn_queue[0].level_index);
 
     // An untouched payload round-trips unchanged.
     const og::sim::WorldSnapshot clean = og::sim::deserialize_snapshot(bytes);

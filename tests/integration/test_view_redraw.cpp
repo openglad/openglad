@@ -579,7 +579,7 @@ TEST(ViewRedraw, classic_respawn_countdown_focuses_queued_spawn)
     entry.walker_entity_id = control->entity_id();
     entry.x = 160;
     entry.y = 176;
-    entry.floor = 1;
+    entry.level_index = 1;
     world.respawn.respawn_queue.push_back(entry);
     vs->control = control;
 

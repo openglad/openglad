@@ -1294,11 +1294,11 @@ TEST(SemRespawn, a_respawn_is_queued_on_the_floor_of_its_spawn_point_or_of_its_f
     const og::sim::RespawnEntry a = entry_for(fell);
     EXPECT_EQ(320, a.x) << "no spawn point: where it fell";
     EXPECT_EQ(320, a.y);
-    EXPECT_EQ(1, a.floor) << "no spawn point: the corpse's floor";
+    EXPECT_EQ(1, a.level_index) << "no spawn point: the corpse's floor";
     const og::sim::RespawnEntry b = entry_for(homed);
     EXPECT_EQ(128, b.x) << "spawn point: its spot";
     EXPECT_EQ(128, b.y);
-    EXPECT_EQ(1, b.floor) << "spawn point: its floor";
+    EXPECT_EQ(1, b.level_index) << "spawn point: its floor";
 }
 
 // respawn.cpp:423-428. A timer fire that revived nothing (a bot's spot is

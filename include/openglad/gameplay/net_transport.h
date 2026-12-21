@@ -193,13 +193,13 @@ constexpr std::uint8_t net_message_type_value(NetMessageType message_type) noexc
 // in {0, 1}. InitialSetup gains an i16 new_specials after setup_generation.
 // Snapshot format moves to v15: the world state gains a u8 new_specials after
 // the player_machine map, and every entity gains possess_link (u32),
-// kit_state (u8) and possess_ticks (i16) on dirty bits 93-95. Replay format
-// moves to v21. Core weapon ids now run to 21, so auto-assigned pack weapon
-// ids start at 22.
+// kit_state (u8) and possess_ticks (i16) on dirty bits 93-95 (v24 moved them
+// down by two). Replay format moves to v21. Core weapon ids now run to 21, so
+// auto-assigned pack weapon ids start at 22.
 // v20: a special's rest between casts. Every entity gains special_rest_left
-// (i32) and special_rest_slot (i32) on dirty bits 96-97 (field count 98);
-// snapshot format v16, replay format v22. No LobbySettings, InitialSetup or
-// world-state change.
+// (i32) and special_rest_slot (i32) on dirty bits 96-97 (field count 98; v24
+// moved both down by two); snapshot format v16, replay format v22. No
+// LobbySettings, InitialSetup or world-state change.
 // v21: the Gameplay Fixes setting. LobbySettings gains an i16 gameplay_fixes
 // appended LAST (after new_specials) in append/read_lobby_settings;
 // sanitize_settings keeps it in {0, 1}. InitialSetup gains an i16
@@ -219,16 +219,20 @@ constexpr std::uint8_t net_message_type_value(NetMessageType message_type) noexc
 // v18 on purpose: not one snapshot byte changes, this protocol byte already
 // rejects every v22 peer, and a content-free snapshot bump would only make
 // every stored snapshot/replay fixture mismatch for no byte change.
-// v24: a mission of several levels. Every entity gains a u8 level_index on
-// dirty bit 98 (field count 99), the index of the mission level it is in;
-// every keyframe and delta payload ends with the levels' tail (a u8 member
-// count, then per other level: i16 number, u8 awake, u32 rng_state, u32
-// level_tick_count, i32 living_count and a grid block); every sim event
-// gains a u8 level after `c`; every respawn anchor gains a u8 level index
-// after its y. Snapshot format v19, replay format v26. A lone world's
-// keyframe differs from v18's by the format byte, the level byte of each
-// entity record, one byte per respawn anchor (none on a classic level) and a
-// zero member count.
+// v24: a mission of several levels. Every entity loses sizez (i16) and
+// floor (u8), v23's dirty bits 88-89, so every later bit moves down by two;
+// its spawn_floor becomes spawn_level (bit 90), the index of its home level;
+// and it gains a u8 level_index on dirty bit 96 (field count 97), the index
+// of the mission level it is in. A respawn entry's last byte, its floor,
+// becomes its level_index in the same place. Every keyframe and delta
+// payload ends with the levels' tail (a u8 member count, then per other
+// level: i16 number, u8 awake, u32 rng_state, u32 level_tick_count, i32
+// living_count and a grid block); every sim event gains a u8 level after
+// `c`; every respawn anchor gains a u8 level index after its y. Snapshot
+// format v19, replay format v26. A lone world's keyframe differs from v18's
+// by the format byte, each entity record (three bytes fewer for sizez and
+// floor, one more at its end for the level byte), one byte per respawn
+// anchor (none on a classic level) and a zero member count.
 inline constexpr std::uint8_t kNetworkProtocolVersion = 24;
 
 // Global networked player-index cap (seats across ALL peers). Distinct from
