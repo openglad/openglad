@@ -227,6 +227,18 @@ protected:
         return h;
     }
 
+    // Makes `thief` a level-7 thief ready to cast CHARM OPPONENT (slot 3 with
+    // the shift), with magic to spare: its charm reaches 44 px.
+    static void ready_to_charm(walker& thief)
+    {
+        thief.stats()->set_level(7);
+        thief.stats()->set_max_magicpoints(500.0f);
+        thief.stats()->set_magicpoints(500.0f);
+        thief.set_busy(0);
+        thief.set_current_special(3);
+        thief.set_shifter_down(1);
+    }
+
     // A long wall along row `row` of `level`, from column `from` to column `to`.
     void wall_row(GameWorld& level, int row, int from, int to)
     {
@@ -476,6 +488,80 @@ TEST_F(MissionRoutes, a_bot_of_a_seats_colour_heads_for_a_sleeping_level_and_wak
     ASSERT_TRUE(tick_until([&] { return in_list(sleeping.oblist, ally); }, 1500))
         << "it walks onto the pad its way names and crosses";
     EXPECT_TRUE(og::mission::is_awake(sleeping)) << "the level wakes for the bot of the seat's colour";
+}
+
+// A seated hero a foe's thief charms (Gameplay Fixes off: the classic charm
+// takes a hero a player drives) wears the thief's colour while the charm
+// runs. The charm does not make the thief's side the players' (design 7.1):
+// a sleeping level holding walkers of the thief's colour stays asleep, and a
+// bot of that colour with nobody left to fight in its own level gets no way
+// into a sleeping level holding a foe of its own (a foe walks through awake
+// levels only).
+// Break: players_colours counting the colour a charmed seat's walker wears
+// (the level of the thief's colour wakes at the end of the first tick, and
+// the bot is given the door into the other sleeping level).
+TEST_F(MissionRoutes, a_charm_on_a_seated_hero_does_not_make_the_charmers_side_the_players)
+{
+    root().gameplay_fixes = 0;
+    root().new_specials = 0;
+    GameWorld& thiefs_colour = add_level(2);
+    GameWorld& sleeping = add_level(3);
+    walker* hero = spawn(root(), 0, 130, 100, ACT_CONTROL);
+    hero->set_user(0);
+    walker* thief = spawn(root(), 1, 100, 100, ACT_SIT, Order::Living, FAMILY_THIEF);
+    ready_to_charm(*thief);
+    walker* red = bot(root(), 1, 600, 900);
+    pad(root(), 120, 400, 3);
+    spawn(thiefs_colour, 1, 400, 400);
+    spawn(sleeping, 3, 400, 400);
+
+    ASSERT_TRUE(thief->special()) << "the thief casts its charm";
+    ASSERT_EQ(1, hero->team_num()) << "the staging: the classic charm takes the seated hero";
+    ASSERT_EQ(0, hero->real_team_num());
+    ASSERT_EQ(0, hero->user()) << "the seat keeps its charmed hero";
+    const std::bitset<256> colours = og::mission::players_colours(root());
+    EXPECT_TRUE(colours.test(0)) << "the player's team";
+    EXPECT_EQ(1u, colours.count()) << "the charmed hero names no colour";
+
+    tick(30);
+    ASSERT_EQ(1, hero->team_num()) << "the staging: the charm still runs";
+    EXPECT_FALSE(og::mission::is_awake(thiefs_colour))
+        << "walkers of the thief's colour do not wake their level";
+    EXPECT_EQ(nullptr, red->way()) << "a bot of the thief's colour takes no way into a sleeping level";
+    EXPECT_FALSE(og::mission::is_awake(sleeping));
+}
+
+// The other way round: a seat that took a foe its own side charmed (the
+// classic game hands such a body to a seat whose hero died) drives a walker
+// of the seat's colour whose own colour, recorded for the charm, is the
+// foe's. That colour is not the players' either: a sleeping level holding
+// walkers of the foe's colour stays asleep.
+// Break: players_colours counting a charmed seat's walker by the colour the
+// charm recorded (the true team a respawn reads): the level wakes at the end
+// of the first tick.
+TEST_F(MissionRoutes, a_seat_on_a_foe_its_side_charmed_does_not_make_the_foes_side_the_players)
+{
+    root().gameplay_fixes = 0;
+    root().new_specials = 0;
+    GameWorld& foes_colour = add_level(2);
+    walker* thief = spawn(root(), 0, 100, 100, ACT_SIT, Order::Living, FAMILY_THIEF);
+    ready_to_charm(*thief);
+    walker* orc = spawn(root(), 1, 130, 100, ACT_SIT, Order::Living, FAMILY_ORC);
+    spawn(foes_colour, 1, 400, 400);
+
+    ASSERT_TRUE(thief->special()) << "the thief casts its charm";
+    ASSERT_EQ(0, orc->team_num()) << "the staging: the charm takes the orc";
+    ASSERT_EQ(1, orc->real_team_num());
+    ASSERT_TRUE(sim_claim_control(root(), *orc, 0)) << "the seat takes the charmed orc";
+    const std::bitset<256> colours = og::mission::players_colours(root());
+    EXPECT_TRUE(colours.test(0)) << "the player's team";
+    EXPECT_EQ(1u, colours.count()) << "the charmed orc names no colour";
+
+    tick(30);
+    ASSERT_EQ(0, orc->team_num()) << "the staging: the charm still runs";
+    ASSERT_EQ(0, orc->user());
+    EXPECT_FALSE(og::mission::is_awake(foes_colour))
+        << "walkers of the orc's own colour do not wake their level";
 }
 
 // A bot on its way to a stair with a long wall between it and the stair, on a

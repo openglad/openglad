@@ -61,7 +61,9 @@ struct ArrivalSpot
 
 // The players' side of a mission (design 7.1) is every side a player plays:
 // the colours of the player's team (the root's my_team) and of every live
-// walker a seat drives, in any level of `world`'s mission.
+// walker a seat drives, in any level of `world`'s mission. A seat's walker
+// under a charm (og::sim::charmed_onto_team) names no colour while the charm
+// runs.
 [[nodiscard]] std::bitset<256> players_colours(GameWorld& world);
 // Does `w` fight for the players' side: is it friendly
 // (walker::is_friendly_to_team) to one of `colours` (players_colours)? Bots of

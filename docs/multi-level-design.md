@@ -409,7 +409,14 @@ the players' side stands in it. A character is of the players' side when it is
 friendly to `my_team`, or to the colour of a live character a seat drives
 (`user() != -1`) in any level of the mission. A bot of a seat's colour counts,
 so a second seat of another colour, and its bots, wake the levels they walk
-into. One predicate (`og::mission::on_players_side` over `players_colours`)
+into. A seat's character under a charm (a thief's or an archmage's: its own
+team recorded and its charm still running) names no colour until the charm
+runs out, neither the one the charm lent it nor the one it goes back to: a
+foe's charm on a seat's hero does not make the charmer's side the players',
+and a seat that took a foe its own side charmed does not make that foe's side
+theirs. (A woken level never sleeps again, so a wrong colour would wake levels
+for good; a seat of another colour than `my_team` whose only character is
+charmed only stops counting until the charm runs out.) One predicate (`og::mission::on_players_side` over `players_colours`)
 answers for waking here and for the routes of 7.2. A dormant or hidden
 character does not wake a level. A foe that arrives in a sleeping level sleeps
 with it.

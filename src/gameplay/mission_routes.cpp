@@ -12,6 +12,7 @@
 #include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/sim_control_policy.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 
@@ -157,11 +158,17 @@ std::bitset<256> players_colours(GameWorld& world)
     colours.set(static_cast<unsigned char>(root_of(world).my_team));
     // rule: The players' side is every side a player plays: the player's team (my_team) and the
     //   colour every live walker a seat drives wears, in any level of the mission. A dead body
-    //   that still wears a seat's tag plays no side.
+    //   that still wears a seat's tag plays no side. A body under a charm (a thief's or an
+    //   archmage's: its own team recorded and its charm still running) names no colour either:
+    //   neither the one the charm lent it nor the one it goes back to, so a charm on a seat's
+    //   hero does not make the charmer's side the players', nor does a seat that took a foe its
+    //   own side charmed make that foe's side theirs.
     // tests: Mission.a_seat_of_another_colour_wakes_the_level_its_hero_takes_a_stair_into
     // tests: MissionRoutes.a_bot_of_a_seats_colour_heads_for_a_sleeping_level_and_wakes_it
+    // tests: MissionRoutes.a_charm_on_a_seated_hero_does_not_make_the_charmers_side_the_players
+    // tests: MissionRoutes.a_seat_on_a_foe_its_side_charmed_does_not_make_the_foes_side_the_players
     for_each_object(world, [&colours](walker& w) {
-        if (w.user() != -1 && !w.dead())
+        if (w.user() != -1 && !w.dead() && !og::sim::charmed_onto_team(w))
             colours.set(w.team_num());
     });
     return colours;
