@@ -4,20 +4,31 @@
 // moved from the Concept Playground's 605-610) with a hero crew deployed at
 // the level start markers and a mode-seeking cinematic camera. The centroid of two distant fights is the empty field between
 // them — so the camera seeks the densest hostile NEIGHBORHOOD instead, with
-// scripted keyframes for floor cuts and establishing shots.
+// scripted keyframes for cuts between the mission's levels and establishing
+// shots.
 // ---------------------------------------------------------------------------
 namespace epic_rec {
 
-struct Key { int frame; int cx; int cy; int floor; bool forced; };
+// `level` is the number of the level of the mission the camera shows; 0 is
+// the mission's entry level.
+struct Key { int frame; int cx; int cy; int level; bool forced; };
 
-bool action_center(GameWorld& w, int floor, float& out_x, float& out_y)
+// The level of `world`'s mission numbered `level` (0: the entry level, and
+// the entry level too for a number the mission does not hold).
+GameWorld& level_for(GameWorld& world, int level)
+{
+    GameWorld* const found =
+        (level != 0) ? og::mission::level_by_id(world, level) : nullptr;
+    return (found != nullptr) ? *found : world;
+}
+
+bool action_center(GameWorld& world, int level, float& out_x, float& out_y)
 {
     std::vector<walker*> alive;
-    for (auto& up : w.oblist)
+    for (auto& up : level_for(world, level).oblist)
         if (walker* a = up.get();
             a != nullptr && !a->dead() && !a->dormant() &&
-            a->query_order() == Order::Living &&
-            static_cast<int>(a->floor()) == floor)
+            a->query_order() == Order::Living)
             alive.push_back(a);
     if (alive.empty())
         return false;
@@ -62,12 +73,12 @@ bool action_center(GameWorld& w, int floor, float& out_x, float& out_y)
 // Optional per-frame hooks for staged scenes. `stage` runs on the
 // AUTHORITATIVE server world before each sim tick (place a walker, poke a
 // scripted beat) and may take the camera: return true with a target centre
-// and floor to snap there for this frame. `keep` picks which frames are
+// and level (Key::level) to snap there for this frame. `keep` picks which frames are
 // written (every frame when empty), so long films can dump a few windows.
 struct Director
 {
     std::function<bool(int frame, GameWorld& server, float& cx, float& cy,
-                       int& floor)> stage;
+                       int& level)> stage;
     std::function<bool(int frame)> keep;
 };
 
@@ -123,25 +134,25 @@ void record(const char* scene, int scen, WeatherKind kind,
     size_t seg = 0;
     float cam_x = static_cast<float>(keys[0].cx);
     float cam_y = static_cast<float>(keys[0].cy);
-    int last_floor = keys[0].floor;
+    int last_level = keys[0].level;
     for (int f = 0; f < total; f++)
     {
         while (seg + 1 < keys.size() && keys[seg + 1].frame <= f)
             seg++;
         const Key& a = keys[seg];
         float tx = static_cast<float>(a.cx), ty = static_cast<float>(a.cy);
-        int floor = a.floor;
+        int level = a.level;
         bool snap = a.forced;
         if (!a.forced)
-            action_center(s->world(), a.floor, tx, ty);
+            action_center(s->world(), a.level, tx, ty);
         if (director.stage &&
-            director.stage(f, server->world(), tx, ty, floor))
+            director.stage(f, server->world(), tx, ty, level))
             snap = true;
-        if (floor != last_floor || snap)
+        if (level != last_level || snap)
         {
-            cam_x = tx; // snap on a floor cut or scripted anchor
+            cam_x = tx; // snap on a cut between levels or a scripted anchor
             cam_y = ty;
-            last_floor = floor;
+            last_level = level;
         }
         cam_x += (tx - cam_x) * 0.05f; // eased drift toward the action
         cam_y += (ty - cam_y) * 0.05f;
@@ -154,8 +165,11 @@ void record(const char* scene, int scen, WeatherKind kind,
         if (topy > world_h - 200) topy = world_h - 200;
         // The transport shadow re-assigns viewport control every tick; the
         // manual camera only holds while control is null, so clear it both
-        // before the sim tick and before the redraw.
-        vs->editor_floor_override_ = static_cast<Sint32>(floor);
+        // before the sim tick and before the redraw. The pane shows the
+        // keyframe's level of the mission, drawn as a player's pane draws
+        // it: it shakes on a detonation in that level, its stairs pulse,
+        // and a walker that has not woken yet does not show.
+        vs->editor_level_ = og::mission::index_of(level_for(s->world(), level));
         vs->control = nullptr;
         s->set_level_draw_pos(topx, topy);
         if (game_frame_with_result(*s, st, deps) != GameFrameResult::Continue)
@@ -170,7 +184,7 @@ void record(const char* scene, int scen, WeatherKind kind,
         if (::testing::Test::HasFatalFailure())
             break;
     }
-    vs->editor_floor_override_ = -1;
+    vs->editor_level_ = -1;
     s->world().end = 0;
     s->world().delete_objects();
 }
@@ -479,11 +493,12 @@ TEST(GameLoop, zz_capture_longseason)
              {660, 192, 160, 0, true}, {760, 400, 340, 0, false},
              {860, 640, 336, 0, false}, {940, 640, 336, 0, false}},
             ls);
-    // 18 The Warm Mint — the keyframed three-floor foundry climb. Floor 0:
-    // the gatehall door war (Kettle holds the west wall at tile 3,21), the
-    // casting floor's lava channels, the golem-warded stair chamber. Cut UP
-    // at the aligned stair (57,21): the vault floor's collapse holes, melt
-    // pools and warded heaps, then the counting rooms. Cut UP again (9,21):
+    // 18 The Warm Mint — the keyframed three-level foundry climb. The entry
+    // level: the gatehall door war (Kettle holds the west wall at tile
+    // 3,21), the casting floor's lava channels, the golem-warded stair
+    // chamber. Cut UP at the aligned stair (57,21) to the vault (level
+    // 1181): its collapse holes, melt pools and warded heaps, then the
+    // counting rooms. Cut UP again (9,21) to the crucible deck (level 1182):
     // the crucible lake, the rim elementals and ghosts, and The Founder on
     // the dais beside the master ledger — brazier-lit end to end.
     if (want("ls_18"))
@@ -492,11 +507,11 @@ TEST(GameLoop, zz_capture_longseason)
              FAMILY_ELF, FAMILY_CLERIC, FAMILY_MAGE, FAMILY_ARCHMAGE},
             {{0, 96, 336, 0, true}, {70, 96, 336, 0, false},
              {200, 560, 336, 0, true}, {270, 560, 336, 0, false},
-             {430, 912, 336, 0, true}, {500, 912, 336, 1, true},
-             {570, 560, 320, 1, true}, {640, 560, 320, 1, false},
-             {710, 144, 336, 1, true}, {780, 144, 336, 2, true},
-             {850, 504, 344, 2, true}, {920, 832, 336, 2, true},
-             {990, 832, 336, 2, false}, {1050, 832, 336, 2, false}},
+             {430, 912, 336, 0, true}, {500, 912, 336, 1181, true},
+             {570, 560, 320, 1181, true}, {640, 560, 320, 1181, false},
+             {710, 144, 336, 1181, true}, {780, 144, 336, 1182, true},
+             {850, 504, 344, 1182, true}, {920, 832, 336, 1182, true},
+             {990, 832, 336, 1182, false}, {1050, 832, 336, 1182, false}},
             ls);
 }
 
@@ -538,14 +553,14 @@ TEST(GameLoop, zz_capture_imaginations)
     // 3 The Asteroid Castle — the spiked castle on its rock in space. Open
     // on the crew in the court, swing to the east gate as the first gust
     // bites on the spike band, look up at the Big One on the Balloon Rock
-    // (floor 1) and follow the fight to the rock's edge, then watch the
+    // (level 1031) and follow the fight to the rock's edge, then watch the
     // captain's band wake on the southeast rim.
     if (want("imag_3"))
         epic_rec::record("imag_3", 3, WeatherKind::Snow,
             {FAMILY_SOLDIER, FAMILY_SOLDIER, FAMILY_SOLDIER, FAMILY_ELF,
              FAMILY_ELF, FAMILY_ARCHER, FAMILY_CLERIC, FAMILY_BARBARIAN},
             {{0, 248, 488, 0, true}, {200, 400, 480, 0, false},
-             {340, 400, 480, 0, true}, {420, 784, 168, 1, true},
+             {340, 400, 480, 0, true}, {420, 784, 168, 1031, true},
              {520, 736, 192, 0, false}, {1420, 896, 736, 0, true},
              {1700, 784, 784, 0, false}},
             "imaginations");
@@ -569,40 +584,43 @@ walker* lead_of(GameWorld& w)
     return nullptr;
 }
 
+// The first awake living walker of the mission (in any of its levels) with
+// that name and family.
 walker* named(GameWorld& w, const char* name, int family = -1)
 {
-    for (auto& up : w.oblist)
-        if (walker* a = up.get(); a != nullptr && !a->dead() &&
-            a->query_order() == Order::Living && !a->dormant() &&
-            (family < 0 || a->family() == family) &&
-            (name == nullptr || a->stats()->name == name))
-            return a;
-    return nullptr;
+    return og::mission::find_object(w, [name, family](const walker& a) {
+        return !a.dead() && a.query_order() == Order::Living && !a.dormant() &&
+               (family < 0 || a.family() == family) &&
+               (name == nullptr || a.stats()->name == name);
+    });
 }
 
-// Moves a walker to tile (tx, ty) on `floor`, floor first (obmap buckets
-// follow every position change).
-void place_at(walker* w, int tx, int ty, int floor)
+// Moves a walker of the mission's entry level to tile (tx, ty) (obmap
+// buckets follow every position change).
+void place_at(walker* w, int tx, int ty)
 {
     if (w == nullptr)
         return;
-    w->set_floor(static_cast<unsigned char>(floor));
     w->setxy(tx * GRID_SIZE, ty * GRID_SIZE);
 }
 
-bool follow(walker* w, float& cx, float& cy, int& floor)
+// The camera on `w`: its spot, and the level that holds it (Key::level; 0
+// for the entry level).
+bool follow(walker* w, float& cx, float& cy, int& level)
 {
     if (w == nullptr)
         return false;
     cx = static_cast<float>(w->xpos());
     cy = static_cast<float>(w->ypos());
-    floor = static_cast<int>(w->floor());
+    const GameWorld* const holder = og::mission::level_of(*w);
+    level = (holder != nullptr && holder->mission_root() != nullptr) ? holder->id : 0;
     return true;
 }
 
 bool in(int f, int a, int b) { return f >= a && f < b; }
 
-// An awake hostile on the asteroid with its tile up against the spike band
+// An awake hostile on the asteroid (the entry level) with its tile up
+// against the spike band
 // around scen 3's castle (the band is tiles 6..25 x 13..48 around the
 // castle block 8..23 x 15..46; a hostile within one tile of it gets bitten).
 walker* by_the_spikes(GameWorld& w)
@@ -610,7 +628,7 @@ walker* by_the_spikes(GameWorld& w)
     for (auto& up : w.oblist)
         if (walker* a = up.get(); a != nullptr && !a->dead() &&
             !a->dormant() && a->query_order() == Order::Living &&
-            a->team_num() != 0 && a->floor() == 0)
+            a->team_num() != 0)
         {
             const int tx = static_cast<int>(a->xpos()) / GRID_SIZE;
             const int ty = static_cast<int>(a->ypos()) / GRID_SIZE;
@@ -622,8 +640,8 @@ walker* by_the_spikes(GameWorld& w)
     return nullptr;
 }
 
-// The awake hostile on floor 0 nearest tile (tx, ty), within `reach`
-// tiles; nullptr when none is that close.
+// The awake hostile of the entry level nearest tile (tx, ty), within
+// `reach` tiles; nullptr when none is that close.
 walker* nearest_hostile(GameWorld& w, int tx, int ty, int reach)
 {
     walker* best = nullptr;
@@ -631,7 +649,7 @@ walker* nearest_hostile(GameWorld& w, int tx, int ty, int reach)
     for (auto& up : w.oblist)
         if (walker* a = up.get(); a != nullptr && !a->dead() &&
             !a->dormant() && a->query_order() == Order::Living &&
-            a->team_num() != 0 && a->floor() == 0)
+            a->team_num() != 0)
         {
             const long dx = static_cast<long>(a->xpos()) - tx * GRID_SIZE;
             const long dy = static_cast<long>(a->ypos()) - ty * GRID_SIZE;
@@ -668,7 +686,7 @@ TEST(GameLoop, zz_capture_imaginations_moments)
         epic_rec::Director d;
         // The camera holds where the Queen last flew once she pops.
         d.stage = [qx = -1.0f, qy = -1.0f](int f, GameWorld& w, float& cx,
-                                          float& cy, int& floor) mutable
+                                          float& cy, int& level) mutable
         {
             // The court: from the deploy until 140 the keeper and three of
             // the field crew are held on their marks by the gate, so the
@@ -678,7 +696,7 @@ TEST(GameLoop, zz_capture_imaginations_moments)
             // Then they go free.
             if (in(f, 2, 140))
             {
-                place_at(lead_of(w), 31, 39, 0);
+                place_at(lead_of(w), 31, 39);
                 int placed = 0;
                 const int spots[3][2] = {{29, 39}, {33, 39}, {31, 41}};
                 for (auto& up : w.oblist)
@@ -687,16 +705,16 @@ TEST(GameLoop, zz_capture_imaginations_moments)
                         a->team_num() == 0 && a->user() == -1 &&
                         a->myguy != nullptr)
                     {
-                        place_at(a, spots[placed][0], spots[placed][1], 0);
+                        place_at(a, spots[placed][0], spots[placed][1]);
                         ++placed;
                     }
             }
             // The keeper is dropped onto a bar just inside each room's
             // doors (the room's second bar lies beside it).
             if (f == 150)
-                place_at(lead_of(w), 22, 34, 0);
+                place_at(lead_of(w), 22, 34);
             if (f == 300)
-                place_at(lead_of(w), 39, 34, 0);
+                place_at(lead_of(w), 39, 34);
             // Once the tent shot is done, the keeper is handed the castle
             // key (13), as if he had stepped over it by the gate: the
             // strongroom doors open for him and he walks back out to the
@@ -709,7 +727,7 @@ TEST(GameLoop, zz_capture_imaginations_moments)
             // The waves at the gate: the camera finds the faerie nearest
             // the gate apron (31,44) while the war comes to the wall.
             if (in(f, 900, 1400))
-                return follow(nearest_hostile(w, 31, 44, 14), cx, cy, floor);
+                return follow(nearest_hostile(w, 31, 44, 14), cx, cy, level);
             // The Fae Knights' wave (awake at 1500 on the shores) is set
             // down on the gate apron, flanking the causeway, where the
             // camera holds on the gate; the front pair stands two rows
@@ -728,7 +746,7 @@ TEST(GameLoop, zz_capture_imaginations_moments)
                         a->query_order() == Order::Living &&
                         a->team_num() != 0 && a->stats()->name == "Fae Knight")
                     {
-                        place_at(a, spots[placed][0], spots[placed][1], 0);
+                        place_at(a, spots[placed][0], spots[placed][1]);
                         ++placed;
                     }
             }
@@ -752,11 +770,11 @@ TEST(GameLoop, zz_capture_imaginations_moments)
                         pair[found++] = a;
                 if (f == 2580)
                 {
-                    place_at(k, 31, 58, 0);
+                    place_at(k, 31, 58);
                     k->set_act_type(ACT_GUARD);
                     for (int i = 0; i < found; ++i)
                     {
-                        place_at(pair[i], 30 + 2 * i, 59, 0);
+                        place_at(pair[i], 30 + 2 * i, 59);
                         pair[i]->set_act_type(ACT_GUARD);
                     }
                 }
@@ -765,7 +783,7 @@ TEST(GameLoop, zz_capture_imaginations_moments)
                 for (int i = 0; i < found; ++i)
                     if (pair[i]->ypos() > 29 * GRID_SIZE)
                         pair[i]->walkstep(0, -1);
-                return follow(k, cx, cy, floor);
+                return follow(k, cx, cy, level);
             }
             // Just before her wave wakes, the Queen and her four knights
             // (still dormant on the south shore) are drawn in tight, the
@@ -782,11 +800,11 @@ TEST(GameLoop, zz_capture_imaginations_moments)
                         a->ypos() >= 59 * GRID_SIZE)
                     {
                         if (a->stats()->name == "Fae Queen")
-                            place_at(a, 31, 60, 0);
+                            place_at(a, 31, 60);
                         else if (a->stats()->name == "Fae Knight" && k < 4)
                         {
                             place_at(a, knight_spots[k][0],
-                                     knight_spots[k][1], 0);
+                                     knight_spots[k][1]);
                             ++k;
                         }
                     }
@@ -797,7 +815,7 @@ TEST(GameLoop, zz_capture_imaginations_moments)
             // her, her knights flanking her on the shore.
             if (f <= 2200)
                 return false;
-            if (follow(named(w, "Fae Queen"), cx, cy, floor))
+            if (follow(named(w, "Fae Queen"), cx, cy, level))
             {
                 qx = cx;
                 qy = cy;
@@ -824,7 +842,7 @@ TEST(GameLoop, zz_capture_imaginations_moments)
             "imaginations", d);
     }
     // 3 The Asteroid Castle: the Purple Man at the east gate, space past
-    // the Balloon pit, the Big One on the rock with the key (floor 1). The
+    // the Balloon pit, the Big One on the rock with the key (level 1031). The
     // crew but the lead are posted in the court ("we sit in the castle");
     // the lead
     // is dropped within the Big One's wake range and the camera rides him
@@ -834,7 +852,7 @@ TEST(GameLoop, zz_capture_imaginations_moments)
     if (want("imag_moments_3"))
     {
         epic_rec::Director d;
-        d.stage = [](int f, GameWorld& w, float& cx, float& cy, int& floor)
+        d.stage = [](int f, GameWorld& w, float& cx, float& cy, int& level)
         {
             if (f == 2)
                 for (auto& up : w.oblist)
@@ -844,7 +862,7 @@ TEST(GameLoop, zz_capture_imaginations_moments)
                         a->myguy != nullptr)
                         a->set_act_type(ACT_GUARD);
             if (f == 150)
-                place_at(lead_of(w), 42, 15, 0);
+                place_at(lead_of(w), 42, 15);
             if (f == 330)
             {
                 // The first gust's four (awake, on the east rim) set down
@@ -862,7 +880,7 @@ TEST(GameLoop, zz_capture_imaginations_moments)
                         (a->family() == FAMILY_ORC ||
                          a->family() == FAMILY_FAERIE))
                     {
-                        place_at(a, spots[placed][0], spots[placed][1], 0);
+                        place_at(a, spots[placed][0], spots[placed][1]);
                         ++placed;
                     }
             }
@@ -887,11 +905,10 @@ TEST(GameLoop, zz_capture_imaginations_moments)
                         a->family() != FAMILY_FAERIE)
                     {
                         if (a->stats()->name == "Black Dash")
-                            place_at(a, spots[0][0], spots[0][1], 0);
+                            place_at(a, spots[0][0], spots[0][1]);
                         else if (others < 3)
                         {
-                            place_at(a, spots[others][0], spots[others][1],
-                                     0);
+                            place_at(a, spots[others][0], spots[others][1]);
                             ++others;
                         }
                     }
@@ -905,24 +922,26 @@ TEST(GameLoop, zz_capture_imaginations_moments)
                 // him inside the sim tick, so the level script sees the
                 // last bad guy fall and sets the rainbow sparkling, band by
                 // band, for 180 ticks: past the 100-tick win lines, so the
-                // last frames show the sparkles with no HUD text.
+                // last frames show the sparkles with no HUD text. The bad
+                // guys of every level of the mission go; the last one is
+                // the entry level's.
                 walker* last = nullptr;
-                for (auto& up : w.oblist)
-                    if (walker* a = up.get(); a != nullptr && !a->dead() &&
-                        a->query_order() == Order::Living &&
-                        a->team_num() != 0)
+                og::mission::for_each_object(w, [&last, &w](walker& a) {
+                    if (a.dead() || a.query_order() != Order::Living ||
+                        a.team_num() == 0)
+                        return;
+                    if (last == nullptr && !a.dormant() &&
+                        og::mission::level_of(a) == &w &&
+                        a.family() != FAMILY_GOLEM)
                     {
-                        if (last == nullptr && !a->dormant() &&
-                            a->floor() == 0 && a->family() != FAMILY_GOLEM)
-                        {
-                            last = a;
-                            continue;
-                        }
-                        a->set_dead(1);
+                        last = &a;
+                        return;
                     }
+                    a.set_dead(1);
+                });
                 if (last != nullptr)
                 {
-                    place_at(last, 18, 49, 0);
+                    place_at(last, 18, 49);
                     last->stats()->set_hitpoints(1.0f);
                 }
             }
@@ -939,7 +958,7 @@ TEST(GameLoop, zz_capture_imaginations_moments)
                     {
                         k->set_keys(k->keys() | (1u << 3));
                         k->set_act_type(ACT_GUARD);
-                        place_at(k, door_x[i], 41, 0);
+                        place_at(k, door_x[i], 41);
                         k->stats()->set_command(COMMAND_WALK, 6, 0, 1);
                     }
             if (f >= 1820)
@@ -947,9 +966,9 @@ TEST(GameLoop, zz_capture_imaginations_moments)
                     k != nullptr && k->ypos() < 45 * GRID_SIZE)
                     k->walkstep(0, 1);
             if (in(f, 150, 330))
-                return follow(named(w, nullptr, FAMILY_GOLEM), cx, cy, floor);
+                return follow(named(w, nullptr, FAMILY_GOLEM), cx, cy, level);
             if (in(f, 330, 1390))
-                return follow(by_the_spikes(w), cx, cy, floor);
+                return follow(by_the_spikes(w), cx, cy, level);
             return false;
         };
         d.keep = [](int f) { return f % 3 == 0; };
@@ -962,7 +981,7 @@ TEST(GameLoop, zz_capture_imaginations_moments)
         // whole at the bottom edge.
         epic_rec::record("imag_moments_3", 3, WeatherKind::Snow, crew,
             {{0, 416, 440, 0, true}, {60, 860, 150, 0, true},
-             {120, 784, 168, 1, true}, {330, 360, 480, 0, true},
+             {120, 784, 168, 1031, true}, {330, 360, 480, 0, true},
              {1390, 904, 736, 0, true}, {1402, 424, 488, 0, true},
              {1550, 240, 780, 0, true},
              {1700, 248, 772, 0, true}, {1900, 248, 772, 0, true}},
@@ -971,22 +990,25 @@ TEST(GameLoop, zz_capture_imaginations_moments)
 }
 
 // ---------------------------------------------------------------------------
-// Whole-level overviews: every floor of a level rendered at native tile scale
-// with its placed units, as a grid of 320x200 camera tiles for stitching.
-// Same setup as epic_rec::record (save, glad_init, free spectator camera);
-// one sim tick deploys the crew, then nothing moves while the camera steps
-// across the map. The editor floor override draws the dormant waves too,
-// and the notification lines are cleared off every tile.
-// Tiles land in $OG_FX_CAPTURE_DIR/<scene>/f<floor>_x<topx>_y<topy>.ppm.
+// Whole-mission overviews: every level of a mission rendered at native tile
+// scale with its placed units, as a grid of 320x200 camera tiles for
+// stitching. Same setup as epic_rec::record (save, glad_init, free spectator
+// camera); one sim tick deploys the crew, then nothing moves while the
+// camera steps across each level's map. The tiles are drawn as the level
+// editor draws them (its authoring view), so the dormant waves show too,
+// and nothing shakes or pulses over the map; the notification lines are
+// cleared off every tile.
+// Tiles land in $OG_FX_CAPTURE_DIR/<scene>/l<index>_x<topx>_y<topy>.ppm, the
+// index the level's in the mission (0 the entry level).
 // ---------------------------------------------------------------------------
 namespace overview_rec {
 
-void dump_tile(screen* s, const char* scene, int floor, int topx, int topy)
+void dump_tile(screen* s, const char* scene, int level, int topx, int topy)
 {
     char dir[512];
     gameplay_rec::dump_dir_for(scene, dir, sizeof(dir));
     char path[600];
-    snprintf(path, sizeof(path), "%s/f%d_x%04d_y%04d.ppm", dir, floor, topx,
+    snprintf(path, sizeof(path), "%s/l%d_x%04d_y%04d.ppm", dir, level, topx,
              topy);
     FILE* fp = fopen(path, "wb");
     ASSERT_NE(nullptr, fp);
@@ -1034,24 +1056,38 @@ void record(const char* scene, int scen, const char* campaign)
               game_frame_with_result(*s, st, deps));
     gameplay_rec::force_weather(WeatherKind::None);
 
-    const int world_w = static_cast<int>(s->world().grid.w) * GRID_SIZE;
-    const int world_h = static_cast<int>(s->world().grid.h) * GRID_SIZE;
-    const int floors = static_cast<int>(s->world().floor_count());
-    for (int floor = 0; floor < floors; ++floor)
-        for (int topy : origins(world_h, 200))
-            for (int topx : origins(world_w, 320))
+    // The level editor's view of a level, for the overview only.
+    struct AuthoringView
+    {
+        viewscreen* view;
+        ~AuthoringView()
+        {
+            view->editor_authoring_view_ = false;
+            view->editor_level_ = -1;
+        }
+    } authoring{vs};
+    vs->editor_authoring_view_ = true;
+    const int levels = og::mission::level_count(s->world());
+    for (int index = 0; index < levels; ++index)
+    {
+        const GameWorld* const level = og::mission::level_at(s->world(), index);
+        ASSERT_NE(nullptr, level);
+        const int level_w = static_cast<int>(level->grid.w) * GRID_SIZE;
+        const int level_h = static_cast<int>(level->grid.h) * GRID_SIZE;
+        for (int topy : origins(level_h, 200))
+            for (int topx : origins(level_w, 320))
             {
-                vs->editor_floor_override_ = static_cast<Sint32>(floor);
+                vs->editor_level_ = index;
                 vs->control = nullptr;
                 vs->clear_text(); // no notification lines over the map
                 s->set_level_draw_pos(topx, topy);
                 s->redraw();
                 s->swap();
-                dump_tile(s, scene, floor, topx, topy);
+                dump_tile(s, scene, index, topx, topy);
                 if (::testing::Test::HasFatalFailure())
                     return;
             }
-    vs->editor_floor_override_ = -1;
+    }
     s->world().end = 0;
     s->world().delete_objects();
 }
@@ -1065,8 +1101,8 @@ TEST(GameLoop, zz_capture_imaginations_overview)
     const auto want = [&](const char* n) {
         return only == nullptr || strcmp(only, n) == 0;
     };
-    // Scen 2 The Castle of Gold (one floor), scen 3 The Asteroid Castle
-    // (the asteroid and the Balloon Rock's sky floor).
+    // Scen 2 The Castle of Gold (one level), scen 3 The Asteroid Castle
+    // (the asteroid and the Balloon Rock, its level 1031 in the sky).
     if (want("imag_overview_2"))
         overview_rec::record("imag_overview_2", 2, "imaginations");
     if (want("imag_overview_3"))

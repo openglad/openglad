@@ -654,9 +654,6 @@ static void draw_mode_beacons(screen* s, viewscreen* view,
     // world); a target is marked only in the level the pane shows.
     const GameWorld& world = s->world_;
     const GameWorld& pane_level = view->shown_level(s->world_);
-    const int view_floor =
-        (view->control != nullptr) ? static_cast<int>(view->control->floor())
-                                   : 0;
     for (int slot = 0; slot < og::sim::kModeBeacons; ++slot)
     {
         const og::sim::ModeBeacon& beacon =
@@ -671,12 +668,6 @@ static void draw_mode_beacons(screen* s, viewscreen* view,
         if (target->hidden() && (view->control == nullptr ||
                                  target->team_num() != view->control->team_num()))
             continue;
-        // Multi-floor: beacons on another floor would project at a
-        // meaningless spot; skip them (the radar's floor rule).
-        if (pane_level.floor_count() > 1 &&
-            static_cast<int>(target->floor()) != view_floor)
-            continue;
-
         // The radar blip's rule, verbatim: a score team or an FFA band byte
         // names its own ramp, anything else (255) borrows the target's.
         const unsigned char color =
@@ -1374,8 +1365,7 @@ short new_score_panel(screen* s, short /*do_it*/)
             // re-label inside floor_hud_label).
             // The label is the place of the seat's own level.
             counter_floor_label = floor_hud_label(
-                og::mission::level_holding(s->world_, control),
-                static_cast<int>(control->floor()));
+                og::mission::level_holding(s->world_, control), 0);
             counter_show_floor = !counter_floor_label.empty();
 
             std::array<std::optional<og::hud_counter_box::Row>,

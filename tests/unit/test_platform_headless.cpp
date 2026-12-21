@@ -725,14 +725,14 @@ TEST(PlatformHeadless, text_protocol_session_covers_commands_and_load_failure)
                   text.find("\"dead\":false,\"timer\":\"\",\"timer_ticks\":0}"))
             << "every entity line ends with the seat's countdown, empty here";
         EXPECT_NE(std::string::npos,
-                  text.find("\"cmd\":\"grid\",\"floor\":0,\"rows\":["));
+                  text.find("\"cmd\":\"grid\",\"level\":0,\"rows\":["));
         EXPECT_NE(std::string::npos, text.find("\"y\":0,\"cells\":[[0,"))
             << "negative grid bounds must be clipped";
         EXPECT_NE(std::string::npos,
-                  text.find("\"cmd\":\"obat\",\"floor\":0,\"cx\":0,"
+                  text.find("\"cmd\":\"obat\",\"level\":0,\"cx\":0,"
                             "\"cy\":0,\"entries\":[]"));
         EXPECT_NE(std::string::npos,
-                  text.find("\"cmd\":\"obat\",\"floor\":0,\"cx\":24,"
+                  text.find("\"cmd\":\"obat\",\"level\":0,\"cx\":24,"
                             "\"cy\":58,\"entries\":[{"))
             << "the deployed player must be registered in the collision map";
         EXPECT_NE(std::string::npos, text.find("unknown command: unknown"));
@@ -995,11 +995,11 @@ TEST(PlatformHeadless, text_state_line_carries_the_seats_countdown)
         << "a classic timer shows with the setting off: " << potion;
 }
 
-// In a mission of several levels the text client's lines name the index of
-// the level that holds a walker ("level") where a lone world's name its floor
-// ("floor"); grid and obat take a level index, and an index the mission does
-// not hold is an error; state lists every level's walkers, the indices
-// running on across the levels; path solves in the walker's own level.
+// The text client's lines name the index of the level that holds a walker
+// ("level"; a lone world is level 0) and never a floor; grid and obat take a
+// level index, and an index the mission does not hold is an error; state
+// lists every level's walkers, the indices running on across the levels;
+// path solves in the walker's own level.
 TEST(PlatformHeadless, text_queries_name_the_level_of_a_mission)
 {
     TestGameWorld tw;
@@ -1008,12 +1008,12 @@ TEST(PlatformHeadless, text_queries_name_the_level_of_a_mission)
     ASSERT_NE(nullptr, top);
     top->setxy(32, 32);
 
-    // A lone world: floors, as always.
+    // A lone world: level 0.
     const std::string lone = og::ui::text_protocol_testing_query(world, "state");
-    EXPECT_NE(std::string::npos, lone.find("\"x\":32,\"y\":32,\"floor\":0,\"hp\":")) << lone;
-    EXPECT_EQ(std::string::npos, lone.find("\"level\":")) << lone;
+    EXPECT_NE(std::string::npos, lone.find("\"x\":32,\"y\":32,\"level\":0,\"hp\":")) << lone;
+    EXPECT_EQ(std::string::npos, lone.find("\"floor\":")) << lone;
     const std::string lone_obat = og::ui::text_protocol_testing_query(world, "obat 0 2 2");
-    EXPECT_EQ(0u, lone_obat.find("{\"cmd\":\"obat\",\"floor\":0,\"cx\":2,\"cy\":2,\"entries\":[{"))
+    EXPECT_EQ(0u, lone_obat.find("{\"cmd\":\"obat\",\"level\":0,\"cx\":2,\"cy\":2,\"entries\":[{"))
         << lone_obat;
 
     world.id = 1;

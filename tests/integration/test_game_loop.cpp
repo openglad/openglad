@@ -497,8 +497,7 @@ static std::vector<short> start_marker_teams_at(const GameWorld& world,
         {
             continue;
         }
-        if (marker->floor() == hero.floor() &&
-            marker->xpos() == hero.xpos() && marker->ypos() == hero.ypos())
+        if (marker->xpos() == hero.xpos() && marker->ypos() == hero.ypos())
         {
             teams.push_back(marker->team_num());
         }
@@ -7792,7 +7791,7 @@ TEST(GameLoop, accepted_withdraw_ends_level_and_persists_destination_cursor)
             , grid_data(world.grid.data.get())
             , decor_data(world.decor.data.get())
             , obmap_ptr(world.myobmap.get())
-            , floor_count(world.floor_count())
+            , level_count(og::mission::level_count(world))
             , pixmaxx(world.pixmaxx)
             , pixmaxy(world.pixmaxy)
         {
@@ -7820,7 +7819,7 @@ TEST(GameLoop, accepted_withdraw_ends_level_and_persists_destination_cursor)
             EXPECT_EQ(grid_data, world.grid.data.get());
             EXPECT_EQ(decor_data, world.decor.data.get());
             EXPECT_EQ(obmap_ptr, world.myobmap.get());
-            EXPECT_EQ(floor_count, world.floor_count());
+            EXPECT_EQ(level_count, og::mission::level_count(world));
             EXPECT_EQ(pixmaxx, world.pixmaxx);
             EXPECT_EQ(pixmaxy, world.pixmaxy);
             EXPECT_TRUE(world.dead_list.empty());
@@ -7859,7 +7858,7 @@ TEST(GameLoop, accepted_withdraw_ends_level_and_persists_destination_cursor)
         unsigned char* grid_data;
         unsigned char* decor_data;
         obmap* obmap_ptr;
-        int floor_count;
+        int level_count;
         std::int32_t pixmaxx;
         std::int32_t pixmaxy;
     } ambient_restore(ambient_world);
@@ -9237,7 +9236,7 @@ TEST(GameLoop, classic_respawn_e2e_revives_hero_at_entry_point_and_reclaims_cont
     const std::uint32_t hero_id = hero->entity_id();
     const short entry_x = hero->spawn_x();
     const short entry_y = hero->spawn_y();
-    const std::uint8_t entry_floor = hero->spawn_floor();
+    const std::uint8_t entry_level = hero->spawn_floor();
     ASSERT_GE(entry_x, 0) << "the level deploy must record the entry point";
     ASSERT_EQ(entry_x, hero->xpos())
         << "the recorded entry point is where the hero was deployed";
@@ -9308,8 +9307,10 @@ TEST(GameLoop, classic_respawn_e2e_revives_hero_at_entry_point_and_reclaims_cont
     EXPECT_EQ(entry_x, server_hero->xpos())
         << "the revive must pull the hero back to its level-entry point";
     EXPECT_EQ(entry_y, server_hero->ypos());
-    EXPECT_EQ(static_cast<int>(entry_floor),
-              static_cast<int>(server_hero->floor()));
+    EXPECT_EQ(static_cast<int>(entry_level),
+              og::mission::index_of(
+                  og::mission::level_holding(server_world, server_hero)))
+        << "the revive stands the hero up in the level of its entry point";
     EXPECT_EQ(server_hero->stats()->max_hitpoints(),
               server_hero->stats()->hitpoints())
         << "the revive restores full hitpoints";
@@ -10679,7 +10680,6 @@ TEST(GameLoop, midgame_add_player_refused_when_every_ring_tile_is_blocked)
     const std::uint32_t anchor_id = anchor->entity_id();
     const short home_x = anchor->xpos();
     const short home_y = anchor->ypos();
-    const int floor = anchor->floor();
 
     // A spot on this level where all 24 ring tiles (radius 1..3, the eight
     // directions) are wall or off the map.
@@ -10694,7 +10694,7 @@ TEST(GameLoop, midgame_add_player_refused_when_every_ring_tile_is_blocked)
             {
                 const short x = static_cast<short>(cx + dir[0] * radius * GRID_SIZE);
                 const short y = static_cast<short>(cy + dir[1] * radius * GRID_SIZE);
-                if (og::sim::respawn_spot_clear(server_world, anchor, x, y, floor))
+                if (og::sim::respawn_spot_clear(server_world, anchor, x, y, /*floor=*/0))
                     return false;
             }
         }

@@ -3832,7 +3832,7 @@ std::string floor_hud_label(const GameWorld& world, int /*walker_floor*/)
     // rule: A level outside a stack of several levels counts as one floor; a level
     //   of a mission's stack of several levels counts the stack's levels and shows its own place in
     //   it (the bottom level is 1); a tower's floor number is its mission's entry level's.
-    // tests: FloorHudLabel.multifloor_is_one_indexed, FloorHudLabel.clamps_out_of_range_walker_floor
+    // tests: GladHud.score_panel_shows_floor_indicator_in_a_stack
     // tests: Mission.the_floor_label_counts_the_levels_of_a_stack_from_the_bottom
     // tests: Mission.a_tower_floor_s_stack_keeps_its_floor_number
     const std::vector<og::mission::StackPlane> stack =
@@ -3852,20 +3852,20 @@ std::string floor_hud_label(const GameWorld& world, int /*walker_floor*/)
     // rule: The HUD floor label is empty outside a stack of levels and on the tower Gate, 'FLR: f/n'
     //   (1-based) in a stack of n levels, 'FLR: N' on a single-story tower floor N (id -
     //   gate), and 'FN: f/n' on a multi-story tower floor.
-    // tests: FloorHudLabel.empty_on_single_floor, FloorHudLabel.multifloor_is_one_indexed
-    // tests: FloorHudLabel.clamps_out_of_range_walker_floor
+    // tests: FloorHudLabel.empty_on_single_floor
+    // tests: GladHud.score_panel_shows_floor_indicator_in_a_stack
     // tests: FloorHudLabel.tower_single_story_shows_absolute_floor
-    // tests: FloorHudLabel.tower_multi_story_combines_floor_and_story
+    // tests: GladHud.counter_box_widens_for_a_two_digit_floor_label
     // tests: FloorHudLabel.tower_gate_is_unlabeled
     // tests: Mission.the_floor_label_counts_the_levels_of_a_stack_from_the_bottom
     // tests: Mission.a_tower_floor_s_stack_keeps_its_floor_number
     if (!tower)
     {
         // rule: The HUD floor label is empty on single-floor levels and the tower Gate, 'FLR.
-        // tests: FloorHudLabel.empty_on_single_floor, FloorHudLabel.multifloor_is_one_indexed
-        // tests: FloorHudLabel.clamps_out_of_range_walker_floor
+        // tests: FloorHudLabel.empty_on_single_floor
+        // tests: GladHud.score_panel_shows_floor_indicator_in_a_stack
         // tests: FloorHudLabel.tower_single_story_shows_absolute_floor
-        // tests: FloorHudLabel.tower_multi_story_combines_floor_and_story
+        // tests: GladHud.counter_box_widens_for_a_two_digit_floor_label
         // tests: FloorHudLabel.tower_gate_is_unlabeled
         if (floors <= 1)
             return "";

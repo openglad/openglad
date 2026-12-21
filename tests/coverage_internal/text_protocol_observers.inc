@@ -29,8 +29,7 @@ std::string text_protocol_testing_json_entity(const GameWorld& world,
                                               const walker& w, int index)
 {
     std::ostringstream os;
-    json_entity(os, world,
-                og::mission::level_holding(const_cast<GameWorld&>(world), &w), &w,
+    json_entity(os, og::mission::level_holding(const_cast<GameWorld&>(world), &w), &w,
                 index);
     return os.str();
 }

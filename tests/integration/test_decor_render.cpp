@@ -1,7 +1,8 @@
 /* Render-pass tests for BASE+DECOR tile layering: the decor pass runs right
  * after draw_tile in BOTH viewscreen::redraw bodies through the TRANSPARENT
- * sprite path (index-0 pixels leave the base tile visible), ghosted upper
- * floors composite decor with their floor, the direct alpha path blends, the
+ * sprite path (index-0 pixels leave the base tile visible), the ghosted
+ * levels above in a stack composite decor with their level, the direct alpha
+ * path blends, the
  * radar bakes decor override colors, and concealing decor (SHRUB) suppresses
  * the forestwalk walker sprite exactly like TYPE_TREES.
  *
@@ -13,6 +14,7 @@
 #include <openglad/core/decordefs.h>
 #include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/interface/input.h>
@@ -33,6 +35,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <format>
+#include <memory>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
@@ -61,13 +64,59 @@ void prepare_world()
     world.mysmoother.set_target(world.grid);
 }
 
+// The session world's own id while a test stack stands (stack_a_level).
+int g_saved_world_id = 0;
+bool g_stacked = false;
+
 void restore_world(viewscreen* vs)
 {
     vs->control = nullptr;
     GameWorld& world = scr()->world();
+    // Dropping the objects drops the mission, and with it a test stack's
+    // level; the session world takes its own id and link back.
     world.delete_objects();
-    world.set_floor_count(1);
+    if (g_stacked)
+    {
+        world.id = g_saved_world_id;
+        world.above_link = GameWorld::StackLink{};
+        g_stacked = false;
+    }
     world.decor.free();
+}
+
+// The id a test stack's level above takes; the session world, its bottom,
+// is kStoryLevelId while the stack stands.
+constexpr int kStoryLevelId = 900;
+
+// Story f of the session world's stack: 0 is the session world, 1 the level
+// stack_a_level put over it.
+GameWorld& story(GameWorld& world, int f)
+{
+    if (f == 0)
+        return world;
+    GameWorld* const level = og::mission::level_by_id(world, kStoryLevelId + f);
+    EXPECT_NE(nullptr, level) << "story " << f << " stands";
+    return level != nullptr ? *level : world;
+}
+
+// Stacks a level over the session world at offset 0, all `tile`, the size
+// of the session world's grid: a stack of two. restore_world takes it down.
+void stack_a_level(GameWorld& world, unsigned char tile)
+{
+    g_saved_world_id = world.id;
+    g_stacked = true;
+    world.id = kStoryLevelId;
+    auto level = std::make_unique<GameWorld>(1u);
+    level->clear();
+    level->create_new_grid();
+    level->id = kStoryLevelId + 1;
+    GameWorld* const added = og::mission::make_root(world).add_level(std::move(level));
+    ASSERT_NE(nullptr, added);
+    const std::size_t cells = static_cast<std::size_t>(added->grid.w) * added->grid.h;
+    std::fill(added->grid.data.get(), added->grid.data.get() + cells, tile);
+    added->mysmoother.set_target(added->grid);
+    added->below_link = GameWorld::StackLink{static_cast<short>(world.id), 0, 0};
+    world.above_link = GameWorld::StackLink{static_cast<short>(added->id), 0, 0};
 }
 
 void fill_base(GameWorld& world, unsigned char tile)
@@ -79,33 +128,22 @@ void fill_base(GameWorld& world, unsigned char tile)
 
 void set_base(GameWorld& world, int f, int x, int y, unsigned char tile)
 {
-    PixieData& g = world.grid_for_floor(f);
+    PixieData& g = story(world, f).grid;
     g.data[static_cast<std::size_t>(y) * g.w + static_cast<std::size_t>(x)] = tile;
 }
 
-// Give floor f an all-`tile` grid matching the base extents (multifloor).
-void fill_floor_grid(GameWorld& world, int f, unsigned char tile)
-{
-    const int gw = world.grid.w;
-    const int gh = world.grid.h;
-    auto* buf = new unsigned char[static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh)];
-    std::fill(buf, buf + static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh), tile);
-    world.grid_for_floor(f) = PixieData(1, static_cast<unsigned char>(gw),
-                                        static_cast<unsigned char>(gh), buf);
-    world.smoother_for_floor(f).set_target(world.grid_for_floor(f));
-}
-
-// Allocate an all-DECOR_NONE decor plane for floor f (grid dims).
+// Allocate an all-DECOR_NONE decor plane for story f (grid dims).
 void give_decor_plane(GameWorld& world, int f)
 {
-    const PixieData& g = world.grid_for_floor(f);
+    GameWorld& level = story(world, f);
+    const PixieData& g = level.grid;
     auto* buf = new unsigned char[static_cast<std::size_t>(g.w) * g.h]();
-    world.decor_for_floor(f) = PixieData(1, g.w, g.h, buf);
+    level.decor = PixieData(1, g.w, g.h, buf);
 }
 
 void set_decor(GameWorld& world, int f, int x, int y, unsigned char id)
 {
-    PixieData& d = world.decor_for_floor(f);
+    PixieData& d = story(world, f).decor;
     d.data[static_cast<std::size_t>(y) * d.w + static_cast<std::size_t>(x)] = id;
 }
 
@@ -157,8 +195,8 @@ bool do_redraw_data(viewscreen* vs)
     return vs->redraw(&scr()->level_runtime_data(), false);
 }
 
-// Simulate the look-up hold (the only way to see floors ABOVE the camera;
-// floors below render depth-faded regardless): bind P1's KEY_LOOKUP to 'v'
+// Simulate the look-up hold (the only way to see levels ABOVE the camera;
+// levels below render depth-faded regardless): bind P1's KEY_LOOKUP to 'v'
 // and swap the session's SDL keystate pointer for a writable fake with that
 // key down — redraw() recomputes ghost_hold_override_ from the real key
 // state every frame. Same shape as test_render_effects' guards.
@@ -199,6 +237,38 @@ struct GlobalContextGuard
     GlobalContextGuard(const GlobalContextGuard&) = delete;
     GlobalContextGuard& operator=(const GlobalContextGuard&) = delete;
 };
+
+// A concealed forestwalker draws through INVISIBLE_MODE (walkputbuffer): a
+// flat outline halo of one colour, and each pixel of its fill survives the
+// dither 9 times in 1000, drawn from the game's random numbers, which the
+// tests before this one have moved. The changed pixels of `scene` over
+// `backdrop` that are not the most common changed colour are those
+// survivors. Of a walker of about a hundred pixels about one survives; a
+// tenth of the walker's pixels is a bound the dither does not reach, and a
+// walker drawn whole passes it many times over.
+int off_halo_pixels(const std::vector<RGB>& scene, const std::vector<RGB>& backdrop)
+{
+    std::vector<std::pair<RGB, int>> colours;
+    int changed = 0;
+    for (std::size_t i = 0; i < scene.size() && i < backdrop.size(); i++)
+    {
+        if (same(scene[i], backdrop[i]))
+            continue;
+        ++changed;
+        const auto seen = std::find_if(colours.begin(), colours.end(),
+                                       [&](const std::pair<RGB, int>& c) {
+                                           return same(c.first, scene[i]);
+                                       });
+        if (seen == colours.end())
+            colours.emplace_back(scene[i], 1);
+        else
+            ++seen->second;
+    }
+    int halo = 0;
+    for (const std::pair<RGB, int>& c : colours)
+        halo = std::max(halo, c.second);
+    return changed - halo;
+}
 
 // Pixel probes must not see the FX passes (shadows/weather/... darken or
 // overlay the probed cells, and earlier tests in this binary flip these keys
@@ -318,10 +388,10 @@ TEST_F(DecorRender, boulder_decor_matches_legacy_combined_tile_in_both_redraws)
     restore_world(vs);
 }
 
-// Ghosted multifloor: under the look-up hold, decor on the floor above the
-// camera composites through the floor layer (visible ghost); with the hold
-// released that floor is not drawn at all.
-TEST_F(DecorRender, upper_floor_decor_ghosts_under_look_up_hold)
+// A ghosted stack: under the look-up hold, decor on the level above the
+// camera composites through the plane layer (visible ghost); with the hold
+// released that level is not drawn at all.
+TEST_F(DecorRender, the_decor_of_the_level_above_ghosts_under_look_up_hold)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -329,15 +399,14 @@ TEST_F(DecorRender, upper_floor_decor_ghosts_under_look_up_hold)
     EffectsOffGuard effects_off;
     GameWorld& world = scr()->world();
     fill_base(world, PIX_GRASS1);
-    world.set_floor_count(2);
-    fill_floor_grid(world, 1, PIX_AIR); // empty above, except one plank cell
+    stack_a_level(world, PIX_AIR); // empty above, except one plank cell
 
     LookUpHoldGuard hold; // ghost path for the captures below
 
     walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
     ASSERT_NE(nullptr, w);
     w->setxy(160, 120);
-    vs->control = w; // camera floor 0
+    vs->control = w; // camera on the bottom level
 
     ASSERT_TRUE(do_redraw_data(vs));
     const int gx = (vs->topx + vs->xview / 2) / GRID_SIZE + 3;
@@ -355,7 +424,7 @@ TEST_F(DecorRender, upper_floor_decor_ghosts_under_look_up_hold)
     ASSERT_TRUE(do_redraw_data(vs));
     const std::vector<RGB> ghosted = grab_rect(sx, sy, GRID_SIZE, GRID_SIZE);
     EXPECT_GT(count_diff(ghosted, no_decor), 0)
-        << "ghosted upper-floor decor must show through the floor layer";
+        << "the ghosted decor above must show through the plane layer";
 
     hold.set(false); // release: the default (no-ghost) presentation
     ASSERT_TRUE(do_redraw_data(vs));
@@ -365,7 +434,7 @@ TEST_F(DecorRender, upper_floor_decor_ghosts_under_look_up_hold)
     EXPECT_EQ(0, count_diff(unghosted, unghosted2))
         << "with the hold released the cell must be stable frame to frame";
     EXPECT_GT(count_diff(unghosted, ghosted), 0)
-        << "the released frame must not draw the floor-above decor";
+        << "the released frame must not draw the decor of the level above";
 
     // The level editor's authoring view ignores the hold: the editor owns
     // its own level navigation.
@@ -375,7 +444,7 @@ TEST_F(DecorRender, upper_floor_decor_ghosts_under_look_up_hold)
     const std::vector<RGB> authoring = grab_rect(sx, sy, GRID_SIZE, GRID_SIZE);
     vs->editor_authoring_view_ = false;
     EXPECT_GT(count_diff(authoring, ghosted), 0)
-        << "the authoring view must not ghost the floor above under the hold";
+        << "the authoring view must not ghost the level above under the hold";
 
     restore_world(vs);
 }
@@ -548,8 +617,9 @@ TEST_F(DecorRender, shrub_conceals_forestwalk_walker_sprite)
     // The concealed walker draws through INVISIBLE_MODE: the sprite FILL is
     // dithered away (a fill pixel survives with probability 9/1000), leaving
     // only the flat single-color outline halo. So the walker's contribution
-    // to the concealed scene must collapse to (nearly) one distinct color,
-    // while the visible sprite carries real shading.
+    // to the concealed scene must collapse to one colour but for the rare
+    // survivors (off_halo_pixels), while the visible sprite carries real
+    // shading.
     auto changed_colors = [](const std::vector<RGB>& scene,
                              const std::vector<RGB>& backdrop) {
         std::vector<RGB> out;
@@ -571,7 +641,6 @@ TEST_F(DecorRender, shrub_conceals_forestwalk_walker_sprite)
         }
         return static_cast<int>(u.size());
     };
-    const std::vector<RGB> hidden_px = changed_colors(hidden, empty_shrub);
     const std::vector<RGB> visible_px = changed_colors(visible, empty_grass);
 
     EXPECT_GT(visible_pixels, 0) << "walker must draw on plain grass";
@@ -579,22 +648,23 @@ TEST_F(DecorRender, shrub_conceals_forestwalk_walker_sprite)
         << "shrub conceal must suppress sprite fill pixels";
     EXPECT_GE(distinct_colors(visible_px), 3)
         << "visible sprite must carry real shading";
-    EXPECT_LE(distinct_colors(hidden_px), 2)
+    const int survivors = off_halo_pixels(hidden, empty_shrub);
+    EXPECT_LE(survivors * 10, visible_pixels)
         << "concealed walker may contribute only the flat outline halo "
-        << "(plus rare dither survivors), got " << distinct_colors(hidden_px)
-        << " colors over " << hidden_px.size() << " pixels";
+        << "(plus rare dither survivors), got " << survivors
+        << " pixels off the halo colour; the walker draws " << visible_pixels;
 
     restore_world(vs);
 }
 
 // #459: the draw suppression of a forestwalker in the trees (walker_draw.cpp,
 // kept in lockstep with living.cpp's forest pace) reads the trees of the
-// walker's own floor. With the camera on floor 1, a forestwalker upstairs
-// over floor 0's trees draws exactly as it does over floor 0 grass, in both
-// draw paths (the view's draw_walker and the editor's draw_walker_tile); in
-// floor 1's own trees it draws concealed, leaving only the flat outline halo.
-// Before the fix both paths read floor 0's trees whatever the floor.
-TEST_F(DecorRender, an_upstairs_forestwalker_is_hidden_only_by_its_own_floors_trees)
+// walker's own level. With the camera on the level above in a stack, a
+// forestwalker up there over the bottom level's trees draws exactly as it
+// does over grass, in both draw paths (the view's draw_walker and the
+// editor's draw_walker_tile); in its own level's trees it draws concealed,
+// leaving only the flat outline halo.
+TEST_F(DecorRender, a_forestwalker_upstairs_is_hidden_only_by_its_own_level_s_trees)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -602,23 +672,30 @@ TEST_F(DecorRender, an_upstairs_forestwalker_is_hidden_only_by_its_own_floors_tr
     EffectsOffGuard effects_off;
     GameWorld& world = scr()->world();
     fill_base(world, PIX_GRASS1);
-    world.set_floor_count(2);
-    fill_floor_grid(world, 1, PIX_GRASS1);
-
-    walker* anchor = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    stack_a_level(world, PIX_GRASS1);
+    GameWorld& upstairs = story(world, 1);
+    // A step in the level above (its own collision map follows the walker).
+    const auto place = [&upstairs](walker* w, short x, short y) {
+        og::mission::LevelScopeInMission in_upstairs(upstairs);
+        w->setxy(x, y);
+    };
+    walker* anchor = nullptr;
+    walker* elf = nullptr;
+    {
+        og::mission::LevelScopeInMission in_upstairs(upstairs);
+        anchor = upstairs.add_ob(Order::Living, FAMILY_SOLDIER);
+        elf = upstairs.add_ob(Order::Living, FAMILY_ELF);
+    }
     ASSERT_NE(nullptr, anchor);
-    anchor->set_floor(1);
-    anchor->setxy(160, 120);
-    vs->control = anchor;  // the camera on floor 1
+    place(anchor, 160, 120);
+    vs->control = anchor;  // the camera on the level above
 
-    walker* elf = world.add_ob(Order::Living, FAMILY_ELF);
     ASSERT_NE(nullptr, elf);
     elf->stats()->set_bit_flags(BIT_FORESTWALK, 1);
-    elf->set_floor(1);
     const short elf_x = 160 + 3 * GRID_SIZE, elf_y = 120;
     const short away_x = 160 - 4 * GRID_SIZE,
                 away_y = static_cast<short>(120 + 4 * GRID_SIZE);
-    elf->setxy(elf_x, elf_y);
+    place(elf, elf_x, elf_y);
 
     ASSERT_TRUE(do_redraw_data(vs)); // settle camera
     const int gx = elf_x / GRID_SIZE;
@@ -634,15 +711,15 @@ TEST_F(DecorRender, an_upstairs_forestwalker_is_hidden_only_by_its_own_floors_tr
     };
     // The view's frame with the elf in place, and with it away.
     auto view_frame = [&](bool with_elf) {
-        elf->setxy(with_elf ? elf_x : away_x, with_elf ? elf_y : away_y);
+        place(elf, with_elf ? elf_x : away_x, with_elf ? elf_y : away_y);
         EXPECT_TRUE(do_redraw_data(vs));
         return grab_rect(sx, sy, probe_w, probe_h);
     };
     // The editor's tile blit of the elf, over the view's frame without it.
     auto tile_frame = [&]() {
-        elf->setxy(away_x, away_y);
+        place(elf, away_x, away_y);
         EXPECT_TRUE(do_redraw_data(vs));
-        elf->setxy(elf_x, elf_y);
+        place(elf, elf_x, elf_y);
         EXPECT_TRUE(draw_walker_tile(*elf, vs));
         return grab_rect(sx, sy, probe_w, probe_h);
     };
@@ -650,17 +727,17 @@ TEST_F(DecorRender, an_upstairs_forestwalker_is_hidden_only_by_its_own_floors_tr
     const std::vector<RGB> plain_view = view_frame(true);
     const std::vector<RGB> plain_empty = view_frame(false);
     const std::vector<RGB> plain_tile = tile_frame();
-    ASSERT_GT(count_diff(plain_view, plain_empty), 0) << "the elf draws on floor 1's grass";
-    ASSERT_GT(count_diff(plain_tile, plain_empty), 0) << "the tile blit draws the elf on floor 1's grass";
+    ASSERT_GT(count_diff(plain_view, plain_empty), 0) << "the elf draws on the grass above";
+    ASSERT_GT(count_diff(plain_tile, plain_empty), 0) << "the tile blit draws the elf on the grass above";
 
-    paint(0, PIX_TREE_M1);  // floor 0's trees under the elf; floor 1 still grass
+    paint(0, PIX_TREE_M1);  // the bottom level's trees under the elf; above still grass
     EXPECT_EQ(0, count_diff(view_frame(true), plain_view))
-        << "draw_walker: floor 0's trees do not hide an elf on floor 1";
+        << "draw_walker: the trees below do not hide an elf above";
     EXPECT_EQ(0, count_diff(tile_frame(), plain_tile))
-        << "draw_walker_tile: floor 0's trees do not hide an elf on floor 1";
+        << "draw_walker_tile: the trees below do not hide an elf above";
     paint(0, PIX_GRASS1);
 
-    paint(1, PIX_TREE_M1);  // floor 1's own trees under the elf
+    paint(1, PIX_TREE_M1);  // its own level's trees under the elf
     const std::vector<RGB> trees_empty = view_frame(false);
     const std::vector<RGB> trees_view = view_frame(true);
     const std::vector<RGB> trees_tile = tile_frame();
@@ -680,10 +757,12 @@ TEST_F(DecorRender, an_upstairs_forestwalker_is_hidden_only_by_its_own_floors_tr
         return static_cast<int>(u.size());
     };
     EXPECT_GE(distinct_changed(plain_view, plain_empty), 3) << "visible elf: real shading";
-    EXPECT_LE(distinct_changed(trees_view, trees_empty), 2)
-        << "draw_walker: in floor 1's own trees only the outline halo is left";
-    EXPECT_LE(distinct_changed(trees_tile, trees_empty), 2)
-        << "draw_walker_tile: in floor 1's own trees only the outline halo is left";
+    // Only the outline halo is left, but for the rare dither survivors.
+    const int elf_pixels = count_diff(plain_view, plain_empty);
+    EXPECT_LE(off_halo_pixels(trees_view, trees_empty) * 10, elf_pixels)
+        << "draw_walker: in its own level's trees only the outline halo is left";
+    EXPECT_LE(off_halo_pixels(trees_tile, trees_empty) * 10, elf_pixels)
+        << "draw_walker_tile: in its own level's trees only the outline halo is left";
 
     restore_world(vs);
 }

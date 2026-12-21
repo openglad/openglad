@@ -1618,8 +1618,7 @@ int average_team_level(GameWorld& world, short team)
 // clear).
 bool place_stock_seat_walker(GameWorld& world, walker* w, short team)
 {
-    const auto put = [&world, w](GameWorld& level, short x, short y, short floor) {
-        w->set_floor(floor); // set_floor BEFORE setxy: the obmap is floor-keyed
+    const auto put = [&world, w](GameWorld& level, short x, short y) {
         if (&level == &world)
             w->setxy(x, y);
         else
@@ -1638,7 +1637,7 @@ bool place_stock_seat_walker(GameWorld& world, walker* w, short team)
             if (level == nullptr ||
                 !og::sim::respawn_spot_clear(*level, w, x, y, /*floor=*/0))
                 continue;
-            put(*level, x, y, 0);
+            put(*level, x, y);
             return true;
         }
     }
@@ -1671,9 +1670,9 @@ bool place_stock_seat_walker(GameWorld& world, walker* w, short team)
                 anchor->xpos() + dir[0] * radius * GRID_SIZE);
             const short y = static_cast<short>(
                 anchor->ypos() + dir[1] * radius * GRID_SIZE);
-            if (!og::sim::respawn_spot_clear(level, w, x, y, anchor->floor()))
+            if (!og::sim::respawn_spot_clear(level, w, x, y, /*floor=*/0))
                 continue;
-            put(level, x, y, anchor->floor());
+            put(level, x, y);
             return true;
         }
     }

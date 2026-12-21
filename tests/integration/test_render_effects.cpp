@@ -1,8 +1,10 @@
-// Render-pass tests for the multifloor FX pre-pass: ground shadows under
-// living units / weapons-in-flight and glass reflections on the camera floor
+// Render-pass tests for the FX pre-pass: ground shadows under living units /
+// weapons-in-flight and glass reflections on the camera's level
 // (draw_walker_shadow / draw_walker_reflection wired into
 // draw_floor_entities). Effects OFF must render byte-identically, so every test
-// compares an off-run against an on-run of the same scene.
+// compares an off-run against an on-run of the same scene. The levels of a
+// mission's stack are drawn as planes; the tests that need several build one
+// over the session world (stack_stories).
 #include <openglad/interface/render/walker_draw.h>
 #include <openglad/interface/render/radar.h>
 #include <openglad/interface/level_runtime_data.h>
@@ -51,6 +53,7 @@
 #include <cstdlib>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -132,15 +135,25 @@ void prepare_world()
     world.mysmoother.set_target(world.grid);
 }
 
+// The session world's own id while a test stack stands (stack_stories).
+std::optional<int> g_story_saved_id;
+
 void restore_world(viewscreen* vs)
 {
     vs->control = nullptr;
+    // Dropping the objects drops the mission, and with it a test stack's
+    // levels; the session world takes its own id and links back.
     scr()->world().delete_objects();
+    if (g_story_saved_id.has_value())
+    {
+        scr()->world().id = *g_story_saved_id;
+        scr()->world().above_link = GameWorld::StackLink{};
+        g_story_saved_id.reset();
+    }
     // The screen-owned damage-number cache outlives the world it was drawn
     // from; against an empty world the product's own prune drops every
     // owner, so the next scene's id-1 walker inherits nothing.
     scr()->damage_number_render_context().prune_dead_owners(scr()->world());
-    scr()->world().set_floor_count(1);
     scr()->world().set_weather(WeatherKind::None);
 }
 
@@ -274,16 +287,99 @@ bool rects_equal(const std::vector<RGB>& a, const std::vector<RGB>& b)
     return true;
 }
 
-// Give floor f an own grid filled with `tile` (multifloor test worlds).
-void fill_floor_grid(GameWorld& world, int f, unsigned char tile)
+// ---- Test stacks ----
+// A stack over the session world: the session world is its bottom story
+// (story 0) and keeps its own grid; story f is a level of the session world's
+// mission, the size of the session world's grid, linked over story f - 1 at
+// offset 0. A pane of any story draws the stack's levels as planes, the
+// camera's plane being its story. restore_world takes the stack down.
+
+// The ids the stories take while a stack stands: the session world is
+// kStoryLevelId, story f is kStoryLevelId + f.
+inline constexpr short kStoryLevelId = 900;
+
+// Story f of the session world's stack (0 is the session world).
+GameWorld& story(int f)
 {
-    const int gw = world.grid.w;
-    const int gh = world.grid.h;
-    auto* buf = new unsigned char[static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh)];
-    std::fill(buf, buf + static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh), tile);
-    world.grid_for_floor(f) = PixieData(1, static_cast<unsigned char>(gw),
-                                        static_cast<unsigned char>(gh), buf);
-    world.smoother_for_floor(f).set_target(world.grid_for_floor(f));
+    GameWorld& world = scr()->world();
+    if (f == 0)
+        return world;
+    GameWorld* const level = og::mission::level_by_id(world, kStoryLevelId + f);
+    EXPECT_NE(nullptr, level) << "story " << f << " stands";
+    return level != nullptr ? *level : world;
+}
+
+// Stacks stories 1..count-1 over the session world, each filled with `tile`.
+void stack_stories(int count, unsigned char tile)
+{
+    GameWorld& world = scr()->world();
+    if (!g_story_saved_id.has_value())
+        g_story_saved_id = world.id;
+    world.id = kStoryLevelId;
+    GameWorld* below = &world;
+    for (int f = 1; f < count; ++f)
+    {
+        auto level = std::make_unique<GameWorld>(static_cast<std::uint32_t>(f));
+        level->clear();
+        level->create_new_grid();
+        level->id = static_cast<short>(kStoryLevelId + f);
+        GameWorld* const added = og::mission::make_root(world).add_level(std::move(level));
+        ASSERT_NE(nullptr, added);
+        const std::size_t cells = static_cast<std::size_t>(added->grid.w) * added->grid.h;
+        std::fill(added->grid.data.get(), added->grid.data.get() + cells, tile);
+        added->mysmoother.set_target(added->grid);
+        added->below_link = GameWorld::StackLink{static_cast<short>(below->id), 0, 0};
+        below->above_link = GameWorld::StackLink{static_cast<short>(added->id), 0, 0};
+        below = added;
+    }
+}
+
+// Fills every cell of story f's grid with `tile`.
+void fill_story(int f, unsigned char tile)
+{
+    PixieData& grid = story(f).grid;
+    std::fill(grid.data.get(),
+              grid.data.get() + static_cast<std::size_t>(grid.w) * grid.h, tile);
+}
+
+// A walker added to story f at (x, y).
+walker* add_to_story(int f, Order order, int family, int x, int y)
+{
+    GameWorld& level = story(f);
+    og::mission::LevelScopeInMission in_level(level);
+    walker* const w = level.add_ob(order, static_cast<unsigned char>(family));
+    if (w != nullptr)
+        w->setxy(static_cast<short>(x), static_cast<short>(y));
+    return w;
+}
+
+// `w` steps to (x, y) in the story that holds it (its own level's
+// collision map follows it).
+void place_in_story(walker* w, int x, int y)
+{
+    og::mission::LevelScopeInMission in_level(
+        og::mission::level_holding(scr()->world(), w));
+    w->setxy(static_cast<short>(x), static_cast<short>(y));
+}
+
+// `w` (in an object list) moves to story f, landing on (x, y): a stair
+// step, a fall, a pad; within its own story, a step.
+void move_to_story(walker* w, int f, int x, int y)
+{
+    GameWorld& to = story(f);
+    if (&og::mission::level_holding(scr()->world(), w) == &to)
+    {
+        place_in_story(w, x, y);
+        return;
+    }
+    EXPECT_TRUE(og::mission::move_now(*w, to, static_cast<std::int16_t>(x),
+                                      static_cast<std::int16_t>(y)));
+}
+
+// `w` moves straight up or down to story f, over or under its spot.
+void move_to_story(walker* w, int f)
+{
+    move_to_story(w, f, w->xpos(), w->ypos());
 }
 
 struct KeyBindingGuard
@@ -426,7 +522,7 @@ TEST_F(RenderEffects, weapon_shadow_stays_at_ground_when_raised_by_worldz)
     restore_world(vs);
 }
 
-TEST_F(RenderEffects, reflection_draws_on_camera_floor_glass)
+TEST_F(RenderEffects, reflection_draws_on_the_camera_level_s_glass)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -435,22 +531,16 @@ TEST_F(RenderEffects, reflection_draws_on_camera_floor_glass)
     cfg.apply_setting("effects", "shadows", "off");
     cfg.apply_setting("effects", "weather", "off");
 
-    // Two floors: grass below, an all-glass camera floor above the walker.
-    GameWorld& world = scr()->world();
-    world.set_floor_count(2);
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GLASS));
+    // A stack of two: grass below, an all-glass camera level above it.
+    stack_stories(2, static_cast<unsigned char>(PIX_GLASS));
 
-    walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* w = add_to_story(1, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, w);
-    w->set_floor(1);
-    w->setxy(160, 120);
     vs->control = w;
 
     // A weapon in flight reflects too (the pass scans both entity lists).
-    walker* knife = world.add_ob(Order::Weapon, FAMILY_KNIFE);
+    walker* knife = add_to_story(1, Order::Weapon, FAMILY_KNIFE, 200, 120);
     ASSERT_NE(nullptr, knife);
-    knife->set_floor(1);
-    knife->setxy(200, 120);
 
     // OFF: capture the reflection rect (mirrored sprite area below the feet).
     cfg.apply_setting("effects", "reflections", "off");
@@ -464,12 +554,12 @@ TEST_F(RenderEffects, reflection_draws_on_camera_floor_glass)
     const std::vector<RGB> off_rect =
         grab_rect(sx, rect_y, w->sizex(), w->sizey());
 
-    // ON: the trace fires for the camera floor and the glass rect changes.
+    // ON: the trace fires for the camera's plane and the glass rect changes.
     cfg.apply_setting("effects", "reflections", "on");
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("effects", "reflections floor=1 n=2"))
-        << "soldier + knife both reflect on the camera floor";
+        << "soldier + knife both reflect on the camera's level";
     const std::vector<RGB> on_rect =
         grab_rect(sx, rect_y, w->sizex(), w->sizey());
     ASSERT_FALSE(rects_equal(off_rect, on_rect))
@@ -487,16 +577,12 @@ TEST_F(RenderEffects, reflection_absent_without_glass)
     cfg.apply_setting("effects", "shadows", "off");
     cfg.apply_setting("effects", "weather", "off");
 
-    // Same two-floor scene, but the camera floor holds no glass at all: the
+    // Same stack of two, but the camera's level holds no glass at all: the
     // cheap grid pre-check must skip the blit, so nothing traces or changes.
-    GameWorld& world = scr()->world();
-    world.set_floor_count(2);
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
+    stack_stories(2, static_cast<unsigned char>(PIX_GRASS1));
 
-    walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* w = add_to_story(1, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, w);
-    w->set_floor(1);
-    w->setxy(160, 120);
     vs->control = w;
 
     cfg.apply_setting("effects", "reflections", "off");
@@ -1576,29 +1662,25 @@ TEST_F(RenderEffects, debug_path_toggle_adds_overlay_without_mutating_path)
 namespace
 {
 
-// Walker-free multifloor scene pinned to `floor` via the editor override
-// (no control walker, so nothing animates between redraws: consecutive
-// redraws of the same scene are byte-identical unless clouds change them).
+// Walker-free scene of a stack of `stories` levels (1: the session world
+// alone), the pane showing story `shown` (no control walker, so nothing
+// animates between redraws: consecutive redraws of the same scene are
+// byte-identical unless clouds change them).
 void fill_camera_grid(unsigned char tile);
 void all_effects_off();
 
-void setup_cloud_scene(viewscreen* vs, int floors, int floor)
+void setup_cloud_scene(viewscreen* vs, int stories, int shown)
 {
     prepare_world();
-    GameWorld& world = scr()->world();
-    if (floors > 1)
-    {
-        world.set_floor_count(floors);
-        for (int f = 1; f < floors; f++)
-            fill_floor_grid(world, f, static_cast<unsigned char>(PIX_GRASS1));
-    }
+    if (stories > 1)
+        stack_stories(stories, static_cast<unsigned char>(PIX_GRASS1));
     vs->control = nullptr;
-    vs->editor_floor_override_ = floor;
+    vs->editor_level_ = og::mission::index_of(story(shown));
 }
 
 void teardown_cloud_scene(viewscreen* vs)
 {
-    vs->editor_floor_override_ = -1;
+    vs->editor_level_ = -1;
     restore_world(vs);
 }
 
@@ -1617,7 +1699,7 @@ TEST_F(RenderEffects, clouds_draw_on_top_floor_and_gate_off_byte_identically)
     EffectsCfgGuard guard;
     cfg.apply_setting("effects", "shadows", "off");
     cfg.apply_setting("effects", "reflections", "off");
-    setup_cloud_scene(vs, 2, 1); // camera on the TOP floor
+    setup_cloud_scene(vs, 2, 1); // camera on the TOP level
     scr()->world().set_weather(WeatherKind::Clouds);
 
     // cfg OFF (the client display opt-out): no trace, and two redraws render
@@ -1635,13 +1717,13 @@ TEST_F(RenderEffects, clouds_draw_on_top_floor_and_gate_off_byte_identically)
     ASSERT_TRUE(rects_equal(off_a, off_b))
         << "weather off must render byte-identically frame to frame";
 
-    // ON: the trace fires for the top floor and some pixels lighten.
+    // ON: the trace fires for the top level and some pixels lighten.
     cfg.apply_setting("effects", "weather", "on");
     effects_reset_for_testing();
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("effects", "clouds floor=1"))
-        << "cloud overlay must trace on the top floor";
+        << "cloud overlay must trace on the top level";
     const std::vector<RGB> on = grab_viewport(vs);
     ASSERT_FALSE(rects_equal(off_a, on))
         << "cloud banks must alter viewport pixels";
@@ -1658,7 +1740,7 @@ TEST_F(RenderEffects, weather_none_with_cfg_on_renders_byte_identically)
     EffectsCfgGuard guard;
     cfg.apply_setting("effects", "shadows", "off");
     cfg.apply_setting("effects", "reflections", "off");
-    setup_cloud_scene(vs, 2, 1); // camera on the TOP floor (gates open)
+    setup_cloud_scene(vs, 2, 1); // camera on the TOP level (gates open)
     scr()->world().set_weather(WeatherKind::None);
 
     // Tick 0 would flash lightning if a Rain kind leaked through.
@@ -1682,14 +1764,14 @@ TEST_F(RenderEffects, weather_none_with_cfg_on_renders_byte_identically)
     teardown_cloud_scene(vs);
 }
 
-TEST_F(RenderEffects, clouds_absent_below_the_top_floor)
+TEST_F(RenderEffects, clouds_absent_below_the_top_level)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
     EffectsCfgGuard guard;
     cfg.apply_setting("effects", "shadows", "off");
     cfg.apply_setting("effects", "reflections", "off");
-    setup_cloud_scene(vs, 2, 0); // camera UNDER the top floor
+    setup_cloud_scene(vs, 2, 0); // camera UNDER the top level
     scr()->world().set_weather(WeatherKind::Clouds);
 
     cfg.apply_setting("effects", "weather", "off");
@@ -1701,10 +1783,10 @@ TEST_F(RenderEffects, clouds_absent_below_the_top_floor)
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("effects", "clouds"))
-        << "no clouds may draw while a floor sits overhead";
+        << "no clouds may draw while a level sits overhead";
     const std::vector<RGB> on = grab_viewport(vs);
     ASSERT_TRUE(rects_equal(off, on))
-        << "clouds on a lower floor must render byte-identically";
+        << "clouds on a lower level must render byte-identically";
 
     teardown_cloud_scene(vs);
 }
@@ -1716,7 +1798,7 @@ TEST_F(RenderEffects, clouds_absent_on_single_floor_indoor_levels)
     EffectsCfgGuard guard;
     cfg.apply_setting("effects", "shadows", "off");
     cfg.apply_setting("effects", "reflections", "off");
-    setup_cloud_scene(vs, 1, 0); // single floor: its floor 0 IS the top
+    setup_cloud_scene(vs, 1, 0); // a lone level: it IS the top
     scr()->world().set_weather(WeatherKind::Clouds);
     // Carpet is a TYPE_CARPET (indoor) genre: the outdoor heuristic must
     // keep a dungeon dry no matter the world kind or cfg toggle.
@@ -2286,7 +2368,7 @@ TEST_F(RenderEffects, ripples_absent_on_grass_and_for_ineligible_walkers)
     restore_world(vs);
 }
 
-TEST_F(RenderEffects, ripples_absent_on_noncamera_floors)
+TEST_F(RenderEffects, ripples_absent_on_the_levels_under_the_camera)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -2297,34 +2379,31 @@ TEST_F(RenderEffects, ripples_absent_on_noncamera_floors)
     cfg.apply_setting("effects", "weather", "off");
     cfg.apply_setting("effects", "ripples", "on");
 
-    // Water on floor 0, grass camera floor above: the wader below the camera
-    // must not ripple (its floor never runs the camera pass).
-    GameWorld& world = scr()->world();
-    world.set_floor_count(2);
+    // Water on the bottom level, a grass camera level above it: the wader
+    // below the camera must not ripple (its plane never runs the camera
+    // pass).
     fill_camera_grid(static_cast<unsigned char>(PIX_WATER1));
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
+    stack_stories(2, static_cast<unsigned char>(PIX_GRASS1));
 
-    walker* wader = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* wader = add_to_story(0, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, wader);
-    wader->setxy(160, 120);
-    walker* watcher = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* watcher = add_to_story(1, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, watcher);
-    watcher->set_floor(1);
-    watcher->setxy(160, 120);
     vs->control = watcher;
 
     effects_reset_for_testing();
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("effects", "ripples"))
-        << "wading below the camera floor must not ripple";
+        << "wading below the camera's level must not ripple";
 
-    // Cross-check the negative: camera down on floor 0 -> the wader ripples.
+    // Cross-check the negative: camera down on the bottom level -> the
+    // wader ripples.
     vs->control = wader;
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("effects", "ripples floor=0 n=1"))
-        << "the same wader ripples once its floor is the camera floor";
+        << "the same wader ripples once its level is the camera's";
 
     effects_reset_for_testing();
     restore_world(vs);
@@ -2421,7 +2500,7 @@ TEST_F(RenderEffects, cloud_ground_shadows_darken_pixels_displaced_from_banks)
     EffectsCfgGuard guard;
     cfg.apply_setting("effects", "shadows", "off");
     cfg.apply_setting("effects", "reflections", "off");
-    setup_cloud_scene(vs, 2, 1); // camera on the TOP floor
+    setup_cloud_scene(vs, 2, 1); // camera on the TOP level
     scr()->world().set_weather(WeatherKind::Clouds);
 
     // OFF baseline: the ground shadows ride the Clouds kind.
@@ -2467,7 +2546,7 @@ TEST_F(RenderEffects, rain_streaks_fall_sparsely_full_screen)
     EffectsCfgGuard guard;
     cfg.apply_setting("effects", "shadows", "off");
     cfg.apply_setting("effects", "reflections", "off");
-    setup_cloud_scene(vs, 2, 1); // camera on the TOP floor
+    setup_cloud_scene(vs, 2, 1); // camera on the TOP level
     scr()->world().set_weather(WeatherKind::Rain);
 
     // cfg OFF baseline at tick 2 (outside the lightning schedule): no
@@ -2531,7 +2610,7 @@ TEST_F(RenderEffects, rain_falls_at_a_slant)
     EffectsCfgGuard guard;
     all_effects_off();
     cfg.apply_setting("effects", "weather", "on");
-    setup_cloud_scene(vs, 2, 1); // camera on the TOP floor
+    setup_cloud_scene(vs, 2, 1); // camera on the TOP level
 
     const int vw = vs->endx - vs->xloc;
     const auto rain_mask_at_tick = [&](int tick) {
@@ -2597,7 +2676,7 @@ TEST_F(RenderEffects, rain_streaks_overlap_frame_to_frame)
     ASSERT_NE(nullptr, vs);
     EffectsCfgGuard guard;
     all_effects_off();
-    setup_cloud_scene(vs, 2, 1); // camera on the TOP floor
+    setup_cloud_scene(vs, 2, 1); // camera on the TOP level
     scr()->world().set_weather(WeatherKind::Rain);
 
     // Rain-only pixel sets at ticks 2 and 3 (outside the lightning
@@ -2701,7 +2780,7 @@ TEST_F(RenderEffects, lightning_flashes_on_schedule_while_raining)
     EffectsCfgGuard guard;
     cfg.apply_setting("effects", "shadows", "off");
     cfg.apply_setting("effects", "reflections", "off");
-    setup_cloud_scene(vs, 2, 1); // camera on the TOP floor
+    setup_cloud_scene(vs, 2, 1); // camera on the TOP level
     scr()->world().set_weather(WeatherKind::Rain);
 
     // The schedule flashes ticks 0 (strike) and 1 (afterglow) of each
@@ -2753,7 +2832,7 @@ TEST_F(RenderEffects, weather_deterministic_and_rain_falls_with_tick)
     cfg.apply_setting("effects", "shadows", "off");
     cfg.apply_setting("effects", "reflections", "off");
     cfg.apply_setting("effects", "weather", "on");
-    setup_cloud_scene(vs, 2, 1); // camera on the TOP floor
+    setup_cloud_scene(vs, 2, 1); // camera on the TOP level
     scr()->world().set_weather(WeatherKind::Rain);
 
     // Rain only (ticks 2/3 dodge the flash): the streak space scrolls down
@@ -2810,7 +2889,7 @@ TEST_F(RenderEffects, weather_kinds_are_mutually_exclusive)
     EffectsCfgGuard guard;
     all_effects_off();
     cfg.apply_setting("effects", "weather", "on");
-    setup_cloud_scene(vs, 2, 1); // top floor: gates open
+    setup_cloud_scene(vs, 2, 1); // top level: gates open
 
     // Clouds at tick 0 — the tick the Rain schedule would flash lightning.
     scr()->world().set_weather(WeatherKind::Clouds);
@@ -2859,7 +2938,7 @@ TEST_F(RenderEffects, rain_falls_across_the_full_viewport_not_a_wet_mask)
     ASSERT_NE(nullptr, vs);
     EffectsCfgGuard guard;
     all_effects_off();
-    setup_cloud_scene(vs, 2, 1); // camera on the TOP floor
+    setup_cloud_scene(vs, 2, 1); // camera on the TOP level
     scr()->world().set_weather(WeatherKind::Rain);
 
     cfg.apply_setting("effects", "weather", "off");
@@ -2917,7 +2996,7 @@ TEST_F(RenderEffects, snow_streaks_fall_sparsely)
     ASSERT_NE(nullptr, vs);
     EffectsCfgGuard guard;
     all_effects_off();
-    setup_cloud_scene(vs, 2, 1); // camera on the TOP floor
+    setup_cloud_scene(vs, 2, 1); // camera on the TOP level
     scr()->world().set_weather(WeatherKind::Snow);
 
     // cfg OFF baseline: no trace, byte-identical frame to frame.
@@ -2965,7 +3044,7 @@ TEST_F(RenderEffects, snow_absent_below_top_floor)
     ASSERT_NE(nullptr, vs);
     EffectsCfgGuard guard;
     all_effects_off();
-    setup_cloud_scene(vs, 2, 0); // a floor overhead
+    setup_cloud_scene(vs, 2, 0); // a level overhead
     scr()->world().set_weather(WeatherKind::Snow);
 
     cfg.apply_setting("effects", "weather", "off");
@@ -2992,7 +3071,7 @@ TEST_F(RenderEffects, snow_streaks_overlap_frame_to_frame)
     ASSERT_NE(nullptr, vs);
     EffectsCfgGuard guard;
     all_effects_off();
-    setup_cloud_scene(vs, 2, 1); // camera on the TOP floor
+    setup_cloud_scene(vs, 2, 1); // camera on the TOP level
     scr()->world().set_weather(WeatherKind::Snow);
 
     const auto snow_pixels_at_tick = [&](int tick) {
@@ -3048,7 +3127,7 @@ TEST_F(RenderEffects, snow_falls_at_a_gentle_slant)
     EffectsCfgGuard guard;
     all_effects_off();
     cfg.apply_setting("effects", "weather", "on");
-    setup_cloud_scene(vs, 2, 1); // camera on the TOP floor
+    setup_cloud_scene(vs, 2, 1); // camera on the TOP level
 
     const int vw = vs->endx - vs->xloc;
     const auto snow_mask_at_tick = [&](int tick) {
@@ -3122,7 +3201,7 @@ TEST_F(RenderEffects, snow_has_no_lightning)
     ASSERT_NE(nullptr, vs);
     EffectsCfgGuard guard;
     all_effects_off();
-    setup_cloud_scene(vs, 2, 1); // camera on the TOP floor
+    setup_cloud_scene(vs, 2, 1); // camera on the TOP level
     scr()->world().set_weather(WeatherKind::Snow);
 
     for (int tick = 0; tick < 2; tick++)
@@ -3377,7 +3456,7 @@ TEST_F(RenderEffects, trails_draw_fading_dots_behind_moving_weapons)
     restore_world(vs);
 }
 
-TEST_F(RenderEffects, trails_absent_without_motion_and_off_camera_floor)
+TEST_F(RenderEffects, trails_absent_without_motion_and_off_the_camera_level)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -3414,12 +3493,10 @@ TEST_F(RenderEffects, trails_absent_without_motion_and_off_camera_floor)
     ASSERT_TRUE(rects_equal(off, grab_viewport(vs)))
         << "trails on with a resting weapon must render byte-identically";
 
-    // A weapon below the camera floor is never tracked: the pre-pass only
-    // pushes and draws on the camera-floor pass.
-    GameWorld& world = scr()->world();
-    world.set_floor_count(2);
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
-    w->set_floor(1);
+    // A weapon on a level below the camera's is never tracked: the pre-pass
+    // only pushes and draws on the camera plane's pass.
+    stack_stories(2, static_cast<unsigned char>(PIX_GRASS1));
+    move_to_story(w, 1);
     effects_reset_for_testing();
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
@@ -3427,15 +3504,15 @@ TEST_F(RenderEffects, trails_absent_without_motion_and_off_camera_floor)
     knife->setxy(224, 120);
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("effects", "trails"))
-        << "a weapon on a lower floor must not trail";
+        << "a weapon on a lower level must not trail";
     ASSERT_EQ(0u, effects_store_size())
-        << "off-camera-floor weapons must not enter the store";
+        << "weapons off the camera's level must not enter the store";
 
     effects_reset_for_testing();
     restore_world(vs);
 }
 
-TEST_F(RenderEffects, dust_specks_fall_under_movers_on_the_floor_above)
+TEST_F(RenderEffects, dust_specks_fall_under_movers_on_the_level_above)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -3443,28 +3520,24 @@ TEST_F(RenderEffects, dust_specks_fall_under_movers_on_the_floor_above)
     EffectsCfgGuard guard;
     all_effects_off();
 
-    // Camera floor 0, a mover on floor 1 overhead (invisible: no look-up
-    // hold), so the ONLY on-vs-off delta can be its falling dust.
-    GameWorld& world = scr()->world();
-    world.set_floor_count(2);
+    // Camera on the bottom level, a mover on the level overhead (invisible:
+    // no look-up hold), so the ONLY on-vs-off delta can be its falling dust.
     fill_camera_grid(static_cast<unsigned char>(PIX_GRASS1));
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
-    walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    stack_stories(2, static_cast<unsigned char>(PIX_GRASS1));
+    walker* w = add_to_story(0, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, w);
-    w->setxy(160, 120);
     vs->control = w;
-    walker* mover = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* mover = add_to_story(1, Order::Living, FAMILY_SOLDIER, 0, 0);
     ASSERT_NE(nullptr, mover);
-    mover->set_floor(1);
 
     // OFF run: the mover walks 6px right across two frames.
     cfg.apply_setting("effects", "dust", "off");
     effects_reset_for_testing();
-    mover->setxy(200, 120);
+    place_in_story(mover, 200, 120);
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     effects_advance_frame();
-    mover->setxy(206, 120);
+    place_in_story(mover, 206, 120);
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("effects", "dust"))
         << "dust off must not trace";
@@ -3473,13 +3546,13 @@ TEST_F(RenderEffects, dust_specks_fall_under_movers_on_the_floor_above)
     // ON run: identical walk; the second frame sheds specks.
     cfg.apply_setting("effects", "dust", "on");
     effects_reset_for_testing();
-    mover->setxy(200, 120);
+    place_in_story(mover, 200, 120);
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("effects", "dust"))
         << "the first frame has no motion history yet";
     effects_advance_frame();
-    mover->setxy(206, 120);
+    place_in_story(mover, 206, 120);
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("effects", "dust floor=0 n=1"))
         << "one mover overhead must shed dust";
@@ -3511,7 +3584,7 @@ TEST_F(RenderEffects, dust_specks_fall_under_movers_on_the_floor_above)
     restore_world(vs);
 }
 
-TEST_F(RenderEffects, dust_absent_when_still_on_top_floor_or_single_floor)
+TEST_F(RenderEffects, dust_absent_when_still_on_the_top_level_or_a_lone_level)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -3520,18 +3593,13 @@ TEST_F(RenderEffects, dust_absent_when_still_on_top_floor_or_single_floor)
     all_effects_off();
     cfg.apply_setting("effects", "dust", "on");
 
-    GameWorld& world = scr()->world();
-    world.set_floor_count(2);
     fill_camera_grid(static_cast<unsigned char>(PIX_GRASS1));
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
-    walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    stack_stories(2, static_cast<unsigned char>(PIX_GRASS1));
+    walker* w = add_to_story(0, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, w);
-    w->setxy(160, 120);
     vs->control = w;
-    walker* mover = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* mover = add_to_story(1, Order::Living, FAMILY_SOLDIER, 200, 120);
     ASSERT_NE(nullptr, mover);
-    mover->set_floor(1);
-    mover->setxy(200, 120);
 
     // Standing still overhead: tracked, but no dust shakes loose — and the
     // frames stay byte-identical to dust-off.
@@ -3554,22 +3622,27 @@ TEST_F(RenderEffects, dust_absent_when_still_on_top_floor_or_single_floor)
     ASSERT_EQ(1u, effects_store_size())
         << "the still mover is tracked for motion detection";
 
-    // Camera on the TOP floor: nothing exists overhead, so a mover on the
-    // camera floor sheds nothing.
-    w->set_floor(1);
+    // Camera on the TOP level: nothing exists overhead, so a mover on the
+    // camera's level sheds nothing.
+    move_to_story(w, 1);
     effects_reset_for_testing();
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     effects_advance_frame();
-    mover->setxy(206, 120);
+    place_in_story(mover, 206, 120);
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("effects", "dust"))
-        << "no dust may fall on the top floor";
+        << "no dust may fall on the top level";
 
-    // Single-floor levels have nobody overhead by construction.
-    w->set_floor(0);
-    mover->set_floor(0);
-    world.set_floor_count(1);
+    // A lone level has nobody overhead by construction.
+    restore_world(vs);
+    prepare_world();
+    fill_camera_grid(static_cast<unsigned char>(PIX_GRASS1));
+    w = add_to_story(0, Order::Living, FAMILY_SOLDIER, 160, 120);
+    ASSERT_NE(nullptr, w);
+    vs->control = w;
+    mover = add_to_story(0, Order::Living, FAMILY_SOLDIER, 206, 120);
+    ASSERT_NE(nullptr, mover);
     effects_reset_for_testing();
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
@@ -3577,7 +3650,7 @@ TEST_F(RenderEffects, dust_absent_when_still_on_top_floor_or_single_floor)
     mover->setxy(212, 120);
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("effects", "dust"))
-        << "single-floor levels never shed dust";
+        << "a lone level never sheds dust";
 
     effects_reset_for_testing();
     restore_world(vs);
@@ -3593,21 +3666,17 @@ TEST_F(RenderEffects, fall_cue_plays_smear_then_puff_after_an_air_fall)
     EffectsCfgGuard guard;
     all_effects_off();
 
-    // Camera floor 0, a faller overhead on floor 1. The sim's air fall is an
-    // instant floor teleport (change_floor + same x/y); the render-only cue
-    // must play a short smear + landing puff at the landing spot.
-    GameWorld& world = scr()->world();
-    world.set_floor_count(2);
+    // Camera on the bottom level, a faller on the level overhead. The sim's
+    // air fall is an instant move to the level below (same x/y); the
+    // render-only cue must play a short smear + landing puff at the landing
+    // spot.
     fill_camera_grid(static_cast<unsigned char>(PIX_GRASS1));
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
-    walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    stack_stories(2, static_cast<unsigned char>(PIX_GRASS1));
+    walker* w = add_to_story(0, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, w);
-    w->setxy(160, 120);
     vs->control = w;
-    walker* faller = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* faller = add_to_story(1, Order::Living, FAMILY_SOLDIER, 200, 120);
     ASSERT_NE(nullptr, faller);
-    faller->set_floor(1);
-    faller->setxy(200, 120);
     const std::uint32_t id = faller->entity_id();
     ASSERT_NE(0u, id);
 
@@ -3615,11 +3684,10 @@ TEST_F(RenderEffects, fall_cue_plays_smear_then_puff_after_an_air_fall)
     // state, capture the landed frame as the byte-identity baseline.
     cfg.apply_setting("effects", "dust", "off");
     effects_reset_for_testing();
-    faller->set_floor(1);
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     effects_advance_frame();
-    faller->set_floor(0); // the instant fall, straight down
+    move_to_story(faller, 0); // the instant fall, straight down
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("effects", "fall_cue"))
         << "dust off must not track or draw falling cues";
@@ -3629,18 +3697,18 @@ TEST_F(RenderEffects, fall_cue_plays_smear_then_puff_after_an_air_fall)
     // ON run: same fall. The landing frame starts an 8-frame cue.
     cfg.apply_setting("effects", "dust", "on");
     effects_reset_for_testing();
-    faller->set_floor(1);
+    move_to_story(faller, 1);
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("effects", "fall_cue"))
-        << "no cue before the floor drops";
+        << "no cue before the drop";
     effects_advance_frame();
-    faller->set_floor(0);
+    move_to_story(faller, 0);
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("effects", "fall_cue start id="))
-        << "the floor drop must start a cue";
+        << "the drop to the level below must start a cue";
     ASSERT_TRUE(trace_contains("effects", "fall_cue floor=0"))
-        << "the cue must draw on the landing floor";
+        << "the cue must draw on the landing level";
     ASSERT_EQ(8u, effects_fall_cue_frames_left(id));
     const std::vector<RGB> on = grab_viewport(vs);
 
@@ -3786,12 +3854,8 @@ TEST_F(RenderEffects, falling_dust_never_paints_past_the_viewport_edge)
     ScopedCanvasTarget world_canvas(*scr(), CanvasTarget::World);
     ClipViewport clip(vs);
 
-    GameWorld& world = scr()->world();
-    world.set_floor_count(2);
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
-    walker* mover = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* mover = scr()->world().add_ob(Order::Living, FAMILY_SOLDIER);
     ASSERT_NE(nullptr, mover);
-    mover->set_floor(1);
     // Speck column centre (x + sizex/2 on screen) one pixel inside endx:
     // the +/-6px jitter puts specks on both sides of the edge.
     const int x_end = vs->endx - 1 - vs->xloc - mover->sizex() / 2;
@@ -3831,24 +3895,20 @@ TEST_F(RenderEffects, fall_cue_smear_never_paints_past_the_viewport_edge)
     cfg.apply_setting("effects", "dust", "on");
 
     GameWorld& world = scr()->world();
-    world.set_floor_count(2);
     fill_camera_grid(static_cast<unsigned char>(PIX_GRASS1));
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
-    walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    stack_stories(2, static_cast<unsigned char>(PIX_GRASS1));
+    walker* w = add_to_story(0, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, w);
-    w->setxy(160, 120);
     vs->control = w;
-    walker* faller = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* faller = add_to_story(1, Order::Living, FAMILY_SOLDIER, 200, 120);
     ASSERT_NE(nullptr, faller);
-    faller->set_floor(1);
-    faller->setxy(200, 120);
     const std::uint32_t id = faller->entity_id();
 
     // Start the cue exactly as fall_cue_plays_smear_then_puff_after_an_air_fall.
     effects_reset_for_testing();
     ASSERT_TRUE(do_redraw(vs));
     effects_advance_frame();
-    faller->set_floor(0);
+    move_to_story(faller, 0);
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_EQ(8u, effects_fall_cue_frames_left(id)) << "setup: the cue runs";
 
@@ -3861,7 +3921,7 @@ TEST_F(RenderEffects, fall_cue_smear_never_paints_past_the_viewport_edge)
     vs->topy = 0;
     scr()->clearbuffer();
     clip.paint_band();
-    EXPECT_TRUE(draw_fall_cues(vs, world, 0)) << "the inside smear column paints";
+    EXPECT_TRUE(draw_fall_cues(vs, world)) << "the inside smear column paints";
     EXPECT_EQ(0, clip.band_changed())
         << "no smear pixel may land past the viewport edge";
     effects_reset_for_testing();
@@ -3876,32 +3936,28 @@ TEST_F(RenderEffects, fall_cue_absent_for_stair_descents_teleports_and_dust_off)
     all_effects_off();
     cfg.apply_setting("effects", "dust", "on");
 
-    GameWorld& world = scr()->world();
-    world.set_floor_count(2);
     fill_camera_grid(static_cast<unsigned char>(PIX_GRASS1));
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
-    walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    stack_stories(2, static_cast<unsigned char>(PIX_GRASS1));
+    walker* w = add_to_story(0, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, w);
-    w->setxy(160, 120);
     vs->control = w;
-    walker* mover = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* mover = add_to_story(1, Order::Living, FAMILY_SOLDIER, 200, 120);
     ASSERT_NE(nullptr, mover);
     const std::uint32_t id = mover->entity_id();
 
     // A Z-stair descent: the mover relocates in place FROM a stair tile of
-    // floor 1 — a deliberate move down, not a fall. No cue may start.
-    PixieData& upper = world.grid_for_floor(1);
+    // the level above — a deliberate move down, not a fall. No cue may
+    // start.
+    PixieData& upper = story(1).grid;
     const Sint32 gi = (200 + mover->sizex() / 2) / GRID_SIZE;
     const Sint32 gj = (120 + mover->sizey() / 2) / GRID_SIZE;
     upper.data[static_cast<std::size_t>(gi + static_cast<Sint32>(upper.w) * gj)] =
         static_cast<unsigned char>(PIX_ZSTAIR_DOWN);
-    mover->set_floor(1);
-    mover->setxy(200, 120);
     effects_reset_for_testing();
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     effects_advance_frame();
-    mover->set_floor(0);
+    move_to_story(mover, 0);
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("effects", "fall_cue"))
         << "a stair descent must not read as a fall";
@@ -3909,33 +3965,31 @@ TEST_F(RenderEffects, fall_cue_absent_for_stair_descents_teleports_and_dust_off)
     upper.data[static_cast<std::size_t>(gi + static_cast<Sint32>(upper.w) * gj)] =
         static_cast<unsigned char>(PIX_GRASS1);
 
-    // A cross-floor teleport: the landing lies far beyond the sim's 4-cell
-    // A5 landing nudge, so it cannot be an air fall.
-    mover->set_floor(1);
-    mover->setxy(200, 120);
+    // A teleport to the level below: the landing lies far beyond the sim's
+    // 4-cell A5 landing nudge, so it cannot be an air fall.
+    move_to_story(mover, 1, 200, 120);
     effects_reset_for_testing();
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     effects_advance_frame();
-    mover->set_floor(0);
-    mover->setxy(40, 40);
+    move_to_story(mover, 0, 40, 40);
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("effects", "fall_cue"))
-        << "a far cross-floor teleport must not read as a fall";
+        << "a far teleport to the level below must not read as a fall";
     ASSERT_EQ(0u, effects_fall_cue_frames_left(id));
 
     // Dust off: the whole pass is gated — the identical fall scene renders
     // byte-identically to a baseline with no fall machinery at all.
-    mover->set_floor(1);
-    mover->setxy(200, 120);
+    move_to_story(mover, 1, 200, 120);
     cfg.apply_setting("effects", "dust", "off");
     effects_reset_for_testing();
     ASSERT_TRUE(do_redraw(vs));
     effects_advance_frame();
-    mover->set_floor(0);
+    move_to_story(mover, 0);
     ASSERT_TRUE(do_redraw(vs));
     const std::vector<RGB> off = grab_viewport(vs);
-    // Replay with dust on but WITHOUT a floor change: no cue, identical too.
+    // Replay with dust on but WITHOUT a change of level: no cue, identical
+    // too.
     cfg.apply_setting("effects", "dust", "on");
     effects_reset_for_testing();
     trace_clear();
@@ -3943,7 +3997,7 @@ TEST_F(RenderEffects, fall_cue_absent_for_stair_descents_teleports_and_dust_off)
     effects_advance_frame();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("effects", "fall_cue"))
-        << "no floor change: no cue";
+        << "no change of level: no cue";
     ASSERT_TRUE(rects_equal(off, grab_viewport(vs)))
         << "dust on without a fall must render byte-identically";
 
@@ -3959,7 +4013,7 @@ TEST_F(RenderEffects, fall_cue_absent_for_stair_descents_teleports_and_dust_off)
 // render depth-faded, held or not; single-floor stays byte-identical.
 // ---------------------------------------------------------------------------
 
-TEST_F(RenderEffects, overhang_shadow_darkens_camera_floor_under_solid_upper_tiles)
+TEST_F(RenderEffects, overhang_shadow_darkens_the_camera_level_under_solid_tiles_above)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -3967,25 +4021,23 @@ TEST_F(RenderEffects, overhang_shadow_darkens_camera_floor_under_solid_upper_til
     EffectsCfgGuard guard;
     all_effects_off();
 
-    GameWorld& world = scr()->world();
-    world.set_floor_count(2);
     fill_camera_grid(static_cast<unsigned char>(PIX_GRASS1));
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_AIR));
+    stack_stories(2, static_cast<unsigned char>(PIX_AIR));
 
-    walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* w = add_to_story(0, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, w);
-    w->setxy(160, 120);
     vs->control = w;
 
-    // All-air floor above: no shadow pass output, remember the clean frame.
+    // All-air level above: no shadow pass output, remember the clean frame.
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("render", "overhang_shadow"))
-        << "an all-air upper floor must cast nothing";
+        << "an all-air level above must cast nothing";
     const std::vector<RGB> air = grab_viewport(vs);
 
-    // Solidify a 2x2 tile block on floor 1 to the right of the camera center.
-    PixieData& upper = world.grid_for_floor(1);
+    // Solidify a 2x2 tile block on the level above, to the right of the
+    // camera center.
+    PixieData& upper = story(1).grid;
     const Sint32 gi = (vs->topx + vs->xview / 2 + 48) / GRID_SIZE;
     const Sint32 gj = (vs->topy + vs->yview / 2) / GRID_SIZE;
     ASSERT_GE(gi, 0);
@@ -4000,9 +4052,9 @@ TEST_F(RenderEffects, overhang_shadow_darkens_camera_floor_under_solid_upper_til
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("render", "overhang_shadow floor=1"))
-        << "solid upper tiles must cast the overhang shadow";
+        << "solid tiles above must cast the overhang shadow";
     ASSERT_FALSE(trace_contains("render", "blob_shadow"))
-        << "no entities live on the upper floor";
+        << "no entities live on the level above";
     const std::vector<RGB> on = grab_viewport(vs);
 
     auto rect_index = [&](int wx, int wy) -> size_t
@@ -4022,12 +4074,12 @@ TEST_F(RenderEffects, overhang_shadow_darkens_camera_floor_under_solid_upper_til
     const size_t inside =
         rect_index(gi * GRID_SIZE + GRID_SIZE + 2, gj * GRID_SIZE + GRID_SIZE + 2);
     ASSERT_TRUE(darkened(on[inside], air[inside]))
-        << "the footprint interior must darken under a solid upper tile";
-    // Well away from the block the upper floor is still air: untouched.
+        << "the footprint interior must darken under a solid tile above";
+    // Well away from the block the level above is still air: untouched.
     const size_t outside =
         rect_index((gi - 4) * GRID_SIZE + 8, gj * GRID_SIZE + 8);
     ASSERT_TRUE(same(on[outside], air[outside]))
-        << "pixels under upper-floor AIR must not darken";
+        << "pixels under AIR above must not darken";
 
     restore_world(vs);
 }
@@ -4038,20 +4090,18 @@ TEST_F(RenderEffects, overhang_coverage_mask_is_pixel_identical_to_legacy_querie
     ASSERT_NE(nullptr, vs);
     prepare_world();
 
+    // A stack of three with nobody in it: tile footprints only, no blobs.
     GameWorld& world = scr()->world();
-    world.set_floor_count(3);
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_AIR));
-    fill_floor_grid(world, 2, static_cast<unsigned char>(PIX_AIR));
-    world.delete_objects(); // isolate tile footprints from upstairs blobs
+    stack_stories(3, static_cast<unsigned char>(PIX_AIR));
     vs->control = nullptr;
     vs->current_floor_ = 0;
     scr()->set_active_canvas(CanvasTarget::World);
 
-    // Irregular, different silhouettes on both upper floors exercise joined
+    // Irregular, different silhouettes on both levels above exercise joined
     // interiors, holes, checkerboard rims and the twice-darkened 4px band.
     for (Sint32 f = 1; f <= 2; ++f)
     {
-        PixieData& grid = world.grid_for_floor(static_cast<int>(f));
+        PixieData& grid = story(static_cast<int>(f)).grid;
         for (Sint32 gj = 0; gj < static_cast<Sint32>(grid.h); ++gj)
             for (Sint32 gi = 0; gi < static_cast<Sint32>(grid.w); ++gi)
                 if (((gi * 7 + gj * 11 + f * 3) % 7) < 4)
@@ -4063,10 +4113,8 @@ TEST_F(RenderEffects, overhang_coverage_mask_is_pixel_identical_to_legacy_querie
     const Sint32 saved_topy = vs->topy;
     const Sint32 view_width = vs->endx - vs->xloc;
     const Sint32 view_height = vs->endy - vs->yloc;
-    const Sint32 world_width =
-        static_cast<Sint32>(world.grid_for_floor(1).w) * GRID_SIZE;
-    const Sint32 world_height =
-        static_cast<Sint32>(world.grid_for_floor(1).h) * GRID_SIZE;
+    const Sint32 world_width = static_cast<Sint32>(story(1).grid.w) * GRID_SIZE;
+    const Sint32 world_height = static_cast<Sint32>(story(1).grid.h) * GRID_SIZE;
     const std::array<std::pair<Sint32, Sint32>, 4> camera_origins = {{
         {-7, -5},
         {3, 11},
@@ -4101,7 +4149,7 @@ TEST_F(RenderEffects, overhang_coverage_mask_is_pixel_identical_to_legacy_querie
         for (Sint32 f = 1; f <= 2; ++f)
         {
             const Sint32 offset = f * 2;
-            const PixieData& grid = world.grid_for_floor(static_cast<int>(f));
+            const PixieData& grid = story(static_cast<int>(f)).grid;
             const Sint32 gw = static_cast<Sint32>(grid.w);
             const Sint32 gh = static_cast<Sint32>(grid.h);
             auto legacy_covered = [&](Sint32 wx, Sint32 wy)
@@ -4163,7 +4211,7 @@ TEST_F(RenderEffects, overhang_coverage_mask_is_pixel_identical_to_legacy_querie
     restore_world(vs);
 }
 
-TEST_F(RenderEffects, blob_shadow_marks_upper_floor_walker_on_camera_floor)
+TEST_F(RenderEffects, blob_shadow_marks_a_walker_above_on_the_camera_level)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -4171,16 +4219,13 @@ TEST_F(RenderEffects, blob_shadow_marks_upper_floor_walker_on_camera_floor)
     EffectsCfgGuard guard;
     all_effects_off();
 
-    // An all-AIR floor above isolates the blob: no overhang footprints, and
-    // without the look-up hold the upper-floor sprite itself is never drawn.
-    GameWorld& world = scr()->world();
-    world.set_floor_count(2);
+    // An all-AIR level above isolates the blob: no overhang footprints, and
+    // without the look-up hold the sprite above itself is never drawn.
     fill_camera_grid(static_cast<unsigned char>(PIX_GRASS1));
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_AIR));
+    stack_stories(2, static_cast<unsigned char>(PIX_AIR));
 
-    walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* w = add_to_story(0, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, w);
-    w->setxy(160, 120);
     vs->control = w;
 
     trace_clear();
@@ -4189,10 +4234,8 @@ TEST_F(RenderEffects, blob_shadow_marks_upper_floor_walker_on_camera_floor)
         << "nobody is upstairs yet";
     const std::vector<RGB> before = grab_viewport(vs);
 
-    walker* upper = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* upper = add_to_story(1, Order::Living, FAMILY_SOLDIER, 200, 120);
     ASSERT_NE(nullptr, upper);
-    upper->set_floor(1);
-    upper->setxy(200, 120);
 
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
@@ -4239,44 +4282,37 @@ TEST_F(RenderEffects, look_up_hold_swaps_shadow_frame_for_ghost_frame)
     EffectsCfgGuard guard;
     all_effects_off();
 
-    // Camera on the middle floor of three so BOTH ghost effects exist: the
-    // faded floor below and the ghost floor above (with an air hole).
-    GameWorld& world = scr()->world();
-    world.set_floor_count(3);
+    // Camera on the middle level of three so BOTH ghost effects exist: the
+    // faded level below and the ghost level above (with an air hole).
     fill_camera_grid(static_cast<unsigned char>(PIX_GRASS1));
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_COBBLE_1));
-    fill_floor_grid(world, 2, static_cast<unsigned char>(PIX_GRASS1));
-    PixieData& top = world.grid_for_floor(2);
+    stack_stories(3, static_cast<unsigned char>(PIX_GRASS1));
+    fill_story(1, static_cast<unsigned char>(PIX_COBBLE_1));
+    PixieData& top = story(2).grid;
     top.data[static_cast<std::size_t>(5 + static_cast<Sint32>(top.w) * 5)] =
         static_cast<unsigned char>(PIX_AIR);
 
-    walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* w = add_to_story(1, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, w);
-    w->set_floor(1);
-    w->setxy(160, 120);
     vs->control = w;
-    walker* below = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* below = add_to_story(0, Order::Living, FAMILY_SOLDIER, 140, 100);
     ASSERT_NE(nullptr, below);
-    below->setxy(140, 100);
-    walker* above = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* above = add_to_story(2, Order::Living, FAMILY_SOLDIER, 190, 130);
     ASSERT_NE(nullptr, above);
-    above->set_floor(2);
-    above->setxy(190, 130);
 
-    // Default (no hold): the standing presentation — floors BELOW the camera
-    // already faded (the fade never needs the hold), the floor above absent,
+    // Default (no hold): the standing presentation — levels BELOW the camera
+    // already faded (the fade never needs the hold), the level above absent,
     // its solid tiles shadow-cast instead.
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("render", "overhang_shadow floor=2"));
     EXPECT_FALSE(vs->ghost_hold_override_);
-    EXPECT_EQ(255, vs->floor_render_alpha(1)) << "camera floor opaque";
+    EXPECT_EQ(255, vs->floor_render_alpha(1)) << "camera plane opaque";
     EXPECT_EQ(255 - static_cast<int>(viewscreen::kFloorBelowAlphaStep),
               static_cast<int>(vs->floor_render_alpha(0)))
-        << "the floor below fades even with the look-up key released";
+        << "the level below fades even with the look-up key released";
     const std::vector<RGB> shadow_frame = grab_viewport(vs);
 
-    // HOLD the look-up key: ADDS the floor above as a ghost.
+    // HOLD the look-up key: ADDS the level above as a ghost.
     KeyBindingGuard bind(0, KEY_LOOKUP, KEYCODE_v);
     SessionKeyStateGuard keystates;
     keystates.set(SDLK_V, true);
@@ -4286,8 +4322,8 @@ TEST_F(RenderEffects, look_up_hold_swaps_shadow_frame_for_ghost_frame)
         << "the held frame draws the ghost above, not the shadow pass";
     EXPECT_TRUE(vs->ghost_hold_override_)
         << "redraw must latch the hold for the floor_top extension";
-    // Pin the held rendering: camera floor opaque, the floor below one fade
-    // step down (identical to the released frame), the floor above at the
+    // Pin the held rendering: camera plane opaque, the level below one fade
+    // step down (identical to the released frame), the level above at the
     // ghost alpha.
     EXPECT_EQ(255, vs->floor_render_alpha(1));
     EXPECT_EQ(255 - static_cast<int>(viewscreen::kFloorBelowAlphaStep),
@@ -4323,7 +4359,6 @@ TEST_F(RenderEffects, single_floor_renders_byte_identical_in_all_floor_view_mode
     all_effects_off();
 
     GameWorld& world = scr()->world();
-    world.set_floor_count(1);
     fill_camera_grid(static_cast<unsigned char>(PIX_GRASS1));
     walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
     ASSERT_NE(nullptr, w);
@@ -4544,7 +4579,7 @@ TEST_F(RenderEffects, fire_glow_color_survives_palette_cycling)
     restore_world(vs);
 }
 
-TEST_F(RenderEffects, fire_glow_deterministic_flicker_and_camera_floor_gate)
+TEST_F(RenderEffects, fire_glow_deterministic_flicker_and_camera_level_gate)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -4596,12 +4631,10 @@ TEST_F(RenderEffects, fire_glow_deterministic_flicker_and_camera_floor_gate)
     }
     ASSERT_TRUE(flickered) << "the glow must flicker as the tick advances";
 
-    // Camera-floor gate: with the camera a floor above, the fireball's
-    // floor never runs the post-pass — no trace, byte-identical on-vs-off.
-    GameWorld& world = scr()->world();
-    world.set_floor_count(2);
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
-    w->set_floor(1);
+    // Camera-level gate: with the camera a level above, the fireball's
+    // plane never runs the post-pass — no trace, byte-identical on-vs-off.
+    stack_stories(2, static_cast<unsigned char>(PIX_GRASS1));
+    move_to_story(w, 1);
     cfg.apply_setting("effects", "fire_glow", "off");
     effects_reset_for_testing();
     ASSERT_TRUE(do_redraw(vs));
@@ -4611,39 +4644,36 @@ TEST_F(RenderEffects, fire_glow_deterministic_flicker_and_camera_floor_gate)
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("effects", "fire_glow"))
-        << "a fire entity below the camera floor must not glow";
+        << "a fire entity below the camera's level must not glow";
     ASSERT_TRUE(rects_equal(off, grab_viewport(vs)))
-        << "fire glow below the camera floor must render byte-identically";
+        << "fire glow below the camera's level must render byte-identically";
 
     effects_reset_for_testing();
     restore_world(vs);
 }
 
-TEST_F(RenderEffects, depth_fx_tint_cools_below_floor_pixels)
+TEST_F(RenderEffects, depth_fx_tint_cools_the_pixels_of_the_level_below)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
     prepare_world();
     EffectsCfgGuard guard;
     all_effects_off();
-    // No look-up hold anywhere in this test: the fade-below floor layer that
+    // No look-up hold anywhere in this test: the fade-below plane layer that
     // carries the tint renders unconditionally, so depth tint is visible in
-    // NORMAL play whenever an air hole exposes a lower floor.
+    // NORMAL play whenever an air hole exposes a lower level.
 
-    // Two floors; the camera floor has one air hole at grid (5,5) — world px
-    // 80..95 — revealing the faded floor-0 composite beneath it.
-    GameWorld& world = scr()->world();
-    world.set_floor_count(2);
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
-    PixieData& top = world.grid_for_floor(1);
+    // A stack of two; the camera's level has one air hole at grid (5,5) —
+    // world px 80..95 — revealing the faded bottom level's composite
+    // beneath it.
+    stack_stories(2, static_cast<unsigned char>(PIX_GRASS1));
+    PixieData& top = story(1).grid;
     top.data[static_cast<std::size_t>(5 + top.w * 5)] = static_cast<unsigned char>(PIX_AIR);
-    walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* w = add_to_story(1, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, w);
-    w->set_floor(1);
-    w->setxy(160, 120);
     vs->control = w;
 
-    // OFF: no trace; capture the below-floor content through the hole.
+    // OFF: no trace; capture the content below through the hole.
     cfg.apply_setting("effects", "depth_fx", "off");
     effects_reset_for_testing();
     trace_clear();
@@ -4654,7 +4684,7 @@ TEST_F(RenderEffects, depth_fx_tint_cools_below_floor_pixels)
     const int hy = world_to_screen_y(vs, 88);
     const RGB off = px(hx, hy);
     ASSERT_TRUE(off.r > 0 || off.g > 0)
-        << "the air hole must reveal visible below-floor content";
+        << "the air hole must reveal visible content of the level below";
 
     // ON: the below composite blends toward the cold blue-grey target —
     // this must be a PERCEPTIBLE hue shift, not just a dimming. On pure
@@ -4666,7 +4696,7 @@ TEST_F(RenderEffects, depth_fx_tint_cools_below_floor_pixels)
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("effects", "depth_fx mode=1 floor=0"))
-        << "the below floor's composite must be tinted";
+        << "the level below's composite must be tinted";
     const RGB on = px(hx, hy);
     ASSERT_LT(on.g, off.g) << "green must fall toward the cold target";
     ASSERT_GT(static_cast<int>(on.b), static_cast<int>(off.b) + 10)
@@ -4676,15 +4706,13 @@ TEST_F(RenderEffects, depth_fx_tint_cools_below_floor_pixels)
     const int on_blue_share = static_cast<int>(on.b) * 100 /
         std::max(1, on.r + on.g + on.b);
     ASSERT_GT(on_blue_share, off_blue_share + 5)
-        << "the below-floor pixel must read COLDER (larger blue share)";
+        << "the pixel of the level below must read COLDER (larger blue share)";
 
-    // CHARACTERS on the below floor tint too: they are drawn INTO the same
+    // CHARACTERS on the level below tint too: they are drawn INTO the same
     // composited layer as the tiles, so the cold cast covers everything on
-    // that floor — pin it on a sprite pixel (the soldier's red armor).
-    walker* below_guy = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    // that level — pin it on a sprite pixel (the soldier's red armor).
+    walker* below_guy = add_to_story(0, Order::Living, FAMILY_SOLDIER, 80, 80);
     ASSERT_NE(nullptr, below_guy);
-    below_guy->set_floor(0);
-    below_guy->setxy(static_cast<short>(80), static_cast<short>(80));
     cfg.apply_setting("effects", "depth_fx", "off");
     effects_reset_for_testing();
     ASSERT_TRUE(do_redraw(vs));
@@ -4705,15 +4733,15 @@ TEST_F(RenderEffects, depth_fx_tint_cools_below_floor_pixels)
                 best_redness = redness;
             }
         }
-    ASSERT_GE(sx, 0) << "the below-floor soldier must be visible in the hole";
+    ASSERT_GE(sx, 0) << "the soldier below must be visible in the hole";
     cfg.apply_setting("effects", "depth_fx", "tint");
     effects_reset_for_testing();
     ASSERT_TRUE(do_redraw(vs));
     const RGB sprite_on = px(sx, sy);
     ASSERT_LT(sprite_on.r, sprite_off.r)
-        << "the below-floor sprite's red must fall toward the cold target";
+        << "the sprite below's red must fall toward the cold target";
     ASSERT_GT(static_cast<int>(sprite_on.b), static_cast<int>(sprite_off.b) + 10)
-        << "the below-floor sprite must gain blue: characters tint too";
+        << "the sprite below must gain blue: characters tint too";
 
     // Deterministic: a reset + replay reproduces the tinted probe box.
     effects_reset_for_testing();
@@ -4727,11 +4755,11 @@ TEST_F(RenderEffects, depth_fx_tint_cools_below_floor_pixels)
     restore_world(vs);
 }
 
-// REGRESSION PIN: lower floors seen through PIX_AIR holes must render
+// REGRESSION PIN: lower levels seen through PIX_AIR holes must render
 // depth-faded (and depth-tintable) in NORMAL play — no look-up hold anywhere
 // in this test. Latching the fade-below layer behind the hold once made
-// lower floors render opaque and full-brightness through air holes.
-TEST_F(RenderEffects, lower_floor_fades_and_tints_without_look_up)
+// lower planes render opaque and full-brightness through air holes.
+TEST_F(RenderEffects, lower_level_fades_and_tints_without_look_up)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -4739,7 +4767,7 @@ TEST_F(RenderEffects, lower_floor_fades_and_tints_without_look_up)
     EffectsCfgGuard guard;
     all_effects_off();
 
-    // Single-floor baseline: the same grass field the hole will expose,
+    // Lone-level baseline: the same grass field the hole will expose,
     // rendered opaque at full brightness (camera on it).
     GameWorld& world = scr()->world();
     fill_camera_grid(static_cast<unsigned char>(PIX_GRASS1));
@@ -4754,15 +4782,14 @@ TEST_F(RenderEffects, lower_floor_fades_and_tints_without_look_up)
     const int hy = world_to_screen_y(vs, 88);
     const std::vector<RGB> flat = grab_rect(hx - 4, hy - 4, 9, 9);
 
-    // 3-floor world, camera on TOP: one air hole in the camera floor exposes
-    // floor 1 one story down (uniform grass, so the parallax shift/scale of
-    // the below-floor composite still samples grass in the probe box).
-    world.set_floor_count(3);
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
-    fill_floor_grid(world, 2, static_cast<unsigned char>(PIX_GRASS1));
-    PixieData& top = world.grid_for_floor(2);
+    // A stack of 3, camera on TOP: one air hole in the camera's level
+    // exposes level 1 one story down (uniform grass, so the parallax
+    // shift/scale of the composite below still samples grass in the probe
+    // box).
+    stack_stories(3, static_cast<unsigned char>(PIX_GRASS1));
+    PixieData& top = story(2).grid;
     top.data[static_cast<std::size_t>(5 + top.w * 5)] = static_cast<unsigned char>(PIX_AIR);
-    w->set_floor(2);
+    move_to_story(w, 2);
 
     cfg.apply_setting("effects", "depth_fx", "off");
     effects_reset_for_testing();
@@ -4784,10 +4811,10 @@ TEST_F(RenderEffects, lower_floor_fades_and_tints_without_look_up)
     sums(flat, fr, fg, fb);
     sums(faded, dr, dg, db);
     ASSERT_GT(dr + dg + db, 0L)
-        << "the air hole must reveal visible (not black) lower-floor content";
+        << "the air hole must reveal visible (not black) content below";
     ASSERT_LT(dr + dg + db, (fr + fg + fb) * 9 / 10)
-        << "the lower floor must render DARKER than the same grass rendered "
-           "single-floor: the depth fade must not need the look-up hold";
+        << "the lower level must render DARKER than the same grass rendered "
+           "as a lone level: the depth fade must not need the look-up hold";
 
     // Depth tint on: the same released frame goes cold (green falls, blue
     // share rises) — the tint rides the always-on fade layer.
@@ -4796,7 +4823,7 @@ TEST_F(RenderEffects, lower_floor_fades_and_tints_without_look_up)
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("effects", "depth_fx mode=1 floor=1"))
-        << "the exposed below floor must composite tinted without any hold";
+        << "the exposed level below must composite tinted without any hold";
     const std::vector<RGB> tinted = grab_rect(hx - 4, hy - 4, 9, 9);
     long tr = 0, tg = 0, tb = 0;
     sums(tinted, tr, tg, tb);
@@ -4804,12 +4831,12 @@ TEST_F(RenderEffects, lower_floor_fades_and_tints_without_look_up)
     const long off_blue_share = db * 100 / std::max(1L, dr + dg + db);
     const long on_blue_share = tb * 100 / std::max(1L, tr + tg + tb);
     ASSERT_GT(on_blue_share, off_blue_share + 5)
-        << "the exposed lower floor must read COLDER under depth_fx tint";
+        << "the exposed lower level must read COLDER under depth_fx tint";
 
     restore_world(vs);
 }
 
-TEST_F(RenderEffects, floor_layer_failure_fades_tiles_and_walkers_in_direct_fallback)
+TEST_F(RenderEffects, plane_layer_failure_fades_tiles_and_walkers_in_direct_fallback)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -4829,12 +4856,12 @@ TEST_F(RenderEffects, floor_layer_failure_fades_tiles_and_walkers_in_direct_fall
     const std::vector<RGB> opaque_terrain = grab_viewport(vs);
     const int frame_w = static_cast<int>(vs->xview);
 
-    // Expose floor 0 through an all-air camera floor, then force the source
-    // allocation seam to fail. The lower terrain must remain visible but use
-    // its depth alpha; the failed layer must never be treated as active.
-    world.set_floor_count(2);
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_AIR));
-    camera->set_floor(1);
+    // Expose the bottom level through an all-air camera level, then force
+    // the source allocation seam to fail. The lower terrain must remain
+    // visible but use its depth alpha; the failed layer must never be
+    // treated as active.
+    stack_stories(2, static_cast<unsigned char>(PIX_AIR));
+    move_to_story(camera, 1);
     const int first_fallbacks =
         scr()->floor_layer_fallback_count_for_testing();
     scr()->fail_next_floor_layer_allocation_for_testing();
@@ -4858,20 +4885,19 @@ TEST_F(RenderEffects, floor_layer_failure_fades_tiles_and_walkers_in_direct_fall
     ASSERT_TRUE(found_dim_terrain)
         << "direct fallback terrain must stay visible and depth-faded";
 
-    // Add an actor to that lower floor and force the same fallback again.
-    // Capture a final single-floor frame as its opaque reference, then find
-    // one sprite pixel proving the fallback actor is visible but not opaque.
-    walker* below = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    // Add an actor to that lower level and force the same fallback again.
+    // Capture a final lone-level frame as its opaque reference (the camera
+    // back down, the level above unlinked), then find one sprite pixel
+    // proving the fallback actor is visible but not opaque.
+    walker* below = add_to_story(0, Order::Living, FAMILY_SOLDIER, 80, 80);
     ASSERT_NE(nullptr, below);
-    below->set_floor(0);
-    below->setxy(80, 80);
     scr()->fail_next_floor_layer_allocation_for_testing();
     ASSERT_TRUE(do_redraw(vs));
     const std::vector<RGB> faded_with_walker = grab_viewport(vs);
     EXPECT_FALSE(scr()->floor_layer_redirect_active_for_testing());
 
-    world.set_floor_count(1);
-    camera->set_floor(0);
+    move_to_story(camera, 0);
+    world.above_link = GameWorld::StackLink{};
     ASSERT_TRUE(do_redraw(vs));
     const std::vector<RGB> opaque_with_walker = grab_viewport(vs);
 
@@ -4894,37 +4920,32 @@ TEST_F(RenderEffects, floor_layer_failure_fades_tiles_and_walkers_in_direct_fall
                 !same(faded_with_walker[index], opaque_with_walker[index]);
         }
     ASSERT_TRUE(found_faded_walker)
-        << "fallback walker must draw with floor alpha: visible, never opaque";
+        << "fallback walker must draw with its plane's alpha: visible, never opaque";
 
     restore_world(vs);
 }
 
-TEST_F(RenderEffects, depth_fx_leaves_ghost_floors_above_untinted)
+TEST_F(RenderEffects, depth_fx_leaves_ghost_levels_above_untinted)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
     prepare_world();
     EffectsCfgGuard guard;
     all_effects_off();
-    // Ghost floors above exist only under the look-up hold now: hold
+    // Ghost levels above exist only under the look-up hold now: hold
     // KEY_LOOKUP for the whole scene.
     KeyBindingGuard bind(0, KEY_LOOKUP, KEYCODE_v);
     SessionKeyStateGuard keystates;
     keystates.set(SDLK_V, true);
 
-    // Camera on floor 1 of 3: floor 0 composites tinted, floor 2 ghosts
-    // above through the SAME cached layer surface right after it. The
-    // hole-free opaque camera floor fully occludes the tinted floor 0, so
-    // the frame may differ from the untinted run ONLY if floor_layer_end
+    // Camera on level 1 of a stack of 3: level 0 composites tinted, level 2
+    // ghosts above through the SAME cached layer surface right after it.
+    // The hole-free opaque camera level fully occludes the tinted level 0,
+    // so the frame may differ from the untinted run ONLY if floor_layer_end
     // leaked the color mod into the ghost composite.
-    GameWorld& world = scr()->world();
-    world.set_floor_count(3);
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
-    fill_floor_grid(world, 2, static_cast<unsigned char>(PIX_GRASS1));
-    walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    stack_stories(3, static_cast<unsigned char>(PIX_GRASS1));
+    walker* w = add_to_story(1, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, w);
-    w->set_floor(1);
-    w->setxy(160, 120);
     vs->control = w;
 
     cfg.apply_setting("effects", "depth_fx", "off");
@@ -4937,11 +4958,11 @@ TEST_F(RenderEffects, depth_fx_leaves_ghost_floors_above_untinted)
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("effects", "depth_fx mode=1 floor=0"))
-        << "the occluded below floor still composites tinted";
+        << "the occluded level below still composites tinted";
     ASSERT_FALSE(trace_contains("effects", "depth_fx mode=1 floor=2"))
-        << "ghost floors above the camera must never tint";
+        << "ghost levels above the camera must never tint";
     ASSERT_TRUE(rects_equal(off, grab_viewport(vs)))
-        << "a leaked color mod would tint the ghost floor above";
+        << "a leaked color mod would tint the ghost level above";
 
     restore_world(vs);
 }
@@ -4949,29 +4970,24 @@ TEST_F(RenderEffects, depth_fx_leaves_ghost_floors_above_untinted)
 namespace
 {
 
-// The shared depth-fx scene: camera on the top of 3 floors, an air hole at
-// grid (5,5) punched through BOTH upper floors, so the probe box reads the
-// bottom floor two stories down (the strongest treatment). The MIDDLE
-// floor's hole is widened to 3x3 cells: its rim (which composites at a
+// The shared depth-fx scene: camera on the top of a stack of 3, an air hole
+// at grid (5,5) punched through BOTH upper levels, so the probe box reads
+// the bottom level two stories down (the strongest treatment). The MIDDLE
+// level's hole is widened to 3x3 cells: its rim (which composites at a
 // different fade alpha and parallax scale) stays well clear of the probe
-// box, so every probed pixel belongs to the bottom floor's composite over
+// box, so every probed pixel belongs to the bottom level's composite over
 // the black-cleared base. Returns the hole-centre screen coords in hx/hy.
 void setup_depth_fx_scene(viewscreen* vs, int& hx, int& hy)
 {
-    GameWorld& world = scr()->world();
-    world.set_floor_count(3);
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
-    fill_floor_grid(world, 2, static_cast<unsigned char>(PIX_GRASS1));
-    PixieData& mid = world.grid_for_floor(1);
+    stack_stories(3, static_cast<unsigned char>(PIX_GRASS1));
+    PixieData& mid = story(1).grid;
     for (int j = 4; j <= 6; j++)
         for (int i = 4; i <= 6; i++)
             mid.data[static_cast<std::size_t>(i + mid.w * j)] = static_cast<unsigned char>(PIX_AIR);
-    PixieData& top = world.grid_for_floor(2);
+    PixieData& top = story(2).grid;
     top.data[static_cast<std::size_t>(5 + top.w * 5)] = static_cast<unsigned char>(PIX_AIR);
-    walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* w = add_to_story(2, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, w);
-    w->set_floor(2);
-    w->setxy(160, 120);
     vs->control = w;
     ASSERT_TRUE(do_redraw(vs)); // settle the camera before world_to_screen
     hx = world_to_screen_x(vs, 88);
@@ -5248,7 +5264,7 @@ TEST_F(RenderEffects, screen_shake_jolts_the_frame_and_restores_the_camera)
     restore_world(vs);
 }
 
-TEST_F(RenderEffects, screen_shake_gates_editor_other_floors_and_off_screen)
+TEST_F(RenderEffects, screen_shake_gates_editor_other_levels_and_off_screen)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -5276,21 +5292,7 @@ TEST_F(RenderEffects, screen_shake_gates_editor_other_floors_and_off_screen)
     }
     ASSERT_TRUE(dx != 0 || dy != 0) << "no jolting tick within 32 frames";
 
-    // Level editor path (floor override): never shakes — byte-identical.
-    vs->editor_floor_override_ = 0;
-    cfg.apply_setting("effects", "screen_shake", "off");
-    ASSERT_TRUE(do_redraw(vs));
-    const std::vector<RGB> editor_frame = grab_viewport(vs);
-    cfg.apply_setting("effects", "screen_shake", "on");
-    trace_clear();
-    ASSERT_TRUE(do_redraw(vs));
-    ASSERT_FALSE(trace_contains("effects", "screen_shake"))
-        << "the editor path must not shake";
-    ASSERT_TRUE(rects_equal(editor_frame, grab_viewport(vs)))
-        << "the editor path must render byte-identically with shake on";
-    vs->editor_floor_override_ = -1;
-
-    // The level editor's authoring view (it fixes no floor): never shakes.
+    // The level editor's authoring view: never shakes.
     vs->editor_authoring_view_ = true;
     cfg.apply_setting("effects", "screen_shake", "off");
     ASSERT_TRUE(do_redraw(vs));
@@ -5304,19 +5306,18 @@ TEST_F(RenderEffects, screen_shake_gates_editor_other_floors_and_off_screen)
     ASSERT_TRUE(rects_equal(authoring_frame, grab_viewport(vs)))
         << "the authoring view must render byte-identically with shake on";
 
-    // A detonation on another floor does not reach the camera.
+    // A detonation in another level of the stack does not reach the camera.
     GameWorld& world = scr()->world();
-    world.set_floor_count(2);
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
-    w->set_floor(1); // camera floor 1; the boom stays on floor 0
+    stack_stories(2, static_cast<unsigned char>(PIX_GRASS1));
+    move_to_story(w, 1); // camera on the level above; the boom stays below
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("effects", "screen_shake"))
-        << "a detonation below the camera floor must not shake";
+        << "a detonation below the camera's level must not shake";
 
-    // Nor does one outside the viewport.
-    boom->set_floor(1);
-    boom->setxy(600, 700); // far off the ~(16..336, 36..236) view rect
+    // Nor does one outside the viewport, in the camera's own level.
+    walker* far_boom = add_to_story(1, Order::FX, FAMILY_EXPLOSION, 600, 700);
+    ASSERT_NE(nullptr, far_boom); // far off the ~(16..336, 36..236) view rect
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("effects", "screen_shake"))
@@ -5325,10 +5326,9 @@ TEST_F(RenderEffects, screen_shake_gates_editor_other_floors_and_off_screen)
     // An ARMED thief bomb (FAMILY_BOMB, fuse burning) must NOT add shake:
     // one explosion + one armed bomb on-screen jolt at strength 1, not 2.
     // (The bomb's detonation spawns a FAMILY_EXPLOSION child that shakes.)
-    world.set_floor_count(1);
-    w->set_floor(0);
-    boom->set_floor(0);
-    boom->setxy(200, 100);
+    // Back in the lone bottom level with the first boom.
+    move_to_story(w, 0);
+    world.above_link = GameWorld::StackLink{};
     walker* armed_bomb = world.add_ob(Order::FX, FAMILY_BOMB);
     ASSERT_NE(nullptr, armed_bomb);
     armed_bomb->setxy(170, 90);
@@ -5354,47 +5354,45 @@ TEST_F(RenderEffects, screen_shake_gates_editor_other_floors_and_off_screen)
 }
 
 // ---------------------------------------------------------------------------
-// Floor glide: the continuous-Z camera dolly across classified floor changes
-// (docs/floor-glide-design.md). cfg "effects" floor_glide, default ON.
+// The glide: the continuous-Z camera dolly across classified moves between
+// the levels of a stack (docs/floor-glide-design.md). cfg "effects"
+// floor_glide, default ON.
 //
-// Trigger recipe used throughout: the classifier baselines an entity's floor
+// Trigger recipe used throughout: the classifier baselines an entity's level
 // once per effects_frame_tick, so a glide needs (1) a settled redraw that
-// baselines the tracker, (2) one frame-clock advance, (3) an in-place
-// set_floor + redraw — that redraw is the trigger frame (frames_left == N-1,
-// camera feedback at render frame i = 1). Later redraws at a frozen tick
-// advance the glide one render frame each (the S8 staleness rung tolerates a
-// tick diff <= 2, and 0 always passes). No wall clock anywhere.
+// baselines the tracker, (2) one frame-clock advance, (3) an in-place move
+// to the level above or below + redraw — that redraw is the trigger frame
+// (frames_left == N-1, camera feedback at render frame i = 1). Later redraws
+// at a frozen tick advance the glide one render frame each (the S8
+// staleness rung tolerates a tick diff <= 2, and 0 always passes). No wall
+// clock anywhere.
 // ---------------------------------------------------------------------------
 
 namespace
 {
 
-// Grass world with `floors` stacked floors and the control walker standing
-// still at (160,120) on `control_floor`.
-walker* setup_glide_world(viewscreen* vs, int floors, int control_floor)
+// A grass stack of `stories` levels (1: the session world alone) and the
+// control walker standing still at (160,120) on story `control_story`.
+walker* setup_glide_world(viewscreen* vs, int stories, int control_story)
 {
     prepare_world();
-    GameWorld& world = scr()->world();
-    world.set_floor_count(floors);
     fill_camera_grid(static_cast<unsigned char>(PIX_GRASS1));
-    for (int f = 1; f < floors; f++)
-        fill_floor_grid(world, f, static_cast<unsigned char>(PIX_GRASS1));
-    walker* control = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    if (stories > 1)
+        stack_stories(stories, static_cast<unsigned char>(PIX_GRASS1));
+    walker* control =
+        add_to_story(control_story, Order::Living, FAMILY_SOLDIER, 160, 120);
     if (control == nullptr)
         return nullptr;
-    control->set_floor(static_cast<short>(control_floor));
-    control->setxy(160, 120);
     vs->control = control;
     return control;
 }
 
-// Stamp `pix` on `floor`'s grid at the walker's center cell. The classifier's
-// departure-cell probe reads this cell on the floor the walker LEFT, so an
-// in-place +/-1 step over a Z-stair tile classifies as Stairs.
-void put_tile_under(GameWorld& world, const walker* w, int floor,
-                    unsigned char pix)
+// Stamp `pix` on story `f`'s grid at the walker's center cell. The
+// classifier's departure-cell probe reads this cell in the level the walker
+// LEFT, so an in-place +/-1 step over a Z-stair tile classifies as Stairs.
+void put_tile_under(const walker* w, int f, unsigned char pix)
 {
-    PixieData& g = world.grid_for_floor(floor);
+    PixieData& g = story(f).grid;
     const Sint32 cx =
         (static_cast<Sint32>(w->xpos()) + w->sizex() / 2) / GRID_SIZE;
     const Sint32 cy =
@@ -5405,8 +5403,8 @@ void put_tile_under(GameWorld& world, const walker* w, int floor,
 // One redraw snaps whatever glide state the viewscreen carried over (S8's
 // unsigned staleness wraps after effects_reset_for_testing), settles the
 // camera, and first-sights the fall tracker; the second redraw re-baselines
-// on a steady frame; the final advance leaves the NEXT in-place floor change
-// exactly 1 tick fresh — classifiable — when the caller redraws.
+// on a steady frame; the final advance leaves the NEXT in-place move between
+// levels exactly 1 tick fresh — classifiable — when the caller redraws.
 void settle_glide_baseline(viewscreen* vs)
 {
     effects_reset_for_testing();
@@ -5438,17 +5436,16 @@ struct GameplayActiveGuard
 // 10.2-1: the headline OFF byte-identity pair. (a) two identical cfg-off
 // stair crossings render byte-identically frame for frame; (b) the cfg-on
 // run diverges on at least one mid-glide frame while OFF never activates.
-TEST_F(RenderEffects, floor_glide_off_is_byte_identical_and_on_diverges)
+TEST_F(RenderEffects, glide_off_is_byte_identical_and_on_diverges)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
     EffectsCfgGuard guard;
     all_effects_off();
 
-    GameWorld& world = scr()->world();
     walker* control = setup_glide_world(vs, 2, 0);
     ASSERT_NE(nullptr, control);
-    put_tile_under(world, control, 0,
+    put_tile_under(control, 0,
                    static_cast<unsigned char>(PIX_ZSTAIR_UP));
 
     // One stair-up crossing, replayed identically: grab the trigger frame
@@ -5456,10 +5453,9 @@ TEST_F(RenderEffects, floor_glide_off_is_byte_identical_and_on_diverges)
     const auto run = [&](const char* mode, std::vector<std::vector<RGB>>* out,
                          bool expect_active) {
         cfg.apply_setting("effects", "floor_glide", mode);
-        control->set_floor(0);
-        control->setxy(160, 120);
+        move_to_story(control, 0, 160, 120);
         settle_glide_baseline(vs);
-        control->set_floor(1); // the in-place Z-stair step
+        move_to_story(control, 1); // the in-place Z-stair step
         out->clear();
         for (int f = 0; f < 8; f++)
         {
@@ -5497,9 +5493,9 @@ TEST_F(RenderEffects, floor_glide_off_is_byte_identical_and_on_diverges)
     restore_world(vs);
 }
 
-// 10.2-2: single-floor structural gate (S2). cfg ON renders byte-identically
-// to cfg OFF on a 1-floor level, and even a forced floor hop snaps.
-TEST_F(RenderEffects, floor_glide_single_floor_structural_gate)
+// 10.2-2: lone-level structural gate (S2). cfg ON renders byte-identically
+// to cfg OFF on a level that is one plane.
+TEST_F(RenderEffects, glide_lone_level_structural_gate)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -5509,7 +5505,7 @@ TEST_F(RenderEffects, floor_glide_single_floor_structural_gate)
     GameWorld& world = scr()->world();
     walker* control = setup_glide_world(vs, 1, 0);
     ASSERT_NE(nullptr, control);
-    put_tile_under(world, control, 0,
+    put_tile_under(control, 0,
                    static_cast<unsigned char>(PIX_ZSTAIR_UP));
 
     const auto run = [&](const char* mode,
@@ -5521,7 +5517,7 @@ TEST_F(RenderEffects, floor_glide_single_floor_structural_gate)
         for (int f = 0; f < 4; f++)
         {
             // Stride across the stair tile: the only would-be trigger a
-            // single-floor level can offer.
+            // lone level can offer.
             control->setxy(static_cast<std::int32_t>(120 + f * 8),
                            std::int32_t{120});
             effects_advance_frame();
@@ -5537,21 +5533,16 @@ TEST_F(RenderEffects, floor_glide_single_floor_structural_gate)
     ASSERT_EQ(off.size(), on.size());
     for (size_t f = 0; f < off.size(); f++)
         ASSERT_TRUE(rects_equal(off[f], on[f]))
-            << "single-floor ON must equal OFF byte for byte, frame " << f;
+            << "lone-level ON must equal OFF byte for byte, frame " << f;
 
-    // A forced floor hop in a floor_count()==1 world: S2 snaps with cfg ON
-    // (driven through the trigger helper directly — the out-of-range floor
-    // is never rendered).
+    // Driven through the trigger helper directly with cfg ON: one plane
+    // snaps, its camera plane 0.
     cfg.apply_setting("effects", "floor_glide", "on");
     settle_glide_baseline(vs);
-    control->set_floor(1);
     vs->update_floor_glide(world, control);
     EXPECT_EQ(0, vs->floor_glide_frames_left());
-    EXPECT_EQ(1, vs->current_floor_) << "S2 still snaps current_floor_";
+    EXPECT_EQ(0, vs->current_floor_) << "S2 snaps current_floor_ to the one plane";
     EXPECT_EQ(0, vs->floor_glide_cause());
-    control->set_floor(0);
-    vs->update_floor_glide(world, control);
-    EXPECT_EQ(0, vs->current_floor_);
 
     effects_reset_for_testing();
     restore_world(vs);
@@ -5561,7 +5552,7 @@ TEST_F(RenderEffects, floor_glide_single_floor_structural_gate)
 // byte-identical to the snap-constructed steady state (the final frame takes
 // the untouched integer path, structurally). The penultimate frame is
 // deliberately NOT pinned byte-wise (<= 1-quantum residual by design).
-TEST_F(RenderEffects, floor_glide_endpoint_frame_matches_snapped_steady_state)
+TEST_F(RenderEffects, glide_endpoint_frame_matches_snapped_steady_state)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -5569,14 +5560,13 @@ TEST_F(RenderEffects, floor_glide_endpoint_frame_matches_snapped_steady_state)
     all_effects_off();
     cfg.apply_setting("effects", "floor_glide", "on");
 
-    GameWorld& world = scr()->world();
     walker* control = setup_glide_world(vs, 2, 0);
     ASSERT_NE(nullptr, control);
-    put_tile_under(world, control, 0,
+    put_tile_under(control, 0,
                    static_cast<unsigned char>(PIX_ZSTAIR_UP));
 
     settle_glide_baseline(vs);
-    control->set_floor(1);
+    move_to_story(control, 1);
     trace_clear();
     ASSERT_TRUE(do_redraw(vs)); // trigger: render frame i = 1
     ASSERT_EQ(15, vs->floor_glide_frames_left());
@@ -5599,13 +5589,13 @@ TEST_F(RenderEffects, floor_glide_endpoint_frame_matches_snapped_steady_state)
     // Twin-drift pin (R1): the no-arg gameplay overload drives the same
     // trigger through the shared helper.
     cfg.apply_setting("effects", "floor_glide", "on");
-    control->set_floor(0);
+    move_to_story(control, 0);
     effects_reset_for_testing();
     ASSERT_TRUE(vs->redraw());
     effects_advance_frame();
     ASSERT_TRUE(vs->redraw());
     effects_advance_frame();
-    control->set_floor(1);
+    move_to_story(control, 1);
     ASSERT_TRUE(vs->redraw());
     ASSERT_EQ(15, vs->floor_glide_frames_left())
         << "the no-arg redraw overload must start the same glide";
@@ -5616,24 +5606,23 @@ TEST_F(RenderEffects, floor_glide_endpoint_frame_matches_snapped_steady_state)
 
 // 10.2-4: cause/duration matrix via introspection. Stairs = 16 frames both
 // directions; falls scale 9/12/14 with the story count (clamped at 3);
-// teleports (rise without stair, multi-floor stair jump, drop beyond the
+// teleports (rise without stair, multi-level stair jump, drop beyond the
 // landing nudge) never animate.
-TEST_F(RenderEffects, floor_glide_cause_and_duration_matrix)
+TEST_F(RenderEffects, glide_cause_and_duration_matrix)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
     EffectsCfgGuard guard;
     all_effects_off();
     cfg.apply_setting("effects", "floor_glide", "on");
-    GameWorld& world = scr()->world();
 
     struct Case
     {
         const char* name;
-        int floors;
+        int stories;
         int from;
         int to;
-        bool stair_under; // Z-stair on the departure floor's cell
+        bool stair_under; // Z-stair on the departure level's cell
         bool xy_jump;     // relocate beyond the fall nudge => Teleport
         Sint32 want_left; // frames_left on the trigger frame (N - 1)
         Sint32 want_cause; // 0 None / 1 Stairs / 2 Fall
@@ -5652,18 +5641,16 @@ TEST_F(RenderEffects, floor_glide_cause_and_duration_matrix)
     for (const Case& c : cases)
     {
         SCOPED_TRACE(c.name);
-        walker* control = setup_glide_world(vs, c.floors, c.from);
+        walker* control = setup_glide_world(vs, c.stories, c.from);
         ASSERT_NE(nullptr, control);
         if (c.stair_under)
-            put_tile_under(world, control, c.from,
+            put_tile_under(control, c.from,
                            static_cast<unsigned char>(
                                c.to > c.from ? PIX_ZSTAIR_UP
                                              : PIX_ZSTAIR_DOWN));
         settle_glide_baseline(vs);
-        control->set_floor(static_cast<short>(c.to));
-        if (c.xy_jump) // 6 cells > the 5-cell kFallCueMaxNudgePx
-            control->setxy(static_cast<std::int32_t>(160 + 6 * GRID_SIZE),
-                           std::int32_t{120});
+        // xy_jump: 6 cells > the 5-cell kFallCueMaxNudgePx
+        move_to_story(control, c.to, c.xy_jump ? 160 + 6 * GRID_SIZE : 160, 120);
         ASSERT_TRUE(do_redraw(vs));
         EXPECT_EQ(c.want_left, vs->floor_glide_frames_left());
         EXPECT_EQ(c.want_cause, vs->floor_glide_cause());
@@ -5677,7 +5664,7 @@ TEST_F(RenderEffects, floor_glide_cause_and_duration_matrix)
 // 10.2-5: table-driven suppression ladder. Every rung snaps (frames_left 0,
 // cause None, current_floor_ assigned exactly as the pre-glide code did);
 // the unsuppressed control row proves the shared attempt is glide-worthy.
-TEST_F(RenderEffects, floor_glide_suppression_ladder_snaps)
+TEST_F(RenderEffects, glide_suppression_ladder_snaps)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -5688,8 +5675,7 @@ TEST_F(RenderEffects, floor_glide_suppression_ladder_snaps)
     enum class Rung
     {
         None,        // control row: the attempt must actually glide
-        CfgOff,      // S1
-        EditorOverride, // S3 (S2 is covered by the structural-gate test)
+        CfgOff,      // S1 (S2 is covered by the structural-gate test)
         Authoring,   // S4
         ControlNull, // S5
         ControlSwap, // S6
@@ -5706,7 +5692,6 @@ TEST_F(RenderEffects, floor_glide_suppression_ladder_snaps)
     const Row rows[] = {
         {"control_row_glides", Rung::None},
         {"s1_cfg_off", Rung::CfgOff},
-        {"s3_editor_override", Rung::EditorOverride},
         {"s4_authoring_view", Rung::Authoring},
         {"s5_control_null", Rung::ControlNull},
         {"s6_control_id_swap", Rung::ControlSwap},
@@ -5721,7 +5706,7 @@ TEST_F(RenderEffects, floor_glide_suppression_ladder_snaps)
         cfg.apply_setting("effects", "floor_glide", "on");
         walker* control = setup_glide_world(vs, 2, 0);
         ASSERT_NE(nullptr, control);
-        put_tile_under(world, control, 0,
+        put_tile_under(control, 0,
                        static_cast<unsigned char>(PIX_ZSTAIR_UP));
         if (row.rung == Rung::WorldTick)
             world.tick_count_ = 100; // baselined during settle
@@ -5731,53 +5716,46 @@ TEST_F(RenderEffects, floor_glide_suppression_ladder_snaps)
         switch (row.rung)
         {
         case Rung::None:
-            control->set_floor(1);
+            move_to_story(control, 1);
             break;
         case Rung::CfgOff:
             cfg.apply_setting("effects", "floor_glide", "off");
-            control->set_floor(1);
-            break;
-        case Rung::EditorOverride:
-            vs->editor_floor_override_ = 0;
-            control->set_floor(1);
-            want_floor = 0; // the override IS the floor
+            move_to_story(control, 1);
             break;
         case Rung::Authoring:
             vs->editor_authoring_view_ = true;
-            control->set_floor(1);
+            move_to_story(control, 1);
             break;
         case Rung::ControlNull:
-            control->set_floor(1);
+            move_to_story(control, 1);
             vs->control = nullptr;
-            want_floor = 0; // no control walker => floor 0
+            want_floor = 0; // no control walker => the bottom plane
             break;
         case Rung::ControlSwap:
         {
-            walker* other = world.add_ob(Order::Living, FAMILY_SOLDIER);
+            walker* other = add_to_story(1, Order::Living, FAMILY_SOLDIER, 160, 120);
             ASSERT_NE(nullptr, other);
-            other->set_floor(1);
-            other->setxy(160, 120);
             vs->control = other; // possession/handoff: id mismatch
             break;
         }
         case Rung::WorldKey:
             vs->glide_world_key_ = nullptr; // level-load identity change
-            control->set_floor(1);
+            move_to_story(control, 1);
             break;
         case Rung::WorldTick:
             world.tick_count_ = 50; // ran backwards: restart/reset
-            control->set_floor(1);
+            move_to_story(control, 1);
             break;
         case Rung::Stale:
             effects_advance_frame(); // settle left diff 1; push it to 3
             effects_advance_frame();
-            control->set_floor(1);
+            move_to_story(control, 1);
             break;
         case Rung::NoRecord:
             // Burn the tick's tracker run BEFORE the hop: the once-per-frame
             // guard then skips it on the trigger redraw => no record => S10.
             ASSERT_TRUE(do_redraw(vs));
-            control->set_floor(1);
+            move_to_story(control, 1);
             break;
         }
 
@@ -5798,7 +5776,6 @@ TEST_F(RenderEffects, floor_glide_suppression_ladder_snaps)
         EXPECT_EQ(want_floor, vs->current_floor_);
 
         // Undo the rung's world/view mutations.
-        vs->editor_floor_override_ = -1;
         vs->editor_authoring_view_ = false;
         world.tick_count_ = 0;
         effects_reset_for_testing();
@@ -5809,7 +5786,7 @@ TEST_F(RenderEffects, floor_glide_suppression_ladder_snaps)
 // 10.2-6: newest-event-wins retarget. A fall triggered mid-stair-glide
 // switches the cause and duration and continues from the live fractional
 // camera height — never a snap-back to an integer.
-TEST_F(RenderEffects, floor_glide_retarget_switches_cause_and_stays_continuous)
+TEST_F(RenderEffects, glide_retarget_switches_cause_and_stays_continuous)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -5817,14 +5794,13 @@ TEST_F(RenderEffects, floor_glide_retarget_switches_cause_and_stays_continuous)
     all_effects_off();
     cfg.apply_setting("effects", "floor_glide", "on");
 
-    GameWorld& world = scr()->world();
     walker* control = setup_glide_world(vs, 2, 0);
     ASSERT_NE(nullptr, control);
-    put_tile_under(world, control, 0,
+    put_tile_under(control, 0,
                    static_cast<unsigned char>(PIX_ZSTAIR_UP));
 
     settle_glide_baseline(vs);
-    control->set_floor(1);
+    move_to_story(control, 1);
     ASSERT_TRUE(do_redraw(vs)); // stair-up trigger, i = 1 of 16
     ASSERT_EQ(15, vs->floor_glide_frames_left());
     ASSERT_EQ(1, vs->floor_glide_cause());
@@ -5844,10 +5820,10 @@ TEST_F(RenderEffects, floor_glide_retarget_switches_cause_and_stays_continuous)
     ASSERT_GT(z_before, 0.0f);
     ASSERT_LT(z_before, 1.0f);
 
-    // Retarget: an in-place fall back to floor 0 (grass departure cell on
-    // floor 1, zero XY nudge). Newest event wins uniformly.
+    // Retarget: an in-place fall back to the bottom level (grass departure
+    // cell on the level above, zero XY nudge). Newest event wins uniformly.
     effects_advance_frame();
-    control->set_floor(0);
+    move_to_story(control, 0);
     ASSERT_TRUE(do_redraw(vs));
     EXPECT_EQ(2, vs->floor_glide_cause()) << "cause switches to Fall";
     EXPECT_EQ(8, vs->floor_glide_frames_left())
@@ -5864,9 +5840,9 @@ TEST_F(RenderEffects, floor_glide_retarget_switches_cause_and_stays_continuous)
 }
 
 // 10.2-7: ghost-hold invariant. While the look-up hold is active, every
-// drawn above-camera floor keeps alpha >= kFloorGhostAlpha through the whole
-// glide, and the final frame equals the settled steady hold frame.
-TEST_F(RenderEffects, floor_glide_ghost_hold_keeps_above_floor_alpha)
+// drawn plane above the camera keeps alpha >= kFloorGhostAlpha through the
+// whole glide, and the final frame equals the settled steady hold frame.
+TEST_F(RenderEffects, glide_ghost_hold_keeps_the_alpha_of_the_level_above)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -5874,10 +5850,9 @@ TEST_F(RenderEffects, floor_glide_ghost_hold_keeps_above_floor_alpha)
     all_effects_off();
     cfg.apply_setting("effects", "floor_glide", "on");
 
-    GameWorld& world = scr()->world();
     walker* control = setup_glide_world(vs, 2, 0);
     ASSERT_NE(nullptr, control);
-    put_tile_under(world, control, 0,
+    put_tile_under(control, 0,
                    static_cast<unsigned char>(PIX_ZSTAIR_UP));
 
     KeyBindingGuard bind(0, KEY_LOOKUP, KEYCODE_v);
@@ -5885,23 +5860,22 @@ TEST_F(RenderEffects, floor_glide_ghost_hold_keeps_above_floor_alpha)
     keystates.set(SDLK_V, true);
 
     settle_glide_baseline(vs);
-    control->set_floor(1);
+    move_to_story(control, 1);
     ASSERT_TRUE(do_redraw(vs)); // stair-up trigger under the hold
     ASSERT_EQ(15, vs->floor_glide_frames_left());
     ASSERT_TRUE(vs->ghost_hold_override_);
 
-    // Every glide frame: the destination floor is above the fractional
+    // Every glide frame: the destination plane is above the fractional
     // camera (dz > 0) until the sweep completes; base-anchored curves keep
     // its drawn alpha at or above the steady ghost value.
     while (vs->floor_glide_frames_left() > 0)
     {
-        const viewscreen::FloorPassParams fp =
-            vs->compute_floor_pass(1, world.floor_count(), true);
+        const viewscreen::FloorPassParams fp = vs->compute_floor_pass(1, 2, true);
         if (!fp.skip)
         {
             EXPECT_GE(static_cast<int>(fp.falpha),
                       static_cast<int>(viewscreen::kFloorGhostAlpha))
-                << "hold-active above-floor alpha fell below the ghost floor";
+                << "hold-active alpha above fell below the ghost alpha";
         }
         EXPECT_TRUE(fp.entities)
             << "the hold keeps the full entity pass, exactly as steady holds";
@@ -5920,11 +5894,11 @@ TEST_F(RenderEffects, floor_glide_ghost_hold_keeps_above_floor_alpha)
     restore_world(vs);
 }
 
-// Parallax depth scale: a floor d levels below the camera renders at
-// 1 + d*0.10, but never below half scale (kMinBelowFloorScale) — floors six
+// Parallax depth scale: a plane d levels below the camera renders at
+// 1 + d*0.10, but never below half scale (kMinBelowFloorScale) — planes six
 // or more below stop shrinking. pf = d*0.05 recovers d, so 1 + 2*pf is the
 // unclamped scale the pass would have used. Steady (no glide) pass.
-TEST_F(RenderEffects, deep_floors_stop_shrinking_at_half_scale_when_steady)
+TEST_F(RenderEffects, deep_levels_stop_shrinking_at_half_scale_when_steady)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -5932,20 +5906,20 @@ TEST_F(RenderEffects, deep_floors_stop_shrinking_at_half_scale_when_steady)
     all_effects_off();
     cfg.apply_setting("effects", "floor_glide", "on");
 
-    GameWorld& world = scr()->world();
     walker* control = setup_glide_world(vs, 8, 6);
     ASSERT_NE(nullptr, control);
     settle_glide_baseline(vs);
     ASSERT_EQ(0, vs->floor_glide_frames_left());
+    ASSERT_EQ(6, vs->current_floor_) << "setup: the camera's plane is story 6 of 8";
 
-    // Camera on floor 6: floor 0 is 6 below (0.4 unclamped).
-    const viewscreen::FloorPassParams deep = vs->compute_floor_pass(0, world.floor_count(), false);
-    EXPECT_FLOAT_EQ(0.4f, 1.0f + 2.0f * deep.pf) << "setup: 6 floors below";
+    // Camera on story 6: story 0 is 6 below (0.4 unclamped).
+    const viewscreen::FloorPassParams deep = vs->compute_floor_pass(0, 8, false);
+    EXPECT_FLOAT_EQ(0.4f, 1.0f + 2.0f * deep.pf) << "setup: 6 levels below";
     EXPECT_FLOAT_EQ(0.5f, deep.fscale)
-        << "a floor 6 below the camera clamps to half scale";
-    const viewscreen::FloorPassParams shallow = vs->compute_floor_pass(2, world.floor_count(), false);
+        << "a level 6 below the camera clamps to half scale";
+    const viewscreen::FloorPassParams shallow = vs->compute_floor_pass(2, 8, false);
     EXPECT_FLOAT_EQ(0.6f, shallow.fscale)
-        << "a floor 4 below keeps its linear scale";
+        << "a level 4 below keeps its linear scale";
 
     effects_reset_for_testing();
     restore_world(vs);
@@ -5953,7 +5927,7 @@ TEST_F(RenderEffects, deep_floors_stop_shrinking_at_half_scale_when_steady)
 
 // The same half-scale floor holds mid-glide, where the depth is the
 // continuous dz = f - camera_z.
-TEST_F(RenderEffects, deep_floors_stop_shrinking_at_half_scale_mid_glide)
+TEST_F(RenderEffects, deep_levels_stop_shrinking_at_half_scale_mid_glide)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -5961,38 +5935,35 @@ TEST_F(RenderEffects, deep_floors_stop_shrinking_at_half_scale_mid_glide)
     all_effects_off();
     cfg.apply_setting("effects", "floor_glide", "on");
 
-    GameWorld& world = scr()->world();
     walker* control = setup_glide_world(vs, 8, 6);
     ASSERT_NE(nullptr, control);
-    put_tile_under(world, control, 6,
+    put_tile_under(control, 6,
                    static_cast<unsigned char>(PIX_ZSTAIR_UP));
     settle_glide_baseline(vs);
 
-    // Climb to floor 7 over the stair, then read a mid-glide frame.
-    control->set_floor(7);
+    // Climb to story 7 over the stair, then read a mid-glide frame.
+    move_to_story(control, 7);
     ASSERT_TRUE(do_redraw(vs)); // stair-up trigger
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_GT(vs->floor_glide_frames_left(), 0) << "setup: the glide runs";
-    const viewscreen::FloorPassParams glide_deep =
-        vs->compute_floor_pass(0, world.floor_count(), false);
+    const viewscreen::FloorPassParams glide_deep = vs->compute_floor_pass(0, 8, false);
     EXPECT_LT(1.0f + 2.0f * glide_deep.pf, 0.5f)
-        << "setup: floor 0 sits more than 5 floors below the moving camera";
+        << "setup: story 0 sits more than 5 levels below the moving camera";
     EXPECT_FLOAT_EQ(0.5f, glide_deep.fscale)
-        << "mid-glide, a floor far below still clamps to half scale";
-    const viewscreen::FloorPassParams glide_near =
-        vs->compute_floor_pass(3, world.floor_count(), false);
+        << "mid-glide, a level far below still clamps to half scale";
+    const viewscreen::FloorPassParams glide_near = vs->compute_floor_pass(3, 8, false);
     EXPECT_NEAR(1.0f + 2.0f * glide_near.pf, glide_near.fscale, 1e-5f)
-        << "mid-glide, a nearer floor keeps its continuous scale";
+        << "mid-glide, a nearer level keeps its continuous scale";
     EXPECT_LT(0.5f, glide_near.fscale);
 
     effects_reset_for_testing();
     restore_world(vs);
 }
 
-// 10.2-8a: the departing floor renders terrain-only during a no-hold
+// 10.2-8a: the departing level renders terrain-only during a no-hold
 // down-glide — a monster on it contributes ZERO pixels from the trigger
 // frame on (the frame-1 entity vanish, deliberate and fx-review-gated).
-TEST_F(RenderEffects, floor_glide_departing_pass_is_terrain_only)
+TEST_F(RenderEffects, glide_departing_pass_is_terrain_only)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -6000,24 +5971,20 @@ TEST_F(RenderEffects, floor_glide_departing_pass_is_terrain_only)
     all_effects_off();
     cfg.apply_setting("effects", "floor_glide", "on");
 
-    GameWorld& world = scr()->world();
-
-    // Two runs of the same stairs-down descent (floor 1 -> 0), with and
-    // without a monster on the departure floor; grab the steady frame plus
+    // Two runs of the same stairs-down descent (story 1 -> 0), with and
+    // without a monster on the departure level; grab the steady frame plus
     // the trigger + 4 mid-glide frames.
     Sint32 spritew = 0, spriteh = 0;
     const auto run = [&](bool with_monster, std::vector<RGB>* steady,
                          std::vector<std::vector<RGB>>* glide_frames) {
         walker* control = setup_glide_world(vs, 2, 1);
         ASSERT_NE(nullptr, control);
-        put_tile_under(world, control, 1,
+        put_tile_under(control, 1,
                        static_cast<unsigned char>(PIX_ZSTAIR_DOWN));
         if (with_monster)
         {
-            walker* monster = world.add_ob(Order::Living, FAMILY_SOLDIER);
+            walker* monster = add_to_story(1, Order::Living, FAMILY_SOLDIER, 200, 120);
             ASSERT_NE(nullptr, monster);
-            monster->set_floor(1);
-            monster->setxy(200, 120);
             spritew = monster->sizex();
             spriteh = monster->sizey();
         }
@@ -6025,7 +5992,7 @@ TEST_F(RenderEffects, floor_glide_departing_pass_is_terrain_only)
         ASSERT_TRUE(do_redraw(vs));
         *steady = grab_viewport(vs);
         effects_advance_frame(); // the extra steady redraw burned tick 2
-        control->set_floor(0);   // the in-place stair descent
+        move_to_story(control, 0); // the in-place stair descent
         trace_clear();
         glide_frames->clear();
         for (int f = 0; f < 5; f++)
@@ -6051,7 +6018,7 @@ TEST_F(RenderEffects, floor_glide_departing_pass_is_terrain_only)
 
     // Mid-glide the monster may contribute exactly ONE thing: its blob
     // shadow (the deliberate <=16-frame double representation — the shadow
-    // pass keys off the already-snapped integer floor and draws post-loop at
+    // pass keys off the already-snapped integer plane and draws post-loop at
     // unscaled screen coords). Its SPRITE must contribute nothing: every
     // with/without difference must sit inside the squashed shadow footprint
     // at the monster's feet, never in the body rows above it.
@@ -6092,20 +6059,20 @@ TEST_F(RenderEffects, floor_glide_departing_pass_is_terrain_only)
 
 // 10.2-8b: rng-invariance companion, pinned on the invariant the design
 // actually guarantees: the glide's EXTRA passes (the terrain-only departing
-// floor) add ZERO rng draws. An INVISIBLE-mode entity consumes one ctx rng
-// draw per opaque pixel when drawn on the direct camera-floor path, so we
-// park one on the DEPARTING floor: cfg-off frames never draw that floor
+// level) add ZERO rng draws. An INVISIBLE-mode entity consumes one ctx rng
+// draw per opaque pixel when drawn on the direct camera-plane path, so we
+// park one on the DEPARTING level: cfg-off frames never draw that level
 // after the snap, and glide frames render it terrain-only — both must
 // consume exactly zero rng.
 //
 // (Deliberately narrower than a strict ON-vs-OFF cursor-equality pin: an
-// entity on the DESTINATION floor mid-glide takes the pre-existing
-// faded-floor layer path — plain sprite, no INVISIBLE_MODE, no rng — so
-// cursor equality against the cfg-off camera-floor frame does NOT hold
-// there. That mode switch is the shipped below-floor grammar, not a new
+// entity on the DESTINATION level mid-glide takes the pre-existing
+// faded-plane layer path — plain sprite, no INVISIBLE_MODE, no rng — so
+// cursor equality against the cfg-off camera-plane frame does NOT hold
+// there. That mode switch is the shipped below-plane grammar, not a new
 // entity pass; recorded as an accepted exposure in
 // docs/floor-glide-design.md §2.4 / R2.)
-TEST_F(RenderEffects, floor_glide_adds_zero_render_rng_draws)
+TEST_F(RenderEffects, glide_adds_zero_render_rng_draws)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -6135,23 +6102,20 @@ TEST_F(RenderEffects, floor_glide_adds_zero_render_rng_draws)
     CountingRandom counter;
     RngSwapGuard rng_swap(&counter);
 
-    GameWorld& world = scr()->world();
-
-    // Sanity for the counter itself: an invisible ally on the CAMERA floor
+    // Sanity for the counter itself: an invisible ally on the CAMERA level
     // takes the direct INVISIBLE_MODE path and consumes rng draws.
     {
         cfg.apply_setting("effects", "floor_glide", "on");
         walker* control = setup_glide_world(vs, 2, 0);
         ASSERT_NE(nullptr, control);
-        walker* ghost = world.add_ob(Order::Living, FAMILY_SOLDIER);
+        walker* ghost = add_to_story(0, Order::Living, FAMILY_SOLDIER, 120, 120);
         ASSERT_NE(nullptr, ghost);
-        ghost->setxy(120, 120);
         ghost->set_invisibility_left(100);
         settle_glide_baseline(vs);
         const std::uint64_t before = counter.calls;
         ASSERT_TRUE(do_redraw(vs));
         ASSERT_GT(counter.calls, before)
-            << "the probe entity must consume rng on the camera floor";
+            << "the probe entity must consume rng on the camera's level";
         effects_reset_for_testing();
         restore_world(vs);
     }
@@ -6161,15 +6125,14 @@ TEST_F(RenderEffects, floor_glide_adds_zero_render_rng_draws)
         cfg.apply_setting("effects", "floor_glide", mode);
         walker* control = setup_glide_world(vs, 2, 1);
         ASSERT_NE(nullptr, control);
-        put_tile_under(world, control, 1,
+        put_tile_under(control, 1,
                        static_cast<unsigned char>(PIX_ZSTAIR_DOWN));
-        walker* ghost = world.add_ob(Order::Living, FAMILY_SOLDIER);
+        // On the DEPARTING level after the descent below.
+        walker* ghost = add_to_story(1, Order::Living, FAMILY_SOLDIER, 120, 120);
         ASSERT_NE(nullptr, ghost);
-        ghost->set_floor(1); // DEPARTING floor after the descent below
-        ghost->setxy(120, 120);
         ghost->set_invisibility_left(100);
         settle_glide_baseline(vs);
-        control->set_floor(0); // the in-place stair descent
+        move_to_story(control, 0); // the in-place stair descent
         out->clear();
         for (int f = 0; f < 5; f++)
         {
@@ -6198,16 +6161,16 @@ TEST_F(RenderEffects, floor_glide_adds_zero_render_rng_draws)
     for (size_t f = 0; f < off_calls.size(); f++)
     {
         EXPECT_EQ(0u, off_calls[f])
-            << "cfg-off must not draw the vacated floor, frame " << f;
+            << "cfg-off must not draw the vacated level, frame " << f;
         EXPECT_EQ(0u, on_calls[f])
             << "the terrain-only departing pass added rng draws, frame " << f;
     }
 }
 
 // 10.2-9: multi-story fall = one continuous sweep. Delta 2 runs 12 frames,
-// the camera height crosses the intermediate floor mid-sweep and overshoots
+// the camera height crosses the intermediate level mid-sweep and overshoots
 // past the destination (the landing squash) before settling.
-TEST_F(RenderEffects, floor_glide_multistory_fall_sweeps_through_and_overshoots)
+TEST_F(RenderEffects, glide_multistory_fall_sweeps_through_and_overshoots)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -6219,7 +6182,7 @@ TEST_F(RenderEffects, floor_glide_multistory_fall_sweeps_through_and_overshoots)
     ASSERT_NE(nullptr, control);
 
     settle_glide_baseline(vs);
-    control->set_floor(0); // two-story in-place air fall
+    move_to_story(control, 0); // two-story in-place air fall
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_EQ(11, vs->floor_glide_frames_left()) << "N = 12 for 2 stories";
     ASSERT_EQ(2, vs->floor_glide_cause());
@@ -6234,7 +6197,7 @@ TEST_F(RenderEffects, floor_glide_multistory_fall_sweeps_through_and_overshoots)
         extra++;
     }
     ASSERT_EQ(11, extra) << "total glide = 12 render frames";
-    EXPECT_GT(zs.front(), 1.8f) << "the sweep starts just below floor 2";
+    EXPECT_GT(zs.front(), 1.8f) << "the sweep starts just below story 2";
     bool crossed_intermediate = false;
     float min_z = 99.0f;
     for (size_t k = 0; k + 1 < zs.size(); k++)
@@ -6243,21 +6206,21 @@ TEST_F(RenderEffects, floor_glide_multistory_fall_sweeps_through_and_overshoots)
     for (const float z : zs)
         min_z = std::min(min_z, z);
     EXPECT_TRUE(crossed_intermediate)
-        << "one continuous sweep must pass the intermediate floor's height";
+        << "one continuous sweep must pass the intermediate level's height";
     EXPECT_LE(min_z, -0.2f)
-        << "the fall must overshoot 0.25 floors past the destination";
+        << "the fall must overshoot 0.25 levels past the destination";
     EXPECT_EQ(0.0f, vs->floor_glide_camera_z())
-        << "inactive accessor reports the integer floor";
+        << "inactive accessor reports the integer plane";
 
     effects_reset_for_testing();
     restore_world(vs);
 }
 
 // 10.2-10: camera and render-sample pins. Every glide frame restores
-// topx/topy to the unshifted camera (the per-floor parallax shift never
-// leaks out of the floor loop) and publishes exactly one primary render
+// topx/topy to the unshifted camera (the per-plane parallax shift never
+// leaks out of the plane loop) and publishes exactly one primary render
 // sample per redraw.
-TEST_F(RenderEffects, floor_glide_restores_camera_and_publishes_one_sample)
+TEST_F(RenderEffects, glide_restores_camera_and_publishes_one_sample)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -6265,10 +6228,9 @@ TEST_F(RenderEffects, floor_glide_restores_camera_and_publishes_one_sample)
     all_effects_off();
     cfg.apply_setting("effects", "floor_glide", "on");
 
-    GameWorld& world = scr()->world();
     walker* control = setup_glide_world(vs, 2, 0);
     ASSERT_NE(nullptr, control);
-    put_tile_under(world, control, 0,
+    put_tile_under(control, 0,
                    static_cast<unsigned char>(PIX_ZSTAIR_UP));
 
     GameplayActiveGuard active;
@@ -6283,7 +6245,7 @@ TEST_F(RenderEffects, floor_glide_restores_camera_and_publishes_one_sample)
     std::uint64_t prev_seq = base->render_sample_seq;
 
     effects_advance_frame(); // fresh tick so the hop classifies
-    control->set_floor(1);
+    move_to_story(control, 1);
     for (int f = 0; f < 6; f++)
     {
         ASSERT_TRUE(do_redraw(vs));
@@ -6386,9 +6348,7 @@ TEST_F(RenderEffects, zz_capture_effect_scenes)
             scr()->do_cycle(cyc++, 3); // real-loop palette cycling
             fx_capture::dump_frame(vs, name, f);
         }
-        world.delete_objects();
-        world.set_floor_count(1);
-        vs->control = nullptr;
+        restore_world(vs);
         effects_reset_for_testing();
     };
 
@@ -6523,52 +6483,43 @@ TEST_F(RenderEffects, zz_capture_effect_scenes)
     run_scene("dust", 96,
         [&] {
             cfg.apply_setting("effects", "dust", "on");
-            world.set_floor_count(2);
-            fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
-            mover = world.add_ob(Order::Living, FAMILY_SOLDIER);
-            mover->set_floor(1);
-            mover->setxy(static_cast<short>(140), static_cast<short>(110));
+            stack_stories(2, static_cast<unsigned char>(PIX_GRASS1));
+            mover = add_to_story(1, Order::Living, FAMILY_SOLDIER, 140, 110);
         },
         [&](int f) {
-            mover->setxy(static_cast<short>(140 + ((f % 40) < 20 ? f % 20 : 20 - f % 20) * 2), static_cast<short>(110));
+            place_in_story(mover, 140 + ((f % 40) < 20 ? f % 20 : 20 - f % 20) * 2, 110);
         });
 
-    // Falling cue: a walker strides along a solid upper-floor platform (its
-    // overhang shadow + dust read overhead), walks off its edge onto air at
-    // frame 16 (the sim's instant floor drop, replicated here), and the
-    // render-only cue smears its descent + puffs the landing. A second lap
-    // repeats the fall so the loop reads on the review site.
+    // Falling cue: a walker strides along a solid platform on the level
+    // above (its overhang shadow + dust read overhead), walks off its edge
+    // onto air at frame 16 (the sim's instant drop to the level below,
+    // replicated here), and the render-only cue smears its descent + puffs
+    // the landing. A second lap repeats the fall so the loop reads on the
+    // review site.
     run_scene("fall_cue", 64,
         [&] {
             cfg.apply_setting("effects", "dust", "on");
-            world.set_floor_count(2);
-            fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_AIR));
-            PixieData& platform = world.grid_for_floor(1);
+            stack_stories(2, static_cast<unsigned char>(PIX_AIR));
+            PixieData& platform = story(1).grid;
             for (int j = 5; j < 8; j++)
                 for (int i = 5; i < 12; i++)
                     platform.data[static_cast<std::size_t>(i + platform.w * j)] =
                         static_cast<unsigned char>(PIX_GRASS1);
-            mover = world.add_ob(Order::Living, FAMILY_SOLDIER);
-            mover->set_floor(1);
-            mover->setxy(static_cast<short>(88), static_cast<short>(100));
+            mover = add_to_story(1, Order::Living, FAMILY_SOLDIER, 88, 100);
         },
         [&](int f) {
             const int lap = f % 32;
             if (lap == 0)
-            {
-                mover->set_floor(1);
-                mover->setxy(static_cast<short>(88), static_cast<short>(100));
-            }
+                move_to_story(mover, 1, 88, 100);
             else if (lap < 16)
-                mover->setxy(static_cast<short>(88 + lap * 6),
-                             static_cast<short>(100));
+                place_in_story(mover, 88 + lap * 6, 100);
             else if (lap == 16)
-                mover->set_floor(0); // walked off the platform edge: the fall
+                move_to_story(mover, 0); // walked off the platform edge: the fall
         });
 
-    // Floor-glide close-ups (docs/floor-glide-design.md §10.3), split so each
-    // review question gets its own loop: the stairs read (with the departing-
-    // floor entity vanish to judge) and the fall read (with the squash
+    // Glide close-ups (docs/floor-glide-design.md §10.3), split so each
+    // review question gets its own loop: the stairs read (with the departing
+    // level's entity vanish to judge) and the fall read (with the squash
     // strength to judge at pane sizes).
     {
         KeyBindingGuard bind(0, KEY_LOOKUP, KEYCODE_v);
@@ -6576,53 +6527,43 @@ TEST_F(RenderEffects, zz_capture_effect_scenes)
         run_scene("floor_glide_stairs", 96,
             [&] {
                 cfg.apply_setting("effects", "floor_glide", "on");
-                world.set_floor_count(3);
-                fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_AIR));
-                fill_floor_grid(world, 2, static_cast<unsigned char>(PIX_AIR));
-                PixieData& mid = world.grid_for_floor(1);
+                stack_stories(3, static_cast<unsigned char>(PIX_AIR));
+                PixieData& mid = story(1).grid;
                 for (int j = 4; j < 11; j++)
                     for (int i = 4; i < 16; i++)
                         mid.data[static_cast<std::size_t>(i + mid.w * j)] =
                             static_cast<unsigned char>(PIX_GRASS1);
-                // Stair pair at the hero's destination cell: UP on floor 0,
-                // DOWN directly above it on floor 1.
+                // Stair pair at the hero's destination cell: UP on story 0,
+                // DOWN directly above it on story 1.
                 vs->control->setxy(static_cast<short>(168),
                                    static_cast<short>(120));
-                put_tile_under(world, vs->control, 0,
+                put_tile_under(vs->control, 0,
                                static_cast<unsigned char>(PIX_ZSTAIR_UP));
-                put_tile_under(world, vs->control, 1,
+                put_tile_under(vs->control, 1,
                                static_cast<unsigned char>(PIX_ZSTAIR_DOWN));
                 vs->control->setxy(static_cast<short>(120),
                                    static_cast<short>(120));
-                // Pacing monsters on floor 1 — the departure floor of the
+                // Pacing monsters on story 1 — the departure level of the
                 // down-stair leg: they vanish at glide frame 1 while their
                 // terrain fades (the fx-review question).
-                mover = world.add_ob(Order::Living, FAMILY_SOLDIER);
-                mover->set_floor(1);
-                mover->setxy(static_cast<short>(200), static_cast<short>(130));
-                extra = world.add_ob(Order::Living, FAMILY_ELF);
-                extra->set_floor(1);
-                extra->setxy(static_cast<short>(130), static_cast<short>(90));
+                mover = add_to_story(1, Order::Living, FAMILY_SOLDIER, 200, 130);
+                extra = add_to_story(1, Order::Living, FAMILY_ELF, 130, 90);
             },
             [&](int f) {
                 const int pace = (f % 32) < 16 ? (f % 16) : 16 - (f % 16);
-                mover->setxy(static_cast<short>(200 + pace * 2),
-                             static_cast<short>(130));
-                extra->setxy(static_cast<short>(130 + pace * 2),
-                             static_cast<short>(90));
+                place_in_story(mover, 200 + pace * 2, 130);
+                place_in_story(extra, 130 + pace * 2, 90);
                 if (f < 8) // approach the stair
-                    vs->control->setxy(static_cast<short>(120 + f * 6),
-                                       static_cast<short>(120));
+                    place_in_story(vs->control, 120 + f * 6, 120);
                 else if (f == 8)
-                    vs->control->setxy(static_cast<short>(168),
-                                       static_cast<short>(120));
+                    place_in_story(vs->control, 168, 120);
                 else if (f == 10)
-                    vs->control->set_floor(1); // the up-glide (16 frames)
-                // A short look-up-hold blip mid-up-glide: the above-floor
-                // alpha re-bases to the ghost curve instantly, no cancel.
+                    move_to_story(vs->control, 1); // the up-glide (16 frames)
+                // A short look-up-hold blip mid-up-glide: the alpha of the
+                // level above re-bases to the ghost curve instantly, no cancel.
                 keystates.set(SDLK_V, f >= 13 && f < 21);
                 if (f == 55)
-                    vs->control->set_floor(0); // the down-glide: entity vanish
+                    move_to_story(vs->control, 0); // the down-glide: entity vanish
             });
     }
 
@@ -6630,23 +6571,20 @@ TEST_F(RenderEffects, zz_capture_effect_scenes)
         [&] {
             cfg.apply_setting("effects", "floor_glide", "on");
             cfg.apply_setting("effects", "dust", "on"); // landing smear rides dust
-            world.set_floor_count(3);
-            fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_AIR));
-            fill_floor_grid(world, 2, static_cast<unsigned char>(PIX_AIR));
+            stack_stories(3, static_cast<unsigned char>(PIX_AIR));
             // Offset platforms: the top platform's east edge hangs over air
-            // on BOTH floors below, so the two-story drop reads clean.
-            PixieData& mid = world.grid_for_floor(1);
+            // on BOTH levels below, so the two-story drop reads clean.
+            PixieData& mid = story(1).grid;
             for (int j = 4; j < 9; j++)
                 for (int i = 3; i < 9; i++)
                     mid.data[static_cast<std::size_t>(i + mid.w * j)] =
                         static_cast<unsigned char>(PIX_GRASS1);
-            PixieData& top = world.grid_for_floor(2);
+            PixieData& top = story(2).grid;
             for (int j = 5; j < 8; j++)
                 for (int i = 4; i < 9; i++)
                     top.data[static_cast<std::size_t>(i + top.w * j)] =
                         static_cast<unsigned char>(PIX_GRASS1);
-            vs->control->set_floor(2);
-            vs->control->setxy(static_cast<short>(80), static_cast<short>(96));
+            move_to_story(vs->control, 2, 80, 96);
         },
         [&](int f) {
             const int lap = f % 28;
@@ -6654,54 +6592,44 @@ TEST_F(RenderEffects, zz_capture_effect_scenes)
             {
                 // Reset for the second lap: a stairless two-story rise is a
                 // Teleport — it snaps by design (discontinuity is the message).
-                vs->control->set_floor(2);
-                vs->control->setxy(static_cast<short>(80),
-                                   static_cast<short>(96));
+                move_to_story(vs->control, 2, 80, 96);
             }
             else if (lap < 10)
-                vs->control->setxy(static_cast<short>(80 + lap * 7),
-                                   static_cast<short>(96));
+                place_in_story(vs->control, 80 + lap * 7, 96);
             else if (lap == 10)
-                vs->control->set_floor(0); // off the edge: two stories down
+                move_to_story(vs->control, 0); // off the edge: two stories down
         });
 
-    // The depth close-ups read through the fade-below floor layers, which
+    // The depth close-ups read through the fade-below plane layers, which
     // render unconditionally (no look-up hold): this is the normal-play view
     // straight down through the air holes. One scene per depth_fx mode, all
-    // from the same 3-floor vantage; fog (the default) is the hero and runs
-    // longer so its drift reads on the review site.
+    // from the same vantage atop a stack of 3; fog (the default) is the hero
+    // and runs longer so its drift reads on the review site.
     const auto depth_scene = [&](const char* scene, const char* mode,
                                  int frames) {
         run_scene(scene, frames,
             [&] {
                 cfg.apply_setting("effects", "depth_fx", mode);
                 cfg.apply_setting("effects", "shadows", "on");
-                world.set_floor_count(3);
+                stack_stories(3, static_cast<unsigned char>(PIX_GRASS1));
                 for (int fl = 1; fl < 3; fl++)
                 {
-                    fill_floor_grid(world, fl,
-                                    static_cast<unsigned char>(PIX_GRASS1));
-                    PixieData& g = world.grid_for_floor(fl);
+                    PixieData& g = story(fl).grid;
                     for (int j = 4; j < 10; j++)
                         for (int i = 5; i < 13; i++)
                             g.data[static_cast<std::size_t>(i + g.w * j)] =
                                 static_cast<unsigned char>(PIX_AIR);
                 }
-                vs->control->set_floor(2);
-                // Characters on the exposed lower floors: one pacing one
-                // floor down, one two floors down — both must read
+                move_to_story(vs->control, 2);
+                // Characters on the exposed lower levels: one pacing one
+                // level down, one two levels down — both must read
                 // progressively deeper.
-                mover = world.add_ob(Order::Living, FAMILY_SOLDIER);
-                mover->set_floor(1);
-                mover->setxy(static_cast<short>(90), static_cast<short>(90));
-                extra = world.add_ob(Order::Living, FAMILY_SOLDIER);
-                extra->set_floor(0);
-                extra->setxy(static_cast<short>(150), static_cast<short>(110));
+                mover = add_to_story(1, Order::Living, FAMILY_SOLDIER, 90, 90);
+                extra = add_to_story(0, Order::Living, FAMILY_SOLDIER, 150, 110);
             },
             [&](int f) {
-                mover->setxy(static_cast<short>(90 + ((f % 48) < 24 ? f % 24 : 24 - f % 24) * 2),
-                             static_cast<short>(90));
-                vs->control->setxy(static_cast<short>(150 + f / 4), static_cast<short>(120));
+                place_in_story(mover, 90 + ((f % 48) < 24 ? f % 24 : 24 - f % 24) * 2, 90);
+                place_in_story(vs->control, 150 + f / 4, 120);
             });
     };
     depth_scene("depth_fog", "fog", 60);
@@ -7308,36 +7236,33 @@ TEST_F(RenderEffects, capture_dump_hook_writes_ppm_frames)
     std::filesystem::remove_all(dir);
 }
 
-// Floor-presentation v2 gate regressions: capture/spectator cameras (which
-// drive the floor via editor_floor_override_) MUST render the overhang
-// shadows — only the level editor's authoring view suppresses them.
-TEST_F(RenderEffects, overhang_shadows_render_under_spectator_floor_override)
+// Plane-presentation v2 gate regressions: capture/spectator cameras (which
+// show a level with no control walker, through editor_level_) MUST render the
+// overhang shadows — only the level editor's authoring view suppresses them.
+TEST_F(RenderEffects, overhang_shadows_render_for_a_capture_camera_showing_a_level)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
-    GameWorld& world = scr()->world();
     EffectsCfgGuard guard;
     prepare_world();
     all_effects_off();
     fill_camera_grid(static_cast<unsigned char>(PIX_GRASS1));
-    world.set_floor_count(2);
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_AIR));
-    PixieData& up = world.grid_for_floor(1);
+    stack_stories(2, static_cast<unsigned char>(PIX_AIR));
+    PixieData& up = story(1).grid;
     for (int j = 4; j < 8; j++)
         for (int i = 4; i < 10; i++)
             up.data[static_cast<std::size_t>(i + up.w * j)] = static_cast<unsigned char>(PIX_GRASS1);
-    walker* control = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* control = add_to_story(0, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, control);
-    control->setxy(static_cast<short>(160), static_cast<short>(120));
     vs->control = nullptr;
-    vs->editor_floor_override_ = 0; // spectator/capture camera on floor 0
+    vs->editor_level_ = 0; // spectator/capture camera on the bottom level
     vs->editor_authoring_view_ = false;
     effects_reset_for_testing();
     ASSERT_TRUE(do_redraw(vs));
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("render", "overhang_shadow"))
-        << "spectator floor-override draws must include the shadow pass";
+        << "a capture camera's draw of a level must include the shadow pass";
 
     // The editor's authoring view suppresses it.
     vs->editor_authoring_view_ = true;
@@ -7346,10 +7271,8 @@ TEST_F(RenderEffects, overhang_shadows_render_under_spectator_floor_override)
     ASSERT_FALSE(trace_contains("render", "overhang_shadow"))
         << "the editor authoring view must stay clean";
 
-    vs->editor_floor_override_ = -1;
+    vs->editor_level_ = -1;
     vs->editor_authoring_view_ = false;
-    world.delete_objects();
-    world.set_floor_count(1);
     effects_reset_for_testing();
     restore_world(vs);
 }
@@ -7909,7 +7832,7 @@ TEST(EffectsCadence, wall_clock_gates_frame_advancement)
 // the oracle (it fires only when a cue pixel was painted), so no pixel
 // occlusion question arises. Positive control: the same cue, same frame,
 // seen from the landing floor 0, paints.
-TEST_F(RenderEffects, fall_cue_draws_only_in_the_view_of_its_landing_floor)
+TEST_F(RenderEffects, fall_cue_draws_only_in_the_view_of_its_landing_level)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -7918,19 +7841,13 @@ TEST_F(RenderEffects, fall_cue_draws_only_in_the_view_of_its_landing_floor)
     all_effects_off();
     cfg.apply_setting("effects", "dust", "on");
 
-    GameWorld& world = scr()->world();
-    world.set_floor_count(2);
     fill_camera_grid(static_cast<unsigned char>(PIX_GRASS1));
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
-    walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    stack_stories(2, static_cast<unsigned char>(PIX_GRASS1));
+    walker* w = add_to_story(1, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, w);
-    w->set_floor(1);
-    w->setxy(160, 120);
     vs->control = w;
-    walker* faller = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* faller = add_to_story(1, Order::Living, FAMILY_SOLDIER, 200, 120);
     ASSERT_NE(nullptr, faller);
-    faller->set_floor(1);
-    faller->setxy(200, 120);
     const std::uint32_t id = faller->entity_id();
     ASSERT_NE(0u, id);
 
@@ -7938,20 +7855,20 @@ TEST_F(RenderEffects, fall_cue_draws_only_in_the_view_of_its_landing_floor)
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     effects_advance_frame();
-    faller->set_floor(0); // the instant air fall, straight down
+    move_to_story(faller, 0); // the instant air fall, straight down
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("effects", "fall_cue start id="))
-        << "the drop seen from floor 1 must still record a cue";
+        << "the drop seen from the level above must still record a cue";
     ASSERT_EQ(8u, effects_fall_cue_frames_left(id));
     ASSERT_FALSE(trace_contains("effects", "fall_cue floor=1"))
-        << "a cue landing on floor 0 must not paint in the floor-1 view";
+        << "a cue landing on the bottom level must not paint in the view above";
 
-    // Control: same frame tick, camera moved to the landing floor.
-    w->set_floor(0);
+    // Control: same frame tick, camera moved to the landing level.
+    move_to_story(w, 0);
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("effects", "fall_cue floor=0"))
-        << "the landing floor's view must paint the cue";
+        << "the landing level's view must paint the cue";
     ASSERT_EQ(8u, effects_fall_cue_frames_left(id));
 
     effects_reset_for_testing();
@@ -8005,11 +7922,11 @@ TEST_F(RenderEffects, trails_skip_effects_parked_in_the_weapon_list)
     restore_world(vs);
 }
 
-// Rule: dust shakes loose only from LIVING movers on the floor above. A
-// life gem lying on floor 1 sits in the object list next to a living; with
-// every other store writer (shadows/reflections/ripples/trails) off, only
-// the living may enter the dust store.
-TEST_F(RenderEffects, dust_tracks_only_living_movers_on_the_floor_above)
+// Rule: dust shakes loose only from LIVING movers on the level above. A
+// life gem lying on the level above sits in the object list next to a
+// living; with every other store writer (shadows/reflections/ripples/trails)
+// off, only the living may enter the dust store.
+TEST_F(RenderEffects, dust_tracks_only_living_movers_on_the_level_above)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -8018,23 +7935,16 @@ TEST_F(RenderEffects, dust_tracks_only_living_movers_on_the_floor_above)
     all_effects_off();
     cfg.apply_setting("effects", "dust", "on");
 
-    GameWorld& world = scr()->world();
-    world.set_floor_count(2);
     fill_camera_grid(static_cast<unsigned char>(PIX_GRASS1));
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
-    walker* w = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    stack_stories(2, static_cast<unsigned char>(PIX_GRASS1));
+    walker* w = add_to_story(0, Order::Living, FAMILY_SOLDIER, 160, 120);
     ASSERT_NE(nullptr, w);
-    w->setxy(160, 120);
     vs->control = w;
-    walker* mover = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    walker* mover = add_to_story(1, Order::Living, FAMILY_SOLDIER, 200, 120);
     ASSERT_NE(nullptr, mover);
-    mover->set_floor(1);
-    mover->setxy(200, 120);
-    walker* gem = world.add_ob(Order::Treasure, FAMILY_LIFE_GEM);
+    walker* gem = add_to_story(1, Order::Treasure, FAMILY_LIFE_GEM, 120, 80);
     ASSERT_NE(nullptr, gem);
     ASSERT_EQ(Order::Treasure, gem->query_order());
-    gem->set_floor(1);
-    gem->setxy(120, 80);
     const std::uint32_t mover_id = mover->entity_id();
     const std::uint32_t gem_id = gem->entity_id();
     ASSERT_NE(0u, gem_id);
@@ -8053,39 +7963,27 @@ TEST_F(RenderEffects, dust_tracks_only_living_movers_on_the_floor_above)
 
 // ---------------------------------------------------------------------------
 // Mission stacks (docs/multi-level-design.md section 11). The levels of a
-// stack are planes exactly as a world's stacked floors are. Each twin below
-// builds one scene twice: as the session world's own floors, and as a
-// mission whose levels are those floors (the session world is the bottom
-// one; the same tiles; the same walkers, made in the same order so their ids
-// match too; every offset 0). It runs the same frames on both and requires
-// the same pixels, the same effect traces and the same glide: the floor
-// tests above are the oracle. Each twin names the floor tests it mirrors.
+// stack are the planes a pane draws. Each scripted scene below builds a
+// mission whose root, the session world, is the bottom story (the same tile
+// everywhere; every offset 0 unless the scene gives one), runs its frames
+// and asserts on their pixels, effect traces and glide. Each names the
+// single-scene tests above it runs beside.
 
 namespace
 {
 
-enum class StoryShape
-{
-    Floors,
-    Stack
-};
-
-// One way to build a scene: its shape, and for a stack the offset of every
-// link (story f's tile (x, y) lies over tile (x + dx, y + dy) of story f - 1).
+// The offset of every link of a scripted stack: story f's tile (x, y) lies
+// over tile (x + dx, y + dy) of story f - 1.
 struct StoryBuild
 {
-    StoryShape shape = StoryShape::Floors;
     int dx = 0;
     int dy = 0;
 };
 
-// The numbers the stack's levels above the session world take.
-inline constexpr short kStoryLevelId = 900;  // and 901, 902, ...
-
-// The stories of one scene: floor f of the session world, or level f of a
-// mission whose root, the session world, is the bottom story. A script
-// places things in the bottom story's tiles and pixels; on a stack with
-// offsets each story takes them in its own.
+// The stories of one scripted scene: level f of a mission whose root, the
+// session world, is the bottom story. A script places things in the bottom
+// story's tiles and pixels; on a stack with offsets each story takes them in
+// its own.
 class Stories
 {
 public:
@@ -8097,14 +7995,6 @@ public:
         world.id = kStoryLevelId;
         fill_camera_grid(tile);
         world.mysmoother.set_target(world.grid);
-        if (build.shape == StoryShape::Floors)
-        {
-            world.set_floor_count(count);
-            for (int f = 1; f < count; ++f)
-                fill_floor_grid(world, f, tile);
-            levels_.assign(static_cast<std::size_t>(count), &world);
-            return;
-        }
         levels_.push_back(&world);
         for (int f = 1; f < count; ++f)
         {
@@ -8146,11 +8036,7 @@ public:
 
     [[nodiscard]] GameWorld& level(int f) { return *levels_[static_cast<std::size_t>(f)]; }
 
-    PixieData& grid(int f)
-    {
-        return build_.shape == StoryShape::Floors ? scr()->world().grid_for_floor(f)
-                                                  : level(f).grid;
-    }
+    PixieData& grid(int f) { return level(f).grid; }
 
     void fill(int f, unsigned char tile)
     {
@@ -8167,11 +8053,7 @@ public:
         g.data[static_cast<std::size_t>(x + static_cast<int>(g.w) * y)] = tile;
     }
 
-    PixieData& decor(int f)
-    {
-        return build_.shape == StoryShape::Floors ? scr()->world().decor_for_floor(f)
-                                                  : level(f).decor_for_floor(0);
-    }
+    PixieData& decor(int f) { return level(f).decor; }
 
     // Gives story f a decor plane the size of its grid, all DECOR_NONE.
     void give_decor(int f)
@@ -8196,8 +8078,6 @@ public:
         walker* const w = story.add_ob(order, family);
         if (w == nullptr)
             return nullptr;
-        if (build_.shape == StoryShape::Floors)
-            w->set_floor(static_cast<short>(f));
         w->setxy(static_cast<short>(own_x(f, x)), static_cast<short>(own_y(f, y)));
         return w;
     }
@@ -8213,12 +8093,6 @@ public:
     // A change of story, landing on (x, y): a stair step, a fall, a pad.
     void move(walker* w, int to, int x, int y)
     {
-        if (build_.shape == StoryShape::Floors)
-        {
-            w->set_floor(static_cast<short>(to));
-            w->setxy(static_cast<short>(x), static_cast<short>(y));
-            return;
-        }
         EXPECT_TRUE(og::mission::move_now(*w, level(to),
                                           static_cast<std::int16_t>(own_x(to, x)),
                                           static_cast<std::int16_t>(own_y(to, y))));
@@ -8238,8 +8112,6 @@ private:
 
     int story_of(const walker* w)
     {
-        if (build_.shape == StoryShape::Floors)
-            return w->floor();
         GameWorld& holder = og::mission::level_holding(scr()->world(), w);
         for (std::size_t f = 0; f < levels_.size(); ++f)
             if (levels_[f] == &holder)
@@ -8348,13 +8220,13 @@ std::vector<StoryFrame> expect_same_frames(StoryBuild a, StoryBuild b, int count
     return second;
 }
 
-// The oracle of the twins: the stack draws, frame by frame, exactly what the
-// floors draw.
-std::vector<StoryFrame> expect_same_stories(int count, unsigned char tile,
-                                            const StoryScript& script)
+// The frames of a stack of `count` levels at offset 0 running `script`.
+std::vector<StoryFrame> stack_frames(int count, unsigned char tile,
+                                     const StoryScript& script)
 {
-    return expect_same_frames(StoryBuild{StoryShape::Floors}, StoryBuild{StoryShape::Stack},
-                              count, tile, script);
+    std::vector<StoryFrame> frames = run_stories(StoryBuild{}, count, tile, script);
+    EXPECT_FALSE(frames.empty());
+    return frames;
 }
 
 // Adds a level of `w` x `h` tiles filled with `tile` to the session world's
@@ -8421,22 +8293,39 @@ constexpr unsigned char tile(int pix)
 
 } // namespace
 
-// Mirrors lower_floor_fades_and_tints_without_look_up,
-// depth_fx_tint_cools_below_floor_pixels,
+// Beside lower_level_fades_and_tints_without_look_up,
+// depth_fx_tint_cools_the_pixels_of_the_level_below,
 // depth_fx_fog_animates_while_the_other_modes_hold_still and
 // depth_fx_mist_scene_has_no_blended_in_between_colors: the levels below the
-// camera's show through its air, faded, in every depth treatment.
-TEST_F(RenderEffects, stack_twin_lower_levels_fade_through_air_in_every_depth_mode)
+// camera's show through its air, faded, in every depth treatment. The probe
+// is tile (7, 9): first the camera's level draws cobble there itself, at full
+// strength, in the cobble's own colours; then the tile opens to air over the
+// cobble of the level below. Drawn at full strength, wherever the parallax
+// puts it, that cobble would show those same colours; faded, and treated,
+// it shows colours of its own.
+TEST_F(RenderEffects, stack_lower_levels_fade_through_air_in_every_depth_mode)
 {
     EffectsCfgGuard guard;
     all_effects_off();
+    // The pixels of `box` whose colour is one of `colours`.
+    const auto kept = [](const std::vector<RGB>& box, const std::vector<RGB>& colours) {
+        int n = 0;
+        for (const RGB& c : box)
+            if (std::any_of(colours.begin(), colours.end(),
+                            [&c](const RGB& p) { return same(c, p); }))
+                ++n;
+        return n;
+    };
     for (const char* mode : {"off", "tint", "haze", "mist", "fog"})
     {
         SCOPED_TRACE(mode);
         cfg.apply_setting("effects", "depth_fx", mode);
-        const std::vector<StoryFrame> stack = expect_same_stories(
+        std::vector<RGB> unfaded;
+        std::vector<RGB> through_air;
+        const std::vector<StoryFrame> stack = stack_frames(
             3, tile(PIX_GRASS1),
-            [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+            [&unfaded, &through_air](Stories& s, viewscreen* vs,
+                                     std::vector<StoryFrame>& frames) {
                 s.fill(1, tile(PIX_COBBLE_1));
                 s.set_tile(2, 5, 5, tile(PIX_AIR));
                 s.set_tile(2, 12, 4, tile(PIX_AIR));
@@ -8446,7 +8335,15 @@ TEST_F(RenderEffects, stack_twin_lower_levels_fade_through_air_in_every_depth_mo
                 ASSERT_NE(nullptr, s.add(1, Order::Living, FAMILY_SOLDIER, 76, 76));
                 ASSERT_NE(nullptr, s.add(0, Order::Living, FAMILY_SOLDIER, 190, 60));
                 vs->control = w;
+                s.set_tile(2, 7, 9, tile(PIX_COBBLE_1));
                 frames.push_back(story_frame(vs));
+                const int px0 = world_to_screen_x(vs, 7 * GRID_SIZE);
+                const int py0 = world_to_screen_y(vs, 9 * GRID_SIZE);
+                unfaded = grab_rect(px0, py0, GRID_SIZE, GRID_SIZE);
+                s.set_tile(2, 7, 9, tile(PIX_AIR));
+                effects_advance_frame();
+                frames.push_back(story_frame(vs));
+                through_air = grab_rect(px0, py0, GRID_SIZE, GRID_SIZE);
                 effects_advance_frame();
                 frames.push_back(story_frame(vs));
                 effects_advance_frame();
@@ -8458,19 +8355,26 @@ TEST_F(RenderEffects, stack_twin_lower_levels_fade_through_air_in_every_depth_mo
         }
         ASSERT_FALSE(stack.empty());
         EXPECT_EQ(2, stack.back().camera_floor) << "the camera's level is the top of three";
+        ASSERT_EQ(static_cast<std::size_t>(GRID_SIZE * GRID_SIZE), unfaded.size());
+        ASSERT_EQ(unfaded.size(), through_air.size());
+        const int unchanged = kept(through_air, unfaded);
+        EXPECT_LT(unchanged * 4, GRID_SIZE * GRID_SIZE)
+            << "the cobble of the level below must come through the air faded, "
+            << "not as the camera's level draws it: " << unchanged << " of "
+            << GRID_SIZE * GRID_SIZE << " pixels keep the unfaded cobble's colours";
     }
 }
 
-// Mirrors look_up_hold_swaps_shadow_frame_for_ghost_frame and
-// depth_fx_leaves_ghost_floors_above_untinted: released, the level above
+// Beside look_up_hold_swaps_shadow_frame_for_ghost_frame and
+// depth_fx_leaves_ghost_levels_above_untinted: released, the level above
 // casts its shadow; held, it is drawn as a ghost; released again, the
 // shadow frame comes back.
-TEST_F(RenderEffects, stack_twin_look_up_hold_ghosts_the_level_above)
+TEST_F(RenderEffects, stack_look_up_hold_ghosts_the_level_above)
 {
     EffectsCfgGuard guard;
     all_effects_off();
     cfg.apply_setting("effects", "depth_fx", "tint");
-    const std::vector<StoryFrame> stack = expect_same_stories(
+    const std::vector<StoryFrame> stack = stack_frames(
         3, tile(PIX_GRASS1),
         [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
             s.fill(1, tile(PIX_COBBLE_1));
@@ -8496,16 +8400,16 @@ TEST_F(RenderEffects, stack_twin_look_up_hold_ghosts_the_level_above)
     EXPECT_TRUE(rects_equal(stack[0].pixels, stack[3].pixels));
 }
 
-// Mirrors overhang_shadow_darkens_camera_floor_under_solid_upper_tiles,
+// Beside overhang_shadow_darkens_the_camera_level_under_solid_tiles_above,
 // overhang_coverage_mask_is_pixel_identical_to_legacy_queries and
-// blob_shadow_marks_upper_floor_walker_on_camera_floor: the solid tiles of
+// blob_shadow_marks_a_walker_above_on_the_camera_level: the solid tiles of
 // every level above shadow the camera's, and their walkers cast blobs,
 // wherever the camera stands.
-TEST_F(RenderEffects, stack_twin_levels_above_cast_overhang_and_blob_shadows)
+TEST_F(RenderEffects, stack_levels_above_cast_overhang_and_blob_shadows)
 {
     EffectsCfgGuard guard;
     all_effects_off();
-    const std::vector<StoryFrame> stack = expect_same_stories(
+    const std::vector<StoryFrame> stack = stack_frames(
         3, tile(PIX_GRASS1),
         [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
             s.fill(1, tile(PIX_AIR));
@@ -8534,19 +8438,19 @@ TEST_F(RenderEffects, stack_twin_levels_above_cast_overhang_and_blob_shadows)
     EXPECT_TRUE(any_trace(stack, "blob_shadow floor=2 n=2"));
 }
 
-// Mirrors reflection_draws_on_camera_floor_glass,
+// Beside reflection_draws_on_the_camera_level_s_glass,
 // water_reflection_draws_on_camera_floor_water,
-// ripples_absent_on_noncamera_floors,
-// trails_absent_without_motion_and_off_camera_floor and
-// fire_glow_deterministic_flicker_and_camera_floor_gate: the camera level's
+// ripples_absent_on_the_levels_under_the_camera,
+// trails_absent_without_motion_and_off_the_camera_level and
+// fire_glow_deterministic_flicker_and_camera_level_gate: the camera level's
 // own effects, and none from the level below it.
-TEST_F(RenderEffects, stack_twin_camera_level_effects_stay_on_the_camera_level)
+TEST_F(RenderEffects, stack_camera_level_effects_stay_on_the_camera_level)
 {
     EffectsCfgGuard guard;
     all_effects_off();
     for (const char* key : {"shadows", "reflections", "ripples", "trails", "fire_glow"})
         cfg.apply_setting("effects", key, "on");
-    const std::vector<StoryFrame> stack = expect_same_stories(
+    const std::vector<StoryFrame> stack = stack_frames(
         2, tile(PIX_WATER1),
         [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
             s.fill(1, tile(PIX_GRASS1));
@@ -8581,13 +8485,19 @@ TEST_F(RenderEffects, stack_twin_camera_level_effects_stay_on_the_camera_level)
     EXPECT_TRUE(any_trace(stack, "ripples floor=1"));
     EXPECT_TRUE(any_trace(stack, "trails floor=1"));
     EXPECT_TRUE(any_trace(stack, "fire_glow floor=1"));
+    // The swimmer in the water below and the fireball flying there would
+    // draw all four on their own level; seen from the level above, none.
+    EXPECT_FALSE(any_trace(stack, "reflections floor=0"));
+    EXPECT_FALSE(any_trace(stack, "ripples floor=0"));
+    EXPECT_FALSE(any_trace(stack, "trails floor=0"));
+    EXPECT_FALSE(any_trace(stack, "fire_glow floor=0"));
 }
 
-// Mirrors clouds_draw_on_top_floor_and_gate_off_byte_identically,
-// clouds_absent_below_the_top_floor, rain_absent_below_top_floor_and_on_single_floor
+// Beside clouds_draw_on_top_floor_and_gate_off_byte_identically,
+// clouds_absent_below_the_top_level, rain_absent_below_top_floor_and_on_single_floor
 // and snow_absent_below_top_floor: the mission's weather falls on the top
 // level of the stack only.
-TEST_F(RenderEffects, stack_twin_weather_falls_on_the_top_level_only)
+TEST_F(RenderEffects, stack_weather_falls_on_the_top_level_only)
 {
     EffectsCfgGuard guard;
     all_effects_off();
@@ -8597,7 +8507,7 @@ TEST_F(RenderEffects, stack_twin_weather_falls_on_the_top_level_only)
         {
             SCOPED_TRACE(testing::Message() << "kind " << static_cast<int>(kind)
                                             << " camera on " << camera);
-            const std::vector<StoryFrame> stack = expect_same_stories(
+            const std::vector<StoryFrame> stack = stack_frames(
                 2, tile(PIX_GRASS1),
                 [kind, camera](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
                     scr()->world().set_weather(kind);
@@ -8624,11 +8534,11 @@ TEST_F(RenderEffects, stack_twin_weather_falls_on_the_top_level_only)
         }
 }
 
-// Mirrors dust_specks_fall_under_movers_on_the_floor_above,
-// dust_absent_when_still_on_top_floor_or_single_floor and
-// dust_tracks_only_living_movers_on_the_floor_above: the living who move on
+// Beside dust_specks_fall_under_movers_on_the_level_above,
+// dust_absent_when_still_on_the_top_level_or_a_lone_level and
+// dust_tracks_only_living_movers_on_the_level_above: the living who move on
 // the level above shake dust down onto the camera's.
-TEST_F(RenderEffects, stack_twin_movers_on_the_level_above_shake_dust_down)
+TEST_F(RenderEffects, stack_movers_on_the_level_above_shake_dust_down)
 {
     EffectsCfgGuard guard;
     all_effects_off();
@@ -8636,7 +8546,7 @@ TEST_F(RenderEffects, stack_twin_movers_on_the_level_above_shake_dust_down)
     for (const int camera : {0, 1})
     {
         SCOPED_TRACE(testing::Message() << "camera on " << camera);
-        const std::vector<StoryFrame> stack = expect_same_stories(
+        const std::vector<StoryFrame> stack = stack_frames(
             2, tile(PIX_GRASS1),
             [camera](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
                 walker* const w = s.add(camera, Order::Living, FAMILY_SOLDIER, 160, 120);
@@ -8656,19 +8566,19 @@ TEST_F(RenderEffects, stack_twin_movers_on_the_level_above_shake_dust_down)
     }
 }
 
-// Mirrors fall_cue_plays_smear_then_puff_after_an_air_fall,
-// fall_cue_draws_only_in_the_view_of_its_landing_floor,
-// floor_glide_multistory_fall_sweeps_through_and_overshoots and
-// floor_glide_endpoint_frame_matches_snapped_steady_state: a fall through
+// Beside fall_cue_plays_smear_then_puff_after_an_air_fall,
+// fall_cue_draws_only_in_the_view_of_its_landing_level,
+// glide_multistory_fall_sweeps_through_and_overshoots and
+// glide_endpoint_frame_matches_snapped_steady_state: a fall through
 // the air of two levels glides the camera down, and a walker falling beside
 // it plays its cue on the level it lands on.
-TEST_F(RenderEffects, stack_twin_a_fall_through_air_glides_and_plays_its_cue)
+TEST_F(RenderEffects, stack_a_fall_through_air_glides_and_plays_its_cue)
 {
     EffectsCfgGuard guard;
     all_effects_off();
     cfg.apply_setting("effects", "dust", "on");
     cfg.apply_setting("effects", "floor_glide", "on");
-    const std::vector<StoryFrame> stack = expect_same_stories(
+    const std::vector<StoryFrame> stack = stack_frames(
         3, tile(PIX_GRASS1),
         [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
             walker* const w = s.add(2, Order::Living, FAMILY_SOLDIER, 160, 120);
@@ -8713,12 +8623,12 @@ TEST_F(RenderEffects, stack_twin_a_fall_through_air_glides_and_plays_its_cue)
     EXPECT_EQ(0.0f, stack[13].camera_z) << "settled on the bottom level";
 }
 
-// Mirrors floor_glide_cause_and_duration_matrix and
+// Beside glide_cause_and_duration_matrix and
 // fall_cue_absent_for_stair_descents_teleports_and_dust_off: a stair step
 // to the next level glides as Stairs, a fall through air as a Fall of its
 // height and plays a cue; a rise without a stair, a drop beyond the landing
 // nudge and a two-level stair jump cut, with no cue.
-TEST_F(RenderEffects, stack_twin_glide_cause_and_duration_matrix)
+TEST_F(RenderEffects, stack_glide_cause_and_duration_matrix)
 {
     EffectsCfgGuard guard;
     all_effects_off();
@@ -8749,7 +8659,7 @@ TEST_F(RenderEffects, stack_twin_glide_cause_and_duration_matrix)
     for (const Case& c : cases)
     {
         SCOPED_TRACE(c.name);
-        const std::vector<StoryFrame> stack = expect_same_stories(
+        const std::vector<StoryFrame> stack = stack_frames(
             c.stories, tile(PIX_GRASS1),
             [&c](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
                 walker* const w = s.add(c.from, Order::Living, FAMILY_SOLDIER, 160, 120);
@@ -8779,17 +8689,23 @@ TEST_F(RenderEffects, stack_twin_glide_cause_and_duration_matrix)
     }
 }
 
-// Mirrors deep_floors_stop_shrinking_at_half_scale_when_steady and
-// deep_floors_stop_shrinking_at_half_scale_mid_glide: six levels under the
-// camera's, seen down a shaft of air, steady and mid-fall.
-TEST_F(RenderEffects, stack_twin_deep_levels_stop_shrinking_at_half_scale)
+// Beside deep_levels_stop_shrinking_at_half_scale_when_steady and
+// deep_levels_stop_shrinking_at_half_scale_mid_glide: six levels under the
+// camera's, seen down a shaft of air, steady and mid-fall. The bottom level
+// would shrink below half scale; it stops there, while a nearer level keeps
+// its own scale.
+TEST_F(RenderEffects, stack_deep_levels_stop_shrinking_at_half_scale)
 {
     EffectsCfgGuard guard;
     all_effects_off();
     cfg.apply_setting("effects", "floor_glide", "on");
-    const std::vector<StoryFrame> stack = expect_same_stories(
+    viewscreen::FloorPassParams steady_bottom{};
+    viewscreen::FloorPassParams steady_near{};
+    viewscreen::FloorPassParams falling_bottom{};
+    viewscreen::FloorPassParams falling_near{};
+    const std::vector<StoryFrame> stack = stack_frames(
         7, tile(PIX_GRASS1),
-        [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+        [&](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
             for (int f = 1; f < 7; ++f)
                 for (int j = 4; j <= 9; ++j)
                     for (int i = 6; i <= 13; ++i)
@@ -8802,28 +8718,50 @@ TEST_F(RenderEffects, stack_twin_deep_levels_stop_shrinking_at_half_scale)
             frames.push_back(story_frame(vs));
             effects_advance_frame();
             frames.push_back(story_frame(vs));
+            steady_bottom = vs->compute_floor_pass(0, 7, false);
+            steady_near = vs->compute_floor_pass(2, 7, false);
             effects_advance_frame();
             s.move(w, 3);
             for (int step = 0; step < 6; ++step)
             {
                 frames.push_back(story_frame(vs));
+                if (step == 0)
+                {
+                    falling_bottom = vs->compute_floor_pass(0, 7, false);
+                    falling_near = vs->compute_floor_pass(4, 7, false);
+                }
                 effects_advance_frame();
             }
         });
     ASSERT_EQ(8u, stack.size());
     EXPECT_EQ(6, stack[0].camera_floor);
     EXPECT_EQ(3, stack.back().camera_floor);
+    // Steady on level 6: level 0 is six below (0.4 unclamped), level 2 four.
+    EXPECT_FLOAT_EQ(0.4f, 1.0f + 2.0f * steady_bottom.pf) << "setup: six levels below";
+    EXPECT_FLOAT_EQ(0.5f, steady_bottom.fscale)
+        << "a level six below the camera's stops at half scale";
+    EXPECT_FLOAT_EQ(0.6f, steady_near.fscale) << "a level four below keeps its scale";
+    // The first frame of the fall to level 3: the camera is still just
+    // under level 6.
+    EXPECT_GT(stack[2].glide_left, 0) << "setup: the fall glides";
+    EXPECT_LT(1.0f + 2.0f * falling_bottom.pf, 0.5f)
+        << "setup: level 0 is more than five below the falling camera";
+    EXPECT_FLOAT_EQ(0.5f, falling_bottom.fscale)
+        << "mid-fall, a level far below still stops at half scale";
+    EXPECT_NEAR(1.0f + 2.0f * falling_near.pf, falling_near.fscale, 1e-5f)
+        << "mid-fall, a nearer level keeps its continuous scale";
+    EXPECT_LT(0.5f, falling_near.fscale);
 }
 
-// Mirrors StairOverlay.overlay_follows_the_camera_floor
+// Beside StairOverlay.overlay_follows_the_camera_level
 // (test_stair_overlay.cpp) and
 // stair_chevrons_never_paint_past_the_viewport_edge: the stairs of the
 // camera's level pulse, those of the levels below do not.
-TEST_F(RenderEffects, stack_twin_stair_chevrons_follow_the_camera_level)
+TEST_F(RenderEffects, stack_stair_chevrons_follow_the_camera_level)
 {
     EffectsCfgGuard guard;
     all_effects_off();
-    const std::vector<StoryFrame> stack = expect_same_stories(
+    const std::vector<StoryFrame> stack = stack_frames(
         2, tile(PIX_GRASS1),
         [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
             s.set_tile(0, 11, 8, tile(PIX_ZSTAIR_UP));
@@ -8846,14 +8784,14 @@ TEST_F(RenderEffects, stack_twin_stair_chevrons_follow_the_camera_level)
     EXPECT_TRUE(any_trace({stack[3]}, "stair_overlay floor=1"));
 }
 
-// Mirrors screen_shake_gates_editor_other_floors_and_off_screen: a
+// Beside screen_shake_gates_editor_other_levels_and_off_screen: a
 // detonation shakes the camera only on the camera's own level.
-TEST_F(RenderEffects, stack_twin_a_detonation_on_another_level_does_not_shake)
+TEST_F(RenderEffects, stack_a_detonation_on_another_level_does_not_shake)
 {
     EffectsCfgGuard guard;
     all_effects_off();
     cfg.apply_setting("effects", "screen_shake", "on");
-    const std::vector<StoryFrame> stack = expect_same_stories(
+    const std::vector<StoryFrame> stack = stack_frames(
         2, tile(PIX_GRASS1),
         [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
             walker* const w = s.add(1, Order::Living, FAMILY_SOLDIER, 160, 120);
@@ -8881,7 +8819,7 @@ namespace
 {
 
 // The frames of a stair step from story 0 up to story 1 (a Z-stair under the
-// walker), the floor tests' setup_glide_world + settle_glide_baseline: two
+// walker), the single-scene tests' setup_glide_world + settle_glide_baseline: two
 // settled frames, the frame clock left one tick fresh for the step.
 walker* settle_on_a_stair(Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames,
                           int story, unsigned char stair)
@@ -8927,11 +8865,9 @@ std::size_t differing_pixels(const std::vector<RGB>& a, const std::vector<RGB>& 
 
 } // namespace
 
-// Mirrors floor_glide_suppression_ladder_snaps: every rung snaps, the control
-// row glides. The editor's floor override is not mirrored: in a mission the
-// level editor draws only the level it edits (DrawPlanes with whole_stack
-// false), so its frames are not the floors' frames.
-TEST_F(RenderEffects, stack_twin_glide_suppression_ladder_snaps)
+// Beside glide_suppression_ladder_snaps: every rung snaps, the control
+// row glides.
+TEST_F(RenderEffects, stack_glide_suppression_ladder_snaps)
 {
     EffectsCfgGuard guard;
     all_effects_off();
@@ -8961,7 +8897,7 @@ TEST_F(RenderEffects, stack_twin_glide_suppression_ladder_snaps)
     for (const auto& [name, rung] : rows)
     {
         SCOPED_TRACE(name);
-        const std::vector<StoryFrame> stack = expect_same_stories(
+        const std::vector<StoryFrame> stack = stack_frames(
             2, tile(PIX_GRASS1),
             [rung](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
                 cfg.apply_setting("effects", "floor_glide", "on");
@@ -9032,15 +8968,15 @@ TEST_F(RenderEffects, stack_twin_glide_suppression_ladder_snaps)
     }
 }
 
-// Mirrors floor_glide_retarget_switches_cause_and_stays_continuous: a fall
+// Beside glide_retarget_switches_cause_and_stays_continuous: a fall
 // back down in the middle of a stair glide switches to a fall's glide from
 // the camera's height of the moment.
-TEST_F(RenderEffects, stack_twin_glide_retarget_switches_cause_and_stays_continuous)
+TEST_F(RenderEffects, stack_glide_retarget_switches_cause_and_stays_continuous)
 {
     EffectsCfgGuard guard;
     all_effects_off();
     cfg.apply_setting("effects", "floor_glide", "on");
-    const std::vector<StoryFrame> stack = expect_same_stories(
+    const std::vector<StoryFrame> stack = stack_frames(
         2, tile(PIX_GRASS1),
         [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
             walker* const w = settle_on_a_stair(s, vs, frames, 0, tile(PIX_ZSTAIR_UP));
@@ -9069,23 +9005,34 @@ TEST_F(RenderEffects, stack_twin_glide_retarget_switches_cause_and_stays_continu
     EXPECT_LT(stack[7].camera_z, 1.0f);
 }
 
-// Mirrors floor_glide_departing_pass_is_terrain_only: going down a stair,
+// Beside glide_departing_pass_is_terrain_only: going down a stair,
 // the level left behind is drawn without its walkers while the camera
-// glides.
-TEST_F(RenderEffects, stack_twin_glide_departing_level_is_drawn_terrain_only)
+// glides. The same descent runs with a monster on the level left and
+// without one: mid-glide the two differ only where the monster's blob
+// shadow falls at its feet, never in its body.
+TEST_F(RenderEffects, stack_glide_departing_level_is_drawn_terrain_only)
 {
     EffectsCfgGuard guard;
     all_effects_off();
     cfg.apply_setting("effects", "floor_glide", "on");
+    std::vector<StoryFrame> runs[2];
+    int sprite_w = 0;
+    int sprite_h = 0;
+    int monster_sx = 0;
+    int monster_sy = 0;
     for (const bool with_monster : {true, false})
     {
         SCOPED_TRACE(with_monster ? "a monster on the level left" : "no monster");
-        const std::vector<StoryFrame> stack = expect_same_stories(
+        const std::vector<StoryFrame> stack = stack_frames(
             2, tile(PIX_GRASS1),
-            [with_monster](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+            [&, with_monster](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+                walker* monster = nullptr;
                 if (with_monster)
                 {
-                    ASSERT_NE(nullptr, s.add(1, Order::Living, FAMILY_SOLDIER, 200, 120));
+                    monster = s.add(1, Order::Living, FAMILY_SOLDIER, 200, 120);
+                    ASSERT_NE(nullptr, monster);
+                    sprite_w = monster->sizex();
+                    sprite_h = monster->sizey();
                 }
                 walker* const w =
                     settle_on_a_stair(s, vs, frames, 1, tile(PIX_ZSTAIR_DOWN));
@@ -9095,23 +9042,64 @@ TEST_F(RenderEffects, stack_twin_glide_departing_level_is_drawn_terrain_only)
                 s.move(w, 0);
                 for (int f = 0; f < 5; ++f)
                     frames.push_back(story_frame(vs));
+                if (monster != nullptr)
+                {
+                    monster_sx = world_to_screen_x(vs, 200);
+                    monster_sy = world_to_screen_y(vs, 120);
+                }
             });
         ASSERT_EQ(8u, stack.size());
         EXPECT_TRUE(any_trace(stack, "floor_glide start cause=1"));
         for (std::size_t k = 3; k < 8; ++k)
             EXPECT_GT(stack[k].glide_left, 0) << "frame " << k << " glides";
+        runs[with_monster ? 0 : 1] = stack;
+    }
+    const std::vector<StoryFrame>& with = runs[0];
+    const std::vector<StoryFrame>& without = runs[1];
+    ASSERT_GT(sprite_w, 0);
+    ASSERT_GT(sprite_h, 0);
+    ASSERT_FALSE(rects_equal(with[2].pixels, without[2].pixels))
+        << "setup: the monster shows on the level before the descent";
+    // The blob shadow of a walker one level above: squashed under its feet,
+    // nudged two pixels down and right (glide_departing_pass_is_terrain_only).
+    const viewscreen* const vs = view0();
+    const int feet = monster_sy + 2 + sprite_h;
+    const int shadow_top = feet - (sprite_h + 2) / 3 - 2;
+    const int left = monster_sx;
+    const int right = monster_sx + 2 + sprite_w + 2;
+    for (std::size_t k = 3; k < 8; ++k)
+    {
+        SCOPED_TRACE(testing::Message() << "glide frame " << k);
+        ASSERT_EQ(with[k].pixels.size(), without[k].pixels.size());
+        std::size_t changed = 0;
+        for (std::size_t i = 0; i < with[k].pixels.size(); ++i)
+        {
+            if (same(with[k].pixels[i], without[k].pixels[i]))
+                continue;
+            ++changed;
+            const int x = static_cast<int>(vs->xloc) +
+                static_cast<int>(i % static_cast<std::size_t>(vs->xview));
+            const int y = static_cast<int>(vs->yloc) +
+                static_cast<int>(i / static_cast<std::size_t>(vs->xview));
+            ASSERT_GE(y, shadow_top) << "a pixel of the monster's body at (" << x << ","
+                                     << y << "): the level left must be terrain only";
+            ASSERT_LE(y, feet + 1) << "a stray pixel under the feet at (" << x << "," << y << ")";
+            ASSERT_GE(x, left) << "a stray pixel left of the shadow at (" << x << "," << y << ")";
+            ASSERT_LE(x, right) << "a stray pixel right of the shadow at (" << x << "," << y << ")";
+        }
+        EXPECT_GT(changed, 0u) << "the monster's blob shadow still marks where it stands";
     }
 }
 
-// Mirrors floor_glide_ghost_hold_keeps_above_floor_alpha: under the look-up
+// Beside glide_ghost_hold_keeps_the_alpha_of_the_level_above: under the look-up
 // hold the level above keeps at least the ghost's alpha through the glide,
 // and the glide ends on the steady held frame.
-TEST_F(RenderEffects, stack_twin_glide_under_the_look_up_hold_keeps_the_ghost)
+TEST_F(RenderEffects, stack_glide_under_the_look_up_hold_keeps_the_ghost)
 {
     EffectsCfgGuard guard;
     all_effects_off();
     cfg.apply_setting("effects", "floor_glide", "on");
-    const std::vector<StoryFrame> stack = expect_same_stories(
+    const std::vector<StoryFrame> stack = stack_frames(
         2, tile(PIX_GRASS1),
         [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
             // On again for the second run: the first ends with it off.
@@ -9146,10 +9134,10 @@ TEST_F(RenderEffects, stack_twin_glide_under_the_look_up_hold_keeps_the_ghost)
         << "the glide ends on the steady held frame";
 }
 
-// Mirrors floor_glide_adds_zero_render_rng_draws: an invisible walker left on
+// Beside glide_adds_zero_render_rng_draws: an invisible walker left on
 // the level the camera glides away from draws no random numbers, glide or
 // not; on the camera's level it does.
-TEST_F(RenderEffects, stack_twin_glide_adds_no_render_rng_draws)
+TEST_F(RenderEffects, stack_glide_adds_no_render_rng_draws)
 {
     EffectsCfgGuard guard;
     all_effects_off();
@@ -9169,7 +9157,7 @@ TEST_F(RenderEffects, stack_twin_glide_adds_no_render_rng_draws)
         SCOPED_TRACE(mode);
         cfg.apply_setting("effects", "floor_glide", mode);
         const bool on = std::string_view(mode) == "on";
-        expect_same_stories(
+        stack_frames(
             2, tile(PIX_GRASS1),
             [&counter, on](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
                 walker* const ghost = s.add(1, Order::Living, FAMILY_SOLDIER, 120, 120);
@@ -9202,13 +9190,13 @@ TEST_F(RenderEffects, stack_twin_glide_adds_no_render_rng_draws)
     }
 }
 
-// Mirrors floor_glide_off_is_byte_identical_and_on_diverges: with the glide
+// Beside glide_off_is_byte_identical_and_on_diverges: with the glide
 // off a stair step snaps, the same way twice; with it on the frames differ.
-TEST_F(RenderEffects, stack_twin_glide_off_snaps_and_on_glides)
+TEST_F(RenderEffects, stack_glide_off_snaps_and_on_glides)
 {
     EffectsCfgGuard guard;
     all_effects_off();
-    const std::vector<StoryFrame> stack = expect_same_stories(
+    const std::vector<StoryFrame> stack = stack_frames(
         2, tile(PIX_GRASS1),
         [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
             walker* w = nullptr;
@@ -9248,14 +9236,14 @@ TEST_F(RenderEffects, stack_twin_glide_off_snaps_and_on_glides)
     EXPECT_TRUE(diverged) << "on differs from off on some frame of the glide";
 }
 
-// Mirrors floor_layer_failure_fades_tiles_and_walkers_in_direct_fallback:
+// Beside plane_layer_failure_fades_tiles_and_walkers_in_direct_fallback:
 // when the layer for the level below cannot be made, the level is drawn
 // straight onto the pane, faded, with its walkers.
-TEST_F(RenderEffects, stack_twin_a_failed_level_layer_draws_the_level_faded_directly)
+TEST_F(RenderEffects, stack_a_failed_level_layer_draws_the_level_faded_directly)
 {
     EffectsCfgGuard guard;
     all_effects_off();
-    const std::vector<StoryFrame> stack = expect_same_stories(
+    const std::vector<StoryFrame> stack = stack_frames(
         2, tile(PIX_GRASS1),
         [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
             s.fill(1, tile(PIX_AIR));
@@ -9281,14 +9269,14 @@ TEST_F(RenderEffects, stack_twin_a_failed_level_layer_draws_the_level_faded_dire
         << "the walker below is drawn in the fallback";
 }
 
-// Mirrors upper_floor_decor_ghosts_under_look_up_hold
+// Beside DecorRender.the_decor_of_the_level_above_ghosts_under_look_up_hold
 // (test_decor_render.cpp): held, the decor of the level above is drawn in
 // its ghost; released, the level above is not drawn at all.
-TEST_F(RenderEffects, stack_twin_the_decor_of_the_level_above_ghosts_under_look_up)
+TEST_F(RenderEffects, stack_the_decor_of_the_level_above_ghosts_under_look_up)
 {
     EffectsCfgGuard guard;
     all_effects_off();
-    const std::vector<StoryFrame> stack = expect_same_stories(
+    const std::vector<StoryFrame> stack = stack_frames(
         2, tile(PIX_GRASS1),
         [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
             s.fill(1, tile(PIX_AIR));
@@ -9316,11 +9304,11 @@ TEST_F(RenderEffects, stack_twin_the_decor_of_the_level_above_ghosts_under_look_
         << "released, the level above is not drawn";
 }
 
-// Mirrors an_upstairs_forestwalker_is_hidden_only_by_its_own_floors_trees
+// Beside DecorRender.a_forestwalker_upstairs_is_hidden_only_by_its_own_level_s_trees
 // (test_decor_render.cpp): a forest walker on the upper level is hidden by
 // the trees and shrubs of its own level only, in the pane's draw and in the
 // editor's tile draw.
-TEST_F(RenderEffects, stack_twin_a_forest_walker_hides_only_in_its_own_level_s_trees)
+TEST_F(RenderEffects, stack_a_forest_walker_hides_only_in_its_own_level_s_trees)
 {
     EffectsCfgGuard guard;
     all_effects_off();
@@ -9331,7 +9319,7 @@ TEST_F(RenderEffects, stack_twin_a_forest_walker_hides_only_in_its_own_level_s_t
     // the same ones.
     SeededRandom random(1);
     ScopedRandom rng_swap(&random);
-    const std::vector<StoryFrame> stack = expect_same_stories(
+    const std::vector<StoryFrame> stack = stack_frames(
         2, tile(PIX_GRASS1),
         [&random, elf_x, gx, gy](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
             random.seed(1);
@@ -9455,8 +9443,8 @@ TEST_F(RenderEffects, a_level_s_offset_moves_where_the_pane_draws_it)
         frames.push_back(story_frame(vs));
     };
     const std::vector<StoryFrame> shifted =
-        expect_same_frames(StoryBuild{StoryShape::Stack, 0, 0},
-                           StoryBuild{StoryShape::Stack, 2, 1}, 2, tile(PIX_GRASS1), script);
+        expect_same_frames(StoryBuild{0, 0},
+                           StoryBuild{2, 1}, 2, tile(PIX_GRASS1), script);
     ASSERT_EQ(11u, shifted.size());
     EXPECT_EQ(1, shifted[0].camera_floor);
     EXPECT_TRUE(any_trace(shifted, "floor_glide start cause=2 from=1 to=0"));
@@ -9477,7 +9465,7 @@ TEST_F(RenderEffects, a_stair_step_in_the_stack_glides_and_a_pad_to_another_stac
     cfg.apply_setting("effects", "floor_glide", "on");
     int other_top = -1;
     const std::vector<StoryFrame> frames = run_stories(
-        StoryBuild{StoryShape::Stack}, 2, tile(PIX_GRASS1),
+        StoryBuild{}, 2, tile(PIX_GRASS1),
         [&other_top](Stories& s, viewscreen* vs, std::vector<StoryFrame>& out) {
             GameWorld* const low = add_member_level(kStoryLevelId + 10, tile(PIX_COBBLE_1));
             GameWorld* const high = add_member_level(kStoryLevelId + 11, tile(PIX_COBBLE_1));
@@ -9546,7 +9534,7 @@ TEST_F(RenderEffects, a_hero_last_seen_beside_a_stair_glides_when_it_lands_on_or
     {
         SCOPED_TRACE(c.name);
         const std::vector<StoryFrame> frames = run_stories(
-            StoryBuild{StoryShape::Stack, 2, 1}, 2, tile(PIX_GRASS1),
+            StoryBuild{2, 1}, 2, tile(PIX_GRASS1),
             [&c](Stories& s, viewscreen* vs, std::vector<StoryFrame>& out) {
                 walker* const w = s.add(c.from, Order::Living, FAMILY_SOLDIER, 160, 120);
                 ASSERT_NE(nullptr, w);
@@ -9608,7 +9596,7 @@ TEST_F(RenderEffects, a_hero_walking_off_an_edge_beside_a_stair_falls)
     {
         SCOPED_TRACE(c.name);
         const std::vector<StoryFrame> frames = run_stories(
-            StoryBuild{StoryShape::Stack, 2, 1}, 2, tile(PIX_GRASS1),
+            StoryBuild{2, 1}, 2, tile(PIX_GRASS1),
             [&c](Stories& s, viewscreen* vs, std::vector<StoryFrame>& out) {
                 walker* const w =
                     s.add(1, Order::Living, FAMILY_SOLDIER, 160 + c.seen_dx * GRID_SIZE, 120);
@@ -9688,7 +9676,7 @@ TEST_F(RenderEffects, a_sleeping_level_is_drawn_as_it_stands)
     EffectsCfgGuard guard;
     all_effects_off();
     const std::vector<StoryFrame> frames = run_stories(
-        StoryBuild{StoryShape::Stack}, 2, tile(PIX_GRASS1),
+        StoryBuild{}, 2, tile(PIX_GRASS1),
         [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& out) {
             s.fill(1, tile(PIX_COBBLE_1));
             walker* const w = s.add(1, Order::Living, FAMILY_SOLDIER, 160, 120);
@@ -9852,7 +9840,7 @@ TEST_F(RenderEffects, the_team_list_names_the_pane_s_level_first)
 // bottom.
 TEST_F(RenderEffects, the_counter_label_counts_the_levels_of_the_pane_s_stack)
 {
-    run_stories(StoryBuild{StoryShape::Stack}, 3, tile(PIX_GRASS1),
+    run_stories(StoryBuild{}, 3, tile(PIX_GRASS1),
                 [](Stories& s, viewscreen* vs, std::vector<StoryFrame>&) {
                     walker* const w = s.add(1, Order::Living, FAMILY_SOLDIER, 160, 120);
                     ASSERT_NE(nullptr, w);
@@ -9877,10 +9865,9 @@ TEST_F(RenderEffects, the_counter_label_counts_the_levels_of_the_pane_s_stack)
                 });
 }
 
-// The planes a pane draws: a lone level is one; a world's own floors are its
-// floors; a mission's stack is its levels, each at its offset; the editor
-// (whole_stack false) and a stack of one take the level's own floors.
-TEST_F(RenderEffects, draw_planes_are_the_floors_of_a_world_or_the_levels_of_a_stack)
+// The planes a pane draws: a lone level is one; a mission's stack is its
+// levels, each at its offset; a level of a stack of one is one.
+TEST_F(RenderEffects, draw_planes_are_the_levels_of_a_stack)
 {
     prepare_world();
     RenderSceneGuard scene(view0());
@@ -9888,23 +9875,10 @@ TEST_F(RenderEffects, draw_planes_are_the_floors_of_a_world_or_the_levels_of_a_s
     {
         const DrawPlanes lone(world);
         EXPECT_EQ(1, lone.count());
-        EXPECT_FALSE(lone.is_stack());
         EXPECT_EQ(&world, lone.at(0).world);
         EXPECT_EQ(0, lone.own());
         EXPECT_EQ(&world, &lone.level());
     }
-    world.set_floor_count(3);
-    {
-        const DrawPlanes floors(world);
-        EXPECT_EQ(3, floors.count());
-        EXPECT_FALSE(floors.is_stack());
-        const DrawPlane top = floors.at(2);
-        EXPECT_EQ(&world, top.world);
-        EXPECT_EQ(2, top.floor);
-        EXPECT_EQ(0, top.dx);
-        EXPECT_EQ(0, top.dy);
-    }
-    world.set_floor_count(1);
     const int saved_id = world.id;
     world.id = kStoryLevelId;
     GameWorld* const middle = add_member_level(kStoryLevelId + 1, tile(PIX_GRASS1));
@@ -9920,25 +9894,18 @@ TEST_F(RenderEffects, draw_planes_are_the_floors_of_a_world_or_the_levels_of_a_s
     {
         const DrawPlanes stack(*middle);
         EXPECT_EQ(3, stack.count());
-        EXPECT_TRUE(stack.is_stack());
         EXPECT_EQ(1, stack.own());
         EXPECT_EQ(middle, &stack.level());
         const DrawPlane bottom = stack.at(0);
         EXPECT_EQ(&world, bottom.world);
-        EXPECT_EQ(0, bottom.floor);
         EXPECT_EQ(1, bottom.dx);
         EXPECT_EQ(0, bottom.dy);
         const DrawPlane upper = stack.at(2);
         EXPECT_EQ(top, upper.world);
         EXPECT_EQ(0, upper.dx);
         EXPECT_EQ(-2, upper.dy);
-        const DrawPlanes editor(*middle, false);
-        EXPECT_EQ(1, editor.count());
-        EXPECT_FALSE(editor.is_stack());
-        EXPECT_EQ(middle, editor.at(0).world);
         const DrawPlanes single(*apart);
         EXPECT_EQ(1, single.count());
-        EXPECT_FALSE(single.is_stack());
         EXPECT_EQ(apart, single.at(0).world);
     }
     world.above_link = GameWorld::StackLink{};
@@ -10138,7 +10105,7 @@ TEST_F(RenderEffects, a_held_camera_keeps_the_level_it_showed_last)
 // Two panes on two levels of one stack: the fall tracker runs once a frame
 // for the whole mission, in whichever pane draws first, so a walker falling
 // from one level to the other starts one cue, and only the pane of the level
-// it lands in draws it (fall_cue_draws_only_in_the_view_of_its_landing_floor,
+// it lands in draws it (fall_cue_draws_only_in_the_view_of_its_landing_level,
 // with a pane on each level).
 TEST_F(RenderEffects, two_panes_on_a_stack_track_falls_once_a_frame_and_draw_the_cue_where_it_lands)
 {
@@ -10153,7 +10120,7 @@ TEST_F(RenderEffects, two_panes_on_a_stack_track_falls_once_a_frame_and_draw_the
     viewscreen* const high = scr()->viewob[1].get();
     ASSERT_NE(nullptr, low);
     ASSERT_NE(nullptr, high);
-    Stories s(StoryBuild{StoryShape::Stack}, 2, tile(PIX_GRASS1));
+    Stories s(StoryBuild{}, 2, tile(PIX_GRASS1));
     walker* const below = s.add(0, Order::Living, FAMILY_SOLDIER, 160, 120);
     walker* const above = s.add(1, Order::Living, FAMILY_SOLDIER, 160, 120);
     walker* const faller = s.add(1, Order::Living, FAMILY_SOLDIER, 200, 110);

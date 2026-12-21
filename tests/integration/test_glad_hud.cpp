@@ -5,6 +5,7 @@
 #include <openglad/interface/ability_icons.h>
 #include <openglad/interface/belt_touch.h>
 #include <openglad/gameplay/walker.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/families/classpack_data.h>
 #include <openglad/gameplay/families/family_descriptor.h>
@@ -1399,6 +1400,55 @@ struct HudObListSwap {
     }
 };
 
+// A stack of `count` levels with the session world at the bottom, for the
+// FLR row: the label counts the levels of the stack from the bottom. Going,
+// it drops the mission (its levels and every walker in them) and gives the
+// session world back its own id and no link above; the session world's own
+// objects stay.
+class HudStack
+{
+public:
+    explicit HudStack(int count)
+        : world_(og::runtime::current_session->myscreen_->world())
+        , saved_id_(world_.id)
+    {
+        world_.id = 900;
+        levels_.push_back(&world_);
+        for (int i = 1; i < count; ++i)
+        {
+            auto made = std::make_unique<GameWorld>(1u);
+            made->clear();
+            made->create_new_grid();
+            made->id = 900 + i;
+            GameWorld* const added = og::mission::make_root(world_).add_level(std::move(made));
+            EXPECT_NE(nullptr, added) << "level " << i << " of the stack";
+            if (added == nullptr)
+                return;
+            GameWorld* const below = levels_.back();
+            below->above_link = GameWorld::StackLink{static_cast<short>(added->id), 0, 0};
+            added->below_link = GameWorld::StackLink{static_cast<short>(below->id), 0, 0};
+            levels_.push_back(added);
+        }
+    }
+    ~HudStack()
+    {
+        GameWorld lone(0);
+        og::mission::carry_mission(lone, world_);
+        world_.above_link = GameWorld::StackLink{};
+        world_.id = saved_id_;
+    }
+    HudStack(const HudStack&) = delete;
+    HudStack& operator=(const HudStack&) = delete;
+
+    // Story `place` of the stack (0 is the bottom, the session world).
+    GameWorld& level(int place) { return *levels_.at(static_cast<std::size_t>(place)); }
+
+private:
+    GameWorld& world_;
+    int saved_id_;
+    std::vector<GameWorld*> levels_;
+};
+
 // The frozen-time probes below drive shared display state (the world's freeze
 // counter, one view's HUD prefs, the split-screen view count). Restore it from
 // destructors so a failing ASSERT cannot leak any of it into the next test.
@@ -1969,28 +2019,7 @@ TEST_F(GladHud, way_clear_notice_fires_once_per_level_and_rearms_on_new_level)
 TEST(FloorHudLabel, empty_on_single_floor)
 {
     GameWorld w(0);
-    ASSERT_EQ(1, w.floor_count());
     EXPECT_EQ("", floor_hud_label(w, 0));
-}
-
-TEST(FloorHudLabel, multifloor_is_one_indexed)
-{
-    GameWorld w(0);
-    w.set_floor_count(3);
-    EXPECT_EQ("FLR: 1/3", floor_hud_label(w, 0))
-        << "floor 0 reads as 1/3 (players count from one)";
-    EXPECT_EQ("FLR: 2/3", floor_hud_label(w, 1));
-    EXPECT_EQ("FLR: 3/3", floor_hud_label(w, 2));
-}
-
-TEST(FloorHudLabel, clamps_out_of_range_walker_floor)
-{
-    // Mirror int8 safety: walker_floor is attacker-controllable on a network
-    // mirror, so the label clamps instead of printing garbage.
-    GameWorld w(0);
-    w.set_floor_count(3);
-    EXPECT_EQ("FLR: 1/3", floor_hud_label(w, -5));
-    EXPECT_EQ("FLR: 3/3", floor_hud_label(w, 99));
 }
 
 TEST(FloorHudLabel, tower_single_story_shows_absolute_floor)
@@ -1998,18 +2027,7 @@ TEST(FloorHudLabel, tower_single_story_shows_absolute_floor)
     GameWorld w(0);
     w.type = SCEN_TYPE_TOWER;
     w.id = 723; // Tower floor 23 (id = kTowerGateLevel + N)
-    ASSERT_EQ(1, w.floor_count());
     EXPECT_EQ("FLR: 23", floor_hud_label(w, 0));
-}
-
-TEST(FloorHudLabel, tower_multi_story_combines_floor_and_story)
-{
-    GameWorld w(0);
-    w.type = SCEN_TYPE_TOWER;
-    w.id = 723;
-    w.set_floor_count(3);
-    EXPECT_EQ("F23: 2/3", floor_hud_label(w, 1))
-        << "8 chars for 2-digit floors -- fits the classic 8-glyph box";
 }
 
 TEST(FloorHudLabel, tower_gate_is_unlabeled)
@@ -2019,21 +2037,20 @@ TEST(FloorHudLabel, tower_gate_is_unlabeled)
     GameWorld w(0);
     w.type = SCEN_TYPE_TOWER;
     w.id = og::kTowerGateLevel;
-    ASSERT_EQ(1, w.floor_count());
     EXPECT_EQ("", floor_hud_label(w, 0));
 }
 
 // ---------------------------------------------------------------------------
 // The FLR row in the PREF_FOES box (feature B, SDL surface).
 
-TEST_F(GladHud, score_panel_shows_floor_indicator_on_multifloor)
+TEST_F(GladHud, score_panel_shows_floor_indicator_in_a_stack)
 {
     screen* s = og::runtime::current_session->myscreen_;
     viewscreen* v = s->viewob[0].get();
     ASSERT_TRUE(v != nullptr);
 
     HudObListSwap swap;
-    GameWorld& world = s->world();
+    HudStack stack(3);
 
     auto control = make_player(0);
     ASSERT_TRUE(control != nullptr);
@@ -2042,10 +2059,7 @@ TEST_F(GladHud, score_panel_shows_floor_indicator_on_multifloor)
     controlp->stats()->set_max_hitpoints(100);
     controlp->stats()->set_magicpoints(30);
     controlp->stats()->set_max_magicpoints(80);
-    world.oblist.push_back(std::move(control));
-
-    world.set_floor_count(3);
-    controlp->set_floor(1);
+    stack.level(1).oblist.push_back(std::move(control)); // the middle story
 
     walker* const old_control = v->control;
     const char old_pref_life = v->prefs[PREF_LIFE];
@@ -2062,7 +2076,7 @@ TEST_F(GladHud, score_panel_shows_floor_indicator_on_multifloor)
     s->clearbuffer();
     ASSERT_EQ(1, (int)new_score_panel(s, 1));
     EXPECT_TRUE(trace_contains("hud", "FLR: 2/3"))
-        << "the shared label for floor 1 of 3 reaches the panel";
+        << "the shared label for the middle level of 3 reaches the panel";
 
     // The box grows one row (bottom edge 16 -> 24) and the FLR text renders
     // in the new last row: pixels must appear in the extension band.
@@ -2087,8 +2101,6 @@ TEST_F(GladHud, score_panel_shows_floor_indicator_on_multifloor)
     v->prefs[PREF_SCORE] = old_pref_score;
     v->prefs[PREF_FOES] = old_pref_foes;
     v->prefs[PREF_OVERLAY] = old_pref_overlay;
-    controlp->set_floor(0);
-    world.set_floor_count(1);
 }
 
 TEST_F(GladHud, score_panel_floor_row_absent_single_floor)
@@ -2101,7 +2113,7 @@ TEST_F(GladHud, score_panel_floor_row_absent_single_floor)
 
     HudObListSwap swap;
     GameWorld& world = s->world();
-    ASSERT_EQ(1, world.floor_count()) << "fixture must be single-floor";
+    ASSERT_EQ("", floor_hud_label(world, 0)) << "fixture must be a lone level";
 
     auto control = make_player(0);
     ASSERT_TRUE(control != nullptr);
@@ -2163,7 +2175,7 @@ TEST_F(GladHud, team_row_sits_at_the_pane_top)
 
     HudObListSwap swap;
     GameWorld& world = s->world();
-    ASSERT_EQ(1, world.floor_count()) << "no FLR row: the box keeps its 16px height";
+    ASSERT_EQ("", floor_hud_label(world, 0)) << "no FLR row: the box keeps its 16px height";
 
     auto control = make_player(0);
     ASSERT_NE(nullptr, control);
@@ -2273,7 +2285,7 @@ TEST_F(GladHud, ffa_band_team_row_counts_the_fighter_band_not_team_zero)
 
     HudObListSwap swap;
     GameWorld& world = s->world();
-    ASSERT_EQ(1, world.floor_count()) << "no FLR row: the box keeps its 16px height";
+    ASSERT_EQ("", floor_hud_label(world, 0)) << "no FLR row: the box keeps its 16px height";
 
     constexpr unsigned char kBandTeam =
         static_cast<unsigned char>(kFfaTeamBase + 1);
@@ -2361,8 +2373,8 @@ TEST_F(GladHud, ffa_band_team_row_counts_the_fighter_band_not_team_zero)
 
 TEST_F(GladHud, fps_overlay_clears_extended_foes_counter)
 {
-    // Clone of fps_overlay_clears_foes_counter on a 2-floor fixture: the FLR
-    // row grows the counter box to tm+24, and the dynamically-placed FPS
+    // Clone of fps_overlay_clears_foes_counter on a stack of two levels: the
+    // FLR row grows the counter box to tm+24, and the dynamically-placed FPS
     // overlay must move strictly below the taller box.
     struct ShowFpsGuard {
         ~ShowFpsGuard() { og::runtime::current_session->show_fps_ = false; }
@@ -2373,6 +2385,7 @@ TEST_F(GladHud, fps_overlay_clears_extended_foes_counter)
     ASSERT_TRUE(v != nullptr);
 
     HudObListSwap swap;
+    HudStack stack(2);
     GameWorld& world = s->world();
 
     auto control = make_player(0);
@@ -2383,9 +2396,6 @@ TEST_F(GladHud, fps_overlay_clears_extended_foes_counter)
     controlp->stats()->set_magicpoints(30);
     controlp->stats()->set_max_magicpoints(80);
     world.oblist.push_back(std::move(control));
-
-    world.set_floor_count(2);
-    controlp->set_floor(0);
 
     walker* const old_control = v->control;
     const char old_pref_life = v->prefs[PREF_LIFE];
@@ -2434,7 +2444,6 @@ TEST_F(GladHud, fps_overlay_clears_extended_foes_counter)
     v->prefs[PREF_SCORE] = old_pref_score;
     v->prefs[PREF_FOES] = old_pref_foes;
     v->prefs[PREF_OVERLAY] = old_pref_overlay;
-    world.set_floor_count(1);
 }
 
 
@@ -3115,14 +3124,6 @@ struct LevelTickGuard
     ~LevelTickGuard() { world.set_level_tick_count(saved); }
 };
 
-struct FloorCountGuard
-{
-    GameWorld& world;
-    int saved;
-    explicit FloorCountGuard(GameWorld& w) : world(w), saved(w.floor_count()) {}
-    ~FloorCountGuard() { world.set_floor_count(saved); }
-};
-
 // One viewport mode, undone from a destructor (the ViewResize idiom of
 // tests/integration/test_view_resize.cpp).  The pref and the pane geometry
 // move TOGETHER: score_panel draws inside a ScopedGameplayUiViewLayout, which
@@ -3211,7 +3212,7 @@ TEST_F(GladHud, zz_capture_pending_wave_counter_box)
 
     HudObListSwap swap;
     GameWorld& world = s->world();
-    ASSERT_EQ(1, world.floor_count()) << "no FLR row in this scene";
+    ASSERT_EQ("", floor_hud_label(world, 0)) << "no FLR row in this scene";
     LevelTickGuard tick_guard(world);
     HudPrefRestore restore(v);
     ViewModeGuard view_mode(v, static_cast<char>(PREF_VIEW_FULL));
@@ -3300,7 +3301,7 @@ TEST_F(GladHud, counter_box_drops_labels_in_the_108px_pane)
 
     HudObListSwap swap;
     GameWorld& world = s->world();
-    ASSERT_EQ(1, world.floor_count()) << "no FLR row in this scene";
+    ASSERT_EQ("", floor_hud_label(world, 0)) << "no FLR row in this scene";
     LevelTickGuard tick_guard(world);
     HudPrefRestore restore(v);
     ViewModeGuard view_mode(v, static_cast<char>(PREF_VIEW_3));
@@ -3375,21 +3376,20 @@ TEST_F(GladHud, counter_box_widens_for_a_two_digit_floor_label)
     ASSERT_EQ(0, static_cast<int>(v->mynum)) << "pane 0 of the layout";
 
     HudObListSwap swap;
-    GameWorld& world = s->world();
-    FloorCountGuard floor_guard(world);
+    HudStack stack(12);
     HudPrefRestore restore(v);
     ViewModeGuard view_mode(v, static_cast<char>(PREF_VIEW_FULL));
 
+    // The control stands in story 9 of 12, which reads as floor 10 of 12
+    // (players count from one), with one foe beside it.
+    GameWorld& level = stack.level(9);
     auto control = make_player(0);
     ASSERT_NE(nullptr, control);
     walker* const controlp = control.get();
-    world.oblist.push_back(std::move(control));
+    level.oblist.push_back(std::move(control));
     auto foe = make_living(FAMILY_ORC, 1);
     ASSERT_NE(nullptr, foe);
-    world.oblist.push_back(std::move(foe));
-
-    world.set_floor_count(12);
-    controlp->set_floor(9); // reads as floor 10 of 12 (players count from one)
+    level.oblist.push_back(std::move(foe));
 
     v->control = controlp;
     v->prefs[PREF_LIFE] = PREF_LIFE_OFF;
@@ -3410,7 +3410,7 @@ TEST_F(GladHud, counter_box_widens_for_a_two_digit_floor_label)
     const auto actual = capture_rendered_frame(*s);
 
     EXPECT_TRUE(trace_contains("hud", "floor FLR: 10/12"))
-        << "the shared floor_hud_label for floor 9 of 12";
+        << "the shared floor_hud_label for story 9 of 12";
     EXPECT_FALSE(trace_contains("hud", "next_wave"))
         << "no pending wave: the FLR row is the third row, at tm+18";
 

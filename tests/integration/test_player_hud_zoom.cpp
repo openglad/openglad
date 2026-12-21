@@ -139,7 +139,6 @@ struct ZoomPipelineGuard
         scr()->reapply_world_scale();
         scr()->relayout_views();
         scr()->world().delete_objects();
-        scr()->world().set_floor_count(1);
         scr()->set_active_canvas(CanvasTarget::UI);
     }
 };

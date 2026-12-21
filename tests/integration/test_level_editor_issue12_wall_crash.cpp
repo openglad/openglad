@@ -125,7 +125,6 @@ int place_clerics()
         const int col = i % kMapW;
         const int row = i / kMapW;
         w->setxy(col * GRID_SIZE, row * GRID_SIZE);
-        w->set_floor(0);
         w->set_team_num(1);
         w->stats()->set_level(1);
         w->set_dead(0);
@@ -229,7 +228,7 @@ TEST(Issue12EditorWallCrash, wall_box_on_bottom_row_with_hundreds_of_clerics)
     for (const auto& [gx, gy] : stroke)
     {
         // set_terrain
-        PixieData& g = s->world().grid_for_floor(0);
+        PixieData& g = s->world().grid;
         ASSERT_TRUE(gx >= 0 && gx < g.w && gy >= 0 && gy < g.h);
         g.data[static_cast<std::size_t>(gy * g.w + gx)] =
             static_cast<unsigned char>(PIX_H_WALL1);
@@ -238,7 +237,7 @@ TEST(Issue12EditorWallCrash, wall_box_on_bottom_row_with_hundreds_of_clerics)
         for (int i = gx - 1; i <= gx + 1; ++i)
             for (int j = gy - 1; j <= gy + 1; ++j)
                 if (i >= 0 && i < g.w && j >= 0 && j < g.h)
-                    s->world().smoother_for_floor(0).smooth(i, j);
+                    s->world().mysmoother.smooth(i, j);
 
         myradar.update(&s->level_runtime_data());
 
@@ -254,7 +253,7 @@ TEST(Issue12EditorWallCrash, wall_box_on_bottom_row_with_hundreds_of_clerics)
     // smoothers_in_sync() below.
     {
         smoother probe;
-        probe.set_target(s->world().grid_for_floor(0));
+        probe.set_target(s->world().grid);
         for (const auto& [gx, gy] : stroke)
         {
             EXPECT_EQ(TYPE_WALL, probe.query_genre_x_y(gx, gy))
@@ -339,7 +338,7 @@ TEST(Issue12EditorWallCrash, smoother_follows_the_grid_across_a_map_resize)
 
     // A marker byte written straight into the new grid must be visible through
     // the smoother: a stale view would read the freed 40x60 buffer instead.
-    PixieData& g = w.grid_for_floor(0);
+    PixieData& g = w.grid;
     g.data[static_cast<std::size_t>((kMapH - 1) * g.w + 15)] =
         static_cast<unsigned char>(PIX_CARPET_M);
     EXPECT_EQ(PIX_CARPET_M, w.mysmoother.query_x_y(15, kMapH - 1))
@@ -355,7 +354,7 @@ TEST(Issue12EditorWallCrash, smoother_follows_the_grid_across_a_map_resize)
     // (the reporter's stroke) must land in the new grid, never past it.
     // A lone carpet tile autotiles deterministically (surround 0 ->
     // PIX_CARPET_SMALL_TINY, no RNG), so the write is observable.
-    w.smoother_for_floor(0).smooth(15, kMapH - 1);
+    w.mysmoother.smooth(15, kMapH - 1);
     EXPECT_EQ(PIX_CARPET_SMALL_TINY, static_cast<int>(
         g.data[static_cast<std::size_t>((kMapH - 1) * g.w + 15)]))
         << "smooth() did not write through to the resized grid";
@@ -445,7 +444,7 @@ TEST(Issue12EditorWallCrash, radar_update_resyncs_after_map_shrink)
     ASSERT_EQ(kClerics, place_clerics());
 
     // One terrain-brush stroke on the bottom row, near the middle.
-    PixieData& g = s->world().grid_for_floor(0);
+    PixieData& g = s->world().grid;
     g.data[static_cast<std::size_t>((kMapH - 1) * g.w + 15)] =
         static_cast<unsigned char>(PIX_H_WALL1);
     r.update(&s->level_runtime_data());
@@ -838,7 +837,7 @@ TEST(Issue12EditorWallCrash, editor_event_loop_new_resize_clerics_and_wall_box)
     // live grid" and nothing about the editor smoother's target -- that is
     // smoothers_in_sync()'s job, below.
     smoother probe;
-    probe.set_target(w.grid_for_floor(0));
+    probe.set_target(w.grid);
     const int topx = level->level_visuals().topx;
     const int topy = level->level_visuals().topy;
     const int xloc = og::runtime::current_session->myscreen_->viewob[0]->xloc;
