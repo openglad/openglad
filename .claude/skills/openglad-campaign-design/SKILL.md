@@ -52,6 +52,21 @@ fully deterministic too — scripts/make_glad.py pins order, mtimes, method).
 
 ## Level mechanics that bite
 
+- A place of several storeys is a MISSION of several levels
+  (`docs/multi-level-design.md`), never floors of one level: the entry level
+  keeps the mission's number and links to its interior levels by a stack link
+  (above/below) or by an exit pad that names a level of the same mission.
+  Shipped interior levels are numbered `1000 + 10 * entry + k` (k = 1, 2,
+  ...); a number is free only if no level file of the package has it.
+- A level SLEEPS until one of the company stands in it: no foe moves, no
+  generator musters, no delayed wave counts down. Once awake it stays awake
+  until the mission ends, and a foe travels through awake levels only. So a
+  mission that sends its foes AT the company (a siege, generators that pace a
+  descent) must wake those levels, and every level between them and the
+  entry level, from its own on_load with `og.wake_level(id)`; otherwise
+  nothing ever comes. The pattern is
+  `campaigns/westlands/packs/westlands.fire/lib/sieges.lua`. Measure such a
+  mission again after any change to what it wakes.
 - Exits are Treasure/FAMILY_EXIT objects; the DESTINATION is the exit's stats
   level. Multiple exits = branching (accessible-levels expands exits of
   completed levels). Backtrack exits to predecessors power the withdraw flow.
