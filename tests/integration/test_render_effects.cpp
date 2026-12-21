@@ -10313,3 +10313,83 @@ TEST_F(RenderEffects, the_seat_timer_reads_the_level_that_holds_the_seat)
     vs->prefs[PREF_OVERLAY] = saved_overlay;
     vs->prefs[PREF_SCORE] = saved_score;
 }
+
+// A level nobody has entered shows frozen in the stack (ruling 4), seen from
+// a level that runs. The pane's hero stands in the entry level and holds the
+// look-up key; a foe stands in the level above, which sleeps. The mission
+// runs 30 ticks between frames: the level above takes no turn, its foe does
+// not move and frame after frame looks the same. The control is the same
+// scene with that level woken (a wake asked for, applied at the end of the
+// next tick): its foe walks, and the frames differ. Moving the sleeping
+// foe by hand also changes the frame, so the frames do show it.
+// Break: viewscreen::redraw asking for the wake of each level it draws (the
+// level above wakes at the end of the first tick after a frame); a sleeping
+// level's walkers taking their turn when the mission runs.
+TEST_F(RenderEffects, a_sleeping_level_seen_from_a_level_that_runs_stays_as_it_stands)
+{
+    EffectsCfgGuard guard;
+    all_effects_off();
+    constexpr int kTicksBetweenFrames = 30;
+    const std::vector<StoryFrame> frames = run_stories(
+        StoryBuild{}, 2, tile(PIX_GRASS1),
+        [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& out) {
+            s.fill(1, tile(PIX_COBBLE_1));
+            walker* const hero = s.add(0, Order::Living, FAMILY_SOLDIER, 160, 120);
+            ASSERT_NE(nullptr, hero);
+            hero->set_team_num(0);
+            hero->set_act_type(ACT_CONTROL);
+            walker* const foe = s.add(1, Order::Living, FAMILY_SOLDIER, 200, 100);
+            ASSERT_NE(nullptr, foe);
+            foe->set_team_num(1);
+            foe->set_act_type(ACT_RANDOM);
+            vs->control = hero;
+            GameWorld& entry = s.level(0);
+            GameWorld& above = s.level(1);
+            const auto run = [&entry](int ticks) {
+                for (int i = 0; i < ticks; ++i)
+                    entry.tick();
+            };
+            KeyBindingGuard bind(0, KEY_LOOKUP, KEYCODE_v);
+            SessionKeyStateGuard keystates;
+            keystates.set(SDLK_V, true);
+
+            run(1);
+            ASSERT_FALSE(og::mission::is_awake(above)) << "nobody has entered the level above";
+            for (int step = 0; step < 3; ++step)
+            {
+                out.push_back(story_frame(vs));
+                run(kTicksBetweenFrames);
+            }
+            EXPECT_FALSE(og::mission::is_awake(above)) << "drawing and running wake nothing";
+            EXPECT_EQ(0u, above.level_tick_count()) << "the level above took no turn";
+            EXPECT_EQ(200, foe->xpos()) << "its foe stands where it was put";
+            EXPECT_EQ(100, foe->ypos());
+
+            s.place(foe, 240, 140);
+            out.push_back(story_frame(vs));
+            s.place(foe, 200, 100);
+
+            og::mission::request_wake(above);
+            run(1);
+            ASSERT_TRUE(og::mission::is_awake(above)) << "the control: the level above woken";
+            for (int step = 0; step < 3; ++step)
+            {
+                out.push_back(story_frame(vs));
+                run(kTicksBetweenFrames);
+            }
+            EXPECT_EQ(static_cast<std::uint32_t>(3 * kTicksBetweenFrames), above.level_tick_count())
+                << "awake, the level runs with the mission";
+            EXPECT_FALSE(foe->xpos() == 200 && foe->ypos() == 100) << "its foe walks";
+        });
+    ASSERT_EQ(7u, frames.size());
+    EXPECT_EQ(0, frames[0].camera_floor);
+    EXPECT_TRUE(rects_equal(frames[0].pixels, frames[1].pixels))
+        << "30 ticks later the sleeping level looks the same";
+    EXPECT_TRUE(rects_equal(frames[0].pixels, frames[2].pixels));
+    EXPECT_FALSE(rects_equal(frames[2].pixels, frames[3].pixels))
+        << "the frames show the sleeping level's foe";
+    EXPECT_TRUE(rects_equal(frames[0].pixels, frames[4].pixels))
+        << "woken, the level is drawn as it stood until it runs";
+    EXPECT_FALSE(rects_equal(frames[4].pixels, frames[6].pixels))
+        << "the woken level's foe walks between the frames";
+}

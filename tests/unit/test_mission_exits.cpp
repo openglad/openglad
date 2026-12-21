@@ -37,6 +37,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -1106,6 +1107,132 @@ TEST_F(MissionExits, a_non_flyers_route_goes_round_air_in_a_linked_level)
     EXPECT_GT(root().reach_maps.builds(), 0u) << "the bot's route was read from the maps";
     ASSERT_FALSE(mapped.empty());
     EXPECT_EQ(0, steps_on_air(mapped)) << "the maps keep the bot's route off the air too";
+}
+
+
+// --- What stays behind ---------------------------------------------------------------
+
+// The live teleport markers of `mage` in `level`'s object list.
+std::vector<walker*> markers_of(const GameWorld& level, const walker* mage)
+{
+    std::vector<walker*> out;
+    for (const auto& uptr : level.oblist)
+        if (uptr->query_order() == Order::FX && uptr->family() == FAMILY_MARKER &&
+            !uptr->dead() && (mage == nullptr || uptr->owner() == mage))
+            out.push_back(uptr.get());
+    return out;
+}
+
+// A teleport to a marker left in another level places a fresh marker instead
+// (design 6.4). A mage lays its marker in the entry level and climbs the
+// stair: the marker stays where it was laid, with its owner remembered by
+// number. Up there a teleport finds no marker of the mage's in its own level
+// and blinks inside that level; the marker below keeps its uses. Laying a
+// marker there lays a second one, and the first, in another level, is not
+// the mage's to take away. Back down the stair, the first marker takes its
+// owner up again on the next tick, and a teleport lands the mage on it.
+// Each teleport runs as the game runs it: an unshifted TELEPORT starts the
+// fade-out, and the teleport itself is made when the fade-out ends, in the
+// mage's own turn of the mission's tick, which runs it in the mage's level.
+// Break: walker::teleport looking for the caster's marker in the entry
+// level's list by its remembered owner too (in the level above the mage is
+// set on the spot of the marker below, which spends a use).
+// Break: follow_memory not taking a remembered owner up again (back in the
+// entry level the marker has no owner and the teleport blinks instead).
+TEST_F(MissionExits, a_marker_left_in_another_level_stays_there_and_a_fresh_one_is_laid)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+    paint(upper, 8, 8, PIX_ZSTAIR_DOWN);
+    walker* mage = spawn(root(), 0, 24, 24, Order::Living, FAMILY_MAGE);
+    mage->set_act_type(ACT_CONTROL);
+    mage->stats()->set_level(8); // a bot's marker holds 8 / 4 + 1 = 3 uses
+    mage->stats()->set_max_magicpoints(1000.0f);
+    mage->stats()->set_magicpoints(1000.0f);
+    mage->set_shifter_down(1);
+    const auto lay_marker = [mage](GameWorld& level) {
+        MissionLevelScope in_level(level);
+        mage->set_busy(0.0f);
+        mage->set_current_special(1);
+        std::string reason;
+        EXPECT_TRUE(mage->special(nullptr, &reason)) << "TELEPORT MARKER: " << reason;
+    };
+
+    lay_marker(root());
+    const std::vector<walker*> laid = markers_of(root(), mage);
+    ASSERT_EQ(1u, laid.size());
+    walker* const first = laid.front();
+    const short first_x = first->xpos();
+    const short first_y = first->ypos();
+    ASSERT_EQ(3, first->lifetime());
+
+    put(mage, 8, 8);
+    tick();
+    ASSERT_EQ(&upper, where(mage)) << "the stair took the mage up";
+    EXPECT_EQ(&root(), where(first)) << "the marker stays in the level it was laid in";
+    EXPECT_EQ(nullptr, first->owner()) << "no pointer into another level";
+    EXPECT_EQ(mage->entity_id(), first->remembered_owner_id()) << "the owner is remembered";
+
+    // Where the mage would stand, centred on the first marker.
+    const short on_first_x = static_cast<short>(first_x + first->sizex() / 2 - mage->sizex() / 2);
+    const short on_first_y = static_cast<short>(first_y + first->sizey() / 2 - mage->sizey() / 2);
+    // An unshifted TELEPORT's fade-out (what the cast starts), then ticks
+    // until the fade-out ends and the teleport is made, and on until the
+    // fade-in that follows it ends: true when the teleport was made and the
+    // mage walks again.
+    const auto teleport_in_the_tick = [&]() {
+        mage->set_ani_type(static_cast<char>(ANI_TELE_OUT));
+        mage->set_cycle(0);
+        for (int t = 0; t < 40 && mage->ani_type() == ANI_TELE_OUT; ++t)
+            tick();
+        const bool made = mage->ani_type() == ANI_TELE_IN;
+        for (int t = 0; t < 40 && mage->ani_type() == ANI_TELE_IN; ++t)
+            tick();
+        return made && mage->ani_type() == ANI_WALK;
+    };
+    const short stair_x = mage->xpos();
+    const short stair_y = mage->ypos();
+    ASSERT_TRUE(teleport_in_the_tick()) << "the fade-out ended and the teleport was made";
+    EXPECT_EQ(&upper, where(mage)) << "a blink stays in its level";
+    EXPECT_FALSE(mage->xpos() == stair_x && mage->ypos() == stair_y)
+        << "the random blink found a clear cell";
+    EXPECT_FALSE(mage->xpos() == on_first_x && mage->ypos() == on_first_y)
+        << "the marker in the level below is no destination";
+    EXPECT_EQ(3, first->lifetime()) << "and spends no use";
+    EXPECT_EQ(0, first->dead());
+
+    lay_marker(upper);
+    const std::vector<walker*> above = markers_of(upper, mage);
+    ASSERT_EQ(1u, above.size()) << "a fresh marker in the level above";
+    walker* const second = above.front();
+    EXPECT_NE(first, second);
+    EXPECT_EQ(0, first->dead()) << "the marker below is not taken away";
+    EXPECT_EQ(first_x, first->xpos());
+    EXPECT_EQ(first_y, first->ypos());
+    EXPECT_EQ(&root(), where(first));
+    EXPECT_EQ(1u, markers_of(root(), nullptr).size()) << "two live markers, one in each level";
+    EXPECT_EQ(1u, markers_of(upper, nullptr).size());
+
+    put(mage, 10, 8); // off the stair it arrived on, which rearms it
+    tick(8);
+    ASSERT_EQ(&upper, where(mage));
+    put(mage, 8, 8);
+    tick_until_in(mage, root(), 8);
+    ASSERT_EQ(&root(), where(mage)) << "the stair took the mage down";
+    EXPECT_EQ(nullptr, first->owner()) << "taken up on the next tick, not in the move";
+    tick();
+    EXPECT_EQ(mage, first->owner()) << "the first marker takes its owner up again";
+    EXPECT_EQ(0u, first->remembered_owner_id());
+
+    ASSERT_TRUE(teleport_in_the_tick()) << "the fade-out ended and the teleport was made";
+    EXPECT_EQ(&root(), where(mage));
+    EXPECT_EQ(on_first_x, mage->xpos()) << "the teleport lands the mage on its first marker";
+    EXPECT_EQ(on_first_y, mage->ypos());
+    EXPECT_EQ(2, first->lifetime()) << "the trip spends one use";
+    EXPECT_EQ(0, second->dead()) << "the marker above stays where it was laid";
+    EXPECT_EQ(&upper, where(second));
 }
 
 }  // namespace

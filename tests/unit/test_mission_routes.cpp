@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -1231,6 +1232,76 @@ TEST_F(MissionRoutes, the_free_exit_bit_of_the_entry_level_holds_on_a_pad_out_of
         EXPECT_TRUE(out->eat_me(hero));
     }
     EXPECT_EQ(1, exit_prompts()) << "the entry level's free exit holds in every level";
+}
+
+
+// --- What stays behind ---------------------------------------------------------------
+
+// Teleporter pads pair inside their own level (design 6.4). The entry level
+// and an interior level each hold two teleporters of channel 3, and each one
+// of channel 5. A hero stepping on a teleporter of channel 3 in the interior
+// level lands on the other pad of that channel in that level; one stepping
+// on the interior level's pad of channel 5, which has no partner there, goes
+// nowhere, though the entry level has a pad of channel 5. (A pad's search
+// runs on from itself to the end of its level's list and then from the top:
+// the hero steps on the interior level's last pad of channel 3, so a search
+// that ran on into the entry level's list would find a pad there first.)
+// Each step is taken as the game takes it: each hero, centred on its pad,
+// walks one step in its own turn of the mission's tick, which runs it in the
+// interior level, and the step's probe touches the pad. A third level holds
+// a foe and keeps the mission open.
+// Break: treasure::find_teleport_target searching the pads of every level of
+// the mission, in level order.
+TEST_F(MissionRoutes, teleporter_pads_pair_inside_their_own_level)
+{
+    GameWorld& inner = add_level(2);
+    GameWorld& held = add_level(3);
+    spawn(held, 1, 300, 300);
+    const auto teleporter = [](GameWorld& level, short x, short y, short channel) {
+        MissionLevelScope in_level(level);
+        walker* t = level.add_fx_ob(Order::Treasure, FAMILY_TELEPORTER);
+        EXPECT_NE(nullptr, t);
+        t->setxy(x, y);
+        t->stats()->set_level(channel);
+        return t;
+    };
+    teleporter(root(), 96, 96, 3);
+    teleporter(root(), 480, 640, 3);
+    teleporter(root(), 200, 720, 5);
+    walker* const partner = teleporter(inner, 320, 320, 3);
+    walker* const stepped_on = teleporter(inner, 112, 112, 3);
+    walker* const lone = teleporter(inner, 512, 160, 5);
+
+    walker* const traveller = hero_on(inner, *stepped_on);
+    walker* const stranded = hero_on(inner, *lone);
+    const auto at = [](const walker& w) {
+        return std::make_pair(static_cast<int>(w.xpos()), static_cast<int>(w.ypos()));
+    };
+    const auto stranded_from = at(*stranded);
+    tick();
+    ASSERT_TRUE(og::mission::is_awake(inner)) << "the heroes woke their level";
+    ASSERT_EQ(0, root().level_done) << "a foe lives in the third level";
+    EXPECT_EQ(centred_on(*stepped_on), at(*traveller)) << "nobody stepped while the level slept";
+
+    traveller->stats()->add_command(COMMAND_WALK, 1, 1, 0);
+    stranded->stats()->add_command(COMMAND_WALK, 1, 1, 0);
+    tick();
+
+    EXPECT_EQ(&inner, og::mission::level_of(*traveller));
+    const auto [partner_x, partner_y] = centred_on(*partner);
+    EXPECT_EQ(partner_y, at(*traveller).second)
+        << "the other pad of channel 3 in the hero's own level";
+    EXPECT_LT(std::abs(at(*traveller).first - partner_x), GRID_SIZE)
+        << "on that pad, a step at most to the right of its centre";
+    EXPECT_EQ(partner, stepped_on->leader()) << "the pad remembers its partner";
+
+    EXPECT_EQ(&inner, og::mission::level_of(*stranded));
+    EXPECT_EQ(stranded_from.second, at(*stranded).second)
+        << "no partner of channel 5 in its level: the hero goes nowhere";
+    EXPECT_LT(std::abs(at(*stranded).first - stranded_from.first), GRID_SIZE)
+        << "it took its step and no more";
+    EXPECT_EQ(nullptr, lone->leader());
+    EXPECT_EQ(20, stranded->skip_exit()) << "the pad took the step";
 }
 
 }  // namespace

@@ -566,6 +566,7 @@ void Mission::tick(og::sim::SimEventLog& events)
         // rule: A sleeping level takes no turn: nothing in it acts, its tick count stays, its
         //   on-load does not run.
         // tests: Mission.a_sleeping_level_takes_no_turn_until_a_hero_arrives
+        // tests: RenderEffects.a_sleeping_level_seen_from_a_level_that_runs_stays_as_it_stands
         if (!awake(index))
             continue;
         GameWorld& level = *level_at(index);

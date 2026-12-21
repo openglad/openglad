@@ -40,6 +40,7 @@
 #include <openglad/resources/level_data_hooks.h>
 #include <openglad/resources/level_file_io.h>
 #include <openglad/resources/level_selection.h>
+#include <openglad/resources/og_file.h>
 #include <openglad/resources/physfs_api.h>
 #include <openglad/resources/save_data.h>
 #include <openglad/server/match_stage.h>
@@ -55,9 +56,11 @@
 #include <iterator>
 #include <limits>
 #include <list>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -1400,12 +1403,14 @@ TEST_F(MissionFiles, a_keyframe_of_a_loaded_mission_makes_another_machines_loade
 // transport header's 16-bit length must hold its compressed payload, which
 // now carries a level byte per walker and a tail per interior level. Each
 // campaign's playable levels are loaded as play loads them, as missions, and
-// each mission's keyframe is written as a message; the missions of several
-// levels the campaigns ship (the Concept campaign's five) are among them.
-// The largest message is printed.
+// each mission's keyframe is written as a message. All 144 playable levels
+// are measured, each from its campaign's package, and the 23 missions of
+// several levels among them (Westlands 13, The Long Season 4, Concept 5,
+// Imaginations 1) are measured whole. The largest message is printed.
 // Break: one loaded mission given walkers past what a message holds; the
-// loader leaving an entry level's interior levels unloaded (no mission of
-// several levels is measured).
+// loader leaving an entry level's interior levels unloaded (the missions of
+// several levels are measured as lone levels); a campaign's levels taken
+// from somewhere other than its package (they are not measured).
 TEST_F(MissionFiles, every_shipped_missions_first_keyframe_fits_one_snapshot_message)
 {
     og::test::ScopedCampaignMountState mount_restore;
@@ -1413,6 +1418,22 @@ TEST_F(MissionFiles, every_shipped_missions_first_keyframe_fits_one_snapshot_mes
     restore_default_campaigns();
     constexpr std::size_t kLargestMessage =
         og::sim::kTransportHeaderSize + std::numeric_limits<std::uint16_t>::max();
+    // Each campaign's playable levels and the missions of several levels
+    // among them: counted from the headers of campaigns/<name>/scen/*.fss (a
+    // level whose type byte has the interior bit 0x80 is not playable; an
+    // entry level with a stack link or a pad to an interior level starts a
+    // mission of several levels) and read off a run of this test. The
+    // Concept campaign is installed for the tests (the builtin-dev campaigns
+    // are restored).
+    const std::map<std::string, std::pair<int, int>> kShipped = {
+        {"concept", {6, 5}},      {"gladiator", {37, 0}}, {"imaginations", {3, 1}},
+        {"longseason", {19, 4}},  {"modes", {40, 0}},     {"tower", {1, 0}},
+        {"tryxian", {13, 0}},     {"westlands", {25, 13}},
+    };
+    // The suite's own level files, written into the user directory, have
+    // numbers from here up; no campaign ships one.
+    constexpr int kFirstScratchLevel = 9000;
+    std::map<std::string, std::pair<int, int>> measured;
     int missions = 0;
     int of_several_levels = 0;
     std::size_t largest = 0;
@@ -1421,15 +1442,21 @@ TEST_F(MissionFiles, every_shipped_missions_first_keyframe_fits_one_snapshot_mes
     {
         ASSERT_EQ(CampaignPackageIoError::None, mount_campaign_package_with_error(campaign))
             << campaign;
+        std::pair<int, int>& counted = measured[campaign];
         for (const int id : list_levels_v())
         {
-            // A shipped level comes from the campaign's package; one written
-            // to the user directory (by a player, or by the tests before this
-            // one) is not shipped.
+            // A shipped level comes from the campaign's package. A file the
+            // tests wrote is not shipped; any other level from elsewhere is
+            // one the package should have provided, and is not measured.
             const std::filesystem::path source =
                 og::io::physfs_real_dir(std::format("scen/scen{}.fss", id));
             if (source.filename() != campaign + ".glad")
+            {
+                EXPECT_GE(id, kFirstScratchLevel)
+                    << campaign << " level " << id << " comes from " << source.string()
+                    << ", not from " << campaign << ".glad";
                 continue;
+            }
             SCOPED_TRACE(std::format("{} level {}", campaign, id));
             LoadedMission mission(id);
             ASSERT_TRUE(mission.loaded);
@@ -1446,14 +1473,134 @@ TEST_F(MissionFiles, every_shipped_missions_first_keyframe_fits_one_snapshot_mes
                                            og::mission::level_count(root));
             }
             ++missions;
+            ++counted.first;
             if (og::mission::level_count(root) > 1)
+            {
                 ++of_several_levels;
+                ++counted.second;
+            }
         }
     }
-    EXPECT_GT(missions, 100) << "every campaign's levels were measured";
-    EXPECT_GT(of_several_levels, 0) << "and the missions of several levels among them";
+    EXPECT_EQ(kShipped, measured)
+        << "each campaign's playable levels and missions of several levels";
+    EXPECT_EQ(144, missions) << "every shipped playable level was measured";
+    EXPECT_EQ(23, of_several_levels) << "every mission of several levels, whole";
     RecordProperty("largest_first_keyframe_bytes", static_cast<int>(largest));
     std::printf("largest first keyframe: %zu bytes of %zu, %s; %d missions of several levels "
                 "among %d\n",
                 largest, kLargestMessage, largest_name.c_str(), of_several_levels, missions);
+}
+
+// Every level file of the two hand-made campaigns, gladiator (37 files) and
+// tryxian (13 files), both with files of versions 9 and 11 (gladiator 3 and
+// 34, tryxian 5 and 8, by byte 3 of campaigns/<name>/scen/*.fss), saves to
+// the bytes it shipped with: loaded as the editor loads a level and saved
+// again under a scratch number, each comes out byte for byte as shipped
+// (design 15: every single-level file's saved bytes stay as they were), the
+// grid image it writes holds the shipped grid's tiles, and the decor plane
+// it writes holds the shipped plane's cells. Every version-11 file ships a
+// decor plane, "<grid>_d0.png" in the campaign's pix (gladiator 34, tryxian
+// 8); the level file holds only a byte that says the plane is there, so a
+// plane resaved with its cells moved leaves the level file's bytes as they
+// were. (The images themselves differ in bytes: these campaigns' grids and
+// planes were not encoded by the writer, and a run shows all 50 grids
+// differ.) The generated campaigns are written by the level writer through
+// their generators, and the regeneration drift check holds them to its
+// bytes.
+// Break: the level writer writing another version-9 filler for a level whose
+// type lets the player exit at will (gladiator 36, tryxian 111 and 113).
+// Break: the loader moving each cell of a decor plane one cell along.
+TEST_F(MissionFiles, every_level_of_the_hand_made_campaigns_saves_to_the_bytes_it_shipped_with)
+{
+    og::test::ScopedCampaignMountState mount_restore;
+    og::test::ScopedPackStoreState pack_store_restore;
+    restore_default_campaigns();
+    const std::map<std::string, int> kFiles = {{"gladiator", 37}, {"tryxian", 13}};
+    const std::map<std::string, int> kDecorPlanes = {{"gladiator", 34}, {"tryxian", 8}};
+    constexpr int kFirstScratchLevel = 9541;
+    std::map<std::string, int> resaved;
+    std::map<std::string, int> decor_planes;
+    int scratch = kFirstScratchLevel;
+    for (const auto& [campaign, files] : kFiles)
+    {
+        ASSERT_EQ(CampaignPackageIoError::None, mount_campaign_package_with_error(campaign))
+            << campaign;
+        int& count = resaved[campaign];
+        int& with_decor = decor_planes[campaign];
+        for (const int id : list_all_level_numbers())
+        {
+            const std::string file = std::format("scen{}.fss", id);
+            const std::filesystem::path source = og::io::physfs_real_dir("scen/" + file);
+            if (source.filename() != campaign + ".glad")
+            {
+                // A file another test wrote into the user directory.
+                EXPECT_GE(id, 9000) << campaign << " " << file << " comes from "
+                                    << source.string();
+                continue;
+            }
+            SCOPED_TRACE(std::format("{} level {}", campaign, id));
+            ++count;
+            const std::vector<std::uint8_t> shipped =
+                og::resources::read_file(("scen/" + file).c_str());
+            ASSERT_GT(shipped.size(), 3u);
+
+            TestGameWorld tw(id);
+            LevelFileMetadata metadata;
+            ASSERT_TRUE(og::data::load_level(file, tw.world(), metadata));
+            const std::string grid_png = metadata.grid_file + ".png";
+            const PixieData shipped_grid = read_pixie_file(grid_png.c_str());
+            ASSERT_TRUE(shipped_grid.valid()) << grid_png;
+            // The decor plane, when the campaign's package ships one.
+            const std::string decor_png = metadata.grid_file + "_d0.png";
+            const bool ships_decor = og::resources::exists(("pix/" + decor_png).c_str());
+            PixieData shipped_decor;
+            if (ships_decor)
+            {
+                ++with_decor;
+                EXPECT_EQ(campaign + ".glad",
+                          std::filesystem::path(og::io::physfs_real_dir("pix/" + decor_png))
+                              .filename()
+                              .string())
+                    << decor_png << " comes from the campaign's package";
+                shipped_decor = read_pixie_file(decor_png.c_str());
+                ASSERT_TRUE(shipped_decor.valid()) << decor_png;
+            }
+            const std::string again = std::format("scen{}.fss", scratch++);
+            const bool saved = og::data::save_level(tw.world(), again, metadata);
+            const std::vector<std::uint8_t> written = saved_bytes(again);
+            const PixieData written_grid =
+                read_pixie_file(("temp/pix/" + grid_png).c_str());
+            const std::string written_decor_path = "temp/pix/" + decor_png;
+            const bool writes_decor = og::resources::exists(written_decor_path.c_str());
+            const PixieData written_decor =
+                writes_decor ? read_pixie_file(written_decor_path.c_str()) : PixieData{};
+            std::error_code ec;
+            std::filesystem::remove(std::filesystem::path(get_user_path()) / saved_path(again), ec);
+            remove_saved_grids(metadata.grid_file);
+            ASSERT_TRUE(saved);
+            EXPECT_EQ(shipped, written) << "the writer's bytes differ from the shipped file's";
+            ASSERT_TRUE(written_grid.valid()) << grid_png;
+            ASSERT_EQ(shipped_grid.w, written_grid.w) << grid_png;
+            ASSERT_EQ(shipped_grid.h, written_grid.h) << grid_png;
+            const std::size_t cells = static_cast<std::size_t>(shipped_grid.w) * shipped_grid.h;
+            EXPECT_TRUE(std::equal(shipped_grid.data.get(), shipped_grid.data.get() + cells,
+                                   written_grid.data.get()))
+                << "the grid's tiles differ: " << grid_png;
+            ASSERT_EQ(ships_decor, writes_decor)
+                << "the writer writes a decor plane exactly when the level shipped one";
+            if (!ships_decor)
+                continue;
+            ASSERT_TRUE(written_decor.valid()) << decor_png;
+            ASSERT_EQ(shipped_decor.w, written_decor.w) << decor_png;
+            ASSERT_EQ(shipped_decor.h, written_decor.h) << decor_png;
+            const std::size_t decor_cells =
+                static_cast<std::size_t>(shipped_decor.w) * shipped_decor.h;
+            EXPECT_TRUE(std::equal(shipped_decor.data.get(),
+                                   shipped_decor.data.get() + decor_cells,
+                                   written_decor.data.get()))
+                << "the decor plane's cells differ: " << decor_png;
+        }
+    }
+    EXPECT_EQ(kFiles, resaved) << "every file of both campaigns was resaved";
+    EXPECT_EQ(kDecorPlanes, decor_planes) << "every decor plane of both campaigns was resaved";
 }

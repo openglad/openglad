@@ -279,12 +279,14 @@ void follow_memory(GameWorld& level, walker& w)
     }
     // rule: (the same rule for a remembered owner)
     // tests: MissionRoutes.a_summoned_creature_follows_its_owner_into_another_level
+    // tests: MissionExits.a_marker_left_in_another_level_stays_there_and_a_fresh_one_is_laid
     if (w.remembered_owner_id() != 0)
     {
         walker* const owner = find_by_id(level, w.remembered_owner_id());
         // rule: (the same rule: the dead and the gone are forgotten, the near taken up)
         // tests: MissionRoutes.a_summoned_creature_follows_its_owner_into_another_level
         // tests: MissionRoutes.the_memory_is_dropped_when_the_leader_dies_or_leaves_the_mission
+        // tests: MissionExits.a_marker_left_in_another_level_stays_there_and_a_fresh_one_is_laid
         if (owner == nullptr || owner->dead())
             w.set_remembered_owner_id(0);
         else if (owner->owning_world() == &level)

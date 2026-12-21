@@ -40,14 +40,55 @@ void capture_prompt_if_requested()
     std::fclose(output);
 }
 
+// The blocking prompt clears its keys, its typed text and its pointer's
+// press on entry and only then opens its text input, so a key or a click
+// sent before that is thrown away and the prompt waits for ever. Each
+// injector below first waits for the prompt's text input to open (the
+// prompt's own oracle: the menu engine does not host it, so there is no
+// frame to settle on), at most 5 s.
+bool wait_for_open_prompt()
+{
+    const Uint64 deadline = SDL_GetTicks() + 5000;
+    while (!og::input_native::text_input_is_active() && SDL_GetTicks() < deadline)
+        SDL_Delay(5);
+    return og::input_native::text_input_is_active();
+}
+
+// Presses the left button at window point (x, y) until the prompt closes, at
+// most 5 s, sending the press again each 300 ms the prompt stays open. If it
+// never closes, Escape closes it, so the test fails on the value it returns
+// instead of hanging. 0 when a press closed it.
+int press_until_closed(float x, float y)
+{
+    const Uint64 deadline = SDL_GetTicks() + 5000;
+    while (og::input_native::text_input_is_active() && SDL_GetTicks() < deadline)
+    {
+        SDL_Event ev{};
+        ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        ev.button.button = SDL_BUTTON_LEFT;
+        ev.button.x = x;
+        ev.button.y = y;
+        SDL_PushEvent(&ev);
+        const Uint64 poll_until = SDL_GetTicks() + 300;
+        while (og::input_native::text_input_is_active() && SDL_GetTicks() < poll_until)
+            SDL_Delay(5);
+    }
+    if (!og::input_native::text_input_is_active())
+        return 0;
+    inject_key_press(SDLK_ESCAPE, 10);
+    return 1;
+}
+
 static int injector_thread_backspace_text_and_return(void* data)
 {
     og::runtime::ensure_thread_session();
     (void)data;
-    SDL_Delay(50);
+    if (!wait_for_open_prompt())
+        return 1;
 
     // Force "first key is backspace" branch (has_typed=0, current_length>0 when begin is non-empty),
-    // then type a few characters and commit with Return.
+    // then type a few characters and commit with Return. The prompt takes
+    // one queued event per wait, in order.
     SDL_Event ev{};
     ev.type = SDL_EVENT_KEY_DOWN;
     ev.key.key = SDLK_BACKSPACE;
@@ -74,7 +115,8 @@ static int injector_thread_escape(void* data)
 {
     og::runtime::ensure_thread_session();
     (void)data;
-    SDL_Delay(50);
+    if (!wait_for_open_prompt())
+        return 1;
     SDL_Event ev{};
     ev.type = SDL_EVENT_KEY_DOWN;
     ev.key.key = SDLK_ESCAPE;
@@ -86,33 +128,23 @@ static int injector_thread_accept_click(void* data)
 {
     og::runtime::ensure_thread_session();
     (void)data;
-    SDL_Delay(50);
+    if (!wait_for_open_prompt())
+        return 1;
     capture_prompt_if_requested();
-    SDL_Event ev{};
-    ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-    ev.button.button = SDL_BUTTON_LEFT;
     // prompt_for_string's production grid places ACCEPT at x=151..232,
     // y=74..88 in the shared prompt footer.
     // The dummy test window is 640x400 while the prompt canvas is 320x200.
-    ev.button.x = 382.0f;
-    ev.button.y = 162.0f;
-    SDL_PushEvent(&ev);
-    return 0;
+    return press_until_closed(382.0f, 162.0f);
 }
 
 static int injector_thread_cancel_click(void* data)
 {
     og::runtime::ensure_thread_session();
     (void)data;
-    SDL_Delay(50);
-    SDL_Event ev{};
-    ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-    ev.button.button = SDL_BUTTON_LEFT;
+    if (!wait_for_open_prompt())
+        return 1;
     // CANCEL is x=58..139 beside ACCEPT in the production prompt.
-    ev.button.x = 196.0f;
-    ev.button.y = 162.0f;
-    SDL_PushEvent(&ev);
-    return 0;
+    return press_until_closed(196.0f, 162.0f);
 }
 
 struct PromptCursorInjector
@@ -540,6 +572,7 @@ TEST(TextInputExValue, text_input_string_ex_value_accepts_backspace_then_text_an
     int code = 0;
     if (th)
         SDL_WaitThread(th, &code);
+    EXPECT_EQ(0, code) << "the injector's input reached the open prompt";
 
     ASSERT_TRUE(v.has_value()) << "input_string_ex_value should return a value";
     if (v.has_value())
@@ -560,6 +593,7 @@ TEST(TextInputExValue, text_input_string_ex_value_escape_returns_nullopt)
     int code = 0;
     if (th)
         SDL_WaitThread(th, &code);
+    EXPECT_EQ(0, code) << "the injector's input reached the open prompt";
 
     ASSERT_TRUE(!v.has_value()) << "escape should cancel and return nullopt";
 }
@@ -578,6 +612,7 @@ TEST(TextInputExValue, text_input_string_ex_value_accept_button_returns_value)
     int code = 0;
     if (th)
         SDL_WaitThread(th, &code);
+    EXPECT_EQ(0, code) << "the injector's input reached the open prompt";
 
     ASSERT_TRUE(v.has_value())
         << "the on-canvas ACCEPT affordance should commit the value";
@@ -599,6 +634,7 @@ TEST(TextInputExValue, text_input_string_ex_value_cancel_button_returns_nullopt)
     int code = 0;
     if (th)
         SDL_WaitThread(th, &code);
+    EXPECT_EQ(0, code) << "the injector's input reached the open prompt";
 
     ASSERT_FALSE(v.has_value())
         << "the on-canvas CANCEL affordance should preserve cancellation";
