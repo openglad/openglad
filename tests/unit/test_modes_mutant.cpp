@@ -823,20 +823,17 @@ TEST_F(ModesMutant, a_mutant_crowned_in_another_level_of_the_mission_reigns_and_
     walker* killer =
         rig.fx.spawn_hero_in(*second, FAMILY_SOLDIER, 0, 64, 64, 5, ACT_RANDOM);
     walker* victim = rig.fx.spawn_hero_in(*second, FAMILY_ORC, 1, 80, 64, 6);
+    // A seated bot queues no order of its own (an idle walk is one no
+    // director order preempts), so whatever stands at the front of its
+    // queue is the director's.
     walker* hunter =
-        rig.fx.spawn_hero_in(*second, FAMILY_SOLDIER, 2, 576, 896, 7, ACT_RANDOM);
-    // The hunter's sparring partner: a foe it can see beside it, so it never
-    // wanders on a walk order (which no director order preempts) while the
-    // Mutant is invisible.
-    walker* sparring = rig.fx.spawn_hero_in(*second, FAMILY_ORC, 3, 608, 896, 8);
+        rig.fx.spawn_hero_in(*second, FAMILY_SOLDIER, 2, 576, 896, 7, ACT_SIT);
     ASSERT_NE(nullptr, killer);
     ASSERT_NE(nullptr, victim);
     ASSERT_NE(nullptr, hunter);
-    ASSERT_NE(nullptr, sparring);
     victim->set_damage(0.0f);
     victim->stats()->set_hitpoints(1.0f);
     hunter->set_damage(0.0f);
-    sparring->set_damage(0.0f);
     rig.fx.tick(1);
     ASSERT_TRUE(rig.active());
     ASSERT_NE(-1, rig.slot_of(killer)) << "the heroes in the second level join the band";
@@ -865,6 +862,7 @@ TEST_F(ModesMutant, a_mutant_crowned_in_another_level_of_the_mission_reigns_and_
         << "the beacon follows the Mutant into the second level";
 
     // The hunter of the second level is sent after it.
+    hunter->set_foe(nullptr);
     align_before_cadence(rig.fx.world());
     rig.fx.tick(1);
     EXPECT_EQ(killer->entity_id(), hunter->foe_id());
