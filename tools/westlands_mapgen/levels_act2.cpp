@@ -828,6 +828,10 @@ void build_lost_delve(const LevelDataHooks& hooks)
     // The catacomb dead: three wanderers below, two posted lights, and the
     // four guards that stand vigil over the bones (posted, so the catacomb
     // holds its dead instead of marching them up).
+    // NO generators: the delve is a FINITE set-piece (the second harness
+    // pass showed a BONES stream grinding the sheltered Bearer down by
+    // single-file attrition long after the brawl was decided — an endless
+    // dead trickle and a SAVE_ALL cargo cannot share a kill-all level).
     // (The four guards were dormant until tick 900 and are posted from the
     // start since 2026-12-21. The catacomb is a level of its own now: it
     // sleeps until the crew comes down, and a dormant foe wakes on its own
@@ -835,19 +839,20 @@ void build_lost_delve(const LevelDataHooks& hooks)
     // arrival, the same however slow the crew had been above, one of them
     // beside the deep road's door while the kill-all waited on them. Crews
     // come down after tick 900, and posted from the start the four stand
-    // where such a crew met them when the two storeys were one map.)
-    // NO generators: the delve is a FINITE set-piece (the second harness
-    // pass showed a BONES stream grinding the sheltered Bearer down by
-    // single-file attrition long after the brawl was decided — an endless
-    // dead trickle and a SAVE_ALL cargo cannot share a kill-all level).
+    // where such a crew met them when the two storeys were one map. On the
+    // stand-in crew of eight at curve 6, forty seeds, survivors at tick 600
+    // and damage taken by then: as one map 0.85 and 2,702, with the four
+    // dormant 0.825 and 2,711, posted 0.825 and 2,711, the survivors seed
+    // for seed as with the four dormant. The westlands.fire README, Sieges,
+    // has the measure.)
     static constexpr int catacomb_skels[3][2] = {{23, 24}, {31, 30}, {36, 40}};
     for (const auto& p : catacomb_skels)
         place_living(w, FAMILY_SKELETON, 2, 0, p[0], p[1], 5);
     place_living(w, FAMILY_GHOST, 2, 0, 37, 23, 6, true); // the ember pool
     place_living(w, FAMILY_GHOST, 2, 0, 28, 34, 6, true); // the neck
-    static constexpr int dead_stir[4][2] = {{22, 28}, {30, 24},
-                                            {24, 44}, {33, 36}};
-    for (const auto& p : dead_stir)
+    static constexpr int catacomb_guards[4][2] = {{22, 28}, {30, 24},
+                                                  {24, 44}, {33, 36}};
+    for (const auto& p : catacomb_guards)
         place_living(w, FAMILY_GHOST, 2, 0, p[0], p[1], 6, true);
 
     // The point of the level: five hoards, checkerboard gold/silver (cells
