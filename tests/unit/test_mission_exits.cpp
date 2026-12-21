@@ -1179,13 +1179,18 @@ TEST_F(MissionExits, a_marker_left_in_another_level_stays_there_and_a_fresh_one_
     const short on_first_x = static_cast<short>(first_x + first->sizex() / 2 - mage->sizex() / 2);
     const short on_first_y = static_cast<short>(first_y + first->sizey() / 2 - mage->sizey() / 2);
     // An unshifted TELEPORT's fade-out (what the cast starts), then ticks
-    // until the fade-out ends and the teleport is made: true when it was.
+    // until the fade-out ends and the teleport is made, and on until the
+    // fade-in that follows it ends: true when the teleport was made and the
+    // mage walks again.
     const auto teleport_in_the_tick = [&]() {
         mage->set_ani_type(static_cast<char>(ANI_TELE_OUT));
         mage->set_cycle(0);
         for (int t = 0; t < 40 && mage->ani_type() == ANI_TELE_OUT; ++t)
             tick();
-        return mage->ani_type() == ANI_TELE_IN;
+        const bool made = mage->ani_type() == ANI_TELE_IN;
+        for (int t = 0; t < 40 && mage->ani_type() == ANI_TELE_IN; ++t)
+            tick();
+        return made && mage->ani_type() == ANI_WALK;
     };
     const short stair_x = mage->xpos();
     const short stair_y = mage->ypos();
