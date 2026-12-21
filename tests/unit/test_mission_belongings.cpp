@@ -219,6 +219,7 @@ protected:
         Cast c;
         walker::SpecialFailure why = walker::SpecialFailure::None;
         c.ok = w->special(&why, &c.reason);
+        w->set_shifter_down(0);
         return c;
     }
 
@@ -1146,13 +1147,21 @@ TEST_F(MissionBelongings, a_follower_that_rejoins_its_leader_in_a_level_with_no_
     pad(root(), 120, 120, 2);
     pad(other, 200, 200, 1);
     walker* leader = hero(root(), FAMILY_SOLDIER, 0, 0, 4, 0.0f);
-    leader->setxy(120, 120);
+    leader->setxy(96, 120);
     seat(leader);
     walker* fighter = body(root(), FAMILY_SOLDIER, 0, 20, 20, 4, 0.0f, ACT_RANDOM);
 
     step({InputAction::Yell});
-    ASSERT_EQ(&other, where(leader)) << "he took the pad in the tick he yelled";
+    ASSERT_EQ(leader, fighter->leader()) << "the Yell gathers it";
+    ASSERT_TRUE(tick_until(
+        [&] {
+            step({InputAction::MoveRight});
+            return where(leader) == &other;
+        },
+        20))
+        << "he walks onto the pad";
     EXPECT_EQ(leader->entity_id(), fighter->remembered_leader_id());
+    EXPECT_TRUE(fighter->remembered_follow()) << "it was following when he left";
 
     ASSERT_TRUE(tick_until([&] { return fighter->leader() == leader; }, 1500))
         << "it walks after him and takes him up again";
