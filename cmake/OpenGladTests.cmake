@@ -15,6 +15,7 @@ add_library(og_test_support STATIC
     ${CMAKE_SOURCE_DIR}/tests/coverage_internal/company_clock_observers.cpp
     ${CMAKE_SOURCE_DIR}/tests/coverage_internal/game_client_observers.cpp
     ${CMAKE_SOURCE_DIR}/tests/coverage_internal/game_context_observers.cpp
+    ${CMAKE_SOURCE_DIR}/tests/coverage_internal/game_world_observers.cpp
     ${CMAKE_SOURCE_DIR}/tests/coverage_internal/sim_random_observers.cpp
     ${CMAKE_SOURCE_DIR}/tests/coverage_internal/walker_observers.cpp
 )

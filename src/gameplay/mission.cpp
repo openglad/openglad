@@ -715,11 +715,33 @@ void request_wake(GameWorld& level) noexcept
 
 walker* find_by_id(GameWorld& world, std::uint32_t entity_id)
 {
-    // plumbing: every level in index order; the first that knows the id answers
-    for (int index = 0; index < level_count(world); ++index)
+    const int count = level_count(world);
+    // plumbing: a lone world keeps the path it had before missions, its own find_by_id (the probe
+    //   below would answer the same, with the same rebuilds)
+    if (count == 1)
+        return world.find_by_id(entity_id);
+    // rule: In a mission of several levels every level's index is asked first, in index order, and
+    //   a level that does not hold the id costs one probe and no rebuild; the first level that
+    //   holds it answers.
+    // tests: Mission.a_lookup_across_a_mission_rebuilds_no_index_for_an_id_its_last_level_holds
+    // tests: Mission.a_lookup_across_a_mission_takes_no_stale_entry_and_heals_it_as_before
+    for (int index = 0; index < count; ++index)
+    {
+        walker* found = level_at(world, index)->find_in_index(entity_id);
+        // rule: (the same rule: the first level that holds the id answers)
+        // tests: Mission.a_lookup_across_a_mission_rebuilds_no_index_for_an_id_its_last_level_holds
+        if (found != nullptr)
+            return found;
+    }
+    // rule: Only when no level's index holds the id is every level asked through its self-healing
+    //   find_by_id, in index order, as a lookup always was: an index that lost an entity it holds
+    //   is rebuilt and finds it.
+    // tests: Mission.a_lookup_across_a_mission_takes_no_stale_entry_and_heals_it_as_before
+    for (int index = 0; index < count; ++index)
     {
         walker* found = level_at(world, index)->find_by_id(entity_id);
-        // plumbing: (the same as above)
+        // rule: (the same rule: the first level whose healed index holds the id answers)
+        // tests: Mission.a_lookup_across_a_mission_takes_no_stale_entry_and_heals_it_as_before
         if (found != nullptr)
             return found;
     }

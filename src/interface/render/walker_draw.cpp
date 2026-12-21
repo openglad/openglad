@@ -151,6 +151,7 @@ void DamageNumberRenderContext::erase_index(std::uint32_t owner_entity_id,
 
 void DamageNumberRenderContext::prune_dead_owners(GameWorld& world)
 {
+    TRACE("damage_number_prune", "owners=%zu", state_by_owner_.size());
     for (auto owner_it = state_by_owner_.begin();
          owner_it != state_by_owner_.end();)
     {
@@ -718,8 +719,9 @@ bool draw_walker(walker& w, viewscreen* view_buf, unsigned char alpha,
     std::uint32_t owner_entity_id = 0u;
     if (game_screen != nullptr)
     {
+        // Owners gone from the mission were pruned once for this frame
+        // (screen::redraw), not here for every character drawn.
         render_context = &game_screen->damage_number_render_context();
-        render_context->prune_dead_owners(game_screen->world());
         owner_entity_id = w.entity_id();
         render_context->trim_owner(owner_entity_id, w.damage_numbers.size());
     }

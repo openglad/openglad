@@ -52,7 +52,8 @@ public:
     void trim_owner(std::uint32_t owner_entity_id, std::size_t live_count);
     void erase_index(std::uint32_t owner_entity_id, std::size_t index);
     // An owner standing in any level of `world`'s mission keeps its numbers
-    // (entity ids are unique across a mission).
+    // (entity ids are unique across a mission). Run once a frame for the
+    // whole screen, before any pane draws (screen::redraw).
     void prune_dead_owners(GameWorld& world);
 
 #ifdef TESTING

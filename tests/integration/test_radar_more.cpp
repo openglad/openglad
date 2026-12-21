@@ -1292,7 +1292,10 @@ struct RadarViewGuard
 // In a mission of several levels the minimap shows the level its pane shows
 // (docs/multi-level-design.md section 11): the blips of that level's
 // walkers and the beacons whose targets stand in it, nothing from the
-// mission's other levels.
+// mission's other levels. A beacon target is looked up in the shown level's
+// index alone: one that stands elsewhere is a miss that rebuilds nothing.
+// Break: the beacon lookup asking the shown level's find_by_id (a miss
+// rebuilds its index, every frame).
 TEST_F(RadarMore, the_minimap_blips_and_beacons_only_the_level_its_pane_shows)
 {
     FixedRandom fixed_rng(1);
@@ -1341,7 +1344,11 @@ TEST_F(RadarMore, the_minimap_blips_and_beacons_only_the_level_its_pane_shows)
     radar r(vs, og::runtime::current_session->myscreen_, 0);
     r.start(&d);
     trace_clear();
+    ASSERT_EQ(hero, cellar->find_by_id(hero->entity_id())) << "the cellar's index is up to date";
+    const std::uint32_t cellar_rebuilds = cellar->id_index_rebuilds_for_test();
     ASSERT_EQ(1, r.draw(&d));
+    EXPECT_EQ(cellar_rebuilds, cellar->id_index_rebuilds_for_test())
+        << "a beacon whose target stands in another level costs the cellar's index no rebuild";
     EXPECT_EQ(cellar, r.bmp_level_);
     ASSERT_EQ(0, r.radarx);
     ASSERT_EQ(0, r.radary);

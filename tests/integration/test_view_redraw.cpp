@@ -1332,6 +1332,9 @@ TEST(ViewRedraw, damage_numbers_catch_up_on_first_draw_after_batched_sim_ticks)
         previous_damage_numbers.empty() ? "off" : previous_damage_numbers);
 }
 
+// The frame drops the damage-number render state of a walker removed since
+// the last one, before the panes draw (screen::redraw prunes once a frame; a
+// draw of one walker no longer prunes).
 TEST(ViewRedraw, damage_number_cache_prunes_removed_walkers)
 {
     screen* const active = og::runtime::current_session->myscreen_;
@@ -1343,6 +1346,12 @@ TEST(ViewRedraw, damage_number_cache_prunes_removed_walkers)
     const std::uint32_t saved_tick = active->world().tick_count_;
 
     prepare_view_world();
+    // The render state lives on the screen and outlives the world a test
+    // empties, and a single draw no longer prunes it: start from the state
+    // an empty world keeps (none), whatever an earlier test drew.
+    active->damage_number_render_context().prune_dead_owners(active->world());
+    ASSERT_EQ(0u, damage_number_render_state_count(active))
+        << "precondition: no render state survives a previous scene";
 
     const std::string previous_damage_numbers =
         cfg.get_setting("effects", "damage_numbers");
@@ -1379,13 +1388,18 @@ TEST(ViewRedraw, damage_number_cache_prunes_removed_walkers)
         active->world().tick_count_);
 
     const float initial_t = second->damage_numbers.front().t;
-    (void)draw_walker(*second, vs);
+    ASSERT_TRUE(active->redraw());
 
     ASSERT_FALSE(second->damage_numbers.empty());
     EXPECT_LT(second->damage_numbers.front().t, initial_t);
     EXPECT_EQ(1u, damage_number_render_state_count(active));
 
+    // Leave no render state behind for the next test's walkers, which take
+    // ids from 1 again.
     vs->control = nullptr;
+    EXPECT_TRUE(active->world().remove_ob(second));
+    active->damage_number_render_context().prune_dead_owners(active->world());
+    EXPECT_EQ(0u, damage_number_render_state_count(active));
     active->world().tick_count_ = saved_tick;
     cfg.apply_setting(
         "effects",

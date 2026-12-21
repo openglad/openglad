@@ -1807,6 +1807,85 @@ TEST_F(Mission, free_functions_answer_across_the_levels_of_a_mission)
     EXPECT_EQ(&root(), current_game->world);
 }
 
+// The id index rebuilds of each level of the mission, in index order.
+std::vector<std::uint32_t> index_rebuilds(GameWorld& world)
+{
+    std::vector<std::uint32_t> rebuilds;
+    for (int index = 0; index < og::mission::level_count(world); ++index)
+        rebuilds.push_back(og::mission::level_at(world, index)->id_index_rebuilds_for_test());
+    return rebuilds;
+}
+
+// Every level's index up to date: a lookup in each level rebuilds an index
+// marked dirty.
+void bring_indexes_up_to_date(std::initializer_list<walker*> one_per_level)
+{
+    for (walker* w : one_per_level)
+        ASSERT_EQ(w, w->owning_world()->find_by_id(w->entity_id()));
+}
+
+// A lookup across a mission asks the levels in index order. A level that
+// does not hold the id answers from its index, with no rebuild: an id held by
+// the last level of three costs the two before it nothing, from whichever
+// level the lookup starts.
+// Break: og::mission::find_by_id asking each level's find_by_id first (it
+// rebuilds the index of every level before the one that holds the id).
+TEST_F(Mission, a_lookup_across_a_mission_rebuilds_no_index_for_an_id_its_last_level_holds)
+{
+    walker* const home = spawn(root(), 0, 64, 64);
+    GameWorld& second = add_level(2);
+    walker* const middle = spawn(second, 1, 64, 64);
+    GameWorld& third = add_level(3);
+    walker* const last = spawn(third, 1, 64, 64);
+    ASSERT_NO_FATAL_FAILURE(bring_indexes_up_to_date({home, middle, last}));
+    const std::vector<std::uint32_t> before = index_rebuilds(root());
+
+    EXPECT_EQ(last, og::mission::find_by_id(root(), last->entity_id()));
+    EXPECT_EQ(last, og::mission::find_by_id(second, last->entity_id()));
+    EXPECT_EQ(middle, og::mission::find_by_id(third, middle->entity_id()));
+    EXPECT_EQ(home, og::mission::find_by_id(third, home->entity_id()));
+    EXPECT_EQ(before, index_rebuilds(root())) << "no level's index was rebuilt";
+}
+
+// An index may hold an entry that no longer names its walker (the walker took
+// another id in place). A lookup across a mission takes no such entry. When no
+// level's index holds the id it asks every level's self-healing lookup, as a
+// lookup always did: each level's index is rebuilt once, in index order, and
+// a walker its level holds under an id no index knew is found.
+// Break: find_in_index taking an entry whose walker has another id.
+// Break: og::mission::find_by_id with no fall back to find_by_id.
+TEST_F(Mission, a_lookup_across_a_mission_takes_no_stale_entry_and_heals_it_as_before)
+{
+    walker* const home = spawn(root(), 0, 64, 64);
+    GameWorld& second = add_level(2);
+    walker* const middle = spawn(second, 1, 64, 64);
+    GameWorld& third = add_level(3);
+    walker* const renamed = spawn(third, 1, 64, 64);
+    const std::uint32_t old_id = renamed->entity_id();
+    ASSERT_NO_FATAL_FAILURE(bring_indexes_up_to_date({home, middle, renamed}));
+    std::vector<std::uint32_t> expected = index_rebuilds(root());
+    const auto each_level_once_more = [&expected]() {
+        for (std::uint32_t& count : expected)
+            ++count;
+    };
+
+    renamed->set_entity_id(old_id + 1000u);
+    EXPECT_EQ(nullptr, og::mission::find_by_id(root(), old_id))
+        << "the third level's entry for the old id names a walker with another id";
+    each_level_once_more();
+    EXPECT_EQ(expected, index_rebuilds(root()))
+        << "no level answered: each level's self-healing lookup rebuilt its index";
+    EXPECT_EQ(renamed, og::mission::find_by_id(root(), old_id + 1000u))
+        << "the healed index holds the walker under its new id";
+    EXPECT_EQ(expected, index_rebuilds(root())) << "and answers with no rebuild";
+
+    renamed->set_entity_id(old_id + 2000u);
+    EXPECT_EQ(renamed, og::mission::find_by_id(second, old_id + 2000u))
+        << "an id no index knows, held by the third level's list, is found by the heal";
+    each_level_once_more();
+    EXPECT_EQ(expected, index_rebuilds(root()));
+}
+
 TEST_F(Mission, a_stack_lists_its_levels_bottom_to_top_with_their_offsets)
 {
     GameWorld& middle = add_level(2);

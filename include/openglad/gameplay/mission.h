@@ -240,6 +240,10 @@ Mission& make_root(GameWorld& world);
 // is awake, and a lone world, stay as they are.
 void request_wake(GameWorld& level) noexcept;
 // GameWorld::find_by_id and GameWorld::tracks over every level of the mission.
+// find_by_id asks a lone world's own find_by_id. In a mission of several
+// levels it asks every level's index first (GameWorld::find_in_index: a level
+// that does not hold the id rebuilds nothing), and only when none answers
+// every level's self-healing find_by_id.
 [[nodiscard]] walker* find_by_id(GameWorld& world, std::uint32_t entity_id);
 [[nodiscard]] bool tracks(GameWorld& world, const walker* candidate) noexcept;
 // The level whose lists hold `w`, or null.

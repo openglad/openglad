@@ -1195,7 +1195,11 @@ TEST(ModeUi, beacon_pulse_marker_pulses_inside_the_view)
 
 // In a mission of several levels the mode's beacons are the mission's, and a
 // pane marks only the targets standing in the level it shows
-// (docs/multi-level-design.md section 11).
+// (docs/multi-level-design.md section 11). A target is looked up in that
+// level's index alone: one that stands elsewhere is a miss that rebuilds
+// nothing.
+// Break: draw_mode_beacons asking the pane's level's find_by_id (a miss
+// rebuilds its index, every frame).
 TEST(ModeUi, beacons_mark_only_targets_in_the_level_the_pane_shows)
 {
     ClassicModeHudCanvasGuard classic_canvas;
@@ -1242,7 +1246,11 @@ TEST(ModeUi, beacons_mark_only_targets_in_the_level_the_pane_shows)
     world.tick_count_ = 0;
     trace_clear();
     s->clearbuffer();
+    ASSERT_EQ(below, cellar->find_by_id(below->entity_id())) << "the cellar's index is up to date";
+    const std::uint32_t cellar_rebuilds = cellar->id_index_rebuilds_for_test();
     ASSERT_EQ(1, static_cast<int>(new_score_panel(s, 1)));
+    EXPECT_EQ(cellar_rebuilds, cellar->id_index_rebuilds_for_test())
+        << "the target in the level above costs the cellar's index no rebuild";
     EXPECT_FALSE(trace_contains("mode_hud", "beacon_pulse slot=0"))
         << "a target in the level above is not marked in the cellar's pane";
     EXPECT_TRUE(trace_contains("mode_hud", "beacon_pulse slot=1"))
