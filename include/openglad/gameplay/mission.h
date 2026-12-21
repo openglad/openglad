@@ -205,7 +205,7 @@ Mission& make_root(GameWorld& world);
 // tie, storey 0 when none holds any.
 [[nodiscard]] int entry_storey(const std::vector<std::unique_ptr<GameWorld>>& storeys);
 
-// Makes a mission of a stack of one-floor levels, given bottom to top (at
+// Makes a mission of a stack of levels, given bottom to top (at
 // least one). The entry storey (entry_storey) becomes the root and takes the
 // number entry_number; every other storey takes interior_number(k), k = 1, 2,
 // ... in storey order with the entry left out, and is marked INTERIOR (the

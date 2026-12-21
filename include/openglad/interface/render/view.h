@@ -348,8 +348,8 @@ class viewscreen
 		std::uint32_t   glide_prev_control_id_ = 0;
 		std::uint32_t   glide_last_seen_frame_ = 0;   // effects_frame_tick() at last update
 		// Identity of the drawn stack: its lowest plane's world (the world
-		// itself for stacked floors and for a single level), so a move
-		// between the levels of one stack keeps it.
+		// itself for a single level), so a move between the levels of one
+		// stack keeps it.
 		const void*     glide_world_key_       = nullptr;
 		std::uint32_t   glide_world_tick_      = 0;   // mission clock monotonicity check
 

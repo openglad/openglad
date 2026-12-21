@@ -580,7 +580,7 @@ TEST(MassCoverage, screen_endgame_two_args_short_circuits_without_touching_save_
 }
 
 // find_near_foe(ob): nullptr for a null searcher; otherwise an obmap spiral
-// around the searcher's OWN floor that starts one cell out -- a foe sharing the
+// around the searcher that starts one cell out -- a foe sharing the
 // searcher's cell is invisible to it -- and only falls back to the full-list
 // find_nearest_foe scan once the spiral leaves the map
 // (src/gameplay/game_world.cpp GameWorld::find_near_foe).

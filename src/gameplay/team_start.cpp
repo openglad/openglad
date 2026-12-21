@@ -98,7 +98,7 @@ void TeamStart::finish()
     });
 }
 
-std::uint8_t spawn_floor_byte(const walker& member)
+std::uint8_t spawn_level_of(const walker& member)
 {
     const GameWorld* const level = og::mission::level_of(member);
     // rule: A spawn point's level byte holds the index of the level the member stands in (0 in a

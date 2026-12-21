@@ -664,7 +664,7 @@ walker* place_in(GameWorld& level, Order order, int family, int team, short x, s
 // The roster spawn over a mission of two levels: a member takes the marker of
 // the entry level, the next the marker of the interior level, and each is
 // made in its marker's level and stands on that level's map. A spawn point's
-// floor byte names the level (the respawn engine moves a hero home by it).
+// level byte names the level (the respawn engine moves a hero home by it).
 TEST_F(HeadlessServerRuntimeTest, spawn_team_from_save_places_members_in_every_level_of_a_mission)
 {
     og::sim::LobbySaveDataEquivalent lobby_save;
@@ -711,7 +711,7 @@ TEST_F(HeadlessServerRuntimeTest, spawn_team_from_save_places_members_in_every_l
         EXPECT_EQ(160, first->xpos());
         EXPECT_EQ(160, first->ypos());
         EXPECT_TRUE(on_level_map(world, first));
-        EXPECT_EQ(0, first->spawn_floor()) << "a spawn point in the entry level";
+        EXPECT_EQ(0, first->spawn_level()) << "a spawn point in the entry level";
 
         EXPECT_EQ(&inner, og::mission::level_of(*second)) << "made in its marker's level";
         EXPECT_EQ(192, second->xpos());
@@ -720,7 +720,7 @@ TEST_F(HeadlessServerRuntimeTest, spawn_team_from_save_places_members_in_every_l
         EXPECT_FALSE(on_level_map(world, second)) << "never on the entry level's";
         EXPECT_EQ(192, second->spawn_x());
         EXPECT_EQ(224, second->spawn_y());
-        EXPECT_EQ(1, second->spawn_floor()) << "the spawn point names the interior level";
+        EXPECT_EQ(1, second->spawn_level()) << "the spawn point names the interior level";
 
         EXPECT_TRUE(outer_marker->dead());
         EXPECT_TRUE(inner_marker->dead());

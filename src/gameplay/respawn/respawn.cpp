@@ -742,7 +742,7 @@ namespace {
     // tests: ClassicRespawn.hero_scheduled_on_death_and_revives_at_spawn_point
     if (!in_mission(world))
         return &world;
-    return og::mission::level_at(world, w.spawn_floor());
+    return og::mission::level_at(world, w.spawn_level());
 }
 
 walker* classic_fire_player_respawn(GameWorld& world,
@@ -1291,9 +1291,7 @@ int respawn_pending_count(const GameWorld& world, int team)
     return count;
 }
 
-// A level is one floor: the floor argument is not read.
-bool respawn_spot_clear(GameWorld& world, walker* w, short x, short y,
-                        int /*floor*/)
+bool respawn_spot_clear(GameWorld& world, walker* w, short x, short y)
 {
     // rule: The exported spawn probe (og.spawn_spot_clear) asks the spawn rule above; a null
     //   walker is never clear.
@@ -1343,9 +1341,8 @@ namespace {
 
 } // namespace
 
-// A level is one floor: the floor argument is not read.
 bool body_ground_clear(GameWorld& world, Order order, std::int32_t family,
-                       short x, short y, int /*floor*/)
+                       short x, short y)
 {
     walker probe(walker::WeaponProfileProbeTag{});
     // rule: Asking whether a body of a family fits somewhere answers no for a family the loader
@@ -1368,7 +1365,7 @@ bool body_ground_clear(GameWorld& world, Order order, std::int32_t family,
 // entered the world yet. The ground is body_ground_clear's question, asked
 // first; respawn_spot_clear asks the same grid again before its bodies.
 bool body_spot_clear(GameWorld& world, Order order, std::int32_t family,
-                     short x, short y, int /*floor*/)
+                     short x, short y)
 {
     walker probe(walker::WeaponProfileProbeTag{});
     // rule: Asking whether a body of a family fits somewhere answers no for a family the loader
@@ -1389,21 +1386,20 @@ bool body_spot_clear(GameWorld& world, Order order, std::int32_t family,
     if (!probe_ground_clear(world, probe, x, y))
         return false;
     // Reads the grid a second time: the same answer, and no draw.
-    if (!respawn_spot_clear(world, &probe, x, y, 0))
+    if (!respawn_spot_clear(world, &probe, x, y))
         return false;
     return !world.dormant_occupies_spot(&probe);
 }
 
-// A level is one floor: the floor argument is not read.
 bool body_spot_near(GameWorld& world, Order order, std::int32_t family,
-                    short x, short y, int /*floor*/, int radius,
+                    short x, short y, int radius,
                     short& out_x, short& out_y)
 {
     // rule: Placing a body near a spot takes the spot itself when it fits, else the nearest pixel
     //   ring position that fits, trying left, right, up, down, then the four diagonals at each
     //   distance; if nothing fits within the radius it answers no and leaves the outputs alone.
     // tests: QuietProbe.body_spot_near_tries_the_corner_then_the_ring_in_order
-    if (body_spot_clear(world, order, family, x, y, 0))
+    if (body_spot_clear(world, order, family, x, y))
     {
         out_x = x;
         out_y = y;
@@ -1425,7 +1421,7 @@ bool body_spot_near(GameWorld& world, Order order, std::int32_t family,
             //   pixel ring position that fits, trying left, right, up, down, then the four
             //   diagonals at each distance.
             // tests: QuietProbe.body_spot_near_tries_the_corner_then_the_ring_in_order
-            if (body_spot_clear(world, order, family, sx, sy, 0))
+            if (body_spot_clear(world, order, family, sx, sy))
             {
                 out_x = sx;
                 out_y = sy;
@@ -1457,11 +1453,10 @@ bool summon_room_at(GameWorld& world, walker& owner, Order order, std::int32_t f
     probe.set_team_num(owner.team_num());
     // The cast's own question, asked quietly: no draw, nothing eaten, opened
     // or struck. For a living prober the quiet answer is the loud one.
-    return world.query_passable(x, y, &probe, 0, /*quiet=*/true);
+    return world.query_passable(x, y, &probe, /*quiet=*/true);
 }
 
-// A level is one floor: the floor argument is not read.
-void respawn_scrub_stains_at(GameWorld& world, short x, short y, int /*floor*/)
+void respawn_scrub_stains_at(GameWorld& world, short x, short y)
 {
     // The corpse-relative rule of scrub_corpse_drops_in, keyed by position:
     // (x, y) is the corpse's top-left, treated as a 16px family footprint

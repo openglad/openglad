@@ -10,7 +10,7 @@
 #include <array>
 
 // DECOR plane ids. A level cell is BASE tile (core/pixdefs.h byte in the
-// grid plane) + optional DECOR (byte in the per-floor "{grid}_dN.png" plane,
+// grid plane) + optional DECOR (byte in the level's "{grid}_d0.png" plane,
 // .fss v11+). These ids are persisted bytes in shipped decor PNGs:
 // append-only, NEVER renumber. 0 means "no decor".
 //

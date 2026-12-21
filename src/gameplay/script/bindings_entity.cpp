@@ -3918,7 +3918,7 @@ int og_spawn_spot_clear(lua_State* L)
     // tests: SemScriptMode.the_spawn_spot_probe_eats_nothing_on_the_spot
     // tests: SemScriptMode.the_probes_answer_for_the_level_being_run
     lua_pushboolean(
-        L, og::sim::respawn_spot_clear(*world, w, x, y, -1) ? 1 : 0);
+        L, og::sim::respawn_spot_clear(*world, w, x, y) ? 1 : 0);
     return 1;
 }
 
@@ -3932,7 +3932,7 @@ int og_scrub_corpse_stain(lua_State* L)
     GameWorld* world = world_arg(L);
     const short x = static_cast<short>(luaL_checkinteger(L, 1));
     const short y = static_cast<short>(luaL_checkinteger(L, 2));
-    og::sim::respawn_scrub_stains_at(*world, x, y, -1);
+    og::sim::respawn_scrub_stains_at(*world, x, y);
     return 0;
 }
 
@@ -4022,7 +4022,7 @@ int og_quiet_passable(lua_State* L)
     // rule: A script's passability probe answers what the walker's own step would, with no side
     //   effects (no treasure eaten, no door opened, no collide, no draw).
     // tests: QuietProbe.the_lua_doors_answer_what_the_engine_answers
-    lua_pushboolean(L, world->query_passable(x, y, w, 0, /*quiet=*/true) ? 1 : 0);
+    lua_pushboolean(L, world->query_passable(x, y, w, /*quiet=*/true) ? 1 : 0);
     return 1;
 }
 
@@ -4046,7 +4046,7 @@ int og_body_spot_near(lua_State* L)
     // rule: Finding a spot for a raised/summoned body tries the corner then the eight-way ring out
     //   to the radius and answers nil when no spot fits.
     // tests: QuietProbe.the_lua_doors_answer_what_the_engine_answers
-    if (!og::sim::body_spot_near(*world, order, family, x, y, 0, radius,
+    if (!og::sim::body_spot_near(*world, order, family, x, y, radius,
                                  out_x, out_y))
     {
         lua_pushnil(L);

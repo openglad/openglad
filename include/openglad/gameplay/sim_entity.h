@@ -67,21 +67,13 @@ public:
     // worldz: authoritative height in pixels above the ground (rendering
     // subtracts it from the screen y; a thrown weapon's arc). Public like
     // xpos/sizex (no snapped counterpart, no setxy-style invariant to
-    // protect). A level is one floor: an entity is always on floor 0 and has
-    // no cylinder height (0, the "full height" sentinel, so every pair of
-    // entities overlaps in height and collision is unchanged).
+    // protect).
     [[nodiscard]] float worldz() const noexcept { return worldz_value_; }
     void set_worldz(float value) noexcept
     {
         worldz_value_ = value;
         mark_dirty(og::dirty::BIT_WORLDZ);
     }
-
-    [[nodiscard]] short floor() const noexcept { return 0; }  // floor shim: delete with its last caller
-    void set_floor(short /*value*/) noexcept {}  // floor shim: delete with its last caller
-
-    [[nodiscard]] short sizez() const noexcept { return 0; }  // floor shim: delete with its last caller
-    void set_sizez(short /*value*/) noexcept {}  // floor shim: delete with its last caller
 
     [[nodiscard]] unsigned char team_num() const noexcept { return team_num_; }
     void set_team_num(unsigned char value) noexcept
@@ -253,7 +245,8 @@ protected:
     // Position: floating-point authoritative, xpos/ypos are display-snapped
     float worldx_value_ = -1.0f;
     float worldy_value_ = -1.0f;
-    // Z height in pixels above the entity's current floor plane (0 == on floor).
+    // Height in pixels above the ground (0 == on the ground): a thrown
+    // weapon's arc, drawn only.
     float worldz_value_ = 0.0f;
 
 private:

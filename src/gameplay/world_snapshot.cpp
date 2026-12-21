@@ -2073,7 +2073,7 @@ void apply_entity_snapshot_fields(GameWorld& world,
     }
     entity.set_spawn_x(safe_spawn_x);
     entity.set_spawn_y(safe_spawn_y);
-    entity.set_spawn_floor(snapshot.spawn_level);
+    entity.set_spawn_level(snapshot.spawn_level);
     // possess_link applies as is (a stale id finds nothing); a HIDDEN flip
     // goes through set_hidden so the mirror's collision table follows it.
     entity.set_possess_link(snapshot.possess_link);
@@ -2673,7 +2673,7 @@ og::sim::EntitySnapshot capture_entity_snapshot(walker& entity,
     snapshot.sizey = entity.sizey();
     snapshot.spawn_x = entity.spawn_x();
     snapshot.spawn_y = entity.spawn_y();
-    snapshot.spawn_level = entity.spawn_floor();
+    snapshot.spawn_level = entity.spawn_level();
     snapshot.possess_link = entity.possess_link();
     snapshot.kit_state = entity.kit_state();
     snapshot.possess_ticks = entity.possess_ticks();

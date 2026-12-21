@@ -71,16 +71,14 @@ void paint_rect(PixieData& g, int tx0, int ty0, int tx1, int ty1,
 // Fill every tile whose center distance from (cx, cy) lies in [r0, r1).
 void paint_ring(PixieData& g, double cx, double cy, double r0, double r1,
                 unsigned char tile);
-// The world forms below build in one world, a level of its own. Their
-// `floor` argument is not read (floor shim: delete with its last caller).
+// The world forms below build in one world, a level of its own.
 // DECOR plane authoring (BASE + DECOR tile layering, .fss v11): set the
 // decor id at a tile, leaving the base byte alone. Allocates the level's
 // plane lazily. Refuses (returns false) out-of-grid tiles, out-of-range
 // decor ids, and decor over air / Z-stair / void bases: decor floating over
 // a hole is nonsense and the passability composition (base AND decor) would
 // be misleading there.
-bool paint_decor(GameWorld& w, int floor, int tx, int ty,
-                 unsigned char decor_id);
+bool paint_decor(GameWorld& w, int tx, int ty, unsigned char decor_id);
 // Run the genre autotiler over the world (grass/water/tree/wall/cobble/
 // carpet shaping). Draws only the world's own SimRandom (see header note).
 void smooth_world(GameWorld& w);
@@ -95,8 +93,8 @@ void init_world(GameWorld& world, int tw, int th);
 // --- Entity placement. --------------------------------------------------------
 // Returns nullptr when the world refuses the entity (no failure callback:
 // callers audit / reroll).
-walker* place(GameWorld& world, Order order, int family, int team, int floor,
-              int tx, int ty);
+walker* place(GameWorld& world, Order order, int family, int team, int tx,
+              int ty);
 // `guard` posts the living (ACT_GUARD): an ambush post that wakes into the
 // hunt AI at true sight (walker::act_guard). `hold_post` (npc_flags bit 1,
 // meaningful only with guard) makes it the classic never-move sentry
@@ -104,19 +102,18 @@ walker* place(GameWorld& world, Order order, int family, int team, int floor,
 // CALLER's: team number implies nothing (an earlier revision stamped
 // hold-post on every team<=1 guard — a Westlands allied-escort convention
 // that froze the Imaginations campaign's team-1 enemy garrison solid).
-walker* place_living(GameWorld& w, int family, int team, int floor, int tx,
-                     int ty, int level, bool guard = false,
-                     bool hold_post = false, bool specials_disabled = false,
-                     int spawn_delay = 0);
-walker* place_generator(GameWorld& w, int family, int team, int floor, int tx,
-                        int ty, int level);
+walker* place_living(GameWorld& w, int family, int team, int tx, int ty,
+                     int level, bool guard = false, bool hold_post = false,
+                     bool specials_disabled = false, int spawn_delay = 0);
+walker* place_generator(GameWorld& w, int family, int team, int tx, int ty,
+                        int level);
 // A team-0 player START MARKER (Order::Special, FAMILY_RESERVED_TEAM). At
 // level load the game deploys one team character per marker, consuming
 // markers in oblist order — so place the formation's lead position first.
 // Markers are 32x32 (2x2 tiles) — anchors need shoulder room.
-void place_start(GameWorld& w, int floor, int tx, int ty);
+void place_start(GameWorld& w, int tx, int ty);
 // An exit that names its destination level (campaign chaining).
-void place_exit(GameWorld& w, int floor, int tx, int ty, int destination);
+void place_exit(GameWorld& w, int tx, int ty, int destination);
 
 // --- Seeded scatters. ----------------------------------------------------------
 // Boulder / jagged-litter scatter over a rectangle. Runs AFTER army placement
@@ -124,10 +121,10 @@ void place_exit(GameWorld& w, int floor, int tx, int ty, int destination);
 // Z-stair or mines a fall landing). Boulders are DECOR over the existing
 // biome ground (base-tile boulders only over AIR, sealing upper-storey
 // holes); jagged litter stays a BASE tile.
-void scatter_boulders(GameWorld& w, std::uint32_t seed, int floor, int tx0,
-                      int ty0, int tx1, int ty1, int modulus);
-void scatter_litter(GameWorld& w, std::uint32_t seed, int floor, int tx0,
-                    int ty0, int tx1, int ty1, int modulus);
+void scatter_boulders(GameWorld& w, std::uint32_t seed, int tx0, int ty0,
+                      int tx1, int ty1, int modulus);
+void scatter_litter(GameWorld& w, std::uint32_t seed, int tx0, int ty0,
+                    int tx1, int ty1, int modulus);
 // Ambience-decor scatter: NON-BLOCKING set dressing — pebbles, bones,
 // shrubs — hashed over a rectangle, restricted to the ground classes the art
 // reads on. Returns false (and paints nothing) for a blocking decor id.
@@ -146,8 +143,8 @@ enum class ScatterGround : unsigned char
     Pavement,   // dressed stone floors
     Cobble,     // street cobbles
 };
-bool scatter_decor(GameWorld& w, std::uint32_t seed, int floor, int tx0,
-                   int ty0, int tx1, int ty1, int modulus,
+bool scatter_decor(GameWorld& w, std::uint32_t seed, int tx0, int ty0,
+                   int tx1, int ty1, int modulus,
                    unsigned char decor_id,
                    std::initializer_list<ScatterGround> grounds);
 
@@ -158,8 +155,7 @@ bool scatter_decor(GameWorld& w, std::uint32_t seed, int floor, int tx0,
 // landings; PIX_AIR deliberately is not (the fall audit chases air columns).
 [[nodiscard]] bool ground_cell_standable(unsigned char tile) noexcept;
 // Base tile AND decor plane both standable for a ground walker.
-[[nodiscard]] bool cell_standable(const GameWorld& world, int floor, int tx,
-                                  int ty);
+[[nodiscard]] bool cell_standable(const GameWorld& world, int tx, int ty);
 
 // --- A stack built level by level (docs/multi-level-design.md 3.5). ----------
 // A draft holds one level per storey, bottom (0) to top, all of one size. Each

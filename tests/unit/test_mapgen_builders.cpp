@@ -247,7 +247,7 @@ TEST(MapgenBuilders, scatter_litter_fixed_seed_byte_pin)
 {
     GameWorld w(0u);
     init_world(w, 12, 8);
-    scatter_litter(w, 0xC0FFEEu, 0, 0, 0, 11, 7, 3);
+    scatter_litter(w, 0xC0FFEEu, 0, 0, 11, 7, 3);
 
     // OG_MAPGEN_SCATTER_PIN: 1 = grass, 123..126 = the four jagged-litter
     // variants (position-hash cell select + variant pick).
@@ -418,9 +418,9 @@ TEST(MapgenPlacement, hold_post_is_explicit_and_never_inferred_from_team)
     // allied-escort convention — which froze the Imaginations campaign's
     // team-1 enemy garrison into never-waking statues.)
     walker* allied =
-        place_living(w, FAMILY_SOLDIER, 1, 0, 2, 2, 1, /*guard=*/true);
+        place_living(w, FAMILY_SOLDIER, 1, 2, 2, 1, /*guard=*/true);
     walker* enemy =
-        place_living(w, FAMILY_SOLDIER, 2, 0, 5, 2, 1, /*guard=*/true);
+        place_living(w, FAMILY_SOLDIER, 2, 5, 2, 1, /*guard=*/true);
     ASSERT_NE(allied, nullptr);
     ASSERT_NE(enemy, nullptr);
     EXPECT_EQ(ACT_GUARD, allied->act_type());
@@ -433,10 +433,10 @@ TEST(MapgenPlacement, hold_post_is_explicit_and_never_inferred_from_team)
     // The stationary-sentry policy is the explicit hold_post argument —
     // and it works identically on ANY team.
     walker* allied_sentry =
-        place_living(w, FAMILY_SOLDIER, 1, 0, 2, 4, 1, /*guard=*/true,
+        place_living(w, FAMILY_SOLDIER, 1, 2, 4, 1, /*guard=*/true,
                      /*hold_post=*/true);
     walker* enemy_sentry =
-        place_living(w, FAMILY_SOLDIER, 2, 0, 5, 4, 1, /*guard=*/true,
+        place_living(w, FAMILY_SOLDIER, 2, 5, 4, 1, /*guard=*/true,
                      /*hold_post=*/true);
     ASSERT_NE(allied_sentry, nullptr);
     ASSERT_NE(enemy_sentry, nullptr);
@@ -448,7 +448,7 @@ TEST(MapgenPlacement, hold_post_is_explicit_and_never_inferred_from_team)
         << "hold_post=true works on enemy teams too";
 
     // hold_post without guard is meaningless: no post, no flag.
-    walker* roamer = place_living(w, FAMILY_SOLDIER, 1, 0, 6, 4, 1,
+    walker* roamer = place_living(w, FAMILY_SOLDIER, 1, 6, 4, 1,
                                   /*guard=*/false, /*hold_post=*/true);
     ASSERT_NE(roamer, nullptr);
     EXPECT_NE(ACT_GUARD, roamer->act_type());
@@ -460,27 +460,27 @@ TEST(MapgenScatters, invalid_bounds_modulus_zero_and_litter_decor_replacement)
 {
     GameWorld w(16u);
     init_world(w, 3, 3);
-    ASSERT_TRUE(paint_decor(w, 0, 0, 0, DECOR_BONES));
+    ASSERT_TRUE(paint_decor(w, 0, 0, DECOR_BONES));
 
     const std::vector<unsigned char> original_grid = grid_bytes(w);
-    scatter_boulders(w, 101u, 0, 0, 0, 2, 2, 0);
+    scatter_boulders(w, 101u, 0, 0, 2, 2, 0);
     EXPECT_EQ(original_grid, grid_bytes(w))
         << "a disabled boulder scatter must not mutate base terrain";
     EXPECT_EQ(DECOR_BONES, w.decor.data[0]);
 
-    scatter_boulders(w, 101u, 0, -1, -1, -1, -1, 1);
+    scatter_boulders(w, 101u, -1, -1, -1, -1, 1);
     EXPECT_EQ(original_grid, grid_bytes(w))
         << "an entirely out-of-bounds boulder scatter must be inert";
     EXPECT_EQ(DECOR_BONES, w.decor.data[0]);
 
-    ASSERT_TRUE(scatter_decor(w, 101u, 0, -1, -1, -1, -1, 1,
+    ASSERT_TRUE(scatter_decor(w, 101u, -1, -1, -1, -1, 1,
                               DECOR_PEBBLES, {ScatterGround::Grass}));
     EXPECT_EQ(original_grid, grid_bytes(w))
         << "an out-of-bounds decor scatter must not touch base terrain";
     EXPECT_EQ(DECOR_BONES, w.decor.data[0])
         << "an out-of-bounds decor scatter must not touch the decor plane";
 
-    scatter_litter(w, 101u, 0, -1, -1, 0, 0, 1);
+    scatter_litter(w, 101u, -1, -1, 0, 0, 1);
     const unsigned char litter = w.grid.data[0];
     EXPECT_GE(litter, PIX_JAGGED_GROUND_1);
     EXPECT_LE(litter, PIX_JAGGED_GROUND_4);
@@ -498,14 +498,14 @@ TEST(MapgenDecor, paint_decor_refusals_and_lazy_plane)
     paint(w.grid, 4, 4, PIX_ZSTAIR_UP);
 
     EXPECT_FALSE(w.decor.valid()) << "plane must start absent";
-    EXPECT_FALSE(paint_decor(w, 0, 2, 2, DECOR_BOULDER_1)) << "over air";
-    EXPECT_FALSE(paint_decor(w, 0, 4, 4, DECOR_BOULDER_1)) << "over stair";
-    EXPECT_FALSE(paint_decor(w, 0, -1, 0, DECOR_BOULDER_1)) << "off grid";
-    EXPECT_FALSE(paint_decor(w, 0, 5, 5, DECOR_MAX)) << "id out of range";
+    EXPECT_FALSE(paint_decor(w, 2, 2, DECOR_BOULDER_1)) << "over air";
+    EXPECT_FALSE(paint_decor(w, 4, 4, DECOR_BOULDER_1)) << "over stair";
+    EXPECT_FALSE(paint_decor(w, -1, 0, DECOR_BOULDER_1)) << "off grid";
+    EXPECT_FALSE(paint_decor(w, 5, 5, DECOR_MAX)) << "id out of range";
     EXPECT_FALSE(w.decor.valid())
         << "refusals must not allocate the plane";
 
-    EXPECT_TRUE(paint_decor(w, 0, 6, 6, DECOR_BOULDER_2));
+    EXPECT_TRUE(paint_decor(w, 6, 6, DECOR_BOULDER_2));
     ASSERT_TRUE(w.decor.valid());
     EXPECT_EQ(w.decor.data[6 + 6 * 10], DECOR_BOULDER_2);
     EXPECT_NE(w.grid.data[6 + 6 * 10], PIX_AIR)
@@ -518,15 +518,15 @@ TEST(MapgenDecor, scatter_decor_ambience_rules)
     init_world(w, 12, 10);
     wire_entity_services(w);
     paint(w.grid, 3, 3, PIX_DIRT_1);
-    walker* soldier = place_living(w, FAMILY_SOLDIER, 2, 0, 6, 6, 1);
+    walker* soldier = place_living(w, FAMILY_SOLDIER, 2, 6, 6, 1);
     ASSERT_NE(soldier, nullptr);
-    ASSERT_TRUE(paint_decor(w, 0, 2, 2, DECOR_BONES)); // hand-placed decor
+    ASSERT_TRUE(paint_decor(w, 2, 2, DECOR_BONES)); // hand-placed decor
 
-    EXPECT_FALSE(scatter_decor(w, 11u, 0, 0, 0, 11, 9, 1, DECOR_TORCH1,
+    EXPECT_FALSE(scatter_decor(w, 11u, 0, 0, 11, 9, 1, DECOR_TORCH1,
                                {ScatterGround::Grass}))
         << "blocking decor id must be refused";
 
-    ASSERT_TRUE(scatter_decor(w, 11u, 0, 0, 0, 11, 9, 1, DECOR_PEBBLES,
+    ASSERT_TRUE(scatter_decor(w, 11u, 0, 0, 11, 9, 1, DECOR_PEBBLES,
                               {ScatterGround::Grass}));
     const PixieData& dec = w.decor;
     ASSERT_TRUE(dec.valid());
@@ -567,7 +567,7 @@ TEST(MapgenDecor, every_scatter_ground_class_accepts_its_interior_tile)
 
     for (std::size_t x = 0; x < cases.size(); ++x)
     {
-        ASSERT_TRUE(scatter_decor(w, 202u, 0, static_cast<int>(x), 0,
+        ASSERT_TRUE(scatter_decor(w, 202u, static_cast<int>(x), 0,
                                   static_cast<int>(x), 0, 1, DECOR_PEBBLES,
                                   {cases[x].ground}))
             << cases[x].label;
@@ -586,14 +586,14 @@ TEST(MapgenAudits, footing_pass_and_fail)
     GameWorld w(6u);
     init_world(w, 12, 10);
     wire_entity_services(w);
-    place_start(w, 0, 2, 2);
-    walker* grounded = place_living(w, FAMILY_SOLDIER, 2, 0, 6, 6, 1);
+    place_start(w, 2, 2);
+    walker* grounded = place_living(w, FAMILY_SOLDIER, 2, 6, 6, 1);
     ASSERT_NE(grounded, nullptr);
     EXPECT_TRUE(audit_footing(w).empty())
         << join_errors(audit_footing(w));
 
     // A ground troop on water: impassable footing.
-    walker* wet = place_living(w, FAMILY_SOLDIER, 2, 0, 8, 8, 1);
+    walker* wet = place_living(w, FAMILY_SOLDIER, 2, 8, 8, 1);
     ASSERT_NE(wet, nullptr);
     paint(w.grid, 8, 8, PIX_WATER1);
     {
@@ -610,7 +610,7 @@ TEST(MapgenAudits, footing_pass_and_fail)
         (grounded->xpos() + grounded->sizex() / 2) / GRID_SIZE;
     const int grounded_ty =
         (grounded->ypos() + grounded->sizey() / 2) / GRID_SIZE;
-    ASSERT_TRUE(paint_decor(w, 0, grounded_tx, grounded_ty, DECOR_TORCH1));
+    ASSERT_TRUE(paint_decor(w, grounded_tx, grounded_ty, DECOR_TORCH1));
     {
         const auto errors = audit_footing(w);
         const std::string expected =
@@ -622,12 +622,12 @@ TEST(MapgenAudits, footing_pass_and_fail)
         EXPECT_TRUE(any_error_contains(errors, expected))
             << join_errors(errors);
     }
-    ASSERT_TRUE(paint_decor(w, 0, grounded_tx, grounded_ty, DECOR_NONE));
+    ASSERT_TRUE(paint_decor(w, grounded_tx, grounded_ty, DECOR_NONE));
     EXPECT_TRUE(audit_footing(w).empty());
 
     // A ground troop over an air hole: air-spawn violation.
     paint(w.grid, 7, 4, PIX_AIR);
-    walker* faller = place_living(w, FAMILY_SOLDIER, 2, 0, 7, 4, 1);
+    walker* faller = place_living(w, FAMILY_SOLDIER, 2, 7, 4, 1);
     ASSERT_NE(faller, nullptr);
     {
         const auto errors = audit_footing(w);
@@ -664,7 +664,7 @@ TEST(MapgenAudits, stair_alignment_and_clearance)
     walker* guard_post = nullptr;
     {
         CurrentWorld at(lower);
-        guard_post = place_living(lower, FAMILY_SOLDIER, 2, 0, 5, 4, 1, /*guard=*/true);
+        guard_post = place_living(lower, FAMILY_SOLDIER, 2, 5, 4, 1, /*guard=*/true);
     }
     ASSERT_NE(guard_post, nullptr);
     {
@@ -692,7 +692,7 @@ TEST(MapgenAudits, stair_alignment_and_clearance)
     walker* upstairs = nullptr;
     {
         CurrentWorld at(w);
-        upstairs = place_living(w, FAMILY_SOLDIER, 2, 0, 5, 5, 1);
+        upstairs = place_living(w, FAMILY_SOLDIER, 2, 5, 5, 1);
     }
     ASSERT_NE(upstairs, nullptr);
     EXPECT_TRUE(any_error_contains(audit_stairs(w, true),
@@ -707,7 +707,7 @@ TEST(MapgenAudits, stair_alignment_and_clearance)
         << join_errors(audit_stairs(w, true));
 
     // Blocking decor on an arrival cell (either level of the pair).
-    ASSERT_TRUE(paint_decor(w, 0, 4, 5, DECOR_BOULDER_1));
+    ASSERT_TRUE(paint_decor(w, 4, 5, DECOR_BOULDER_1));
     EXPECT_TRUE(any_error_contains(audit_stairs(w, true), "blocking decor"));
 }
 
@@ -833,9 +833,9 @@ TEST(MapgenAudits, reachability_pass_fail_and_probe_hygiene)
     // A wall column splits the map; the lead marker is west, foe and exit
     // east.
     paint_rect(w.grid, 10, 0, 10, 13, PIX_H_WALL1);
-    place_start(w, 0, 2, 2);
-    place_living(w, FAMILY_SOLDIER, 2, 0, 15, 5, 1);
-    place_exit(w, 0, 16, 8, 701);
+    place_start(w, 2, 2);
+    place_living(w, FAMILY_SOLDIER, 2, 15, 5, 1);
+    place_exit(w, 16, 8, 701);
 
     const std::size_t obs_before = w.oblist.size();
     const std::size_t fx_before = w.fxlist.size();
@@ -859,7 +859,7 @@ TEST(MapgenAudits, reachability_pass_fail_and_probe_hygiene)
 
     // Flyers are exempt: a ghost re-sealed behind the wall is fine.
     paint(w.grid, 10, 7, PIX_H_WALL1);
-    walker* ghost = place_living(w, FAMILY_GHOST, 2, 0, 17, 11, 1);
+    walker* ghost = place_living(w, FAMILY_GHOST, 2, 17, 11, 1);
     ASSERT_NE(ghost, nullptr);
     ASSERT_TRUE(ghost->stats()->query_bit_flags(BIT_FLYING));
     paint(w.grid, 10, 7, PIX_GRASS1);
@@ -872,7 +872,7 @@ TEST(MapgenAudits, reachability_requires_lead_marker)
     GameWorld w(13u);
     init_world(w, 10, 8);
     wire_entity_services(w);
-    place_living(w, FAMILY_SOLDIER, 2, 0, 5, 5, 1);
+    place_living(w, FAMILY_SOLDIER, 2, 5, 5, 1);
     const auto errors = audit_reachability(w);
     ASSERT_EQ(errors.size(), 1u);
     EXPECT_TRUE(any_error_contains(errors, "lead start marker"));
@@ -883,7 +883,7 @@ TEST(MapgenAudits, reachability_reports_probe_creation_failure_and_restores_cont
     GameWorld w(19u);
     init_world(w, 10, 8);
     wire_entity_services(w);
-    place_start(w, 0, 2, 2);
+    place_start(w, 2, 2);
     ASSERT_FALSE(w.oblist.empty());
     ASSERT_NE(nullptr, w.myobmap);
     ASSERT_NE(nullptr, current_game);
@@ -910,10 +910,10 @@ TEST(MapgenAudits, colocated_goal_skips_pathfinding_without_leaking_probe)
     GameWorld w(20u);
     init_world(w, 10, 8);
     wire_entity_services(w);
-    place_start(w, 0, 3, 3);
+    place_start(w, 3, 3);
     ASSERT_FALSE(w.oblist.empty());
     walker* const lead = w.oblist.front().get();
-    place_exit(w, 0, 3, 3, 701);
+    place_exit(w, 3, 3, 701);
     ASSERT_FALSE(w.fxlist.empty());
     walker* const colocated_exit = w.fxlist.front().get();
     ASSERT_EQ(lead->xpos(), colocated_exit->xpos());
@@ -1012,7 +1012,7 @@ TEST(MapgenSpawnExits, engine_spawns_land_on_predicted_candidates)
     GameWorld w(31u);
     init_world(w, 30, 24);
     wire_entity_services(w);
-    walker* const gen = place_generator(w, FAMILY_TENT, 3, 0, 12, 10, 4);
+    walker* const gen = place_generator(w, FAMILY_TENT, 3, 12, 10, 4);
     ASSERT_NE(nullptr, gen);
     ASSERT_GT(gen->sizex(), 0) << "the test loader must supply sprite dims";
     GameWorld* const ambient_world = current_game->world;
@@ -1081,8 +1081,8 @@ TEST(MapgenSpawnExits, sealed_alcove_reports_no_usable_exit)
     GameWorld w(32u);
     init_world(w, 24, 20);
     wire_entity_services(w);
-    place_start(w, 0, 2, 2);
-    walker* const gen = place_generator(w, FAMILY_TENT, 3, 0, 6, 6, 2);
+    place_start(w, 2, 2);
+    walker* const gen = place_generator(w, FAMILY_TENT, 3, 6, 6, 2);
     ASSERT_NE(nullptr, gen);
     // A wall ring flush against the 32x32 body: every one of the eight
     // engine positions is inside masonry.
@@ -1111,8 +1111,8 @@ TEST(MapgenSpawnExits, sealed_room_cuts_every_exit_off_from_the_lead)
     GameWorld w(33u);
     init_world(w, 24, 20);
     wire_entity_services(w);
-    place_start(w, 0, 2, 2);
-    walker* const gen = place_generator(w, FAMILY_TENT, 3, 0, 10, 10, 2);
+    place_start(w, 2, 2);
+    walker* const gen = place_generator(w, FAMILY_TENT, 3, 10, 10, 2);
     ASSERT_NE(nullptr, gen);
     // A closed room with room to spare: spawns appear, none can walk out.
     wall_rect(w, 8, 8, 14, 8);
@@ -1141,8 +1141,8 @@ TEST(MapgenSpawnExits, half_open_alcove_reports_the_pocket)
     GameWorld w(34u);
     init_world(w, 24, 20);
     wire_entity_services(w);
-    place_start(w, 0, 2, 2);
-    walker* const gen = place_generator(w, FAMILY_TENT, 3, 0, 5, 5, 2);
+    place_start(w, 2, 2);
+    walker* const gen = place_generator(w, FAMILY_TENT, 3, 5, 5, 2);
     ASSERT_NE(nullptr, gen);
     // The 32x32 body owns tiles 5..6 x 5..6. Leave the RIGHT group
     // (column 7, rows 5..6) open to the map and seal the DOWN group
@@ -1176,9 +1176,9 @@ TEST(MapgenSpawnExits, open_ground_is_clean_and_leaves_the_lists_alone)
     GameWorld w(35u);
     init_world(w, 24, 20);
     wire_entity_services(w);
-    place_start(w, 0, 2, 2);
-    ASSERT_NE(nullptr, place_generator(w, FAMILY_TENT, 3, 0, 10, 10, 2));
-    ASSERT_NE(nullptr, place_generator(w, FAMILY_TREEHOUSE, 3, 0, 16, 6, 2));
+    place_start(w, 2, 2);
+    ASSERT_NE(nullptr, place_generator(w, FAMILY_TENT, 3, 10, 10, 2));
+    ASSERT_NE(nullptr, place_generator(w, FAMILY_TREEHOUSE, 3, 16, 6, 2));
 
     const std::vector<EntityRow> before = entity_rows(w);
     const int living_before = w.living_count;
@@ -1197,7 +1197,7 @@ TEST(MapgenSpawnExits, generator_free_level_and_missing_lead_marker)
         GameWorld w(36u);
         init_world(w, 12, 10);
         wire_entity_services(w);
-        place_start(w, 0, 2, 2);
+        place_start(w, 2, 2);
         EXPECT_TRUE(audit_generator_spawn_exits(w).empty())
             << "a level with no generator has nothing to audit";
     }
@@ -1205,7 +1205,7 @@ TEST(MapgenSpawnExits, generator_free_level_and_missing_lead_marker)
         GameWorld w(37u);
         init_world(w, 12, 10);
         wire_entity_services(w);
-        ASSERT_NE(nullptr, place_generator(w, FAMILY_TENT, 3, 0, 5, 5, 2));
+        ASSERT_NE(nullptr, place_generator(w, FAMILY_TENT, 3, 5, 5, 2));
         const auto errors = audit_generator_spawn_exits(w);
         ASSERT_EQ(1u, errors.size());
         EXPECT_TRUE(any_error_contains(errors, "lead start marker"))
@@ -1218,8 +1218,8 @@ TEST(MapgenSpawnExits, reports_probe_creation_failure_and_restores_context)
     GameWorld w(38u);
     init_world(w, 16, 12);
     wire_entity_services(w);
-    place_start(w, 0, 2, 2);
-    ASSERT_NE(nullptr, place_generator(w, FAMILY_TENT, 3, 0, 8, 6, 2));
+    place_start(w, 2, 2);
+    ASSERT_NE(nullptr, place_generator(w, FAMILY_TENT, 3, 8, 6, 2));
 
     const std::vector<EntityRow> before = entity_rows(w);
     GameWorld* const ambient_world = current_game->world;
@@ -1280,8 +1280,8 @@ TEST(MapgenSpawnExits, neighbouring_generator_body_blocks_the_only_exit)
         GameWorld w(39u);
         init_world(w, 24, 20);
         wire_entity_services(w);
-        place_start(w, 0, 2, 2);
-        ASSERT_NE(nullptr, place_generator(w, FAMILY_TENT, 3, 0, 6, 6, 2));
+        place_start(w, 2, 2);
+        ASSERT_NE(nullptr, place_generator(w, FAMILY_TENT, 3, 6, 6, 2));
         // The sealed-alcove ring, with its east side (column 8, rows 6..7)
         // left open.
         wall_rect(w, 5, 5, 8, 5);
@@ -1292,7 +1292,7 @@ TEST(MapgenSpawnExits, neighbouring_generator_body_blocks_the_only_exit)
         if (neighbour)
         {
             ASSERT_NE(nullptr,
-                      place_generator(w, FAMILY_TENT, 3, 0, 8, 6, 2));
+                      place_generator(w, FAMILY_TENT, 3, 8, 6, 2));
         }
 
         GameWorld* const ambient_world = current_game->world;
@@ -1330,13 +1330,13 @@ TEST(MapgenDecor, scatter_decor_contract_modulus_zero_scatters_nothing)
     GameWorld w(23u);
     init_world(w, 12, 10);
 
-    EXPECT_TRUE(scatter_decor(w, 11u, 0, 0, 0, 11, 9, 0, DECOR_PEBBLES,
+    EXPECT_TRUE(scatter_decor(w, 11u, 0, 0, 11, 9, 0, DECOR_PEBBLES,
                               {ScatterGround::Grass}))
         << "a disabled scatter still reports success";
     EXPECT_FALSE(w.decor.valid())
         << "modulus 0 must not allocate or dress the decor plane";
 
-    ASSERT_TRUE(scatter_decor(w, 11u, 0, 0, 0, 11, 9, 1, DECOR_PEBBLES,
+    ASSERT_TRUE(scatter_decor(w, 11u, 0, 0, 11, 9, 1, DECOR_PEBBLES,
                               {ScatterGround::Grass}));
     const PixieData& dec = w.decor;
     ASSERT_TRUE(dec.valid());
@@ -1491,12 +1491,12 @@ TEST(MapgenMissionAudits, the_audits_follow_a_links_offset_and_name_levels)
     paint(lower.grid, 6, 2, PIX_WATER1);
     {
         CurrentWorld at(upper);
-        place_start(upper, 0, 1, 1);
-        place_living(upper, FAMILY_ARCHER, 2, 0, 5, 4, 1, /*guard=*/true);
+        place_start(upper, 1, 1);
+        place_living(upper, FAMILY_ARCHER, 2, 5, 4, 1, /*guard=*/true);
     }
     {
         CurrentWorld at(lower);
-        place_living(lower, FAMILY_SOLDIER, 2, 0, 1, 8, 1);
+        place_living(lower, FAMILY_SOLDIER, 2, 1, 8, 1);
     }
 
     const std::vector<std::string> stairs = audit_stairs(upper, true);
@@ -1528,7 +1528,7 @@ TEST(MapgenMissionAudits, the_audits_follow_a_links_offset_and_name_levels)
     // upper level, is carried off it at once.
     {
         CurrentWorld at(lower);
-        ASSERT_NE(nullptr, place_living(lower, FAMILY_SOLDIER, 2, 0, 3, 5, 1));
+        ASSERT_NE(nullptr, place_living(lower, FAMILY_SOLDIER, 2, 3, 5, 1));
     }
     EXPECT_TRUE(any_error_contains(audit_stairs(upper, true),
                                    "placed on stair cell (3, 5) level 51 would be carried off it"))
@@ -1543,16 +1543,16 @@ TEST(MapgenMissionAudits, the_walk_goes_through_an_exit_pad_into_another_level)
     // No stairs: only the pad leads from the entry to the other level.
     {
         CurrentWorld at(entry);
-        place_start(entry, 0, 1, 1);
-        place_exit(entry, 0, 8, 6, 51);
+        place_start(entry, 1, 1);
+        place_exit(entry, 8, 6, 51);
     }
     // A soldier walled in, which no walk reaches.
     paint_rect(other.grid, 0, 0, 2, 2, PIX_H_WALL1);
     paint(other.grid, 1, 1, PIX_GRASS1);
     {
         CurrentWorld at(other);
-        place_living(other, FAMILY_SOLDIER, 2, 0, 9, 8, 1);
-        place_living(other, FAMILY_SOLDIER, 2, 0, 1, 1, 1);
+        place_living(other, FAMILY_SOLDIER, 2, 9, 8, 1);
+        place_living(other, FAMILY_SOLDIER, 2, 1, 1, 1);
     }
 
     // A pad out of the mission leads nowhere the walk can follow: the other
@@ -1580,13 +1580,13 @@ TEST(MapgenMissionAudits, the_spawn_exits_are_judged_through_an_exit_pad_as_the_
     // a tent stands on open ground.
     {
         CurrentWorld at(entry);
-        place_start(entry, 0, 1, 1);
-        place_exit(entry, 0, 8, 6, 51);
+        place_start(entry, 1, 1);
+        place_exit(entry, 8, 6, 51);
     }
     walker* gen = nullptr;
     {
         CurrentWorld at(other);
-        gen = place_generator(other, FAMILY_TENT, 3, 0, 2, 2, 2);
+        gen = place_generator(other, FAMILY_TENT, 3, 2, 2, 2);
     }
     ASSERT_NE(nullptr, gen);
     const std::vector<EntityRow> entry_before = entity_rows(entry);
@@ -1621,12 +1621,12 @@ TEST(MapgenMissionAudits, a_probe_that_cannot_be_made_in_a_level_fails_the_walk_
     HandMission m = hand_mission(0);
     {
         CurrentWorld at(*m.root);
-        place_start(*m.root, 0, 1, 1);
-        place_exit(*m.root, 0, 8, 6, 1);
+        place_start(*m.root, 1, 1);
+        place_exit(*m.root, 8, 6, 1);
     }
     {
         CurrentWorld at(*m.lower);
-        place_living(*m.lower, FAMILY_SOLDIER, 2, 0, 9, 8, 1);
+        place_living(*m.lower, FAMILY_SOLDIER, 2, 9, 8, 1);
     }
     const std::vector<EntityRow> entry_before = entity_rows(*m.root);
     const std::vector<EntityRow> lower_before = entity_rows(*m.lower);

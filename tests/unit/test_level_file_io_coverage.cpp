@@ -194,8 +194,8 @@ bool file_nonempty(const fs::path& path)
 
 PixieData& allocate_decor_plane(GameWorld& world, unsigned char value)
 {
-    const PixieData& grid = world.grid_for_floor(0);
-    PixieData& decor = world.decor_for_floor(0);
+    const PixieData& grid = world.grid;
+    PixieData& decor = world.decor;
     decor.frames = 1;
     decor.w = grid.w;
     decor.h = grid.h;

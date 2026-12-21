@@ -243,7 +243,7 @@ Tiles (`TYPE_*` → glyph; Unicode with ASCII fallback in parentheses):
 | TYPE_DIRT_DARK | `;` | TYPE_UNKNOWN | (space) |
 | TYPE_COBBLE | `▒` (`%`) | | |
 
-Decor (tile layering, `decor_glyph(id)` — the per-floor decor plane drawn over
+Decor (tile layering, `decor_glyph(id)` — the level's decor plane drawn over
 the base tile): decor **wins** when it defines a glyph — torches → `!` bold
 yellow; brazier → `☼` (`o`) bold red; boulders → `o` white; columns → `|`
 white; shrub → `"` bold green (marsh reeds are the same shape non-bold).

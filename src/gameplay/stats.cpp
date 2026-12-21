@@ -1317,7 +1317,7 @@ bool statistics::right_blocked(bool quiet)
 	}
 
 	const float px = controlx + xdelta, py = controly + ydelta;
-	return !current_game->world->query_passable(px, py, controller_, 0, quiet);
+	return !current_game->world->query_passable(px, py, controller_, quiet);
 }
 
 // Returns whether our right-forward is blocked
@@ -1341,22 +1341,22 @@ bool statistics::right_forward_blocked(bool quiet)
 	switch (controller_->curdir())
 	{
 		case FACE_UP:
-			return !current_game->world->query_passable(controlx+mystep, controly-mystep, controller_, 0, quiet);
+			return !current_game->world->query_passable(controlx+mystep, controly-mystep, controller_, quiet);
 		case FACE_UP_RIGHT:
-			return !current_game->world->query_passable(controlx+mystep, controly, controller_, 0, quiet);
+			return !current_game->world->query_passable(controlx+mystep, controly, controller_, quiet);
 
 		case FACE_RIGHT:
-			return !current_game->world->query_passable(controlx+mystep, controly+mystep, controller_, 0, quiet);
+			return !current_game->world->query_passable(controlx+mystep, controly+mystep, controller_, quiet);
 		case FACE_DOWN_RIGHT:
-			return !current_game->world->query_passable(controlx, controly+mystep, controller_, 0, quiet);
+			return !current_game->world->query_passable(controlx, controly+mystep, controller_, quiet);
 		case FACE_DOWN:
-			return !current_game->world->query_passable(controlx-mystep, controly+mystep, controller_, 0, quiet);
+			return !current_game->world->query_passable(controlx-mystep, controly+mystep, controller_, quiet);
 		case FACE_DOWN_LEFT:
-			return !current_game->world->query_passable(controlx-mystep, controly, controller_, 0, quiet);
+			return !current_game->world->query_passable(controlx-mystep, controly, controller_, quiet);
 		case FACE_LEFT:
-			return !current_game->world->query_passable(controlx-mystep, controly-mystep, controller_, 0, quiet);
+			return !current_game->world->query_passable(controlx-mystep, controly-mystep, controller_, quiet);
 		case FACE_UP_LEFT:
-			return !current_game->world->query_passable(controlx, controly-mystep, controller_, 0, quiet);
+			return !current_game->world->query_passable(controlx, controly-mystep, controller_, quiet);
 		default:
 			break;
 
@@ -1385,23 +1385,23 @@ bool statistics::right_back_blocked(bool quiet)
 	switch (controller_->curdir())
 	{
 		case FACE_UP:
-			return !current_game->world->query_passable(controlx+mystep, controly+mystep, controller_, 0, quiet);
+			return !current_game->world->query_passable(controlx+mystep, controly+mystep, controller_, quiet);
 		case FACE_UP_RIGHT:
-			return !current_game->world->query_passable(controlx, controly+mystep, controller_, 0, quiet);
+			return !current_game->world->query_passable(controlx, controly+mystep, controller_, quiet);
 
 		case FACE_RIGHT:
-			return !current_game->world->query_passable(controlx-mystep, controly+mystep, controller_, 0, quiet);
+			return !current_game->world->query_passable(controlx-mystep, controly+mystep, controller_, quiet);
 		case FACE_DOWN_RIGHT:
-			return !current_game->world->query_passable(controlx-mystep, controly, controller_, 0, quiet);
+			return !current_game->world->query_passable(controlx-mystep, controly, controller_, quiet);
 		case FACE_DOWN:
-			return !current_game->world->query_passable(controlx-mystep, controly-mystep, controller_, 0, quiet);
+			return !current_game->world->query_passable(controlx-mystep, controly-mystep, controller_, quiet);
 		case FACE_DOWN_LEFT:
 			return !current_game->world->query_passable(controlx, controly-mystep,
-			                                controller_, 0, quiet);
+			                                controller_, quiet);
 		case FACE_LEFT:
-			return !current_game->world->query_passable(controlx+mystep, controly-mystep, controller_, 0, quiet);
+			return !current_game->world->query_passable(controlx+mystep, controly-mystep, controller_, quiet);
 		case FACE_UP_LEFT:
-			return !current_game->world->query_passable(controlx+mystep, controly, controller_, 0, quiet);
+			return !current_game->world->query_passable(controlx+mystep, controly, controller_, quiet);
 		default:
 			break;
 	}
@@ -1467,7 +1467,7 @@ bool statistics::forward_blocked(bool quiet)
 			break;
 	}
 
-	return !current_game->world->query_passable(controlx + xdelta, controly + ydelta, controller_, 0, quiet);
+	return !current_game->world->query_passable(controlx + xdelta, controly + ydelta, controller_, quiet);
 }
 
 // Gameplay Fixes Y: the right-hand walk's four probes ask quietly. The classic
@@ -2359,7 +2359,7 @@ bool statistics::slide_half_clear(short dx, short dy)
 	// tests: GameplayFixesWalk.a_seats_wall_slide_still_eats_what_it_slides_onto_on_both_values
 	// tests: parity:player_slide_potion_scen99, parity:player_slide_potion_fixes_scen99
 	if (og::sim::session_gameplay_fixes() != 0
-	        && !current_game->world->query_passable(x, y, controller_, 0, /*quiet=*/true))
+	        && !current_game->world->query_passable(x, y, controller_, /*quiet=*/true))
 		return false;
 	return current_game->world->query_passable(x, y, controller_);
 }

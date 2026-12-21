@@ -38,18 +38,12 @@
 // so an enemy weapon in flight or grown tree on the box (with the setting off a
 // door too) is met as the loud probe meets it on 4 rolls in 10. A bot gate's
 // strict pad question (Gameplay Fixes AV). A loud probe ignores it.
-// doors_only: og::reach's doors-only question (obmap::DoorsOnly).
+// doors_only: og::reach's doors-only question (obmap::query_list's doors_only).
 short ob_pass_check(short x, short y, walker* ob, const std::list<walker*>& pile, const obmap* map, bool quiet = false, bool weapons_block = false, bool doors_only = false);
 
 //#define XRES GRID_SIZE
 //#define YRES GRID_SIZE
 inline constexpr int OBRES = 32; //GRID_SIZE
-
-// A level is one floor: every body is filed under floor 0.
-int obmap::filed_floor(int /*f*/)  // floor shim: delete with its last caller
-{
-	return 0;
-}
 
 // Injective for every (short, short) pair: 16 bits per coordinate. Hash-derived
 // coordinates are always non-negative, but crafted keys (tests) round-trip
@@ -110,7 +104,7 @@ size_t obmap::size() const
 }
 
 short obmap::query_list(walker  *ob, short x, short y, bool quiet, bool weapons_block,
-                        const DoorsOnly* doors_only)
+                        bool doors_only)
 {
 	short numx, startnumx, endnumx;
 	short numy, startnumy, endnumy;
@@ -167,7 +161,7 @@ short obmap::query_list(walker  *ob, short x, short y, bool quiet, bool weapons_
 			//   blocked probe.
 			// tests: QuietProbe.every_blocker_answers_like_the_loud_probe_and_changes_nothing
 			// tests: SemAi2.a_blocked_probe_stops_at_the_first_blocking_cell_and_eats_nothing_beyond_it
-			if (!ob_pass_check(x, y, ob, pile_snapshot, this, quiet, weapons_block, doors_only != nullptr))
+			if (!ob_pass_check(x, y, ob, pile_snapshot, this, quiet, weapons_block, doors_only))
 				return 0;
 		}
 	}
@@ -351,7 +345,7 @@ static std::pair<short, short> pile_cell(short x, short y)
 	return {obmap::hash(x), obmap::hash(y)};
 }
 
-std::list<walker*>& obmap::obmap_get_list(short x, short y, int /*floor*/)
+std::list<walker*>& obmap::obmap_get_list(short x, short y)
 {
 	const auto [numx, numy] = pile_cell(x, y);
 	sync_cell_index();
@@ -370,7 +364,7 @@ std::list<walker*>& obmap::obmap_get_list(short x, short y, int /*floor*/)
 	return pile;
 }
 
-const std::list<walker*>* obmap::find_list(short x, short y, int /*floor*/)
+const std::list<walker*>* obmap::find_list(short x, short y)
 {
 	const auto [numx, numy] = pile_cell(x, y);
 	sync_cell_index();

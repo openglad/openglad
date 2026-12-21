@@ -431,7 +431,7 @@ std::vector<std::string> audit_fall_lines(GameWorld& world,
                 for (int dy = -1; dy <= 1 && !fall_entry; ++dy)
                     for (int dx = -1; dx <= 1 && !fall_entry; ++dx)
                         if ((dx != 0 || dy != 0) &&
-                            cell_standable(*top.world, 0, tx + dx, ty + dy))
+                            cell_standable(*top.world, tx + dx, ty + dy))
                             fall_entry = true;
                 if (!fall_entry)
                     continue; // open sky no walker can step into
@@ -453,7 +453,7 @@ std::vector<std::string> audit_fall_lines(GameWorld& world,
                 }
                 if (air(*landing, lx, ly))
                     continue; // fell past the bottom: pit death by design
-                if (!cell_standable(*landing->world, 0, lx, ly))
+                if (!cell_standable(*landing->world, lx, ly))
                 {
                     errors.push_back(std::format(
                         "fall line at tile ({}, {}) {} lands on "

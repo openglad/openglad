@@ -135,7 +135,7 @@ is out of the collision table, is skipped by every finder, target scan and
 seat claim, cannot be hit, and is drawn only for its own team (an outline
 and a dither in SDL, its glyph in curses). A FEARLESS walker never flees;
 so does any walker standing within a friendly war banner's
-`rally_radius` (96 pixels) on its floor while the setting is on. A WARD
+`rally_radius` (96 pixels) while the setting is on. A WARD
 cancels the next death once (REASSEMBLE). That blow is not a kill: nobody
 is told of a death and whoever struck it is credited no kill.
 
@@ -370,10 +370,9 @@ ghost is ridden `possess_min` (120 ticks). Every ride ends.
   within the blade's 60 pixels, no blade out and the 40 in hand; KNIFE FAN
   wants at least two living foes inside the knives' flight on the three
   lines it throws; WAR BANNER also wants a living foe within 120 pixels,
-  and the two friends it plants among must stand within 96 pixels on his
-  own floor.
-- A banner's aura stays on its floor: it heals, frightens and rallies only
-  the walkers on the floor it stands on.
+  and the two friends it plants among must stand within 96 pixels of him.
+- A banner's aura stays in its level: it heals, frightens and rallies only
+  the walkers of the level it stands in.
 
 **Skeleton.**
 - DIG IN costs one magic every 4 ticks while the skeleton is buried, and
@@ -438,10 +437,10 @@ ghost is ridden `possess_min` (120 ticks). Every ride ends.
   magic, and quenches it when no living foe is within 40 pixels, so the
   burn stops draining the pool for nothing. REKINDLE is never forced on a
   pool that cannot pay it, nor SUPERNOVA chosen on one (#437). A bot calls METEOR RAIN on its foe within 160
-  pixels on its own floor when at least one more living foe on that floor
+  pixels when at least one more living foe
   stands within 60 pixels of it (a tent does not count), and never with an
-  ally of its own on that floor inside the strike box, 71 pixels each way
-  of the target (the rain strikes only its own floor and hurts allies at
+  ally of its own inside the strike box, 71 pixels each way
+  of the target (the rain strikes only its own level and hurts allies at
   half). While IMMOLATE burns a bot casts nothing but
   the quench: its STARBURST, METEOR RAIN and REKINDLE / SUPERNOVA rules say
   no, as those casts refuse (a burning elemental cornered below a fifth of

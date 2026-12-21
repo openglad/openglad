@@ -97,7 +97,7 @@ bool weap::act()
 		// tests: Decor.shrub_conceals_for_living_and_weapon_but_bones_does_not
 		// tests: Weap.a_shot_over_trees_spends_range_but_never_below_zero
 		if (current_game->world->mysmoother.query_genre_x_y(xpos(), ypos()) == TYPE_TREES
-		    || current_game->world->decor_conceals_at(0, xpos() / GRID_SIZE, ypos() / GRID_SIZE))
+		    || current_game->world->decor_conceals_at(xpos() / GRID_SIZE, ypos() / GRID_SIZE))
 			// rule: A projectile flying through trees or concealing shrub loses one tick of range
 			//   per tick (never below 0).
 			// tests: WeapBehavior.weap_act_clears_dead_refs_and_defaults_owner_and_tree_lineofsight

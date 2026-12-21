@@ -165,12 +165,9 @@ bool respawn_pending_for(const GameWorld& world, const walker* w);
 int respawn_pending_count(const GameWorld& world, int team);
 
 // The eat-free placement probe (never query_passable — the probe-eats rule).
-// The floor argument is not read (floor shim: delete with its last caller).
-bool respawn_spot_clear(GameWorld& world, walker* w, short x, short y,
-                        int floor);
+bool respawn_spot_clear(GameWorld& world, walker* w, short x, short y);
 
-// Does a body of (order, family) fit with its top-left at (x, y)? The floor
-// argument is not read (floor shim: delete with its last caller).
+// Does a body of (order, family) fit with its top-left at (x, y)?
 // The body does not exist: a detached walker of that family (its own box and
 // flags; never in a list or the obmap, no entity id, no draw) is put through
 // respawn_spot_clear and dormant_occupies_spot. Draw-free and eat-free.
@@ -179,7 +176,7 @@ bool respawn_spot_clear(GameWorld& world, walker* w, short x, short y,
 // or one past the family byte (255). The configured
 // body must be exactly the order and family asked for.
 bool body_spot_clear(GameWorld& world, Order order, std::int32_t family,
-                     short x, short y, int floor);
+                     short x, short y);
 
 // The ground half of body_spot_clear, asked with the same detached body:
 // does the grid let a body of (order, family) stand with its top-left at
@@ -187,19 +184,17 @@ bool body_spot_clear(GameWorld& world, Order order, std::int32_t family,
 // family passes water as the game lets it, a walker does not)? Bodies are
 // not asked. Draw-free; false for a family the loader cannot make (as
 // body_spot_clear says) or a box past the map's edge. The parity spawn-room gate (#423) asks it of every
-// living spawn, never with the caster itself as the probe. The floor
-// argument is not read (floor shim: delete with its last caller).
+// living spawn, never with the caster itself as the probe.
 bool body_ground_clear(GameWorld& world, Order order, std::int32_t family,
-                       short x, short y, int floor);
+                       short x, short y);
 
 // The first spot within `radius` px of (x, y) where body_spot_clear holds,
 // in a fixed order: (x, y) itself, then for r = 1 .. radius the eight
 // offsets (-r,0) (r,0) (0,-r) (0,r) (-r,-r) (r,-r) (-r,r) (r,r). Writes the
 // spot to out_x/out_y and returns true, or returns false and leaves them
-// alone. Deterministic, draw-free. The floor argument is not read (floor
-// shim: delete with its last caller).
+// alone. Deterministic, draw-free.
 bool body_spot_near(GameWorld& world, Order order, std::int32_t family,
-                    short x, short y, int floor, int radius,
+                    short x, short y, int radius,
                     short& out_x, short& out_y);
 
 // Room for a summon of `owner`'s own with its top-left at (x, y): the cast's
@@ -229,7 +224,6 @@ void ensure_obmap_registration(GameWorld& world, walker* w);
 // of a 16px box at (x, y). This is the fire-path rule keyed by position
 // instead of a corpse walker, so Lua can scrub after the corpse is gone. No
 // team filter: the caller's hook context decides which corpses get scrubbed.
-// The floor argument is not read (floor shim: delete with its last caller).
-void respawn_scrub_stains_at(GameWorld& world, short x, short y, int floor);
+void respawn_scrub_stains_at(GameWorld& world, short x, short y);
 
 } // namespace og::sim

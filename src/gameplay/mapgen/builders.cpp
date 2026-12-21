@@ -170,8 +170,7 @@ void smooth_in(const Stack& stack)
 
 } // namespace
 
-bool paint_decor(GameWorld& w, int /*floor*/, int tx, int ty,
-                 unsigned char decor_id)
+bool paint_decor(GameWorld& w, int tx, int ty, unsigned char decor_id)
 {
     return paint_decor_on(Plane{w}, tx, ty, decor_id);
 }
@@ -217,7 +216,7 @@ struct WorldSpot
     GameWorld& world;
     walker* place(Order order, int family, int team, int tx, int ty) const
     {
-        return og::mapgen::place(world, order, family, team, 0, tx, ty);
+        return og::mapgen::place(world, order, family, team, tx, ty);
     }
 };
 
@@ -306,32 +305,32 @@ bool cell_near_entity_on(const Plane& plane, int tx, int ty, int margin)
 
 } // namespace
 
-walker* place(GameWorld& world, Order order, int family, int team, int /*floor*/,
-              int tx, int ty)
+walker* place(GameWorld& world, Order order, int family, int team, int tx,
+              int ty)
 {
     return place_on(Plane{world}, order, family, team, tx, ty);
 }
 
-walker* place_living(GameWorld& w, int family, int team, int /*floor*/, int tx,
-                     int ty, int level, bool guard, bool hold_post,
+walker* place_living(GameWorld& w, int family, int team, int tx, int ty,
+                     int level, bool guard, bool hold_post,
                      bool specials_disabled, int spawn_delay)
 {
     return place_living_at(WorldSpot{w}, family, team, tx, ty, level,
                            guard, hold_post, specials_disabled, spawn_delay);
 }
 
-walker* place_generator(GameWorld& w, int family, int team, int /*floor*/, int tx,
-                        int ty, int level)
+walker* place_generator(GameWorld& w, int family, int team, int tx, int ty,
+                        int level)
 {
     return place_generator_at(WorldSpot{w}, family, team, tx, ty, level);
 }
 
-void place_start(GameWorld& w, int /*floor*/, int tx, int ty)
+void place_start(GameWorld& w, int tx, int ty)
 {
     place_start_at(WorldSpot{w}, tx, ty);
 }
 
-void place_exit(GameWorld& w, int /*floor*/, int tx, int ty, int destination)
+void place_exit(GameWorld& w, int tx, int ty, int destination)
 {
     place_exit_at(WorldSpot{w}, tx, ty, destination);
 }
@@ -497,7 +496,7 @@ bool fall_landing_in(const Stack& stack, int storey, int tx, int ty)
 
 } // namespace
 
-bool cell_standable(const GameWorld& world, int /*floor*/, int tx, int ty)
+bool cell_standable(const GameWorld& world, int tx, int ty)
 {
     return cell_standable_on(Plane{const_cast<GameWorld&>(world)}, tx, ty);
 }
@@ -715,20 +714,20 @@ bool scatter_decor_on(const Plane& plane, std::uint32_t seed, int tx0,
 
 } // namespace
 
-void scatter_boulders(GameWorld& w, std::uint32_t seed, int /*floor*/, int tx0,
-                      int ty0, int tx1, int ty1, int modulus)
+void scatter_boulders(GameWorld& w, std::uint32_t seed, int tx0, int ty0,
+                      int tx1, int ty1, int modulus)
 {
     scatter_boulders_in(LoneStack{w}, seed, 0, tx0, ty0, tx1, ty1, modulus);
 }
 
-void scatter_litter(GameWorld& w, std::uint32_t seed, int /*floor*/, int tx0,
-                    int ty0, int tx1, int ty1, int modulus)
+void scatter_litter(GameWorld& w, std::uint32_t seed, int tx0, int ty0,
+                    int tx1, int ty1, int modulus)
 {
     scatter_litter_in(LoneStack{w}, seed, 0, tx0, ty0, tx1, ty1, modulus);
 }
 
-bool scatter_decor(GameWorld& w, std::uint32_t seed, int /*floor*/, int tx0,
-                   int ty0, int tx1, int ty1, int modulus,
+bool scatter_decor(GameWorld& w, std::uint32_t seed, int tx0, int ty0,
+                   int tx1, int ty1, int modulus,
                    unsigned char decor_id,
                    std::initializer_list<ScatterGround> grounds)
 {

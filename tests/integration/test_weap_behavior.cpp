@@ -54,7 +54,7 @@ static GameWorld& test_world()
     return og::runtime::current_session->myscreen_->world();
 }
 
-// Paint one tile of the default floor's grid (world/pixel coordinates in).
+// Paint one tile of the level's grid (world/pixel coordinates in).
 static void set_world_tile(short world_x, short world_y, unsigned char tile)
 {
     auto& level = og::runtime::current_session->myscreen_->level_runtime_data();
@@ -355,7 +355,6 @@ TEST(WeapBehavior, weap_death_knife_soldier_owner)
     EXPECT_FLOAT_EQ(-2.0f, blade->lasty()) << "the blade inherits the knife's Y velocity";
     EXPECT_FLOAT_EQ(4.0f, blade->stepsize()) << "the blade inherits the knife's stepsize";
     EXPECT_FLOAT_EQ(9.0f, blade->damage()) << "the blade inherits the knife's damage";
-    EXPECT_EQ((int)knife->floor(), (int)blade->floor()) << "return flight starts on the knife's floor";
     EXPECT_EQ((int)knife->xpos() + (int)knife->sizex() / 2,
               (int)blade->xpos() + (int)blade->sizex() / 2)
         << "the blade is centered on the knife (X)";
@@ -415,7 +414,6 @@ TEST(WeapBehavior, weap_death_fire_arrow_exploding)
     EXPECT_FLOAT_EQ(0.0f, boom->stats()->hitpoints()) << "the explosion starts at hp 0";
     EXPECT_EQ((int)owner->stats()->level(), (int)boom->stats()->level())
         << "the explosion inherits the owner's level";
-    EXPECT_EQ((int)arrow->floor(), (int)boom->floor()) << "the explosion stays on the arrow's floor";
     EXPECT_EQ(1, count_sounds(SOUND_EXPLODE)) << "an explosion is heard exactly once";
 
     og::runtime::current_session->myscreen_->world().remove_ob(boom);
@@ -506,7 +504,6 @@ TEST(WeapBehavior, weap_death_door)
     EXPECT_EQ(ANI_DOOR_OPEN, (int)opened->ani_type()) << "the effect plays the opening animation";
     EXPECT_EQ(100, (int)opened->xpos()) << "the effect takes the door's X";
     EXPECT_EQ(100, (int)opened->ypos()) << "the effect takes the door's Y";
-    EXPECT_EQ((int)door->floor(), (int)opened->floor()) << "the opened door stays on its floor";
     EXPECT_EQ(7, (int)opened->stats()->level()) << "the effect inherits the door's level";
     EXPECT_EQ(3, (int)opened->team_num()) << "the effect inherits the door's team";
     EXPECT_EQ(FACE_UP, (int)door->curdir())

@@ -882,7 +882,7 @@ TEST_F(SemLineCheck, a_no_collide_shot_that_is_not_immortal_is_spent_by_its_firs
             const float step = arrow->stepsize();
             ASSERT_TRUE(world().query_grid_passable(static_cast<float>(kX) + step, kY, arrow))
                 << "the staging: no wall under the next step's box";
-            ASSERT_TRUE(world().query_object_passable(static_cast<float>(kX) + step, kY, arrow, 0, true))
+            ASSERT_TRUE(world().query_object_passable(static_cast<float>(kX) + step, kY, arrow, true))
                 << "the staging: no body under the next step's box";
             arrow->stats()->set_bit_flags(BIT_NO_COLLIDE, no_collide ? 1 : 0);
             ASSERT_EQ(no_collide, arrow->stats()->query_bit_flags(BIT_NO_COLLIDE) != 0) << "the staging: the flag";

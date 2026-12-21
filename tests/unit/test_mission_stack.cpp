@@ -5,7 +5,7 @@
  * the Free Software Foundation; either version 2 of the License, or
  * (at your option) any later version.
  */
-// A stack of one-floor levels made into a mission (og::mission::entry_storey
+// A stack of levels made into a mission (og::mission::entry_storey
 // and og::mission::assemble_stack, docs/multi-level-design.md 3.4 and 13):
 // the entry storey, the numbers, the INTERIOR marks, the links, the order the
 // levels join in, the ids and the arrival spots.
@@ -41,7 +41,7 @@ int interior(int k)
 class MissionStack : public ::testing::Test
 {
 protected:
-    // A one-floor level made with the fixture world's entity services.
+    // A level made with the fixture world's entity services.
     std::unique_ptr<GameWorld> storey()
     {
         auto level = std::make_unique<GameWorld>(0u);

@@ -62,9 +62,9 @@ OUT_DIR="${OPENGLAD_README_MEDIA_DIR:-$REPO_ROOT/build/media/readme}"
 # whose dithered floor reads as noise at 2x.)
 #
 # ninefold-court: the ninefold judgment pulse (the frame
-# capture_showcase.sh uses for the same level -- scen 605 is a single-floor
-# Lua-scripted court, so the still is a level-script shot, not a multi-floor
-# one).
+# capture_showcase.sh uses for the same level -- scen 605 is a lone
+# Lua-scripted court, so the still is a level-script shot, not one of
+# stacked levels).
 README_GAMEPLAY_FRAME=265
 README_CTF_FRAME=396
 README_NINEFOLD_FRAME=301

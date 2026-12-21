@@ -404,7 +404,7 @@ TEST_F(MissionFiles, version_12_is_the_version_11_file_with_the_two_links_after_
     ASSERT_NE(nullptr, soldier);
     soldier->set_team_num(1);
     soldier->setxy(64, 64);
-    PixieData& decor = w.decor_for_floor(0);
+    PixieData& decor = w.decor;
     decor.frames = 1;
     decor.w = w.grid.w;
     decor.h = w.grid.h;
@@ -585,7 +585,6 @@ TEST_F(MissionFiles, a_version_12_level_round_trips_and_its_objects_have_no_floo
     LevelFileMetadata metadata;
     ASSERT_TRUE(og::data::load_level("scen9719.fss", reader.world(), metadata));
     ASSERT_EQ(1u, reader.world().oblist.size());
-    EXPECT_EQ(0, reader.world().oblist.front()->floor());
     EXPECT_EQ(0.0f, reader.world().oblist.front()->worldz());
 
     // Loaded and saved, then loaded and saved again: the same bytes.

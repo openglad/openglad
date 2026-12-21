@@ -109,7 +109,7 @@ inline constexpr unsigned char kGlassAlpha = 100;
 // of the camera floor's scroll rate, so it slides relative to the camera floor
 // as the player moves (a fake-3D depth cue — floors below lag, floors above
 // lead, as if the camera hung high on the Z axis). Subtle by design; gated
-// multifloor so single-floor rendering is byte-identical.
+// on a stack of several levels so a lone level renders byte-identical.
 inline constexpr float kParallaxScroll = 0.05f;
 
 // Per-floor scale step for vertical parallax: a floor `d` levels from the camera
@@ -200,7 +200,7 @@ std::optional<ClassicRespawnCameraFocus> classic_respawn_camera_focus(
         {
             const bool home = control->spawn_x() >= 0 && control->spawn_y() >= 0;
             GameWorld* const level = og::mission::level_at(
-                world, home ? static_cast<int>(control->spawn_floor())
+                world, home ? static_cast<int>(control->spawn_level())
                             : static_cast<int>(entry.level_index));
             if (level == nullptr)
                 return std::nullopt;

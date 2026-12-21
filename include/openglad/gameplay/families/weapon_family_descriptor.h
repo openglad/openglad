@@ -24,13 +24,11 @@ struct WeaponFamilyDescriptor {
     short init_lifetime;      // 0 = no override; GLOW = 350
     char init_ani_type;       // 0 = default; CIRCLE_PROTECTION = 5
 
-    // Z-axis projectile physics (all default 0/false = legacy flat behavior).
-    // worldz/vz are visual + drop-enabling only: they never affect the 2D path
-    // and are not part of the parity dump. See docs/z-axis-design.md.
+    // A thrown weapon's arc (both default 0 = legacy flat behavior). worldz/vz
+    // are visual only: they never affect the 2D path and are not part of the
+    // parity dump.
     float init_vz = 0.0f;          // initial vertical velocity (px/tick), set in gloader
     float gravity = 0.0f;          // per-tick decrease applied to vz (downward arc)
-    short init_sizez = 0;          // cylinder height (0 = full-height sentinel)
-    bool can_drop_floors = false;  // may fall through "air" to a lower floor
 
     // Pack-shipped art + motion (see FamilyDescriptor for the contract).
     // nullptr/0 = the gloader EntityDef row keeps supplying them.
@@ -44,8 +42,8 @@ struct WeaponFamilyDescriptor {
     float hp = 0.0f;
 
     // New Specials scenery. rally_radius > 0 makes a live weapon of this
-    // family a rallying point: friendly walkers within that many pixels on
-    // its floor never flee (og::sim::fearless). blocks_placement makes it
+    // family a rallying point: friendly walkers within that many pixels
+    // never flee (og::sim::fearless). blocks_placement makes it
     // solid for the teleport / spawn / landing probes, the way doors, trees
     // and boulders already are. Both default off, so every classic family
     // behaves exactly as before.

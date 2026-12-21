@@ -42,6 +42,7 @@ inline constexpr int kModesWaypointFamily = 14;
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/lobby_state.h>
 #include <openglad/gameplay/mapgen/builders.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/pixie_data.h>
 #include <openglad/gameplay/script/family_hooks.h>
 #include <openglad/gameplay/script/script_host.h>
@@ -578,7 +579,8 @@ TEST_F(ModesLevels, roster_structure_round_trips)
         EXPECT_EQ(pin.title, world.title) << "scen" << pin.id;
         EXPECT_LE(world.title.size(), 30u) << "scen" << pin.id;
         EXPECT_EQ(pin.par, world.par_value) << "scen" << pin.id;
-        EXPECT_EQ(1, world.floor_count()) << "scen" << pin.id;
+        EXPECT_EQ(1, og::mission::level_count(world))
+            << "scen" << pin.id << ": a mode level is a mission of one level";
         EXPECT_EQ(pin.grid_w, world.grid.w) << "scen" << pin.id;
         EXPECT_EQ(pin.grid_h, world.grid.h) << "scen" << pin.id;
     }

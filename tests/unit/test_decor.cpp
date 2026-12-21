@@ -289,15 +289,15 @@ TEST(Decor, shrub_conceals_for_living_and_weapon_but_bones_does_not)
     {
         TestGameWorld tw;
         GameWorld& w = tw.world();
-        EXPECT_FALSE(w.decor_conceals_at(0, 5, 5)) << "no plane -> false";
+        EXPECT_FALSE(w.decor_conceals_at(5, 5)) << "no plane -> false";
         PixieData& dp = alloc_decor(w);
         dp.data[static_cast<std::size_t>(5 + dp.w * 5)] = DECOR_SHRUB;
         dp.data[static_cast<std::size_t>(6 + dp.w * 5)] = DECOR_BOULDER_1;
-        EXPECT_TRUE(w.decor_conceals_at(0, 5, 5)) << "shrub conceals";
-        EXPECT_FALSE(w.decor_conceals_at(0, 6, 5)) << "boulder does not";
-        EXPECT_FALSE(w.decor_conceals_at(0, 4, 5)) << "empty cell";
-        EXPECT_FALSE(w.decor_conceals_at(0, -1, 5)) << "OOB is never hidden";
-        EXPECT_FALSE(w.decor_conceals_at(0, 5, 500)) << "OOB is never hidden";
+        EXPECT_TRUE(w.decor_conceals_at(5, 5)) << "shrub conceals";
+        EXPECT_FALSE(w.decor_conceals_at(6, 5)) << "boulder does not";
+        EXPECT_FALSE(w.decor_conceals_at(4, 5)) << "empty cell";
+        EXPECT_FALSE(w.decor_conceals_at(-1, 5)) << "OOB is never hidden";
+        EXPECT_FALSE(w.decor_conceals_at(5, 500)) << "OOB is never hidden";
     }
 
     // Differential living run: identical worlds/walkers, one standing in

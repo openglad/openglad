@@ -889,8 +889,6 @@ walker  *loader::set_walker(walker *ob,
 					// Z-axis projectile physics (no-op for flat weapons).
 					if (wfd->init_vz != 0.0f)
 						ob->set_vz(wfd->init_vz);
-					if (wfd->init_sizez != 0)
-						ob->set_sizez(wfd->init_sizez);
 				}
 			}  // end of weapons
 			break;

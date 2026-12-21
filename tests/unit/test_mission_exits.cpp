@@ -8,8 +8,8 @@
 // Exit tiles of a mission (og::mission, mission_exits.cpp; docs/multi-level-
 // design.md 6.1 and 6.2): stairs carry a walker to the level above or below,
 // air drops it onto the level below or is a pit, falls hurt as they always
-// did. These are the rules stacked floors of one level used to state, over
-// hand-built missions of stacked levels.
+// did. These are the rules the stacked floors of one level stated until
+// 2026-12-21, over hand-built missions of stacked levels.
 //
 // The heroes stand still (ACT_CONTROL with no seat), so the only thing that
 // moves them is the exit tile under them. A level holding a foe and joined to
@@ -459,8 +459,8 @@ TEST_F(MissionExits, a_fall_onto_a_wall_lands_on_the_nearest_clear_cell_ring_by_
     EXPECT_EQ(&lower, where(b));
     EXPECT_TRUE(on_cell(b, 18, 18)) << "ring 2, first in row order";
     MissionLevelScope in_lower(lower);
-    EXPECT_TRUE(lower.query_grid_passable(a->xpos(), a->ypos(), a, 0));
-    EXPECT_TRUE(lower.query_grid_passable(b->xpos(), b->ypos(), b, 0));
+    EXPECT_TRUE(lower.query_grid_passable(a->xpos(), a->ypos(), a));
+    EXPECT_TRUE(lower.query_grid_passable(b->xpos(), b->ypos(), b));
 }
 
 TEST_F(MissionExits, a_fall_with_nothing_clear_below_hovers_and_tries_again_after_six_ticks)
@@ -950,7 +950,7 @@ TEST_F(MissionExits, a_shot_over_air_flies_on)
     knife->act();
     rock->act();
     EXPECT_FALSE(knife->dead()) << "a shot over air flies on";
-    EXPECT_FALSE(rock->dead()) << "a rock, which dropped a floor of a stacked level, flies on too";
+    EXPECT_FALSE(rock->dead()) << "a rock, which once dropped through air to the floor below, flies on too";
     EXPECT_EQ(&root(), where(knife)) << "a shot never leaves its level";
     EXPECT_EQ(&root(), where(rock));
     EXPECT_TRUE(mission().transfers().empty());

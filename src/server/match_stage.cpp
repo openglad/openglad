@@ -486,7 +486,7 @@ bool adopt_staged_world(LevelRuntimeData& dst_level,
     dst.campaign_vars = staged.campaign_vars;
 
     // Content transfer through the load pipeline's own commit step: entities
-    // (with their owned guys), grid/decor/obmap/floors, mode + respawn
+    // (with their owned guys), grid/decor/obmap, mode + respawn
     // latches, level scalars, the mission's other levels. The world id rides
     // beside it (the load path sets it before its own load; the latch claim
     // below keys on it).

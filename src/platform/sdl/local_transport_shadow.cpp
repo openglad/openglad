@@ -1635,7 +1635,7 @@ bool place_stock_seat_walker(GameWorld& world, walker* w, short team)
             const short x = world.respawn.anchor_x[team][i];
             const short y = world.respawn.anchor_y[team][i];
             if (level == nullptr ||
-                !og::sim::respawn_spot_clear(*level, w, x, y, /*floor=*/0))
+                !og::sim::respawn_spot_clear(*level, w, x, y))
                 continue;
             put(*level, x, y);
             return true;
@@ -1670,7 +1670,7 @@ bool place_stock_seat_walker(GameWorld& world, walker* w, short team)
                 anchor->xpos() + dir[0] * radius * GRID_SIZE);
             const short y = static_cast<short>(
                 anchor->ypos() + dir[1] * radius * GRID_SIZE);
-            if (!og::sim::respawn_spot_clear(level, w, x, y, /*floor=*/0))
+            if (!og::sim::respawn_spot_clear(level, w, x, y))
                 continue;
             put(level, x, y);
             return true;
@@ -1716,7 +1716,7 @@ walker* resolve_or_spawn_seat_walker(GameWorld& world,
     og::sim::ensure_obmap_registration(og::mission::level_holding(world, stock),
                                        stock);
     stock->set_spawn_point(stock->xpos(), stock->ypos(),
-                           og::team_start::spawn_floor_byte(*stock));
+                           og::team_start::spawn_level_of(*stock));
     spawned_out = true;
     return stock;
 }

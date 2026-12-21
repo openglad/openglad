@@ -3546,7 +3546,7 @@ TEST(WorldSnapshot, spawn_point_fields_round_trip_and_clamp_on_apply)
     EXPECT_EQ(120, static_cast<int>(mirrored->spawn_x()))
         << "spawn_x must survive the snapshot wire";
     EXPECT_EQ(88, static_cast<int>(mirrored->spawn_y()));
-    EXPECT_EQ(1, static_cast<int>(mirrored->spawn_floor()));
+    EXPECT_EQ(1, static_cast<int>(mirrored->spawn_level()));
 
     // Hostile: a negative half collapses the whole spawn point to the sentinel.
     og::sim::WorldSnapshot hostile = decoded;

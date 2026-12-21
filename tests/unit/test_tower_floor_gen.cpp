@@ -491,9 +491,9 @@ TEST_F(TowerFloorGenTest, a_floor_of_several_stories_is_written_and_loaded_as_a_
         EXPECT_EQ(std::vector<int>{og::kTowerGateLevel + kFloor + 1}, exits_on(third))
             << "the top story's exit leads to the next floor";
 
-        EXPECT_EQ("F16: 1/3", floor_hud_label(first, 0));
-        EXPECT_EQ("F16: 2/3", floor_hud_label(second, 0));
-        EXPECT_EQ("F16: 3/3", floor_hud_label(third, 0));
+        EXPECT_EQ("F16: 1/3", floor_hud_label(first));
+        EXPECT_EQ("F16: 2/3", floor_hud_label(second));
+        EXPECT_EQ("F16: 3/3", floor_hud_label(third));
 
         // The mission read back from its files passes the audits its build
         // passed: the stairs pair up across the levels at the links'
@@ -521,7 +521,7 @@ TEST_F(TowerFloorGenTest, a_floor_of_several_stories_is_written_and_loaded_as_a_
     EXPECT_EQ(1, og::mission::level_count(lone.world()));
     EXPECT_FALSE(og::mission::has_stack_link(lone.world()));
     EXPECT_EQ(0, lone.world().type & GameWorld::TYPE_INTERIOR);
-    EXPECT_EQ("FLR: 1", floor_hud_label(lone.world(), 0));
+    EXPECT_EQ("FLR: 1", floor_hud_label(lone.world()));
 }
 
 // --- Open-stairs floors and their briefing line agree. -------------------------

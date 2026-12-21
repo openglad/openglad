@@ -852,13 +852,7 @@ short GameWorld::remove_ob(walker* ob)
     return 0;
 }
 
-bool GameWorld::query_grid_passable(float x, float y, walker* ob)
-{
-    return query_grid_passable(x, y, ob, 0);
-}
-
-// A level is one floor: the floor argument is not read.
-bool GameWorld::query_grid_passable(float x, float y, walker* ob, int /*floor*/, bool quiet)
+bool GameWorld::query_grid_passable(float x, float y, walker* ob, bool quiet)
 {
     // plumbing: null walker is never passable
     if (ob == nullptr)
@@ -1682,13 +1676,7 @@ bool GameWorld::query_grid_passable(float x, float y, walker* ob, int /*floor*/,
     return true;
 }
 
-bool GameWorld::query_object_passable(float x, float y, walker* ob)
-{
-    return query_object_passable(x, y, ob, 0);
-}
-
-// A level is one floor: the floor argument is not read.
-bool GameWorld::query_object_passable(float x, float y, walker* ob, int /*floor*/, bool quiet, bool weapons_block)
+bool GameWorld::query_object_passable(float x, float y, walker* ob, bool quiet, bool weapons_block)
 {
     // plumbing: null walker -> not passable
     if (ob == nullptr)
@@ -1711,16 +1699,10 @@ bool GameWorld::query_object_passable(float x, float y, walker* ob, int /*floor*
     return om->query_list(ob, static_cast<short>(x), static_cast<short>(y), quiet, weapons_block);
 }
 
-bool GameWorld::query_passable(float x, float y, walker* ob)
+bool GameWorld::query_passable(float x, float y, walker* ob, bool quiet)
 {
-    return query_passable(x, y, ob, 0);
-}
-
-// A level is one floor: the floor argument is not read.
-bool GameWorld::query_passable(float x, float y, walker* ob, int /*floor*/, bool quiet)
-{
-    return query_grid_passable(x, y, ob, 0, quiet) &&
-           query_object_passable(x, y, ob, 0, quiet);
+    return query_grid_passable(x, y, ob, quiet) &&
+           query_object_passable(x, y, ob, quiet);
 }
 
 namespace {
@@ -3516,7 +3498,7 @@ namespace
     //   overlapping live, visible Living, Generator, or solid scenery weapon (door, tree, boulder,
     //   or a pack weapon declaring blocks_placement); missiles, treasures, effects, the dead, the
     //   hidden and the arriving walker itself never block.
-    // tests: KitSeamsSmall.blocks_placement_weapon_stops_teleport_spawn_and_floor_landing
+    // tests: KitSeamsSmall.blocks_placement_weapon_stops_teleport_spawn_and_a_landing_between_levels
     // tests: KitSeams.landing_probes_ignore_a_hidden_walker
     // tests: MissionExits.a_blocked_stair_arrival_lands_beside_the_blocker
     // tests: SemWorld.only_bodies_generators_and_solid_scenery_block_an_arrival
@@ -3539,11 +3521,9 @@ namespace
 
 } // namespace
 
-// A level is one floor: the floor argument is not read.
-bool GameWorld::floor_landing_clear(walker* ob, float x, float y,
-                                    int /*target_floor*/)
+bool GameWorld::landing_clear(walker* ob, float x, float y)
 {
-    // plumbing: floor_landing_clear: null walker -> false; no obmap -> grid answer only
+    // plumbing: landing_clear: null walker -> false; no obmap -> grid answer only
     if (ob == nullptr)
         return false;
     // rule: A walker may arrive at a spot only if the terrain there admits it (same tile rules as
@@ -3554,7 +3534,7 @@ bool GameWorld::floor_landing_clear(walker* ob, float x, float y,
     // tests: SemWorld.the_landing_probe_never_eats_the_treasure_on_the_spot
     if (!query_grid_passable(x, y, ob))
         return false;
-    // plumbing: floor_landing_clear: null walker -> false; no obmap -> grid answer only
+    // plumbing: landing_clear: null walker -> false; no obmap -> grid answer only
     if (myobmap == nullptr)
         return true;
 
@@ -3646,7 +3626,7 @@ bool GameWorld::wake_spot_blocked(walker* ob)
         return false;
     const std::int32_t xi = ob->xpos();
     const std::int32_t yi = ob->ypos();
-    // Same bucket sweep + blocking-entity shape as floor_landing_clear, minus
+    // Same bucket sweep + blocking-entity shape as landing_clear, minus
     // its grid half (see game_world.h). The waker itself is dormant — never
     // registered — so it cannot self-block.
     constexpr std::int32_t kBucket = 32;
@@ -3742,8 +3722,8 @@ bool GameWorld::relocate_to_nearest_wake_spot(walker* ob)
                 // tests: DelayedSpawnWake.packed_formation_equal_delays_all_wake
                 // tests: DelayedSpawnWake.an_edge_wake_skips_off_grid_and_still_dormant_cells
                 // tests: SemWorld.a_sleeper_walled_in_beyond_four_rings_stays_put
-                if (!floor_landing_clear(ob, static_cast<float>(px),
-                                         static_cast<float>(py), 0))
+                if (!landing_clear(ob, static_cast<float>(px),
+                                         static_cast<float>(py)))
                     continue;
                 // Keep relocations off still-dormant footprints too: the
                 // displaced neighbour would only have to move again on its
@@ -3824,7 +3804,7 @@ bool GameWorld::holds_save_all_protected() const
 // (a stack of n levels, 1-indexed from the bottom); "FLR: N" (tower floor N
 // of one storey); "F N: f/n" as "F{N}: {f}/{n}" (tower floor of storeys).
 // Appended at EOF: the parity canary pins in this file sit far above.
-std::string floor_hud_label(const GameWorld& world, int /*walker_floor*/)
+std::string floor_hud_label(const GameWorld& world)
 {
     // A level of a mission is the place of a story: its stack's levels are
     // the floors (stack_of only reads the links), and the mission's entry

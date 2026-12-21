@@ -100,8 +100,6 @@ class walker : public og::sim::SimEntity
 		bool reset(void);
 			short move(short x, short y);
 			void worldmove(float x, float y);
-			// Z-axis / multi-floor (no-ops / cheap on single-floor levels):
-			void change_floor(short /*new_floor*/) {}  // floor shim: delete with its last caller
 			// A level of a mission with a stack link (og::mission, mission_exits.cpp): the exit
 			// tile under the walker's centre queues its move to the level above or below, and
 			// finish_exit_move finishes a stair's or a fall's move once the mission applied it.
@@ -259,7 +257,7 @@ class walker : public og::sim::SimEntity
 		                                                    FireCheckDenial* denial,
 		                                                    bool every_door_stops = false);
 		// fire_check's ray target besides the bodies it meets: `target` when it is a live, visible,
-		// hostile ignored body on the weapon's floor (a mode ball), else none. Defined at the end
+		// hostile ignored body (a mode ball), else none. Defined at the end
 		// of walker.cpp.
 		[[nodiscard]] static const walker* ignored_target(const walker& target, const walker& weapon);
 		// The reach of a configured weapon: its step times its line of sight (the line check's
@@ -502,14 +500,16 @@ class walker : public og::sim::SimEntity
 		// start (marker, teleport scatter, or authored placement). Recorded
 		// once at the deploy sites; the classic respawn engine revives
 		// eligible walkers here. -1/-1 = never recorded (legacy default).
+		// spawn_level is the index, in its mission, of the level the spawn
+		// point lies in (0 in a lone level).
 		OG_WALKER_DIRTY_FIELD(std::int16_t, spawn_x, og::dirty::BIT_SPAWN_X);
 		OG_WALKER_DIRTY_FIELD(std::int16_t, spawn_y, og::dirty::BIT_SPAWN_Y);
-		OG_WALKER_DIRTY_FIELD(std::uint8_t, spawn_floor, og::dirty::BIT_SPAWN_LEVEL);
-		void set_spawn_point(short x, short y, std::uint8_t floor)
+		OG_WALKER_DIRTY_FIELD(std::uint8_t, spawn_level, og::dirty::BIT_SPAWN_LEVEL);
+		void set_spawn_point(short x, short y, std::uint8_t level)
 		{
 			set_spawn_x(static_cast<std::int16_t>(x));
 			set_spawn_y(static_cast<std::int16_t>(y));
-			set_spawn_floor(floor);
+			set_spawn_level(level);
 		}
 		// New Specials entity state. kit_state is the KIT_* byte of
 		// kit_state.h (HIDDEN, FEARLESS, WARD, CHANNEL). possess_link is the
@@ -819,7 +819,7 @@ class walker : public og::sim::SimEntity
 	private:
 		// The detached weapon fire_pad_answer asks with: `probe` (a walker built
 		// with WeaponProfileProbeTag) configured as weapon_family (-1: the
-		// current weapon), owned by this walker, on its team and floor, standing
+		// current weapon), owned by this walker, on its team, standing
 		// on fire()'s pad (px, py). False for "no probe": a non-living, or a
 		// weapon the loader cannot make.
 		bool pad_probe(walker& probe, std::int32_t weapon_family, short& px, short& py);
@@ -869,7 +869,7 @@ class walker : public og::sim::SimEntity
 		std::uint32_t collide_ob_id_ = 0;
 		std::int16_t spawn_x_ = -1;
 		std::int16_t spawn_y_ = -1;
-		std::uint8_t spawn_floor_ = 0;
+		std::uint8_t spawn_level_ = 0;
 		std::uint8_t kit_state_ = 0;
 		std::uint32_t possess_link_ = 0;
 		std::int16_t possess_ticks_ = 0;

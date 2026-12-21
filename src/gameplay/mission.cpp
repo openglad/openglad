@@ -163,10 +163,10 @@ landing_spot(GameWorld& target, walker& mover, std::int16_t x, std::int16_t y,
                                                               : GameWorld::kFallLandingRings;
     const std::int32_t cx = (x + mover.sizex() / 2) / GRID_SIZE;
     const std::int32_t cy = (y + mover.sizey() / 2) / GRID_SIZE;
-    if (!(avoid_air && target.air_cell(0, cx, cy)) &&
-        target.floor_landing_clear(&mover, x, y, 0))
+    if (!(avoid_air && target.air_cell(cx, cy)) &&
+        target.landing_clear(&mover, x, y))
         return std::make_pair(std::int32_t{x}, std::int32_t{y});
-    return target.nearest_landing_cell(mover, 0, cx, cy, rings, avoid_air);
+    return target.nearest_landing_cell(mover, cx, cy, rings, avoid_air);
 }
 
 }  // namespace
@@ -684,7 +684,8 @@ int living_total(const GameWorld& world) noexcept
     const Mission* mission = mission_of(world);
     // rule: The head-count that throttles spawning is the mission's: the livings of every level,
     //   asleep or awake, so a generator or a slime in one level answers to the crowd of all of
-    //   them, as when the levels were the floors of one map. A lone world's is its own.
+    //   them, as when the levels were the floors of one map (until 2026-12-21). A lone world's is
+    //   its own.
     // tests: MissionCrowd.a_generator_rolls_against_the_livings_of_every_level_of_its_mission
     // tests: MissionCrowd.a_sleeping_level_counts_in_the_crowd_a_generator_rolls_against
     // tests: MissionCrowd.a_lone_levels_generator_rolls_against_its_own_livings_as_before

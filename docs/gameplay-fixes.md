@@ -692,11 +692,12 @@ Fixes X to BN, in play:
   weapon's reach) is only turned to face the foe (#447): for the order's
   30 to 54 acts it takes no step and starts no swing, at any distance
   inside that reach. With the setting on a bot that already faces its foe
-  on its own floor swings when a foe's body stands on its weapon's pad,
+  swings when a foe's body stands on its weapon's pad,
   one blow per weapon pause while its magic lasts, and otherwise takes a
   step toward the foe. The guard-standoff fix stays for every other case:
-  a shooter turned off its foe, the setting off, a bot that had to turn, a
-  foe on another floor. With the setting off the classic statements run in
+  a shooter turned off its foe, the setting off, a bot that had to turn.
+  (A foe on another floor was one more case until a level stopped holding
+  floors, on 2026-12-21.) With the setting off the classic statements run in
   the classic order, so no setting-off golden moves; the rows it moves
   with the setting on are listed under [Parity](#parity).
 - **BD.** A tower or a shooting bot asks its line check before it fires,
@@ -870,7 +871,7 @@ Fixes X to BN, in play:
   searches pass it over (after its cloak roll), a held one is let go at
   the top of the bot's next SEARCH or ATTACK round, the near branch and
   the cast rules do not count it, a follower does not take it, and a bot
-  with no foe that has such an enemy on its floor wanders no more: it is
+  with no foe that has such an enemy in its level wanders no more: it is
   handed the door in its way (Gameplay Fixes BL), or stays where it is
   when there is none to hand. An
   enemy its shot lands on from where it stands (through an arrow slit) is
@@ -888,7 +889,7 @@ Fixes X to BN, in play:
   instead of walking into it. The maintainer asked on 2026-11-20 why a
   bot with a key opened its door one time in twenty. With the setting on
   a bot whose way to its foe only its key opens (it holds the key of a
-  door on its floor, and a bot of its kind holding no key would have no
+  door in its level, and a bot of its kind holding no key would have no
   way) plans its route as for a far foe and follows it; its step into the
   door's cell opens the door. The question is asked only where the near
   branch would be taken and draws nothing. Nobody fetches a key: a
@@ -903,8 +904,8 @@ Fixes X to BN, in play:
   (and stop when the alternative is pathable)", and "let's actually not
   treat the player's side special here". With the setting on a bot that
   has no enemy it can get at (on foot with the doors it cannot open shut,
-  or by a shot that lands from where it stands), while an enemy on its
-  floor is one only a locked door keeps it from, is handed the door in its
+  or by a shot that lands from where it stands), while an enemy in its
+  level is one only a locked door keeps it from, is handed the door in its
   way as its foe, by the world's hand-out after its act or by its own
   decision with no foe: of the doors beside the regions it gets to, the
   one through which the fewest doors lead to an enemy's region (two doors
@@ -1173,10 +1174,10 @@ because the spin strikes it and the yell stuns it (fix K).
   plus half its Intelligence plus 2 per level for an archmage with a
   character record (fix AN: before, the rule measured every archmage's
   chain by level, so a hero the computer plays could be told "the chain has
-  a target" and then refused for nothing by the cast). The chain counts
-  only foes on the archmage's own floor, the only ones its bolt can strike
-  first (#455); HEARTBURST counts a foe on any floor, since it bursts each
-  foe on that foe's floor. SUMMON
+  a target" and then refused for nothing by the cast). Both count the foes
+  of the archmage's own level, the only ones a search of the level finds
+  (while a level held floors, the chain counted only foes on the
+  archmage's floor, #455). SUMMON
   ELEMENTAL wants a living foe within 200 px and spare magic of at least
   the slot's own 500. SUMMON IMAGE, a phantom with one hit point, is a
   decoy, so it pays before the blows land: at least two living foes within
@@ -2426,10 +2427,10 @@ record differences kept on purpose (#484, #440, #491):
   strike box: within 71 px of the target on each axis (the rain lands
   within its spread of the target and each blast reaches 31 px; the rain
   hurts allies at half). With New Specials off the gate is not asked. The
-  rain strikes only its own floor, so only an ally on that floor holds it,
-  and the second foe of its cluster must be a living foe on that floor: a
-  tent is no second foe, as it is none for any other kit rule, and a held
-  foe on another floor is no target, so the bot holds (#487).
+  rain strikes only its own level, so only an ally there holds it, and the
+  second foe of its cluster must be a living foe: a tent is no second foe,
+  as it is none for any other kit rule (#487; while a level held floors the
+  rule also held for a foe on another floor).
 - **P. The archer's comment** on its default cast now names the slots it
   serves (slot 3 and every unmapped slot; slot 4 is undeclared). Comment
   only.
@@ -2518,7 +2519,8 @@ record differences kept on purpose (#484, #440, #491):
   mage, PROTECTION, HOWL), the pickups (a key at its eater), the blasts and
   the New Specials kits are placed; the YO, a seat's failure clang and the
   modes' and level scripts' announcements stay cues every machine plays.
-  Floors are not checked, and the camera pane does not count as a view. No
+  In a mission of several levels a view hears only the sounds placed in
+  the level it shows, and the camera pane does not count as a view. No
   byte of the recording changes: the box rides a field the recording leaves
   out, and the parity recorder's 320 x 200 test is asked of the same walker
   the old game asked. This game only.
@@ -2543,6 +2545,8 @@ record differences kept on purpose (#484, #440, #491):
   walked at full speed, in plain sight, through trees painted on its own
   floor. Single-floor levels, and so every recording, are unchanged. This
   game only: the old game has one floor.
+  Update (2026-12-21): retired with the floors (`docs/multi-level-design.md`):
+  each level of a mission has its own trees, read through its own smoother.
 - **A player's wall slide keeps the old game's pace (#470).** A player
   walking diagonally into a wall slides along it, one pixel up or down and
   one sideways per round, and the old game runs a round for every started
@@ -2557,7 +2561,7 @@ record differences kept on purpose (#484, #440, #491):
   old game does. This game stopped after 200 draws and never tested the
   200th, so on a level where clear cells are rare (1 %) about one cast in
   seven left the mage where it was, the cast paid. It now tests every draw
-  and gives up only after 64 draws per cell per floor, which a level with
+  and gives up only after 64 draws per cell, which a level with
   any clear cell practically never reaches; on a level with no clear cell
   at all, where the old game never stops drawing, the caster stays put.
 - **A level a seat plays never times out (#466).** Every level used to end
@@ -2575,6 +2579,8 @@ record differences kept on purpose (#484, #440, #491):
   the caster's feet. It now answers only a stain on the finder's floor, as
   the stain walk of fix T already did, on both settings. The old game has
   no floors.
+  Update (2026-12-21): retired with the floors: a stain in another level
+  lies in another world, and the finder reads only its own level.
 - **Allies are not scaled by the difficulty (#493).** On Easy or Hard no
   living on the player's team (team 0), and no shot, treasure or effect of
   that team, takes the difficulty percent, on both settings, as in the old
@@ -2604,6 +2610,8 @@ record differences kept on purpose (#484, #440, #491):
   archmage's floor), so no recording moves. The bot's rule with the setting
   on counts the same foes ([Bots](#bots)). The old game has no floors, so
   nothing is ported.
+  Update (2026-12-21): retired with the floors: the foes in reach are those
+  of the archmage's own level, so only the plain refusal is left.
 - **A burning fire elemental bot asks only for the quench (#458)** (New
   Specials only). While IMMOLATE burns every slot is priced 0 and STARBURST,
   METEOR RAIN and REKINDLE / SUPERNOVA refuse `QUENCH IMMOLATE FIRST`. The
@@ -2631,6 +2639,8 @@ record differences kept on purpose (#484, #440, #491):
   captain's WAR BANNER rule counted the two friends it wants round the
   corpse on any floor; it now counts those on his floor, where the banner
   will stand. The old game has no banner.
+  Update (2026-12-21): retired with the floors: the banner and the plant
+  rule read only the banner's own level.
 - **A ridden body fights for the ghost's side (#430)** (New Specials
   only). POSSESS turns its host to the ghost's colour but left the host's
   owner in place, so a body a tent, a bones pile or an enemy caster owns
@@ -2712,6 +2722,8 @@ record differences kept on purpose (#484, #440, #491):
   now reads the door's own floor. On one floor nothing changes, and every
   parity door stands on floor 0, so no golden moves. This game only: the
   old game has one floor.
+  Update (2026-12-21): retired with the floors: `og.query_genre` takes no
+  floor and reads the level being run.
 - **A foe search forgets a walker the world no longer holds (#427).** The
   quick foe search (`GameWorld::find_near_foe`) erased a pile entry the
   world no longer held from that one pile only: the walker stayed in its
@@ -2748,43 +2760,32 @@ record differences kept on purpose (#484, #440, #491):
   old game has no scripts, so nothing is ported. `OwnerChainLoop`
   (`tests/unit/test_owner_chain_loop.cpp`) pins it on both values, with a
   two-link loop, a three-link loop and a 40-link chain with no loop.
-- **A flying bot whose foe is on another floor takes a foe on its own
-  floor (#447, #512).** A flyer never changes floors, so a foe on another
-  floor is one it can only hover over. On a tick it re-plans within 100 px
-  of such a foe, it now takes the foe the quick foe search answers when
-  that one stands on its own floor, even when it is farther than the foe
-  it holds; before, it kept the foe it could not reach unless the other
-  was nearer on the map. Since #512 every foe search answers a flyer on a
-  level with floors the nearest foe on its own floor when there is one,
-  however far: the quick search and its fallback, the world's hand-out of
-  a foe to a walker that has none, the ordinary act's own search, a
-  guard's, the special gates that ask for a foe within some distance, and
-  what a pack's script is answered when it asks for a near foe. A flyer
-  far from the spot under its foe still flies there first and takes the
-  foe on its own floor when it re-plans within 100 px (#584). With no foe
-  on its floor it keeps the foe it has: the rule of floors. A tower, which
-  cannot leave its floor either, is not part of this change (#571). A
-  flyer that holds a foe on its own floor keeps #320's rule (a strictly
-  nearer foe) alone.
-  Measured on the Westlands levels (twenty seeds, 600 ticks), the ticks a
-  flyer held a foe on another floor while a hostile stood on its own floor
-  went from 192,973 to 43,303 with the setting on and from 174,149 to
-  37,074 with it off. Of what is left, about seven ticks in ten are a flyer
-  searching or walking, and 7,120 are a flyer in its ATTACK order facing a
-  foe on another floor while a hostile stands on its own floor (53,066
-  before): a flyer that holds a foe on another floor is asked for one on
-  its own floor only near the spot under that foe and not during that
-  order (#584).
-  Only a level with more than one floor has a flyer here, so no recording
-  moves on either value, and the old game has one floor, so nothing is
-  ported.
-  `SemAi4.a_flyer_whose_foe_is_on_another_floor_takes_the_foe_on_its_own_floor`,
-  `SemWorld.the_full_foe_scan_answers_a_flyer_the_nearest_foe_on_its_own_floor`,
-  `SemWorld.the_own_floor_preference_is_for_a_living_that_flies_on_a_level_with_floors`,
-  `SemWorld.the_own_floor_preference_draws_what_the_scan_always_drew`,
-  `SemWorld.the_world_hands_a_flyer_with_no_foe_one_on_its_own_floor` and
-  `SemWorld.a_walker_flies_with_the_flag_or_with_flight_ticks_left` pin it
-  on both values (see GAMEPLAY_FIXES_FROM_CLASSIC.md for the measure).
+- **A flying bot whose foe was on another floor took a foe on its own
+  floor (#447, #512); the rule is retired with the floors.** A level once
+  held several floors in one world, and a flyer, which never took the
+  stairs, could hold a foe on another floor that it could only hover over.
+  #447 made a flyer re-planning within 100 px of such a foe take the foe
+  the quick foe search answered on its own floor, and #512 made every foe
+  search answer a flyer on a level with floors the nearest foe on its own
+  floor (#584 and #571 refined when it was asked and whom it was for). A
+  level is now one floor (`docs/multi-level-design.md`): every foe search
+  sees the searcher's own level only, so a flyer is answered the nearest
+  foe as any searcher is, and a flyer whose foes are all in another level
+  of a mission is given its way there and flies the stair to them as
+  everyone else takes it (design sections 6.1 and 7.2). A flyer that holds
+  a foe keeps #320's rule (a strictly nearer foe) alone. When the rule
+  shipped it was measured on the Westlands levels of floors (twenty seeds,
+  600 ticks): the ticks a flyer held a foe on another floor while a hostile
+  stood on its own floor went from 192,973 to 43,303 with the setting on
+  and from 174,149 to 37,074 with it off. The old game has one floor, so
+  nothing was ported, and no recording moved.
+  `SemWorld.the_full_foe_scan_answers_a_flyer_the_nearest_foe`,
+  `SemWorld.the_full_foe_scan_draws_one_cloak_roll_per_hostile_for_a_flyer_as_for_a_walker`,
+  `SemWorld.the_world_hands_a_flyer_with_no_foe_the_nearest_foe`,
+  `SemWorld.a_walker_flies_with_the_flag_or_with_flight_ticks_left` and
+  `MissionRoutes.a_flyer_whose_foes_are_all_in_another_level_flies_the_stair_to_them`
+  pin what the game does now (see GAMEPLAY_FIXES_FROM_CLASSIC.md for the
+  measure taken when it shipped).
 - **A hero of a pack class from 128 to 255 keeps its class (#500).** #443
   made a walker's family an unsigned byte, but a company character's own
   record kept a signed one, from the moment the hero was made. A hero of
@@ -2963,6 +2964,8 @@ its mistake:
   script error that points at `og.spawn_spot_clear` (bodies and terrain)
   and `og.query_grid_passable` (terrain). No shipped script passes a floor
   to either. This game only.
+  Update (2026-12-21): retired with the floors: no probe takes a floor, and
+  a call that passes one is a script error.
 - **A vetoed shot leaves no weapon (#428).** A family's `on_fire_weapon`
   hook that answers `false` blocks the shot. By then `walker::fire()` has
   built the weapon, placed it on the pad and aimed it, and it left that

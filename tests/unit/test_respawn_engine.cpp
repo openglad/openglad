@@ -585,7 +585,7 @@ TEST(RespawnEngine, positional_scrub_preserves_pending_ai_stains)
                                            permanent));
 
     og::sim::respawn_scrub_stains_at(arena.world(), permanent->xpos(),
-                                     permanent->ypos(), 0);
+                                     permanent->ypos());
 
     EXPECT_EQ(1, live_stains_for_character(arena.world(), 1, nullptr,
                                            pending_bot))
@@ -646,7 +646,7 @@ TEST(RespawnEngine, positional_scrub_preserves_only_pending_player_stains)
                      arena.world(), 0, permanent->myguy));
 
     og::sim::respawn_scrub_stains_at(
-        arena.world(), permanent->xpos(), permanent->ypos(), 0);
+        arena.world(), permanent->xpos(), permanent->ypos());
 
     EXPECT_EQ(1, live_stains_for_character(
                      arena.world(), 0, pending->myguy))
@@ -677,7 +677,7 @@ TEST(RespawnEngine, positional_scrub_matches_pending_stain_location)
                      arena.world(), 0, far->myguy, far));
 
     og::sim::respawn_scrub_stains_at(
-        arena.world(), far->xpos(), far->ypos(), 0);
+        arena.world(), far->xpos(), far->ypos());
 
     EXPECT_EQ(0, live_stains_for_character(
                      arena.world(), 0, far->myguy, far))
@@ -718,10 +718,10 @@ TEST(RespawnEngine, exported_probes_hold_null_and_impassable_guards)
     // Null walker: both exported queries refuse outright.
     EXPECT_FALSE(og::sim::respawn_pending_for(arena.world(), nullptr));
     EXPECT_FALSE(
-        og::sim::respawn_spot_clear(arena.world(), nullptr, 128, 128, 0));
+        og::sim::respawn_spot_clear(arena.world(), nullptr, 128, 128));
     // An off-grid target is never a clear spot.
     EXPECT_FALSE(
-        og::sim::respawn_spot_clear(arena.world(), arena.runner, -64, -64, 0));
+        og::sim::respawn_spot_clear(arena.world(), arena.runner, -64, -64));
 }
 
 TEST(RespawnEngine, fired_entry_for_an_already_live_walker_is_a_no_op)
@@ -1113,11 +1113,11 @@ TEST(RespawnEngine, spawn_probe_rejects_doors_and_cross_bucket_blockers)
     ASSERT_NE(nullptr, lurker);
     fx.tick();
 
-    EXPECT_FALSE(og::sim::respawn_spot_clear(fx.world(), runner, 128, 96, -1))
+    EXPECT_FALSE(og::sim::respawn_spot_clear(fx.world(), runner, 128, 96))
         << "a door must veto the spot";
-    EXPECT_FALSE(og::sim::respawn_spot_clear(fx.world(), runner, 150, 128, -1))
+    EXPECT_FALSE(og::sim::respawn_spot_clear(fx.world(), runner, 150, 128))
         << "a cross-bucket living must veto the spot";
-    EXPECT_TRUE(og::sim::respawn_spot_clear(fx.world(), runner, 224, 128, -1))
+    EXPECT_TRUE(og::sim::respawn_spot_clear(fx.world(), runner, 224, 128))
         << "a clear spot must pass the probe";
 }
 
@@ -1141,12 +1141,11 @@ TEST(RespawnEngine, spawn_probes_make_no_empty_pile)
     ASSERT_TRUE(no_node_at(96, 96)) << "nobody stands near the probed spots";
     ASSERT_TRUE(no_node_at(160, 96));
 
-    EXPECT_TRUE(og::sim::respawn_spot_clear(fx.world(), runner, 96, 96, -1));
-    EXPECT_TRUE(og::sim::respawn_spot_clear(fx.world(), runner, 96, 96, 0));
+    EXPECT_TRUE(og::sim::respawn_spot_clear(fx.world(), runner, 96, 96));
     short ox = -1;
     short oy = -1;
     EXPECT_TRUE(og::sim::body_spot_near(fx.world(), Order::Living, FAMILY_SKELETON,
-                                        160, 96, 0, 16, ox, oy));
+                                        160, 96, 16, ox, oy));
     EXPECT_EQ(160, ox) << "the spot itself is clear";
     EXPECT_EQ(96, oy);
 
@@ -1203,17 +1202,17 @@ TEST(RespawnEngine, body_ground_clear_asks_the_grid_with_the_bodys_own_flags)
     const std::size_t piles = w.myobmap->pos_to_walker.size();
     const std::uint32_t s = w.rng_.state_;
 
-    EXPECT_TRUE(og::sim::body_ground_clear(w, Order::Living, FAMILY_SOLDIER, 96, 96, 0));
-    EXPECT_TRUE(og::sim::body_spot_clear(w, Order::Living, FAMILY_SOLDIER, 96, 96, 0));
-    EXPECT_TRUE(og::sim::body_ground_clear(w, Order::Living, FAMILY_SOLDIER, 96, 160, 0))
+    EXPECT_TRUE(og::sim::body_ground_clear(w, Order::Living, FAMILY_SOLDIER, 96, 96));
+    EXPECT_TRUE(og::sim::body_spot_clear(w, Order::Living, FAMILY_SOLDIER, 96, 96));
+    EXPECT_TRUE(og::sim::body_ground_clear(w, Order::Living, FAMILY_SOLDIER, 96, 160))
         << "a body on the spot is not the ground's question";
-    EXPECT_FALSE(og::sim::body_spot_clear(w, Order::Living, FAMILY_SOLDIER, 96, 160, 0));
-    EXPECT_FALSE(og::sim::body_ground_clear(w, Order::Living, FAMILY_SOLDIER, 192, 192, 0))
+    EXPECT_FALSE(og::sim::body_spot_clear(w, Order::Living, FAMILY_SOLDIER, 96, 160));
+    EXPECT_FALSE(og::sim::body_ground_clear(w, Order::Living, FAMILY_SOLDIER, 192, 192))
         << "a walker cannot stand in the water";
-    EXPECT_FALSE(og::sim::body_spot_clear(w, Order::Living, FAMILY_SOLDIER, 192, 192, 0));
-    EXPECT_TRUE(og::sim::body_ground_clear(w, Order::Living, FAMILY_FAERIE, 192, 192, 0))
+    EXPECT_FALSE(og::sim::body_spot_clear(w, Order::Living, FAMILY_SOLDIER, 192, 192));
+    EXPECT_TRUE(og::sim::body_ground_clear(w, Order::Living, FAMILY_FAERIE, 192, 192))
         << "a flyer passes the water as the game lets it";
-    EXPECT_FALSE(og::sim::body_ground_clear(w, Order::Living, FAMILY_SOLDIER, 2000, 2000, 0))
+    EXPECT_FALSE(og::sim::body_ground_clear(w, Order::Living, FAMILY_SOLDIER, 2000, 2000))
         << "off the map";
 
     EXPECT_EQ(s, w.rng_.state_) << "nothing drawn";

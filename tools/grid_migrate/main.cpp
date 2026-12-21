@@ -197,7 +197,7 @@ std::array<bool, 5> passability_vector(GameWorld& world, const ProbeKit& kit,
 bool conceal_eligible(GameWorld& world, int tx, int ty)
 {
     return world.mysmoother.query_genre_x_y(tx, ty) == TYPE_TREES ||
-           world.decor_conceals_at(0, tx, ty);
+           world.decor_conceals_at(tx, ty);
 }
 
 // damage_tile semantics probe.

@@ -870,7 +870,7 @@ TEST_F(GameplayFixesWalk, a_seats_wall_slide_eats_nothing_on_the_half_it_does_no
         walker* potion = treasure_at(FAMILY_MAGIC_POTION, 324, 313, 8, 8);
         walker* body = living_at(FAMILY_ORC, 0, 320, 305);
         ASSERT_TRUE(soldier && potion && body);
-        const std::list<walker*>* pile = world().myobmap->find_list(320, 304, 0);
+        const std::list<walker*>* pile = world().myobmap->find_list(320, 304);
         ASSERT_NE(nullptr, pile);
         ASSERT_EQ(std::list<walker*>({potion, body}), *pile)
             << "premise: the vertical half's first cell holds the potion before the body";

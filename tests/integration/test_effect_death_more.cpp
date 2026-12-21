@@ -128,7 +128,7 @@ TEST(EffectDeathMore, effect_death_ghost_scare_forces_walk_commands_on_foes)
 
 // effect_bomb.lua bomb_on_death: the bomb carries no blast of its own; dying
 // spawns the EXPLOSION effect into the oblist, centred on the bomb and
-// inheriting owner, the owner's level, the bomb's damage and floor, at hp 0
+// inheriting owner, the owner's level and the bomb's damage, at hp 0
 // with ANI_EXPLODE.
 TEST(EffectDeathMore, effect_death_bomb_spawns_explosion_with_owner_and_damage)
 {
@@ -164,8 +164,6 @@ TEST(EffectDeathMore, effect_death_bomb_spawns_explosion_with_owner_and_damage)
     EXPECT_EQ(ANI_EXPLODE, static_cast<int>(blast->ani_type()))
         << "the blast plays the explode animation";
     EXPECT_EQ(3, blast->stats()->level()) << "the blast inherits the owner's level";
-    EXPECT_EQ(bomb->floor(), blast->floor())
-        << "the blast detonates on the bomb's floor";
     // center_on lands the blast so the two boxes share a centre (integer
     // halves, so the squared centre distance can be 1 or 2 on odd sizes).
     EXPECT_EQ(bomb->xpos() + bomb->sizex() / 2 - blast->sizex() / 2,

@@ -176,7 +176,11 @@ arrival spots. The census and exits it made for the old root are thrown away
 and made afresh on the next question. Every member is then re-pointed at the
 new root and given the context bindings, entity services and settings the root
 gets, by the same function that binds a member when it joins. The source is
-left a lone world.
+left a lone world. The import of an old file of several floors (3.4) is a
+fourth such step: the world being loaded takes the entry level's place by
+`GameWorld::take_level_content_from`, the one list of a level's own content
+that the level runtime's load also takes it by, and the mission the import
+assembled comes with it.
 `GameWorld::clear()` drops the mission. `GameWorld::move_entities_from` is
 never used on a world that has one.
 
@@ -635,7 +639,9 @@ Saving writes every level of the mission. The object-height brush is gone.
   links are rewritten, and the source files are not touched.
 * The overwrite question and "next free number" see interior levels.
 * Removing a level changes memory only; its file is deleted by the save that
-  follows. Deleting an entry level deletes its interior levels.
+  follows, even when another mission also reaches it (an interior level
+  belongs to one stack; a second mission that reached it would already fail
+  in play). Deleting an entry level deletes its interior levels.
 * A mission whose links disagree or name a missing level opens with that link
   dropped and a message; only play refuses it.
 

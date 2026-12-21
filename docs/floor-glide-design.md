@@ -1,5 +1,12 @@
 # Floor Glide — design specification
 
+> **Superseded (2026-12-21) by `docs/multi-level-design.md`.** A level no
+> longer holds stacked floors. The levels of a mission's stack are drawn as
+> planes, and the glide below now runs between planes: a move to the level
+> above or below in the stack glides, any other move between levels cuts
+> (section 11 of that design). Where the text below says "floor", the
+> current game has a level of the stack; the record is kept as written.
+
 **Feature:** animated floor transitions for OpenGlad's z-axis multifloor rendering.
 **Anchors:** file:line references point into commit `e8779d96`; the numbers have shifted since, so find code by the quoted text.
 **Mechanism:** Design 4, "Floor Glide — continuous-Z camera dolly (fractional camera floor)", chosen over Designs 1-3, with the grafts and trims listed in §1.

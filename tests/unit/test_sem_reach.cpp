@@ -5503,7 +5503,7 @@ TEST_F(SemBotBreak, a_melee_door_holder_below_or_right_of_its_door_steps_from_it
                 break;
             const float nx = static_cast<float>(w->xpos()) + static_cast<float>(m.sx) * step;
             const float ny = static_cast<float>(w->ypos()) + static_cast<float>(m.sy) * step;
-            if (!world().query_passable(nx, ny, w, 0, true))
+            if (!world().query_passable(nx, ny, w, true))
                 break;
             const short dir = w->facing(static_cast<short>(m.sx), static_cast<short>(m.sy));
             w->set_curdir(static_cast<signed char>(dir));

@@ -77,7 +77,7 @@ using og::data::LevelFileMetadata;
 // a stack link and otherwise keeps the v11/v10/v9 cascade, so every level
 // without one saves to the same bytes as before.
 //
-// A level is one floor now. A v10 or v11 file of several floors still loads:
+// A level holds no floors now. A v10 or v11 file of several floors still loads:
 // as a mission of one level per floor (docs/multi-level-design.md 3.4, see
 // import_floors below). Nothing writes several floors any more: the floor
 // count byte is always 1 and no "{grid}_fN" plane is written.

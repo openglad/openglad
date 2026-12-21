@@ -552,7 +552,7 @@ bool draw_walker(walker& w, viewscreen* view_buf, unsigned char alpha,
 	yscreen = static_cast<Sint32>(
         draw_pos.worldy - static_cast<float>(view_buf->topy) +
         static_cast<float>(view_buf->yloc));
-	// Z-axis: draw the entity raised by its height above the floor plane (a
+	// Draw the entity raised by its height above the ground (a
 	// thrown rock arcing, a fireball drifting). worldz==0 leaves output unchanged.
 	yscreen -= static_cast<Sint32>(w.worldz());
 
@@ -663,7 +663,7 @@ bool draw_walker(walker& w, viewscreen* view_buf, unsigned char alpha,
 	          // own level. Gated on plane validity, so no-decor levels take the
 	          // legacy TREES check byte-identically; keeps the draw suppression
 	          // in lockstep with the sim's forestwalk hide (living.cpp).
-	          || drawn_walker_level(w).decor_conceals_at(0, draw_x / GRID_SIZE, draw_y / GRID_SIZE))
+	          || drawn_walker_level(w).decor_conceals_at(draw_x / GRID_SIZE, draw_y / GRID_SIZE))
 	         && !w.stats()->query_bit_flags(BIT_FLYING)
 	         && (w.flight_left() < 1) )
     {
@@ -1033,7 +1033,7 @@ bool draw_walker_tile(walker& w, viewscreen* view_buf)
 	          // own level. Gated on plane validity, so no-decor levels take the
 	          // legacy TREES check byte-identically; keeps the draw suppression
 	          // in lockstep with the sim's forestwalk hide (living.cpp).
-	          || drawn_walker_level(w).decor_conceals_at(0, draw_x / GRID_SIZE, draw_y / GRID_SIZE))
+	          || drawn_walker_level(w).decor_conceals_at(draw_x / GRID_SIZE, draw_y / GRID_SIZE))
 	         && !w.stats()->query_bit_flags(BIT_FLYING)
 	         && (w.flight_left() < 1) )
 		og::runtime::current_session->myscreen_->walkputbuffer( xscreen, yscreen, w.sizex(), w.sizey(),

@@ -278,6 +278,43 @@ TEST_F(MissionRoutes, a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_h
         << "in the heroes' level the hand-out gives it the hero";
 }
 
+// A level holds no floors, and a foe scan sees its own level only. A ghost (it
+// flies) of the foes' side stands in the level below at the very spot where
+// the hero stands in the entry level: neither foe search answers it the hero,
+// and it is given the way up and takes the stair as a walker that cannot fly
+// does (design 6.1 and 7.2). There, the hand-out gives it the hero.
+TEST_F(MissionRoutes, a_flyer_whose_foes_are_all_in_another_level_flies_the_stair_to_them)
+{
+    walker* hero = spawn(root(), 0, 64, 64, ACT_CONTROL);
+    GameWorld& below = add_level(2);
+    root().below_link = GameWorld::StackLink{2, 0, 0};
+    below.above_link = GameWorld::StackLink{1, 0, 0};
+    tile(below, 12, 8, PIX_ZSTAIR_UP);
+    walker* ghost = spawn(below, 1, 64, 64, ACT_RANDOM, Order::Living, FAMILY_GHOST);
+    ASSERT_TRUE(ghost->flies()) << "the staging: the ghost flies";
+    wake(below);
+    {
+        MissionLevelScope in_level(below);
+        EXPECT_EQ(nullptr, below.find_nearest_foe(ghost))
+            << "the full scan sees its own level, where nobody stands to fight";
+        EXPECT_EQ(nullptr, below.find_near_foe(ghost)) << "and so does the quick search";
+    }
+
+    tick();
+    const og::mission::Way* way = ghost->way();
+    ASSERT_NE(nullptr, way) << "a flyer with nobody to fight in its level is given its way";
+    EXPECT_EQ(12, way->tile_x);
+    EXPECT_EQ(8, way->tile_y);
+    EXPECT_EQ(0u, way->pad_id) << "a stair";
+    EXPECT_EQ(0, way->next_level) << "up, toward the hero in the entry level";
+
+    ASSERT_TRUE(tick_until([&] { return og::mission::level_of(*ghost) == &root(); }, 1500))
+        << "the ghost flies onto the stair tile and the stair carries it up; it is at "
+        << ghost->xpos() << "," << ghost->ypos();
+    ASSERT_TRUE(tick_until([&] { return ghost->foe() == hero; }, 200))
+        << "in the hero's level the hand-out gives it the hero";
+}
+
 TEST_F(MissionRoutes, a_foe_in_line_with_its_stair_does_not_stop_short_of_the_tile)
 {
     spawn(root(), 0, 64, 64, ACT_CONTROL);

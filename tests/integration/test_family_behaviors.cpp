@@ -395,7 +395,7 @@ static int count_stains()
 }
 
 // Slime death: the dying blob is replaced by exactly ONE next-size-down
-// offspring which inherits its team and floor, and the corpse is topped back
+// offspring which inherits its team, and the corpse is topped back
 // up to max hp (packs/core/families/living-08-slime.lua split_on_death,
 // reached from slime_on_death and medium_slime_on_death).
 // The parent must live IN the world: script handles for an entity outside the
@@ -448,9 +448,6 @@ TEST(FamilyBehaviors, on_death_slime_splits_into_one_next_size_down)
         ASSERT_EQ(static_cast<int>(parent->team_num()),
                   static_cast<int>(child->team_num()))
             << tc.name << ": offspring inherits the parent's team";
-        ASSERT_EQ(static_cast<int>(parent->floor()),
-                  static_cast<int>(child->floor()))
-            << tc.name << ": offspring stays on the parent's floor";
         ASSERT_EQ(3, static_cast<int>(child->stats()->level()))
             << tc.name << ": offspring inherits the parent's level";
         ASSERT_NEAR(parent->stats()->max_hitpoints(),

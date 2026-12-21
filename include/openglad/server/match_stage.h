@@ -278,7 +278,7 @@ inline constexpr std::uint64_t kMirrorRetryMs = 2000;
 // The joiner's staged preview mirror: a headless local level load healed by
 // the owner's broadcast StagedMatchSetup/StagedMatchKeyframe pair. The local
 // load is mandatory — a snapshot cannot rebuild a level (no decor plane, no
-// extra floors, no level file) — and it is HEADLESS-hooked on every platform
+// level file) — and it is HEADLESS-hooked on every platform
 // (#162: lobby-poll mirror rebuilds must never touch the SDL loader).
 //
 // Reception is retention + generation pairing only (cheap, wire-poll

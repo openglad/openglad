@@ -504,11 +504,11 @@ TEST_F(SemWalker4, setworldxy_rebuckets_a_tangible_walker_at_the_truncated_pixel
     ASSERT_NE(world().myobmap->walker_to_pos.end(), it) << "tangible: registered";
     const std::list<std::pair<short, short>> want{{3, 1}};
     EXPECT_EQ(want, it->second) << "tangible: exactly the truncated position's bucket";
-    const std::list<walker*>* old_pile = world().myobmap->find_list(96, 96, 0);
+    const std::list<walker*>* old_pile = world().myobmap->find_list(96, 96);
     const bool still_at_old = old_pile != nullptr &&
         std::find(old_pile->begin(), old_pile->end(), w) != old_pile->end();
     EXPECT_FALSE(still_at_old) << "tangible: gone from the old bucket";
-    const std::list<walker*>* new_pile = world().myobmap->find_list(111, 47, 0);
+    const std::list<walker*>* new_pile = world().myobmap->find_list(111, 47);
     ASSERT_NE(nullptr, new_pile);
     EXPECT_EQ(1, std::count(new_pile->begin(), new_pile->end(), w));
 }

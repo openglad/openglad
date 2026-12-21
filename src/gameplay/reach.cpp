@@ -1725,8 +1725,7 @@ bool GameWorld::door_bars_at(short x, short y, walker* w)
     //   every door the map files is counted by files_a_door)
     if (!myobmap->files_a_door())
         return false;
-    const obmap::DoorsOnly only{};
-    return myobmap->query_list(w, x, y, /*quiet=*/true, /*weapons_block=*/true, &only) == 0;
+    return myobmap->query_list(w, x, y, /*quiet=*/true, /*weapons_block=*/true, /*doors_only=*/true) == 0;
 }
 
 // Gameplay Fixes BM, for statistics::foe_on_pad (walker.h): a live enemy door that is not this

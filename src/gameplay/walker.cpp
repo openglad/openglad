@@ -3182,9 +3182,8 @@ void walker::set_dormant(bool value)
 // design, but a stair arrival nudged onto it would immediately fall back to
 // the level it came from — an up-fall loop that defeats the ascent. Falls
 // keep air candidates (cascading further down is their normal behavior).
-// A level is one floor: the floor argument is not read.
 std::optional<std::pair<std::int32_t, std::int32_t>>
-GameWorld::nearest_landing_cell(walker& ob, int /*target_floor*/, std::int32_t cx, std::int32_t cy,
+GameWorld::nearest_landing_cell(walker& ob, std::int32_t cx, std::int32_t cy,
                                 std::int32_t rings, bool avoid_air)
 {
 	const PixieData& g = grid;
@@ -3225,7 +3224,7 @@ GameWorld::nearest_landing_cell(walker& ob, int /*target_floor*/, std::int32_t c
 				// tests: MissionExits.a_fall_onto_a_wall_lands_on_the_nearest_clear_cell_ring_by_ring
 				// tests: MissionExits.a_stair_arrival_is_never_nudged_onto_air
 				// tests: MissionExits.a_blocked_stair_arrival_lands_beside_the_blocker
-				if (avoid_air && air_cell(0, nx, ny))
+				if (avoid_air && air_cell(nx, ny))
 					continue;
 				const std::int32_t px = nx * GRID_SIZE;
 				const std::int32_t py = ny * GRID_SIZE;
@@ -3236,7 +3235,7 @@ GameWorld::nearest_landing_cell(walker& ob, int /*target_floor*/, std::int32_t c
 				// tests: MissionExits.a_fall_onto_a_wall_lands_on_the_nearest_clear_cell_ring_by_ring
 				// tests: MissionExits.a_stair_arrival_is_never_nudged_onto_air
 				// tests: MissionExits.a_blocked_stair_arrival_lands_beside_the_blocker
-				if (!floor_landing_clear(&ob, static_cast<float>(px), static_cast<float>(py), 0))
+				if (!landing_clear(&ob, static_cast<float>(px), static_cast<float>(py)))
 					continue;
 				return std::make_pair(px, py);
 			}
@@ -3245,8 +3244,7 @@ GameWorld::nearest_landing_cell(walker& ob, int /*target_floor*/, std::int32_t c
 	return std::nullopt;
 }
 
-// A level is one floor: the floor argument is not read.
-bool GameWorld::air_cell(int /*target_floor*/, std::int32_t cx, std::int32_t cy) const
+bool GameWorld::air_cell(std::int32_t cx, std::int32_t cy) const
 {
 	const PixieData& g = grid;
 	return g.valid() && cx >= 0 && cy >= 0 && cx < g.w && cy < g.h &&
@@ -3763,9 +3761,9 @@ walker::PadAnswer walker::fire_pad_answer(std::int32_t weapon_family, bool weapo
 	// tests: QuietProbe.fire_pad_clear_leaves_the_world_alone, QuietProbe.a_quiet_probe_meets_an_enemy_door_as_the_loud_one_does_with_the_setting_on
 	// tests: QuietProbe.an_arrow_slit_passes_a_quiet_weapon_probe_and_draws_nothing
 	// tests: GameplayFixesElf.a_volley_at_a_wall_spends_nothing_with_the_setting_on
-	if (!current_game->world->query_grid_passable(px, py, &probe, 0, /*quiet=*/true))
+	if (!current_game->world->query_grid_passable(px, py, &probe, /*quiet=*/true))
 		return PadAnswer::Terrain;
-	if (!current_game->world->query_object_passable(px, py, &probe, 0, /*quiet=*/true))
+	if (!current_game->world->query_object_passable(px, py, &probe, /*quiet=*/true))
 		return PadAnswer::Body;
 	// rule: Gameplay Fixes AV (#451): asked with weapons_block, a pad whose box meets an enemy
 	//   weapon in flight or grown tree (setting off, a door too) answers 'weapon': fire() meets it
@@ -3774,7 +3772,7 @@ walker::PadAnswer walker::fire_pad_answer(std::int32_t weapon_family, bool weapo
 	// tests: QuietProbe.a_strict_pad_probe_takes_the_clash_roll_as_lost
 	// tests: QuietProbe.fire_pad_answer_names_what_the_pad_holds
 	if (weapons_block &&
-	    !current_game->world->query_object_passable(px, py, &probe, 0, /*quiet=*/true,
+	    !current_game->world->query_object_passable(px, py, &probe, /*quiet=*/true,
 	                                                /*weapons_block=*/true))
 		return PadAnswer::Weapon;
 	return PadAnswer::Clear;

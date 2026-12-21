@@ -67,6 +67,6 @@ private:
 
 // The level byte a spawn point at `member`'s spot carries: the index of the
 // level the member stands in (0 in a lone level).
-[[nodiscard]] std::uint8_t spawn_floor_byte(const walker& member);
+[[nodiscard]] std::uint8_t spawn_level_of(const walker& member);
 
 }  // namespace og::team_start

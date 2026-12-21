@@ -9,7 +9,7 @@
  * ships INSIDE the .glad
  * as the embedded pack packs/concept.showcase/scripts/court.lua
  * (hand-authored in the campaign dir's packs/ subtree, composed into the
- * archive by the build). The six epic multifloor war stories that once shipped
+ * archive by the build). The six epic war stories of stacked levels that once shipped
  * here as levels 605-610 moved to the "War of the Westlands" story campaign
  * (tools/westlands_mapgen, builtin/westlands.glad). SDL-free;
  * reuses the headless platform glue, mirrors tools/ctf_mapgen. Builds each
@@ -257,7 +257,7 @@ void build_arc_range()
 }
 
 // 605 THE NINEFOLD COURT: the Lua level-scripting showcase. A walled cobble
-// court on a single floor; four corner pillar generators (the four colleges:
+// court, a single level; four corner pillar generators (the four colleges:
 // tent, tower, bones, treehouse) ward the Magistrate — a named, hold-post
 // archmage on the north bench. The fight logic ships in the campaign's
 // EMBEDDED pack (packs/concept.showcase/scripts/court.lua,
