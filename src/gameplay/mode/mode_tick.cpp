@@ -150,6 +150,7 @@ void mode_end_level(GameWorld& world, int ending, int next_level)
     //   ending/next_level) does not re-flush.
     // tests: ModeTick.end_level_loss_shape_reasserts, ModeBindings.end_level_latches_and_validates
     // tests: SemWorld.ending_a_match_flushes_respawns_once_and_never_again
+    // tests: MissionScripts.a_level_ended_in_an_interior_levels_turn_revives_its_dead_where_they_lay
     if (!world.mode.win_latched)
         respawn_flush_revive_all(world);
     world.mode.win_latched = true;

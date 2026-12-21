@@ -1058,6 +1058,50 @@ TEST_F(MissionScripts, a_winner_declared_in_an_interior_levels_turn_names_the_le
     EXPECT_TRUE(root().respawn.respawn_queue.empty());
 }
 
+// og.end_level called from a hook that runs in an interior level's turn ends
+// the match with the next level the script named; the flush before it
+// revives that level's dead heroes where they lie and empties the queue.
+// Break: the win flush reviving the unqueued heroes of the entry level only
+// (the unqueued hero in the second level stays dead).
+TEST_F(MissionScripts, a_level_ended_in_an_interior_levels_turn_revives_its_dead_where_they_lay)
+{
+    scripted();
+    GameWorld& second = add_level(5);
+    spawn(root(), 1, 400, 400);
+    hero(second, 0, 160, 160, 41);
+    walker* unqueued = hero(second, 0, 320, 320, 42);
+    walker* queued = hero(second, 0, 420, 420, 43);
+    queued->set_spawn_point(128, 128, 0);
+    kill(unqueued);
+    kill(queued);
+    lua("local function schedule_queued()\n"
+        "  local w = og.find_by_id(" + std::to_string(queued->entity_id()) + ")\n"
+        "  if not og.respawn_pending(w) then\n"
+        "    og.respawn_schedule(w, 100)\n"
+        "  end\n"
+        "end\n"
+        "og.register_level_hooks(1, {\n"
+        "  on_mode_init = function(level) end,\n"
+        "  on_mode_tick = function(level, tick) og.in_level(5, schedule_queued) end,\n"
+        "})\n"
+        "og.register_level_hooks(5, {\n"
+        "  on_tick = function(level, tick) og.end_level(0, 7) end,\n"
+        "})\n");
+
+    tick();
+    ASSERT_EQ(1u, root().respawn.respawn_queue.size()) << vm_errors();
+    tick();
+    ASSERT_TRUE(root().mode.win_latched) << vm_errors();
+    EXPECT_EQ(7, root().next_level) << "the level the script named";
+    EXPECT_FALSE(unqueued->dead());
+    EXPECT_EQ(&second, og::mission::level_of(*unqueued));
+    EXPECT_EQ(320, unqueued->xpos());
+    EXPECT_FALSE(queued->dead());
+    EXPECT_EQ(&second, og::mission::level_of(*queued)) << "where it lay, not at home";
+    EXPECT_EQ(420, queued->xpos());
+    EXPECT_TRUE(root().respawn.respawn_queue.empty());
+}
+
 TEST_F(MissionScripts, the_level_hooks_run_for_the_level_they_happen_in)
 {
     lua("og.register_level_hooks(1, {\n"
