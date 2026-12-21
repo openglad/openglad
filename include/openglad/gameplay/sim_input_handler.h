@@ -125,8 +125,8 @@ bool sim_arm_belt_entry(const GameWorld& level, walker& control,
 // `reverse`), wrapping, that is alive, not dormant, Living, friendly to
 // `anchor`, on `my_team`, real_team 255, unclaimed (user -1) and
 // control_claim_allowed for `player_num`; nullptr when nobody qualifies or
-// `anchor` is not in the oblist. In a mission, with nobody in `level`, the
-// other levels offer theirs (sim_cycle_next_character_in_mission). The result
+// `anchor` is not in the oblist. In a mission the cycle walks every level as
+// one ring (sim_cycle_next_character_in_mission). The result
 // is NOT claimed here: the caller claims it with sim_claim_control in the same
 // call.
 walker* sim_switch_control(GameWorld& level, walker& control, walker* anchor,
@@ -150,10 +150,14 @@ walker* sim_cycle_next_character(
     bool reverse,
     const std::function<bool(const walker*)>& pred);
 
-// The cycle over a mission (og::mission): the walker sim_cycle_next_character
-// finds after `current` in `level`'s list, else the first walker satisfying
-// `pred`, in list order whatever `reverse` says, of the other levels of the
-// mission in index order. A lone world is the plain cycle.
+// The cycle over a mission (og::mission, docs/multi-level-design.md 7.4): the
+// whole mission is one ring. After `current`, the rest of `level`'s list in
+// list order; then every other level in index order, from the one after
+// `level` and wrapping, each in list order; then `level`'s walkers before
+// `current`. The first walker along it satisfying `pred` answers; `reverse`
+// walks the same ring backwards. A `current` that is not in `level`'s list
+// leaves `level` out of the ring. A lone world is the plain cycle
+// (sim_cycle_next_character).
 walker* sim_cycle_next_character_in_mission(
     GameWorld& level,
     walker* current,

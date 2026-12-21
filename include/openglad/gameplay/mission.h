@@ -307,6 +307,17 @@ void share_settings(GameWorld& world);
 // level's scope (a lone world without one).
 void scale_placed_walkers(GameWorld& world);
 
+// The mission loader's step once every level's file is in and before the team
+// is placed (design 7.4): the spawn point of every walker in the object list
+// of a level of `world`'s mission names that level, by its index, so that a
+// foe that follows the crew into another level and dies there respawns at its
+// post in its own level. A level file is read with the byte at 0 (the file
+// does not know the level's place in the mission: an old file of several
+// floors orders its levels only once its stack is assembled), which is the
+// entry level's index, so only the other levels' walkers change. A lone world
+// changes nothing.
+void note_spawn_levels(GameWorld& world);
+
 // Gives every other level of `root`'s mission the root's entity services,
 // context bindings and settings again, as add_level and carry_mission do, for
 // a step that changes the root's once its mission is built
@@ -337,8 +348,9 @@ void for_each_object(const GameWorld& world, const std::function<void(walker&)>&
 [[nodiscard]] std::vector<walker*> heroes(const GameWorld& world);
 // `world` first, then every other level of its mission in index order: the
 // first level for which find answers a walker gives the answer; null when no
-// level does. Opens no scope. The search for a character a seat may take
-// looks in the seat's own level first this way.
+// level does. Opens no scope. The search for a new character when a seat's
+// dies looks in the seat's own level first this way (Switch Character walks
+// the mission as a ring instead: sim_cycle_next_character_in_mission).
 [[nodiscard]] walker* search_from(GameWorld& world,
                                   const std::function<walker*(GameWorld& level)>& find);
 

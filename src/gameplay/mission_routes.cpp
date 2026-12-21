@@ -12,6 +12,7 @@
 #include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/sim_control_policy.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 
@@ -151,6 +152,33 @@ bool in_other_level(const walker& a, const walker& b) noexcept
     return la != nullptr && lb != nullptr && la != lb && &root_of(*la) == &root_of(*lb);
 }
 
+std::bitset<256> players_colours(GameWorld& world)
+{
+    std::bitset<256> colours;
+    colours.set(static_cast<unsigned char>(root_of(world).my_team));
+    // rule: The players' side is every side a player plays: the player's team (my_team) and the
+    //   colour every live walker a seat drives wears, in any level of the mission. A dead body
+    //   that still wears a seat's tag plays no side. A body under a charm (a thief's or an
+    //   archmage's: its own team recorded and its charm still running) names no colour either:
+    //   neither the one the charm lent it nor the one it goes back to, so a charm on a seat's
+    //   hero does not make the charmer's side the players', nor does a seat that took a foe its
+    //   own side charmed make that foe's side theirs.
+    // tests: Mission.a_seat_of_another_colour_wakes_the_level_its_hero_takes_a_stair_into
+    // tests: MissionRoutes.a_bot_of_a_seats_colour_heads_for_a_sleeping_level_and_wakes_it
+    // tests: MissionRoutes.a_charm_on_a_seated_hero_does_not_make_the_charmers_side_the_players
+    // tests: MissionRoutes.a_seat_on_a_foe_its_side_charmed_does_not_make_the_foes_side_the_players
+    for_each_object(world, [&colours](walker& w) {
+        if (w.user() != -1 && !w.dead() && !og::sim::charmed_onto_team(w))
+            colours.set(w.team_num());
+    });
+    return colours;
+}
+
+bool on_players_side(const walker& w, const std::bitset<256>& colours)
+{
+    return !w.dead() && colours.test(w.fights_for_team());
+}
+
 // --- Routes -----------------------------------------------------------------
 
 void Routes::refresh(GameWorld& root)
@@ -163,6 +191,7 @@ void Routes::refresh(GameWorld& root)
         return;
     made_ = true;
     tick_ = root.tick_count_;
+    players_ = players_colours(root);
     levels_.resize(static_cast<std::size_t>(count));
     // plumbing: every level in index order
     for (int index = 0; index < count; ++index)
@@ -294,12 +323,20 @@ void follow_memory(GameWorld& level, walker& w)
     }
 }
 
-void choose_way(GameWorld& level, walker& w)
+void choose_way(GameWorld& level, walker& w, std::uint32_t memory)
 {
     // rule: Only a mission of several levels gives ways; a lone level takes none of this.
     // tests: MissionRoutes.a_lone_level_gives_no_way_and_its_pads_keep_their_prompt
+    // tests: MissionRoutes.a_bot_walking_to_a_point_on_a_lone_level_walks_as_before
     if (level_count(level) < 2)
         return;
+    // rule: A walker given again the way it walks (the same tile of the same level) keeps the
+    //   closest-ever memory of its walk, which the hand-out's foe search reset to 10000: with it the
+    //   walk to the exit follows a wall round where it has no planned route (a crowded level, or
+    //   within 100 px of the tile). A new way, another tile or another level starts afresh.
+    // tests: MissionRoutes.a_bot_on_its_way_gets_round_a_wall_on_a_crowded_level
+    // tests: MissionRoutes.a_bot_on_its_way_gets_round_a_wall_starting_near_its_stair
+    const Way before = (w.way() != nullptr) ? *w.way() : Way{};
     w.drop_way();
     // rule: No way for a walker that would not go after a far foe: a seat's walker, a guard asleep
     //   at its post or held at it, a sitter, a stationary family, anything but a Living (the dead,
@@ -340,15 +377,16 @@ void choose_way(GameWorld& level, walker& w)
         // tests: MissionRoutes.a_walker_with_a_foe_on_its_level_never_gets_a_way
         if (routes.holds_foe_of(here, w))
             return;
-        // rule: A walker that fights for the players' side heads for the nearest level holding a
-        //   foe of its own, asleep or awake; any other walker for the nearest awake level holding
-        //   one, by a route through awake levels only. Nearest is the fewest exits crossed; a tie
-        //   goes to the lower mission index.
+        // rule: A walker of the players' side (on_players_side: the player's team, or the colour of
+        //   a seat's walker, bots included) heads for the nearest level holding a foe of its own,
+        //   asleep or awake; any other walker for the nearest awake level holding one, by a route
+        //   through awake levels only. Nearest is the fewest exits crossed; a tie goes to the lower
+        //   mission index.
         // tests: MissionRoutes.a_hero_side_bot_heads_for_a_sleeping_level_with_foes
         // tests: MissionRoutes.a_foe_ignores_a_sleeping_level_and_a_route_through_one
         // tests: MissionRoutes.the_nearest_level_wins_and_a_tie_goes_to_the_lower_index
-        const bool players_side = w.is_friendly_to_team(static_cast<unsigned char>(root.my_team)) != 0;
-        map = routes_from(root, routes, here, !players_side);
+        // tests: MissionRoutes.a_bot_of_a_seats_colour_heads_for_a_sleeping_level_and_wakes_it
+        map = routes_from(root, routes, here, !on_players_side(w, routes.players()));
         // plumbing: every level in index order; the rule is above
         for (int index = 0; index < level_count(root); ++index)
         {
@@ -420,6 +458,11 @@ void choose_way(GameWorld& level, walker& w)
         way.next_level = (exit == 0) ? mine.below : mine.above;
     }
     w.set_way(way);
+    // rule: (the same rule: the same way again keeps the walk's memory)
+    // tests: MissionRoutes.a_bot_on_its_way_gets_round_a_wall_on_a_crowded_level
+    // tests: MissionRoutes.a_bot_on_its_way_gets_round_a_wall_starting_near_its_stair
+    if (way.level == before.level && way.tile_x == before.tile_x && way.tile_y == before.tile_y)
+        w.stats()->set_last_distance(memory);
 }
 
 walker* nearest_player(GameWorld& level, walker& w)

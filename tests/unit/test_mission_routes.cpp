@@ -24,12 +24,14 @@
 #include <openglad/gameplay/input_state.h>
 #include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mission_routes.h>
+#include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/sim_input_handler.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 
 #include <algorithm>
+#include <bitset>
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
@@ -142,10 +144,11 @@ protected:
         return done();
     }
 
+    // The hand-out's call: the walker's walk memory as it stood before it.
     void choose(GameWorld& level, walker& w)
     {
         MissionLevelScope in_level(level);
-        og::mission::choose_way(level, w);
+        og::mission::choose_way(level, w, w.stats()->last_distance());
     }
 
     // The tile under the centre of `w`'s box.
@@ -222,6 +225,49 @@ protected:
         h->set_user(static_cast<signed char>(seat));
         h->set_owned_myguy(std::make_unique<guy>(FAMILY_SOLDIER));
         return h;
+    }
+
+    // Makes `thief` a level-7 thief ready to cast CHARM OPPONENT (slot 3 with
+    // the shift), with magic to spare: its charm reaches 44 px.
+    static void ready_to_charm(walker& thief)
+    {
+        thief.stats()->set_level(7);
+        thief.stats()->set_max_magicpoints(500.0f);
+        thief.stats()->set_magicpoints(500.0f);
+        thief.set_busy(0);
+        thief.set_current_special(3);
+        thief.set_shifter_down(1);
+    }
+
+    // A long wall along row `row` of `level`, from column `from` to column `to`.
+    void wall_row(GameWorld& level, int row, int from, int to)
+    {
+        for (int x = from; x <= to; ++x)
+            tile(level, x, row, PIX_WALL2);
+    }
+
+    // `count` sitters of `team` packed in rows 40 and on of `level`, far from
+    // anything else: a crowd for the collision map.
+    void crowd(GameWorld& level, int team, int count)
+    {
+        for (int i = 0; i < count; ++i)
+            spawn(level, team, static_cast<short>((i % 36 + 2) * GRID_SIZE),
+                  static_cast<short>((i / 36 + 40) * GRID_SIZE));
+    }
+
+    // The staging of the walks round a wall: the entry level holds a down
+    // stair at (20, 8) and an orc of team 1 at (20, `orc_row`), with `sitters`
+    // team-1 sitters far off. The heroes are in the level below. Returns the
+    // orc; the walls are the test's.
+    walker* orc_under_a_stair(int sitters, int orc_row)
+    {
+        GameWorld& below = add_level(2);
+        root().below_link = GameWorld::StackLink{2, 0, 0};
+        below.above_link = GameWorld::StackLink{1, 0, 0};
+        spawn(below, 0, 64, 900, ACT_CONTROL);
+        tile(root(), 20, 8, PIX_ZSTAIR_DOWN);
+        crowd(root(), 1, sitters);
+        return bot(root(), 1, static_cast<short>(20 * GRID_SIZE), static_cast<short>(orc_row * GRID_SIZE));
     }
 
     bool queued(const walker& w)
@@ -388,6 +434,210 @@ TEST_F(MissionRoutes, a_hero_side_bot_heads_for_a_sleeping_level_with_foes)
     ASSERT_TRUE(tick_until([&] { return in_list(sleeping.oblist, friend_bot); }, 1500))
         << "it walks onto the pad its way names and crosses";
     EXPECT_TRUE(in_list(sleeping.oblist, orc));
+}
+
+// The players' side (design 7.1) is the player's team and the colour of every
+// live walker a seat drives, in any level of the mission, the same asked from
+// any level. A seat's corpse adds nothing, nor does a bot's colour.
+// Break: players_colours counting a dead seat's colour.
+TEST_F(MissionRoutes, the_players_side_is_the_players_team_and_the_colour_of_every_live_seat)
+{
+    GameWorld& inner = add_level(2);
+    walker* seat = spawn(inner, 3, 200, 200, ACT_CONTROL);
+    seat->set_user(1);
+    walker* fallen = spawn(root(), 4, 300, 300, ACT_CONTROL);
+    fallen->set_user(2);
+    fallen->set_dead(1);
+    walker* ally = bot(root(), 5, 400, 400);
+
+    const std::bitset<256> colours = og::mission::players_colours(inner);
+    EXPECT_TRUE(colours.test(0)) << "the player's team";
+    EXPECT_TRUE(colours.test(3)) << "a seat's colour, from an interior level";
+    EXPECT_FALSE(colours.test(4)) << "a seat's corpse plays no side";
+    EXPECT_FALSE(colours.test(5)) << "a bot's colour is no seat's";
+    EXPECT_EQ(2u, colours.count());
+    EXPECT_EQ(colours, og::mission::players_colours(root())) << "the same from the entry level";
+    EXPECT_TRUE(og::mission::on_players_side(*seat, colours));
+    EXPECT_FALSE(og::mission::on_players_side(*ally, colours));
+    EXPECT_FALSE(og::mission::on_players_side(*fallen, colours));
+}
+
+// A bot of a seat's colour is of the players' side (design 7.1 and 7.2): with
+// nobody to fight in its own level it heads for a sleeping level holding a
+// foe of its own, crosses into it, and the level wakes for it. Nobody of the
+// player's team (0) is in the mission.
+// Break: players_colours leaving the seats out (the bot, of team 2, is given
+// no way into a sleeping level).
+TEST_F(MissionRoutes, a_bot_of_a_seats_colour_heads_for_a_sleeping_level_and_wakes_it)
+{
+    GameWorld& sleeping = add_level(2);
+    walker* seat = spawn(root(), 2, 600, 900, ACT_CONTROL);
+    seat->set_user(1);
+    walker* door = pad(root(), 120, 120, 2);
+    walker* ally = bot(root(), 2, 200, 200);
+    spawn(sleeping, 1, 400, 400);
+    pad(sleeping, 300, 300, 1);
+
+    tick();
+    ASSERT_FALSE(og::mission::is_awake(sleeping));
+    const og::mission::Way* way = ally->way();
+    ASSERT_NE(nullptr, way) << "a bot of the seat's colour goes after a foe in a sleeping level";
+    EXPECT_EQ(door->entity_id(), way->pad_id);
+    EXPECT_EQ(1, way->next_level);
+
+    ASSERT_TRUE(tick_until([&] { return in_list(sleeping.oblist, ally); }, 1500))
+        << "it walks onto the pad its way names and crosses";
+    EXPECT_TRUE(og::mission::is_awake(sleeping)) << "the level wakes for the bot of the seat's colour";
+}
+
+// A seated hero a foe's thief charms (Gameplay Fixes off: the classic charm
+// takes a hero a player drives) wears the thief's colour while the charm
+// runs. The charm does not make the thief's side the players' (design 7.1):
+// a sleeping level holding walkers of the thief's colour stays asleep, and a
+// bot of that colour with nobody left to fight in its own level gets no way
+// into a sleeping level holding a foe of its own (a foe walks through awake
+// levels only).
+// Break: players_colours counting the colour a charmed seat's walker wears
+// (the level of the thief's colour wakes at the end of the first tick, and
+// the bot is given the door into the other sleeping level).
+TEST_F(MissionRoutes, a_charm_on_a_seated_hero_does_not_make_the_charmers_side_the_players)
+{
+    root().gameplay_fixes = 0;
+    root().new_specials = 0;
+    GameWorld& thiefs_colour = add_level(2);
+    GameWorld& sleeping = add_level(3);
+    walker* hero = spawn(root(), 0, 130, 100, ACT_CONTROL);
+    hero->set_user(0);
+    walker* thief = spawn(root(), 1, 100, 100, ACT_SIT, Order::Living, FAMILY_THIEF);
+    ready_to_charm(*thief);
+    walker* red = bot(root(), 1, 600, 900);
+    pad(root(), 120, 400, 3);
+    spawn(thiefs_colour, 1, 400, 400);
+    spawn(sleeping, 3, 400, 400);
+
+    ASSERT_TRUE(thief->special()) << "the thief casts its charm";
+    ASSERT_EQ(1, hero->team_num()) << "the staging: the classic charm takes the seated hero";
+    ASSERT_EQ(0, hero->real_team_num());
+    ASSERT_EQ(0, hero->user()) << "the seat keeps its charmed hero";
+    const std::bitset<256> colours = og::mission::players_colours(root());
+    EXPECT_TRUE(colours.test(0)) << "the player's team";
+    EXPECT_EQ(1u, colours.count()) << "the charmed hero names no colour";
+
+    tick(30);
+    ASSERT_EQ(1, hero->team_num()) << "the staging: the charm still runs";
+    EXPECT_FALSE(og::mission::is_awake(thiefs_colour))
+        << "walkers of the thief's colour do not wake their level";
+    EXPECT_EQ(nullptr, red->way()) << "a bot of the thief's colour takes no way into a sleeping level";
+    EXPECT_FALSE(og::mission::is_awake(sleeping));
+}
+
+// The other way round: a seat that took a foe its own side charmed (the
+// classic game hands such a body to a seat whose hero died) drives a walker
+// of the seat's colour whose own colour, recorded for the charm, is the
+// foe's. That colour is not the players' either: a sleeping level holding
+// walkers of the foe's colour stays asleep.
+// Break: players_colours counting a charmed seat's walker by the colour the
+// charm recorded (the true team a respawn reads): the level wakes at the end
+// of the first tick.
+TEST_F(MissionRoutes, a_seat_on_a_foe_its_side_charmed_does_not_make_the_foes_side_the_players)
+{
+    root().gameplay_fixes = 0;
+    root().new_specials = 0;
+    GameWorld& foes_colour = add_level(2);
+    walker* thief = spawn(root(), 0, 100, 100, ACT_SIT, Order::Living, FAMILY_THIEF);
+    ready_to_charm(*thief);
+    walker* orc = spawn(root(), 1, 130, 100, ACT_SIT, Order::Living, FAMILY_ORC);
+    spawn(foes_colour, 1, 400, 400);
+
+    ASSERT_TRUE(thief->special()) << "the thief casts its charm";
+    ASSERT_EQ(0, orc->team_num()) << "the staging: the charm takes the orc";
+    ASSERT_EQ(1, orc->real_team_num());
+    ASSERT_TRUE(sim_claim_control(root(), *orc, 0)) << "the seat takes the charmed orc";
+    const std::bitset<256> colours = og::mission::players_colours(root());
+    EXPECT_TRUE(colours.test(0)) << "the player's team";
+    EXPECT_EQ(1u, colours.count()) << "the charmed orc names no colour";
+
+    tick(30);
+    ASSERT_EQ(0, orc->team_num()) << "the staging: the charm still runs";
+    ASSERT_EQ(0, orc->user());
+    EXPECT_FALSE(og::mission::is_awake(foes_colour))
+        << "walkers of the orc's own colour do not wake their level";
+}
+
+// A bot on its way to a stair with a long wall between it and the stair, on a
+// level of more than 200 bodies, where walk_to_point plans no route: given
+// the same way every tick it keeps the memory of its walk, follows the wall
+// round and reaches the stair.
+// Break: choose_way never giving the memory back (the hand-out's foe search
+// resets it every tick, and the bot steps to and fro at the wall).
+TEST_F(MissionRoutes, a_bot_on_its_way_gets_round_a_wall_on_a_crowded_level)
+{
+    wall_row(root(), 12, 6, 34);
+    walker* orc = orc_under_a_stair(210, 16);
+    ASSERT_GT(root().myobmap->size(), 200u) << "the staging: a crowded collision map";
+    GameWorld& below = *og::mission::level_at(root(), 1);
+
+    ASSERT_TRUE(tick_until([&] { return og::mission::level_of(*orc) == &below; }, 1500))
+        << "the orc gets round the wall and takes the stair; it is at " << orc->xpos() << ","
+        << orc->ypos();
+}
+
+// The same bot starting within 100 px of the stair tile, where walk_to_point
+// plans no route either: the wall between it and the stair is the top of a
+// pocket of wall (columns 16 to 24, rows 10 to 12) whose one way out is a gap
+// at its top right corner, every cell of it within 100 px of the tile. Given
+// the same way every tick it keeps the memory of its walk, follows the
+// pocket's wall out through the gap and reaches the stair.
+// Break: choose_way never giving the memory back (the bot steps to and fro
+// under the stair and never leaves the pocket).
+TEST_F(MissionRoutes, a_bot_on_its_way_gets_round_a_wall_starting_near_its_stair)
+{
+    wall_row(root(), 10, 16, 22);
+    wall_row(root(), 12, 16, 24);
+    for (int row = 9; row <= 12; ++row)
+    {
+        tile(root(), 16, row, PIX_WALL2);
+        tile(root(), 24, row, PIX_WALL2);
+    }
+    walker* orc = orc_under_a_stair(0, 11);
+    GameWorld& below = *og::mission::level_at(root(), 1);
+    const int start = std::abs(orc->xpos() - 20 * GRID_SIZE) + std::abs(orc->ypos() - 8 * GRID_SIZE);
+    ASSERT_LT(start, 100) << "the staging: within 100 px of the tile";
+
+    ASSERT_TRUE(tick_until([&] { return og::mission::level_of(*orc) == &below; }, 1500))
+        << "the orc gets round the wall and takes the stair; it is at " << orc->xpos() << ","
+        << orc->ypos();
+}
+
+// On a lone level nothing of the mission's ways touches a walk: the same orc
+// behind the same wall on a crowded lone level, sent to the stair's spot by
+// a GOTO, has its walk's memory reset by the hand-out every tick and walks
+// exactly as it did before missions (positions pinned tick for tick).
+// Break: the hand-out giving every walker with no foe its memory back.
+TEST_F(MissionRoutes, a_bot_walking_to_a_point_on_a_lone_level_walks_as_before)
+{
+    tile(root(), 20, 8, PIX_ZSTAIR_DOWN);
+    wall_row(root(), 12, 6, 34);
+    crowd(root(), 1, 210);
+    walker* orc = bot(root(), 1, static_cast<short>(20 * GRID_SIZE), static_cast<short>(16 * GRID_SIZE));
+    orc->stats()->force_command(COMMAND_GOTO, 400, 20 * GRID_SIZE, 8 * GRID_SIZE);
+    ASSERT_EQ(nullptr, root().mission());
+
+    std::uint64_t trail = 1469598103934665603ull;
+    std::vector<std::pair<int, int>> samples;
+    for (int t = 1; t <= 200; ++t)
+    {
+        tick();
+        ASSERT_EQ(10000u, orc->stats()->last_distance()) << "the hand-out reset it, tick " << t;
+        for (const int v : {static_cast<int>(orc->xpos()), static_cast<int>(orc->ypos())})
+            trail = (trail ^ static_cast<std::uint64_t>(static_cast<std::uint16_t>(v))) * 1099511628211ull;
+        if (t % 50 == 0)
+            samples.emplace_back(orc->xpos(), orc->ypos());
+    }
+    // It never gets round: it steps to and fro under the wall (row 12 ends at y 208).
+    EXPECT_EQ((std::vector<std::pair<int, int>>{{336, 208}, {292, 208}, {344, 208}, {320, 208}}),
+              samples);
+    EXPECT_EQ(6380338511457042435ull, trail) << "every position of the 200 ticks";
 }
 
 TEST_F(MissionRoutes, the_nearest_level_wins_and_a_tie_goes_to_the_lower_index)

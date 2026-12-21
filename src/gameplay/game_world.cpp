@@ -2925,6 +2925,9 @@ bool GameWorld::run_level_turn(bool fold_census)
                     // tests: SemWorld.a_walker_without_foe_or_leader_is_handed_the_nearest_foe
                     if (ob->foe() == nullptr && ob->leader() == nullptr)
                     {
+                        // The closest-ever memory of a walk to an exit, which the foe search
+                        // below resets: choose_way gives it back to a walker given the same way.
+                        const std::uint32_t way_memory = ob->stats()->last_distance();
                         ob->set_foe(find_nearest_foe(ob));
                         // rule: Gameplay Fixes BL: a bot the hand-out left with no foe is handed the
                         //   locked door in its way when it has no enemy it can get at
@@ -2939,12 +2942,14 @@ bool GameWorld::run_level_turn(bool fold_census)
                         if (door != nullptr)
                             statistics::hand_door(*ob, door);
                         // rule: In a mission of several levels a walker the hand-out left with
-                        //   no foe is given its way out of its level, or loses it
+                        //   no foe is given its way out of its level, or loses it; given the same
+                        //   way again it keeps the memory of its walk that the foe search reset
                         //   (og::mission::choose_way).
                         // tests: MissionRoutes.a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_heroes
                         // tests: MissionRoutes.the_way_is_dropped_when_a_foe_appears
+                        // tests: MissionRoutes.a_bot_on_its_way_gets_round_a_wall_on_a_crowded_level
                         if (ob->foe() == nullptr)
-                            og::mission::choose_way(*this, *ob);
+                            og::mission::choose_way(*this, *ob, way_memory);
                     }
                 }
             }

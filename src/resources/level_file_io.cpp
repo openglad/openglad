@@ -320,7 +320,9 @@ bool make_object(GameWorld& level, const ObjectRecord& object, short version,
 
     // Record the authored placement as the object's level-entry spawn
     // point (the classic respawn feature revives level-authored livings
-    // here), on the level it is made in: floor byte 0.
+    // here). The level byte is 0: the mission loader gives it the index of
+    // the object's level once the whole mission is in
+    // (og::mission::note_spawn_levels).
     new_guy->set_spawn_point(object.x, object.y, 0);
     return true;
 }
@@ -1740,8 +1742,9 @@ public:
         }
         // Every level's file is in and no team stands on a marker yet: a
         // level's first team-0 start marker is where a pad with no pad back
-        // into it lands.
+        // into it lands, and every walker's spawn point names its level.
         og::mission::note_arrival_spots(root_);
+        og::mission::note_spawn_levels(root_);
         binding_.restore();
         return true;
     }

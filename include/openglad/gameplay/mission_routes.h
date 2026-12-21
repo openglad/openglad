@@ -59,6 +59,18 @@ struct ArrivalSpot
 // True when `a` and `b` stand in two different levels of one mission.
 [[nodiscard]] bool in_other_level(const walker& a, const walker& b) noexcept;
 
+// The players' side of a mission (design 7.1) is every side a player plays:
+// the colours of the player's team (the root's my_team) and of every live
+// walker a seat drives, in any level of `world`'s mission. A seat's walker
+// under a charm (og::sim::charmed_onto_team) names no colour while the charm
+// runs.
+[[nodiscard]] std::bitset<256> players_colours(GameWorld& world);
+// Does `w` fight for the players' side: is it friendly
+// (walker::is_friendly_to_team) to one of `colours` (players_colours)? Bots of
+// a seat's colour count. A level wakes for such a walker, and such a walker
+// heads for a level with foes asleep or awake.
+[[nodiscard]] bool on_players_side(const walker& w, const std::bitset<256>& colours);
+
 // The census and the exits of every level of one mission, made on the first
 // question of a tick and kept for the rest of it (a level's stair tiles are
 // read again only when its terrain changed). Each Mission holds one.
@@ -101,11 +113,15 @@ public:
     // a live Living or Generator, neither dormant nor hidden; not of the
     // colour `w` fights for)?
     [[nodiscard]] bool holds_foe_of(int index, const walker& w) const;
+    // The colours of the players' side (players_colours) when the census
+    // was made.
+    [[nodiscard]] const std::bitset<256>& players() const noexcept { return players_; }
 
 private:
     bool made_ = false;
     std::uint32_t tick_ = 0;
     std::vector<Level> levels_;
+    std::bitset<256> players_;
 };
 
 // The routes from `from`, counted in exits crossed: the distance to each
@@ -126,8 +142,11 @@ struct RouteMap
 // forgets it when it is dead or gone from the mission.
 void follow_memory(GameWorld& level, walker& w);
 // After the hand-out left `w` with no foe: chooses its way (walker::set_way)
-// or drops it.
-void choose_way(GameWorld& level, walker& w);
+// or drops it. `memory` is the walker's closest-ever distance
+// (statistics::last_distance) as it stood before the hand-out's foe search
+// reset it: a walker given again the way it walks (the same tile of the same
+// level) keeps it, so that its walk to the exit can follow a wall round.
+void choose_way(GameWorld& level, walker& w, std::uint32_t memory);
 // The leader a walker on Follow (Summon Defense, living::do_action) takes: the
 // nearest seat's walker of its own level (GameWorld::find_nearest_player);
 // with none there, in a mission of several levels, the live one of the
