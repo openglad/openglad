@@ -1131,6 +1131,9 @@ std::vector<walker*> markers_of(const GameWorld& level, const walker* mage)
 // marker there lays a second one, and the first, in another level, is not
 // the mage's to take away. Back down the stair, the first marker takes its
 // owner up again on the next tick, and a teleport lands the mage on it.
+// Each teleport runs as the game runs it: an unshifted TELEPORT starts the
+// fade-out, and the teleport itself is made when the fade-out ends, in the
+// mage's own turn of the mission's tick, which runs it in the mage's level.
 // Break: walker::teleport looking for the caster's marker in the entry
 // level's list by its remembered owner too (in the level above the mage is
 // set on the spot of the marker below, which spends a use).
@@ -1175,11 +1178,21 @@ TEST_F(MissionExits, a_marker_left_in_another_level_stays_there_and_a_fresh_one_
     // Where the mage would stand, centred on the first marker.
     const short on_first_x = static_cast<short>(first_x + first->sizex() / 2 - mage->sizex() / 2);
     const short on_first_y = static_cast<short>(first_y + first->sizey() / 2 - mage->sizey() / 2);
-    {
-        MissionLevelScope in_upper(upper);
-        ASSERT_TRUE(mage->teleport()) << "the random blink finds a clear cell";
-    }
+    // An unshifted TELEPORT's fade-out (what the cast starts), then ticks
+    // until the fade-out ends and the teleport is made: true when it was.
+    const auto teleport_in_the_tick = [&]() {
+        mage->set_ani_type(static_cast<char>(ANI_TELE_OUT));
+        mage->set_cycle(0);
+        for (int t = 0; t < 40 && mage->ani_type() == ANI_TELE_OUT; ++t)
+            tick();
+        return mage->ani_type() == ANI_TELE_IN;
+    };
+    const short stair_x = mage->xpos();
+    const short stair_y = mage->ypos();
+    ASSERT_TRUE(teleport_in_the_tick()) << "the fade-out ended and the teleport was made";
     EXPECT_EQ(&upper, where(mage)) << "a blink stays in its level";
+    EXPECT_FALSE(mage->xpos() == stair_x && mage->ypos() == stair_y)
+        << "the random blink found a clear cell";
     EXPECT_FALSE(mage->xpos() == on_first_x && mage->ypos() == on_first_y)
         << "the marker in the level below is no destination";
     EXPECT_EQ(3, first->lifetime()) << "and spends no use";
@@ -1208,7 +1221,7 @@ TEST_F(MissionExits, a_marker_left_in_another_level_stays_there_and_a_fresh_one_
     EXPECT_EQ(mage, first->owner()) << "the first marker takes its owner up again";
     EXPECT_EQ(0u, first->remembered_owner_id());
 
-    ASSERT_TRUE(mage->teleport());
+    ASSERT_TRUE(teleport_in_the_tick()) << "the fade-out ended and the teleport was made";
     EXPECT_EQ(&root(), where(mage));
     EXPECT_EQ(on_first_x, mage->xpos()) << "the teleport lands the mage on its first marker";
     EXPECT_EQ(on_first_y, mage->ypos());

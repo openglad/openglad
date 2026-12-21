@@ -1977,4 +1977,63 @@ TEST_F(HeadlessServerRuntimeTest,
     }
 }
 
+// The time bonus the dedicated server pays for a mission is the entry
+// level's par and limit against the mission timer, the entry level's tick
+// count (design 8), wherever the mission ended. Gladiator's level 1 is the
+// entry level, given par 5 and a limit of 1000 ticks, and an interior level
+// joins it with par 2 and a limit of 200 (a generated mission gives every
+// level the same figures; one made in the editor need not). The win is
+// folded with the hero in the interior level, on the entry level's 500th
+// tick and the interior's 100th, and a score of 400: the server pays the
+// score twice and a bonus of 400 x (1 + 5/10) x (1000 - 500) / 1000 = 300.
+// (With the interior level's figures the bonus would be
+// 400 x 1.2 x 100 / 200 = 240.)
+// Break: complete_headless_level_and_load_next computing the bonus from the
+// level its first hero stands in.
+TEST_F(HeadlessServerRuntimeTest,
+       a_missions_time_bonus_is_the_entry_levels_par_and_limit_on_the_mission_timer)
+{
+    og::sim::LobbySaveDataEquivalent lobby_save;
+    lobby_save.current_campaign = "gladiator";
+    lobby_save.scen_num = 1;
+    lobby_save.numplayers = 1;
+    lobby_save.allied_mode = 0;
+    lobby_save.team_list = {make_slot(0u, 100, "Lead", FAMILY_SOLDIER, 0)};
+    initialize_from_lobby(lobby_save);
+    const std::uint32_t cash_before = active_save_.m_totalcash[0];
+    const std::uint32_t score_before = active_save_.m_totalscore[0];
+    ASSERT_EQ(cash_before, checkpoint_save_.m_totalcash[0]);
+    ASSERT_FALSE(active_save_.is_level_completed(1)) << "a first win: the bonus is paid";
+
+    GameWorld& world = level_data_->world();
+    GameWorld* inner = nullptr;
+    walker* lead = nullptr;
+    with_context([&] {
+        inner = &add_interior_level(world, 1001);
+        lead = find_team_member(world, 100);
+    });
+    ASSERT_NE(nullptr, inner);
+    ASSERT_NE(nullptr, lead);
+    world.par_value = 5;
+    world.time_bonus_limit = 1000;
+    inner->par_value = 2;
+    inner->time_bonus_limit = 200;
+    ASSERT_TRUE(og::mission::move_now(*lead, *inner, 160, 160));
+    ASSERT_EQ(inner, og::mission::level_of(*lead)) << "the mission ends with the hero inside";
+    world.set_level_tick_count(500);
+    inner->set_level_tick_count(100);
+    world.m_score[0] = 400;
+
+    ASSERT_TRUE(with_context([&] {
+        return og::server::complete_headless_level_and_load_next(
+            *level_data_, active_save_, checkpoint_save_, 1, events_, 2);
+    }));
+
+    EXPECT_TRUE(active_save_.is_level_completed(1));
+    EXPECT_EQ(score_before + 400u, active_save_.m_totalscore[0]);
+    EXPECT_EQ(cash_before + 400u * 2u + 300u, active_save_.m_totalcash[0])
+        << "the score paid twice and the entry level's bonus on the mission timer";
+    EXPECT_EQ(cash_before + 400u * 2u + 300u, checkpoint_save_.m_totalcash[0]);
+}
+
 } // namespace

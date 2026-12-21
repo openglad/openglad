@@ -1070,10 +1070,14 @@ TEST_F(MissionTeam, the_win_fold_keeps_a_hero_who_ends_the_mission_in_an_interio
 // the interior level par 2 and a limit of 200 (a generated mission gives
 // every level the same figures; one made in the editor need not). The last
 // foe falls in the interior level, where the hero stands, on the entry
-// level's 500th tick and the interior's 100th: the bonus the headless server
-// and the terminal client compute and fold is the score of 400 times
-// (1 + 5/10) times (1000 - 500) / 1000, 300. (With the interior level's
-// figures it would be 400 x 1.2 x 100 / 200 = 240.)
+// level's 500th tick and the interior's 100th. calculate_win_time_bonus,
+// handed the mission's root as the headless server and the terminal client
+// hand it, answers the score of 400 times (1 + 5/10) times
+// (1000 - 500) / 1000, 300. (With the interior level's figures it would be
+// 400 x 1.2 x 100 / 200 = 240.) This pins the function only: the server's
+// own fold of a mission's win is
+// HeadlessServerRuntimeTest.a_missions_time_bonus_is_the_entry_levels_par_and_limit_on_the_mission_timer,
+// the SDL game's is the results screen's test of the same name.
 // Break: calculate_win_time_bonus reading the par, the limit and the tick
 // count of the level the first hero stands in.
 TEST_F(MissionTeam, the_time_bonus_of_a_mission_is_the_entry_levels_par_and_limit_on_the_mission_timer)
@@ -1102,16 +1106,6 @@ TEST_F(MissionTeam, the_time_bonus_of_a_mission_is_the_entry_levels_par_and_limi
     save.current_campaign = "test_mission_team";
     save.scen_num = 1;
     save.m_score[0] = 400;
-    const std::uint32_t bonus = og::progression::calculate_win_time_bonus(root(), save, 0);
-    EXPECT_EQ(300u, bonus) << "the entry level's par and limit on the mission timer";
-
-    const std::uint32_t cash_before = save.m_totalcash[0];
-    og::progression::WinFoldContext ctx;
-    ctx.time_bonus[0] = bonus;
-    ctx.finished_level = save.scen_num;
-    ctx.outcome.ending = 0;
-    ctx.outcome.next_level = 2;
-    og::progression::apply_win_fold(save, root(), ctx);
-    EXPECT_EQ(cash_before + 400u * 2u + 300u, save.m_totalcash[0])
-        << "the score paid twice and the bonus";
+    EXPECT_EQ(300u, og::progression::calculate_win_time_bonus(root(), save, 0))
+        << "the entry level's par and limit on the mission timer";
 }

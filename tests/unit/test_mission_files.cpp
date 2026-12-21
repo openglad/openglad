@@ -1491,32 +1491,42 @@ TEST_F(MissionFiles, every_shipped_missions_first_keyframe_fits_one_snapshot_mes
                 largest, kLargestMessage, largest_name.c_str(), of_several_levels, missions);
 }
 
-// Every level file of the two hand-made campaigns, gladiator (37 files,
-// versions 9 and 11) and tryxian (13 files, version 9), counted in
-// campaigns/<name>/scen, saves to the bytes it shipped with: loaded as the
-// editor loads a level and saved again under a scratch number, each comes
-// out byte for byte as shipped (design 15: every single-level file's saved
-// bytes stay as they were), and the grid image it writes holds the shipped
-// grid's tiles. (The images themselves differ in bytes: these campaigns'
-// grids were not encoded by the writer, and a run shows all 50 differ.) The
-// generated campaigns are written by the level writer through their
-// generators, and the regeneration drift check holds them to its bytes.
+// Every level file of the two hand-made campaigns, gladiator (37 files) and
+// tryxian (13 files), both with files of versions 9 and 11 (gladiator 3 and
+// 34, tryxian 5 and 8, by byte 3 of campaigns/<name>/scen/*.fss), saves to
+// the bytes it shipped with: loaded as the editor loads a level and saved
+// again under a scratch number, each comes out byte for byte as shipped
+// (design 15: every single-level file's saved bytes stay as they were), the
+// grid image it writes holds the shipped grid's tiles, and the decor plane
+// it writes holds the shipped plane's cells. Every version-11 file ships a
+// decor plane, "<grid>_d0.png" in the campaign's pix (gladiator 34, tryxian
+// 8); the level file holds only a byte that says the plane is there, so a
+// plane resaved with its cells moved leaves the level file's bytes as they
+// were. (The images themselves differ in bytes: these campaigns' grids and
+// planes were not encoded by the writer, and a run shows all 50 grids
+// differ.) The generated campaigns are written by the level writer through
+// their generators, and the regeneration drift check holds them to its
+// bytes.
 // Break: the level writer writing another version-9 filler for a level whose
 // type lets the player exit at will (gladiator 36, tryxian 111 and 113).
+// Break: the loader moving each cell of a decor plane one cell along.
 TEST_F(MissionFiles, every_level_of_the_hand_made_campaigns_saves_to_the_bytes_it_shipped_with)
 {
     og::test::ScopedCampaignMountState mount_restore;
     og::test::ScopedPackStoreState pack_store_restore;
     restore_default_campaigns();
     const std::map<std::string, int> kFiles = {{"gladiator", 37}, {"tryxian", 13}};
+    const std::map<std::string, int> kDecorPlanes = {{"gladiator", 34}, {"tryxian", 8}};
     constexpr int kFirstScratchLevel = 9541;
     std::map<std::string, int> resaved;
+    std::map<std::string, int> decor_planes;
     int scratch = kFirstScratchLevel;
     for (const auto& [campaign, files] : kFiles)
     {
         ASSERT_EQ(CampaignPackageIoError::None, mount_campaign_package_with_error(campaign))
             << campaign;
         int& count = resaved[campaign];
+        int& with_decor = decor_planes[campaign];
         for (const int id : list_all_level_numbers())
         {
             const std::string file = std::format("scen{}.fss", id);
@@ -1540,11 +1550,30 @@ TEST_F(MissionFiles, every_level_of_the_hand_made_campaigns_saves_to_the_bytes_i
             const std::string grid_png = metadata.grid_file + ".png";
             const PixieData shipped_grid = read_pixie_file(grid_png.c_str());
             ASSERT_TRUE(shipped_grid.valid()) << grid_png;
+            // The decor plane, when the campaign's package ships one.
+            const std::string decor_png = metadata.grid_file + "_d0.png";
+            const bool ships_decor = og::resources::exists(("pix/" + decor_png).c_str());
+            PixieData shipped_decor;
+            if (ships_decor)
+            {
+                ++with_decor;
+                EXPECT_EQ(campaign + ".glad",
+                          std::filesystem::path(og::io::physfs_real_dir("pix/" + decor_png))
+                              .filename()
+                              .string())
+                    << decor_png << " comes from the campaign's package";
+                shipped_decor = read_pixie_file(decor_png.c_str());
+                ASSERT_TRUE(shipped_decor.valid()) << decor_png;
+            }
             const std::string again = std::format("scen{}.fss", scratch++);
             const bool saved = og::data::save_level(tw.world(), again, metadata);
             const std::vector<std::uint8_t> written = saved_bytes(again);
             const PixieData written_grid =
                 read_pixie_file(("temp/pix/" + grid_png).c_str());
+            const std::string written_decor_path = "temp/pix/" + decor_png;
+            const bool writes_decor = og::resources::exists(written_decor_path.c_str());
+            const PixieData written_decor =
+                writes_decor ? read_pixie_file(written_decor_path.c_str()) : PixieData{};
             std::error_code ec;
             std::filesystem::remove(std::filesystem::path(get_user_path()) / saved_path(again), ec);
             remove_saved_grids(metadata.grid_file);
@@ -1557,7 +1586,21 @@ TEST_F(MissionFiles, every_level_of_the_hand_made_campaigns_saves_to_the_bytes_i
             EXPECT_TRUE(std::equal(shipped_grid.data.get(), shipped_grid.data.get() + cells,
                                    written_grid.data.get()))
                 << "the grid's tiles differ: " << grid_png;
+            ASSERT_EQ(ships_decor, writes_decor)
+                << "the writer writes a decor plane exactly when the level shipped one";
+            if (!ships_decor)
+                continue;
+            ASSERT_TRUE(written_decor.valid()) << decor_png;
+            ASSERT_EQ(shipped_decor.w, written_decor.w) << decor_png;
+            ASSERT_EQ(shipped_decor.h, written_decor.h) << decor_png;
+            const std::size_t decor_cells =
+                static_cast<std::size_t>(shipped_decor.w) * shipped_decor.h;
+            EXPECT_TRUE(std::equal(shipped_decor.data.get(),
+                                   shipped_decor.data.get() + decor_cells,
+                                   written_decor.data.get()))
+                << "the decor plane's cells differ: " << decor_png;
         }
     }
     EXPECT_EQ(kFiles, resaved) << "every file of both campaigns was resaved";
+    EXPECT_EQ(kDecorPlanes, decor_planes) << "every decor plane of both campaigns was resaved";
 }
