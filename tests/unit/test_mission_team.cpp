@@ -260,8 +260,10 @@ TEST_F(MissionTeam, a_seat_whose_hero_stands_in_an_interior_level_moves_it)
 }
 
 // Switch Character with nobody else in the seat's level takes a teammate in
-// another level, in either direction; a teammate in the seat's own level
-// comes first. The new body takes the seat and spends the tick on the change.
+// another level, in either direction. A teammate after the hero in the seat's
+// level's list comes before the other levels, and from that teammate the ring
+// goes on into the interior rather than back round the seat's level to the
+// hero. The new body takes the seat and spends the tick on the change.
 // Break: sim_switch_control cycling only the seat's level (sim_cycle_next_character).
 TEST_F(MissionTeam, switch_character_crosses_to_another_level_when_the_own_level_has_nobody)
 {
@@ -293,7 +295,8 @@ TEST_F(MissionTeam, switch_character_crosses_to_another_level_when_the_own_level
         EXPECT_FALSE(on_map(root(), b));
     }
 
-    // A teammate in the seat's own level comes first.
+    // A teammate after the hero in the seat's level comes first; from it the
+    // ring goes on into the interior, not back round to the hero.
     walker* c = living(root(), 0, 200, 200);
     c->set_act_type(ACT_RANDOM);
     a->set_user(0);
@@ -303,12 +306,17 @@ TEST_F(MissionTeam, switch_character_crosses_to_another_level_when_the_own_level
     SimInputDebounce debounce{};
     (void)sim_process_player_input(pressing(InputAction::SwitchChar), control, root(),
                                             0, 0, debounce, &tw.events);
-    EXPECT_EQ(c, control) << "the seat's own level is searched first";
+    EXPECT_EQ(c, control) << "the rest of the seat's level comes first";
+    SimInputDebounce again{};
+    (void)sim_process_player_input(pressing(InputAction::SwitchChar), control, root(),
+                                            0, 0, again, &tw.events);
+    EXPECT_EQ(b, control) << "after the last body of the seat's level the ring enters the interior";
 }
 
 // Switch Character with no eligible body in any level keeps the hero: a foe,
 // a corpse and a teammate of another team in the interior never qualify.
-// Break: cycle_in_level taking another level's first walker without asking pred.
+// Break: sim_cycle_next_character_in_mission taking the first body of the ring
+// without asking pred.
 TEST_F(MissionTeam, switch_character_with_nobody_in_any_level_keeps_the_hero)
 {
     GameWorld& inner = add_level(2);
@@ -736,8 +744,9 @@ TEST_F(MissionTeam, a_hero_whose_home_spot_is_taken_respawns_where_it_fell)
     EXPECT_TRUE(on_map(inner, h));
 }
 
-// Endless battle: a bot that dies in an interior level comes back in that
-// level, at its spawn spot, with a spawn point naming the level.
+// Endless battle: a bot placed in an interior level (its spawn point names
+// the level, as the mission loader leaves it) that dies there comes back in
+// that level, at its spawn spot, with a spawn point naming the level.
 // Break: bot_entry_level always answering the entry level.
 TEST_F(MissionTeam, a_bot_respawns_in_its_own_level)
 {
@@ -745,7 +754,7 @@ TEST_F(MissionTeam, a_bot_respawns_in_its_own_level)
     GameWorld& inner = add_level(2);
     walker* h = hero(root(), 0, 320, 320, 41);
     walker* bot = living(inner, 1, 420, 420, FAMILY_ARCHER);
-    bot->set_spawn_point(400, 400, 0);
+    bot->set_spawn_point(400, 400, 1);
     kill(bot);
     tick();
     ASSERT_EQ(1u, root().respawn.respawn_queue.size());
@@ -869,7 +878,7 @@ TEST_F(MissionTeam, a_hostile_corpse_due_to_respawn_in_another_level_keeps_the_m
     GameWorld& inner = add_level(2);
     hero(root(), 0, 320, 320, 41);
     walker* foe = living(inner, 1, 420, 420);
-    foe->set_spawn_point(420, 420, 0);
+    foe->set_spawn_point(420, 420, 1);
     tick();
     ASSERT_FALSE(mission().awake(1));
     kill(foe);

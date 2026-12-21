@@ -30,6 +30,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -345,41 +346,65 @@ walker* sim_cycle_next_character(
     return nullptr;
 }
 
-namespace {
-
-// One level's answer to the cycle over a mission: the plain cycle in the
-// seat's own level, the first eligible body in list order in any other.
-walker* cycle_in_level(GameWorld& candidates, const GameWorld& level, walker* current,
-                       bool reverse, const std::function<bool(const walker*)>& pred)
-{
-    // rule: Switch Character cycles the seat's own level first; in a mission, when nobody there
-    //   qualifies, it takes the first eligible body (in list order, either direction) of the other
-    //   levels in index order.
-    // tests: MissionTeam.switch_character_crosses_to_another_level_when_the_own_level_has_nobody
-    // tests: SimInputHandler.sim_input_switch_char_wraparound_forward_and_reverse
-    if (&candidates == &level)
-        return sim_cycle_next_character(candidates.oblist, current, reverse, pred);
-    const auto found = std::find_if(candidates.oblist.begin(), candidates.oblist.end(),
-                                    [&pred](const std::unique_ptr<walker>& p) {
-                                        return p != nullptr && pred(p.get());
-                                    });
-    // rule: (the rule above: the first eligible body of another level, in list order)
-    // tests: MissionTeam.switch_character_crosses_to_another_level_when_the_own_level_has_nobody
-    // tests: MissionTeam.switch_character_with_nobody_in_any_level_keeps_the_hero
-    return (found != candidates.oblist.end()) ? found->get() : nullptr;
-}
-
-} // namespace
-
 walker* sim_cycle_next_character_in_mission(
     GameWorld& level,
     walker* current,
     bool reverse,
     const std::function<bool(const walker*)>& pred)
 {
-    return og::mission::search_from(level, [&](GameWorld& candidates) {
-        return cycle_in_level(candidates, level, current, reverse, pred);
+    const int count = og::mission::level_count(level);
+    // rule: A lone level cycles exactly as before (sim_cycle_next_character).
+    // tests: SimInputHandler.sim_input_switch_char_wraparound_forward_and_reverse
+    // tests: SimInputHandler.sim_input_switch_char_forward_and_reverse_paths
+    if (count < 2)
+        return sim_cycle_next_character(level.oblist, current, reverse, pred);
+
+    const auto& own = level.oblist;
+    const auto mine = std::find_if(own.begin(), own.end(),
+                                   [current](const std::unique_ptr<walker>& p) {
+                                       return p.get() == current;
+                                   });
+    const bool placed = mine != own.end();
+    std::vector<walker*> ring;
+    const auto take = [&ring](auto first, auto last) {
+        // plumbing: a range of a level's list, in list order
+        for (auto e = first; e != last; ++e)
+            ring.push_back(e->get());
+    };
+    // rule: In a mission Switch Character walks the whole mission as one ring: after the current
+    //   body, the rest of the seat's level in list order; then every other level in index order,
+    //   from the one after the seat's level and wrapping, each from its first body in list order;
+    //   then the seat's level's bodies before the current one, last. Shift walks the same ring
+    //   backwards. A current body outside the seat's level's list has no place in it: that level
+    //   offers nobody and the other levels are walked from the next one on.
+    // tests: MissionTeam.switch_character_walks_the_whole_mission_as_one_ring
+    // tests: MissionTeam.switch_character_crosses_to_another_level_when_the_own_level_has_nobody
+    // tests: MissionTeam.a_spectator_follows_heroes_in_every_level
+    if (placed)
+        take(std::next(mine), own.end());
+    const int here = og::mission::index_of(level);
+    // plumbing: every other level, from the one after the seat's, wrapping; the rule is above
+    for (int k = 1; k < count; ++k)
+    {
+        const GameWorld& other = *og::mission::level_at(level, (here + k) % count);
+        take(other.oblist.begin(), other.oblist.end());
+    }
+    // rule: (the same rule: the seat's level's bodies before the current one come last)
+    // tests: MissionTeam.switch_character_walks_the_whole_mission_as_one_ring
+    if (placed)
+        take(own.begin(), mine);
+    // rule: (the same rule: Shift walks the same ring backwards)
+    // tests: MissionTeam.switch_character_walks_the_whole_mission_as_one_ring
+    // tests: MissionTeam.switch_character_crosses_to_another_level_when_the_own_level_has_nobody
+    if (reverse)
+        std::reverse(ring.begin(), ring.end());
+    const auto found = std::find_if(ring.begin(), ring.end(), [&pred](walker* w) {
+        return w != nullptr && pred(w);
     });
+    // rule: (the same rule: the first eligible body along the ring; nobody when none is)
+    // tests: MissionTeam.switch_character_walks_the_whole_mission_as_one_ring
+    // tests: MissionTeam.switch_character_with_nobody_in_any_level_keeps_the_hero
+    return (found != ring.end()) ? *found : nullptr;
 }
 
 void sim_advance_current_special(const GameWorld& level, walker& control)

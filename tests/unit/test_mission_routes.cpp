@@ -141,10 +141,11 @@ protected:
         return done();
     }
 
+    // The hand-out's call: the walker's walk memory as it stood before it.
     void choose(GameWorld& level, walker& w)
     {
         MissionLevelScope in_level(level);
-        og::mission::choose_way(level, w);
+        og::mission::choose_way(level, w, w.stats()->last_distance());
     }
 
     // The tile under the centre of `w`'s box.

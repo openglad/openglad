@@ -21,6 +21,7 @@
 #include <openglad/gameplay/walker.h>
 
 #include <algorithm>
+#include <bitset>
 #include <cassert>
 #include <cstddef>
 
@@ -471,6 +472,7 @@ void Mission::seed_streams()
 
 void Mission::wake_levels()
 {
+    const std::bitset<256> players = players_colours(*root_);
     // plumbing: the root is awake from the start; every other level is asked in index order
     for (int index = 1; index < level_count(); ++index)
     {
@@ -478,19 +480,22 @@ void Mission::wake_levels()
         const std::uint32_t bit = 1u << static_cast<unsigned>(index);
         const bool wakes =
             (wake_requests_ & bit) != 0 ||
-            std::any_of(level.oblist.begin(), level.oblist.end(), [this](const auto& uptr) {
+            std::any_of(level.oblist.begin(), level.oblist.end(), [&players](const auto& uptr) {
                 const walker* ob = uptr.get();
                 return ob != nullptr && !ob->dead() && !ob->dormant() && !ob->hidden() &&
-                       ob->query_order() == Order::Living &&
-                       ob->is_friendly_to_team(static_cast<unsigned char>(root_->my_team)) != 0;
+                       ob->query_order() == Order::Living && on_players_side(*ob, players);
             });
-        // rule: A sleeping level wakes at the end of the tick in which a live Living friendly to
-        //   the player's team stands in it, neither dormant nor hidden, or a script asked it to
-        //   wake (og.wake_level); it takes its first turn on the next tick. A foe never wakes a
-        //   level, and a woken level stays awake until the mission ends.
+        // rule: A sleeping level wakes at the end of the tick in which a live Living of the
+        //   players' side stands in it, neither dormant nor hidden (on_players_side: friendly to
+        //   the player's team or to the colour of a live walker a seat drives in any level, bots
+        //   of that colour included), or a script asked it to wake (og.wake_level); it takes its
+        //   first turn on the next tick. A foe never wakes a level, and a woken level stays awake
+        //   until the mission ends.
         // tests: Mission.a_sleeping_level_takes_no_turn_until_a_hero_arrives
         // tests: Mission.a_dormant_or_hidden_friend_or_a_friendly_tent_does_not_wake_a_level
         // tests: Mission.a_foe_moved_into_a_sleeping_level_sleeps_with_it
+        // tests: Mission.a_seat_of_another_colour_wakes_the_level_its_hero_takes_a_stair_into
+        // tests: MissionRoutes.a_bot_of_a_seats_colour_heads_for_a_sleeping_level_and_wakes_it
         // tests: MissionScripts.wake_level_wakes_a_sleeping_level_at_the_end_of_the_tick
         // tests: MissionScripts.a_level_woken_by_the_entry_levels_on_load_sends_its_foes_up_the_stair
         if (wakes)
@@ -950,6 +955,21 @@ void scale_placed_walkers(GameWorld& world)
     for_each_level(world, scale_level_walkers);
 }
 
+void note_spawn_levels(GameWorld& world)
+{
+    // rule: Once a mission is loaded the spawn point of every walker its levels' files placed names
+    //   the level it was placed in, by its index; the entry level's walkers keep the 0 their file
+    //   gave them, and a lone level's every walker keeps it.
+    // tests: MissionImport.an_old_files_foe_on_its_upper_floor_respawns_on_that_level
+    // tests: MissionTeam.a_foe_that_follows_the_crew_down_a_stair_respawns_at_its_post_in_the_entry_level
+    for (int index = 1; index < level_count(world); ++index)
+    {
+        // plumbing: the level's object list, in order
+        for (const auto& uptr : level_at(world, index)->oblist)
+            uptr->set_spawn_point(uptr->spawn_x(), uptr->spawn_y(), static_cast<std::uint8_t>(index));
+    }
+}
+
 void rebind_levels(GameWorld& root)
 {
     Mission* mission = root.mission();
@@ -1158,8 +1178,8 @@ walker* search_from(GameWorld& world, const std::function<walker*(GameWorld& lev
 {
     // rule: A search that starts in a level asks that level first and then every other level of the
     //   mission in index order; the first answer wins.
-    // tests: MissionTeam.switch_character_crosses_to_another_level_when_the_own_level_has_nobody
     // tests: MissionTeam.a_dead_heros_seat_takes_a_teammate_in_another_level
+    // tests: MissionTeam.an_owner_locked_seat_takes_a_teammate_in_another_level
     if (walker* found = find(world))
         return found;
     // plumbing: every other level in index order

@@ -56,14 +56,14 @@ walker* classic_fire_respawn(GameWorld& world, const RespawnEntry& entry,
     return og::mission::level_count(world) > 1;
 }
 
-// What a respawn entry's level byte holds for a body lying in `level`: the
-// index of that level in its mission (0 in a lone world).
+// What a respawn entry's level byte holds for a body with no spawn point lying
+// in `level`: the index of that level in its mission (0 in a lone world).
 [[nodiscard]] std::uint8_t entry_level_byte(const GameWorld& level)
 {
-    // rule: A respawn entry's level byte holds the index of the level the body lies in (0 in a
-    //   lone world).
-    // tests: MissionTeam.a_bot_respawns_in_its_own_level
-    // tests: MissionTeam.a_hero_who_dies_in_an_interior_level_respawns_at_home_when_the_spot_is_clear
+    // rule: The level byte of a respawn entry for a body with no spawn point holds the index of the
+    //   level the body lies in (0 in a lone world).
+    // tests: MissionTeam.a_bot_with_no_spawn_point_respawns_where_it_fell_in_its_level
+    // tests: ClassicRespawn.entry_records_death_position_without_a_spawn_point
     return static_cast<std::uint8_t>(og::mission::index_of(level));
 }
 
@@ -553,23 +553,28 @@ void schedule_respawn(GameWorld& world, walker* corpse)
     // Classic respawn location: the corpse's recorded spawn point when set,
     // else where it fell. CTF fire paths ignore these (anchor rotation stays
     // authoritative for CTF).
+    GameWorld& body_level = og::mission::level_holding(world, corpse);
     // rule: A respawn goes back to the walker's recorded (level-authored or inherited) spawn point
-    //   when it has one, else to where it fell.
+    //   when it has one, in the level the spawn point names (in a mission the level it was
+    //   authored or placed in, whatever level the body lies in); else to where it fell, in the
+    //   level the body lies in.
     // tests: ClassicRespawn.hero_scheduled_on_death_and_revives_at_spawn_point
     // tests: ClassicRespawn.entry_records_death_position_without_a_spawn_point
     // tests: SemRespawn.a_respawn_is_queued_at_its_spawn_point_or_where_it_fell
+    // tests: MissionTeam.a_foe_that_follows_the_crew_down_a_stair_respawns_at_its_post_in_the_entry_level
+    // tests: MissionTeam.a_foe_authored_below_that_dies_above_respawns_below
     if (corpse->spawn_x() >= 0 && corpse->spawn_y() >= 0)
     {
         entry.x = corpse->spawn_x();
         entry.y = corpse->spawn_y();
+        entry.level_index = corpse->spawn_level();
     }
     else
     {
         entry.x = corpse->xpos();
         entry.y = corpse->ypos();
+        entry.level_index = entry_level_byte(body_level);
     }
-    GameWorld& body_level = og::mission::level_holding(world, corpse);
-    entry.level_index = entry_level_byte(body_level);
     respawn.respawn_queue.push_back(entry);
 
     scrub_corpse_drops(body_level, corpse, CorpseDropScrub::LifeGemOnly);
@@ -814,11 +819,13 @@ walker* classic_fire_ai_respawn(GameWorld& world, const RespawnEntry& entry)
     // rule: A bot's respawn fields a FRESH walker of the same family, team (uncharmed) and level at
     //   its recorded spot when clear; the replacement inherits that spot as its own spawn point;
     //   the old body (if still dead) loses its stain and is retired; an entry naming a live walker
-    //   never retires it. In a mission the entry names the level (this one, where the body lay).
+    //   never retires it. In a mission the entry names the level (this one: the level of the
+    //   spawn point, or the one the body lay in when it had none).
     // tests: ClassicRespawn.mode2_respawns_fresh_ai_walker_at_authored_spot
     // tests: RespawnEngine.ai_corpse_stain_survives_until_the_respawn_fires
     // tests: RespawnEngine.fired_entry_for_a_live_walker_id_does_not_retire_it
     // tests: MissionTeam.a_bot_respawns_in_its_own_level
+    // tests: MissionTeam.a_foe_that_follows_the_crew_down_a_stair_respawns_at_its_post_in_the_entry_level
     if (entry.x >= 0 && entry.y >= 0 &&
         spawn_spot_clear(world, w, entry.x, entry.y))
     {
@@ -833,17 +840,22 @@ walker* classic_fire_ai_respawn(GameWorld& world, const RespawnEntry& entry)
         // has been holding for this entry. The dead()/Living guards keep a
         // crafted or restored queue entry naming a live walker's id from
         // retiring that walker.
-        walker* corpse = world.find_by_id(entry.walker_entity_id);
+        walker* corpse = og::mission::find_by_id(world, entry.walker_entity_id);
         // rule: A bot's respawn fields a FRESH walker of the same family, team (uncharmed) and
-        //   level at its recorded spot when clear.
+        //   level at its recorded spot when clear. The body is looked for in every level of the
+        //   mission, and its stain is scrubbed and it is retired in the level it lies in, under
+        //   that level's scope (in a mission it may lie in another level than its spawn point's).
         // tests: ClassicRespawn.mode2_respawns_fresh_ai_walker_at_authored_spot
         // tests: RespawnEngine.ai_corpse_stain_survives_until_the_respawn_fires
         // tests: RespawnEngine.fired_entry_for_a_live_walker_id_does_not_retire_it
+        // tests: MissionTeam.a_foe_that_follows_the_crew_down_a_stair_respawns_at_its_post_in_the_entry_level
         if (corpse != nullptr && corpse->dead() &&
             corpse->query_order() == Order::Living)
         {
-            scrub_corpse_drops(world, corpse, CorpseDropScrub::All);
-            world.retire_corpse(corpse);
+            GameWorld& body_level = og::mission::level_holding(world, corpse);
+            og::mission::LevelScopeInMission in_body_level(body_level);
+            scrub_corpse_drops(body_level, corpse, CorpseDropScrub::All);
+            body_level.retire_corpse(corpse);
         }
         return w;
     }
@@ -868,8 +880,9 @@ walker* classic_fire_ai_respawn(GameWorld& world, const RespawnEntry& entry)
 }
 
 // The level a bot's respawn is fielded in: the level its entry names (in a
-// mission the level the body lay in; an index the mission holds no level of
-// names the entry level), which for a lone world is always the world itself.
+// mission the level of the bot's spawn point, or the level the body lay in
+// when it had none; an index the mission holds no level of names the entry
+// level), which for a lone world is always the world itself.
 [[nodiscard]] GameWorld& bot_entry_level(GameWorld& world, const RespawnEntry& entry)
 {
     GameWorld* const level = og::mission::level_at(world, entry.level_index);
