@@ -58,18 +58,13 @@ std::optional<short> replay_team_for_user(
     return std::nullopt;
 }
 
+// The walker the recording bound to the seat, in whichever level of the
+// mission the opening state put it.
 walker* replay_find_bound_control(GameWorld& world, short view_index)
 {
-    for (auto& uptr : world.oblist)
-    {
-        walker* w = uptr.get();
-        if (w == nullptr || w->dead() || w->query_order() != Order::Living)
-            continue;
-        if (w->user() == view_index)
-            return w;
-    }
-
-    return nullptr;
+    return og::mission::find_object(world, [view_index](const walker& w) {
+        return !w.dead() && w.query_order() == Order::Living && w.user() == view_index;
+    });
 }
 
 void assign_replay_views(screen& game_screen,
@@ -174,7 +169,11 @@ bool og::runtime::initialize_replay_screen(screen& game_screen,
     game_screen.world().difficulty = header.difficulty;
     og::mission::scale_placed_walkers(game_screen.world());
 
-    og::sim::apply_snapshot(game_screen.world(), initial_snapshot);
+    // An opening state that does not fit the levels loaded now (the mission's
+    // files gained or lost a level, or a level changed size) cannot be
+    // played back: nothing of the recording would be in the game.
+    if (!og::sim::apply_snapshot(game_screen.world(), initial_snapshot))
+        return false;
     game_screen.save_data.my_team = game_screen.world().my_team;
     game_screen.save_data.allied_mode = game_screen.world().allied_mode;
     assign_replay_views(game_screen, initial_snapshot);

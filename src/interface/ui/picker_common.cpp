@@ -24,6 +24,7 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/lobby_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/respawn/respawn_state.h>
 #include <openglad/gameplay/script/campaign_hooks.h>
 #include <openglad/gameplay/script/family_hooks.h>
@@ -3528,14 +3529,14 @@ void census_staged_teams(ScenarioRosterReport& report,
     std::array<int, 4> troops{};
     std::array<int, 4> bots{};
     std::array<int, 4> generators{};
-    for (const auto& uptr : staged.oblist)
-    {
-        const walker* w = uptr.get();
-        if (w == nullptr || w->dead() || w->dormant())
-            continue;
+    // Every level of the mission, as the lineup stage counts them.
+    og::mission::for_each_object(staged, [&](walker& counted) {
+        const walker* w = &counted;
+        if (w->dead() || w->dormant())
+            return;
         const int team = w->team_num();
         if (!is_score_team_index(team))
-            continue;
+            return;
         const auto ti = static_cast<std::size_t>(team);
         const Order order = w->query_order();
         if (order == Order::Living)
@@ -3552,7 +3553,7 @@ void census_staged_teams(ScenarioRosterReport& report,
         {
             generators[ti]++;
         }
-    }
+    });
     const bool matched = staged.mode.vars[kModeVarMatchedSize] > 0;
     for (int t = 0; t < 4; ++t)
     {
@@ -3629,11 +3630,13 @@ void census_staged_teams(ScenarioRosterReport& report,
 void scan_roster_rows(ScenarioRosterReport& report, const GameWorld& world)
 {
     std::vector<ScenarioRosterRow> generator_rows;
-    for (const auto& uptr : world.oblist)
-    {
-        const walker* w = uptr.get();
-        if (w == nullptr || w->dead() || w->dormant())
-            continue;
+    // Every level of the mission in level order, so every client lists the
+    // same rows in the same order; the row cap stops the walk.
+    bool full = false;
+    og::mission::for_each_object(world, [&](walker& listed) {
+        const walker* w = &listed;
+        if (full || w->dead() || w->dormant())
+            return;
         const Order order = w->query_order();
         if (order == Order::Living)
         {
@@ -3696,9 +3699,9 @@ void scan_roster_rows(ScenarioRosterReport& report, const GameWorld& world)
         if (report.rows.size() + generator_rows.size() >=
             kMaxScenarioReportRows)
         {
-            break;
+            full = true;
         }
-    }
+    });
     report.rows.insert(report.rows.end(),
                        std::make_move_iterator(generator_rows.begin()),
                        std::make_move_iterator(generator_rows.end()));
@@ -4186,22 +4189,22 @@ std::array<int, 4> census_lineup_map_units(const GameWorld& world)
     // fighters carry guys, a FILL squad carries the bot mark, and a
     // box-off team's units are retired dead — authored still, which is
     // what keeps the box alive to turn them back on. Generators are the
-    // GENERATOR RATE knob's business and stay out of the count.
+    // GENERATOR RATE knob's business and stay out of the count. Every level
+    // of the mission counts, as the stage strips every level.
     std::array<int, 4> counts{};
-    for (const auto& uptr : world.oblist)
-    {
-        const walker* w = uptr.get();
-        if (w == nullptr || w->query_order() != Order::Living)
-            continue;
+    og::mission::for_each_object(world, [&counts](walker& counted) {
+        const walker* w = &counted;
+        if (w->query_order() != Order::Living)
+            return;
         if (w->myguy != nullptr)
-            continue;
+            return;
         if (w->stats() != nullptr &&
             (w->stats()->bit_flags() & kBotMarkBit) != 0)
-            continue;
+            return;
         const int team = w->team_num();
         if (is_score_team_index(team))
             ++counts[static_cast<std::size_t>(team)];
-    }
+    });
     return counts;
 }
 

@@ -53,7 +53,9 @@ enum class LevelFileIoError {
 // keeps `world`'s number; the others, bottom to top, are interior levels
 // 32000, 32001, ... (kImportedInteriorLevelFirst), each joined to its
 // neighbours with offset 0. Such a file with more than 17 floors does not
-// load, nor does one read into a level of another world's mission.
+// load, nor does one read into a level of another world's mission, nor one
+// whose own number is of the band or above kMaxLinkedLevelNumber (a link
+// could not name its entry level).
 bool load_level(const std::string& path,
                 GameWorld& world,
                 LevelFileMetadata& metadata,

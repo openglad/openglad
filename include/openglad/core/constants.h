@@ -243,6 +243,9 @@ inline constexpr char SCEN_TYPE_INTERIOR = static_cast<char>(0x80);
 // writer writes a stack link to one as no link.
 inline constexpr int kImportedInteriorLevelFirst = 32000;
 inline constexpr int kImportedInteriorLevelLast = 32015;
+// A stack link holds a level number in 16 bits (an i16 in the level file), so
+// a level numbered above this cannot be linked to another level.
+inline constexpr int kMaxLinkedLevelNumber = 32767;
 
 // Outline colors
 inline constexpr unsigned char OUTLINE_NAMED         = 7;

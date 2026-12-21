@@ -21,6 +21,7 @@
 #include <openglad/interface/level_runtime_data.h>
 #include <openglad/resources/level_data_hooks.h>
 #include <openglad/interface/render/radar.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/interface/render/text.h>
@@ -132,12 +133,13 @@ void getLevelStats(LevelRuntimeData& level_data, int* max_enemy_level, float* av
     
     int max_level = 0;
     exits.clear();
-    
+
     // Go through objects
-		for (auto& uptr : level_data.world().oblist)
+    // (of every level of the mission, in level order: each level holds its
+    // own foes)
+		og::mission::for_each_object(level_data.world(), [&](walker& walker_ref)
 		{
-		    walker* ob = uptr.get();
-		    if (!ob) continue;
+		    walker* ob = &walker_ref;
 	        switch(ob->query_order())
 	        {
 	            case Order::Living:
@@ -157,26 +159,14 @@ void getLevelStats(LevelRuntimeData& level_data, int* max_enemy_level, float* av
 	            default:
 	                break;
 	        }
-		}
-	
+		});
+
 	// Go through effects
-		for (auto& uptr : level_data.world().fxlist)
-		{
-		    walker* ob = uptr.get();
-		    if (!ob) continue;
-	        switch(ob->query_order())
-	        {
-	            case Order::Treasure:
-	                if(ob->family() == FAMILY_EXIT)
-	                {
-	                    exits.push_back(ob->stats()->level());
-	                }
-	                break;
-	            default:
-	                break;
-	        }
-		}
-	
+	// (the exit pads, in any level of the mission, that lead out of it: a pad
+	// to a level inside it is a door, not an exit; og::data::mission_exits)
+		for (const int exit_level : og::data::mission_exits(level_data.world()))
+		    exits.push_back(exit_level);
+
 	if(num_enemies)
 	    *num_enemies = num;
 	if(max_enemy_level)

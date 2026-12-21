@@ -762,9 +762,16 @@ void StagedPreviewMirror::apply_retained_pair(std::string_view current_campaign,
         // apply_snapshot self-installs its snapshot context and event
         // suppression guard: a mirror can never manufacture announcements,
         // and the tick-0 apply's on_load re-arm is inert (mirrors never
-        // tick). It fails only without bound sim events/config, and
-        // wire_mirror_context() bound all three on this world.
-        (void)og::sim::apply_snapshot(mirror_world, snapshot);
+        // tick). wire_mirror_context() bound its sim events and config on
+        // this world; it still fails when the staged world does not fit the
+        // levels this machine loaded (another number of levels, another
+        // level number or grid size), and then the preview is not the
+        // staged world: fail() forces a rebuild for the next pair.
+        if (!og::sim::apply_snapshot(mirror_world, snapshot))
+        {
+            fail("staged preview does not match this machine's levels");
+            return;
+        }
 
         status_ = MirrorStatus::Staged;
         error_.clear();

@@ -941,6 +941,34 @@ const char* dropped_link_reason(og::data::MissionLoadError why)
     }
 }
 
+// Why Save As cannot write the mission whose entry level is `root` under the
+// number `id`, or nothing when it can: the number would not be the level's
+// once written, or the copy would replace a level a mission needs.
+std::string save_as_refusal(GameWorld& root, int id)
+{
+    // The band holds the levels made in memory from the floors of an old
+    // file: no file has such a number, and a link to one is written as none.
+    if (id >= kImportedInteriorLevelFirst && id <= kImportedInteriorLevelLast)
+        return std::format("Level numbers {} to {} are kept for the levels of old files.",
+                           kImportedInteriorLevelFirst, kImportedInteriorLevelLast);
+    // The links of the other levels would name the copy's entry level, and a
+    // link cannot hold a number above 32767.
+    if (id > kMaxLinkedLevelNumber &&
+        (og::mission::level_count(root) > 1 || og::mission::has_stack_link(root)))
+        return std::format("A level joined to other levels needs a number from 1 to {}.",
+                           kMaxLinkedLevelNumber);
+    // The copy is written over the mission's own levels before they are
+    // saved (the ones not yet on disk too).
+    if (og::mission::level_by_id(root, id) != nullptr)
+        return std::format("Level {} is a level of this mission.", id);
+    // An interior level is the inside of whichever mission reaches it; the
+    // copy would replace it with an entry level, and that mission would not
+    // load any more.
+    if (og::data::level_is_interior(id))
+        return std::format("Level {} is an interior level of a mission.", id);
+    return {};
+}
+
 } // namespace
 
 bool LevelEditorData::loadLevel(int id)
@@ -1058,13 +1086,29 @@ bool LevelEditorData::add_level_above()
         popup_dialog("Add Level", "A mission holds at most 32 levels.");
         return false;
     }
+    GameWorld& top = edited_level();
+    // The level under the new one is named by the new one's link. A link
+    // cannot hold a number above 32767, and an entry level numbered in the
+    // import band could not keep its number once linked (the writer writes a
+    // link to that band as no link).
+    if (top.id > kMaxLinkedLevelNumber ||
+        (&top == &root && top.id >= kImportedInteriorLevelFirst &&
+         top.id <= kImportedInteriorLevelLast))
+    {
+        const std::string why = std::format(
+            "Level {} cannot have a level above it: give it a number from 1 to {} "
+            "outside {} to {} first (Save As).",
+            top.id, kMaxLinkedLevelNumber, kImportedInteriorLevelFirst,
+            kImportedInteriorLevelLast);
+        popup_dialog("Add Level", why.c_str());
+        return false;
+    }
     const std::optional<int> number = free_interior_level_number(root.id, taken_level_numbers());
     if (!number)
     {
         popup_dialog("Add Level", "No level number is free.");
         return false;
     }
-    GameWorld& top = edited_level();
     auto fresh = std::make_unique<GameWorld>(static_cast<std::uint32_t>(*number));
     fresh->clear();
     const std::size_t cells =
@@ -1144,14 +1188,25 @@ void LevelEditorData::renumber_levels(const std::map<int, int>& numbers)
 
 bool LevelEditorData::write_mission()
 {
+    const auto in_import_band = [](int number) {
+        return number >= kImportedInteriorLevelFirst && number <= kImportedInteriorLevelLast;
+    };
     for (const auto& [number, grid] : removed_levels)
-        remove_unpacked_level_files(number, grid);
-    // A level numbered in the import band takes a real number first.
+    {
+        // A level numbered in the import band is a floor of an old file,
+        // made in memory: it never had a file, and a file of that number is
+        // another level's.
+        if (!in_import_band(number))
+            remove_unpacked_level_files(number, grid);
+    }
+    // A level numbered in the import band takes a real number first, unless
+    // it is a lone level: no link names it, so it is written as it is.
+    GameWorld& root = level->world();
     std::set<int> taken = taken_level_numbers();
     std::map<int, int> numbers;
-    for (const GameWorld* member : og::mission::levels(level->world()))
+    for (const GameWorld* member : og::mission::levels(root))
     {
-        if (member->id < kImportedInteriorLevelFirst || member->id > kImportedInteriorLevelLast)
+        if (!in_import_band(member->id) || og::mission::level_count(root) == 1)
             continue;
         const std::optional<int> number = free_interior_level_number(level->world().id, taken);
         if (!number)
@@ -2747,7 +2802,16 @@ void LevelEditorData::mouse_up(int mx, int my, int old_mx, int old_my, bool& don
         {
             int id = pick_level(og::runtime::current_session->myscreen_, level->world().id, true);
             
-            if(id >= 0 && id != level->world().id)
+            const std::string refusal =
+                (id >= 0 && id != level->world().id) ? save_as_refusal(level->world(), id)
+                                                     : std::string();
+            if(!refusal.empty())
+            {
+                const std::string message = refusal + " Choose another number.";
+                popup_dialog("Save As", message.c_str());
+                eds().redraw = 1;
+            }
+            else if(id >= 0 && id != level->world().id)
             {
                 // Every level file counts, interior levels included.
                 const std::vector<int> levels = list_all_level_numbers();
