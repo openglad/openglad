@@ -432,7 +432,9 @@ screen share one geometry)
     per-frame layer budget (`kPerViewZoomLayerPixelBudget`,
     `resolve_frame_zoom`) is gone with the layer path.
   - *Multifloor.* The floor-layer compositor still exists — solely for its
-    original job: faded/parallax floors and the glide. Only the base-zoom
+    original job: faded/parallax floors and the glide (since 2026-12-21 the
+    faded, parallaxed levels of a mission's stack, `docs/multi-level-design.md`
+    section 11). Only the base-zoom
     resample died. Larger windows can push a faded floor past the layer
     budget; that falls back to the direct-alpha draw exactly as deep global
     zoom always has.

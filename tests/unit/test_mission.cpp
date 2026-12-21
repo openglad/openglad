@@ -1860,8 +1860,8 @@ TEST_F(Mission, a_stack_lists_its_levels_bottom_to_top_with_their_offsets)
 }
 
 // The label by the counters: in a stack of several levels each level is a
-// story, counted from the bottom; the walker's floor byte plays no part (a
-// level has one floor). A level with no stack link is a single level.
+// story, counted from the bottom. A level with no stack link is a single
+// level.
 TEST_F(Mission, the_floor_label_counts_the_levels_of_a_stack_from_the_bottom)
 {
     GameWorld& middle = add_level(2);

@@ -552,7 +552,7 @@ bool draw_walker(walker& w, viewscreen* view_buf, unsigned char alpha,
 	yscreen = static_cast<Sint32>(
         draw_pos.worldy - static_cast<float>(view_buf->topy) +
         static_cast<float>(view_buf->yloc));
-	// Z-axis: draw the entity raised by its height above the floor plane (a
+	// Draw the entity raised by its height above the ground (a
 	// thrown rock arcing, a fireball drifting). worldz==0 leaves output unchanged.
 	yscreen -= static_cast<Sint32>(w.worldz());
 

@@ -217,9 +217,10 @@ presented nearest.
 The DISPLAY label adds `N/A` to a selected SAI/Eagle mode while the current
 canvas or renderer cannot allocate that bounded scratch.
 
-The multifloor compositor has a separate 4,096,000-pixel source-layer budget.
-If a large world canvas exceeds it, extra floors are still drawn, but the
-fallback omits their parallax scaling and depth effect. These limits prevent
+The compositor of a stack's levels has a separate 4,096,000-pixel
+source-layer budget. If a large world canvas exceeds it, the other levels of
+the stack are still drawn, but the fallback omits their parallax scaling and
+depth effect. These limits prevent
 deep zoom or extreme display aspects from retaining very large software
 surfaces and uploading them every frame.
 

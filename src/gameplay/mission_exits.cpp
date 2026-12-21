@@ -7,9 +7,10 @@
  */
 // Exit tiles (docs/multi-level-design.md, sections 6.1 and 6.2): stairs and
 // air move a walker to the level above or below along its level's stack link.
-// The rules are those of the stacked floors one level used to hold, one for
-// one, with "the floor above/below" read as "the level above/below" and the
-// floor change replaced by a move the mission applies after every level's turn.
+// The rules are those of the stacked floors one level held until 2026-12-21,
+// one for one, with "the floor above/below" read as "the level above/below"
+// and the floor change replaced by a move the mission applies after every
+// level's turn.
 
 #include <openglad/gameplay/mission_exits.h>
 

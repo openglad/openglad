@@ -724,7 +724,7 @@ TEST(EffectAct, effect_animate_handles_malicious_indices_safely)
 // ---------------------------------------------------------------------------
 
 // explosion_on_death (packs/core/lib/effect_bomb.lua): every non-FX,
-// non-treasure walker on the same floor within 15 + compute_explosion_range
+// non-treasure walker of the level within 15 + compute_explosion_range
 // (Manhattan, on xpos/ypos) is shoved with COMMAND_WALK and attacked; anything
 // outside that radius is untouched. A level-3 owner gives range 12 => 27 px.
 // A bare add_ob(Living, ORC) carries no guy, so its armor row is 0 and the

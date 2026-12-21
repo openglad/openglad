@@ -684,7 +684,8 @@ int living_total(const GameWorld& world) noexcept
     const Mission* mission = mission_of(world);
     // rule: The head-count that throttles spawning is the mission's: the livings of every level,
     //   asleep or awake, so a generator or a slime in one level answers to the crowd of all of
-    //   them, as when the levels were the floors of one map. A lone world's is its own.
+    //   them, as when the levels were the floors of one map (until 2026-12-21). A lone world's is
+    //   its own.
     // tests: MissionCrowd.a_generator_rolls_against_the_livings_of_every_level_of_its_mission
     // tests: MissionCrowd.a_sleeping_level_counts_in_the_crowd_a_generator_rolls_against
     // tests: MissionCrowd.a_lone_levels_generator_rolls_against_its_own_livings_as_before

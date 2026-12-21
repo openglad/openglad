@@ -244,12 +244,12 @@ public:
     EntityList dead_list;
 
     // Spatial data: the level's one grid, decor plane, smoother and collision
-    // map. A level is one floor; the levels of a mission stack as storeys
-    // (og::mission, docs/multi-level-design.md).
+    // map. The levels of a mission stack one above another (og::mission,
+    // docs/multi-level-design.md).
     std::unique_ptr<obmap> myobmap;
     PixieData grid;
-    // Decor plane for floor 0: bytes are decor ids (core/decordefs.h), 0 =
-    // none, same dims as the floor's grid. Invalid (unallocated) for levels
+    // Decor plane: bytes are decor ids (core/decordefs.h), 0 = none, same
+    // dims as the grid. Invalid (unallocated) for levels
     // without decor — every consumer gates on validity, so a no-decor level
     // runs byte-identical sim and render. See docs (tile layering, .fss v11).
     PixieData decor;
@@ -433,7 +433,7 @@ public:
     [[nodiscard]] bool air_cell(std::int32_t cx, std::int32_t cy) const;
     // Delayed spawns are intangible (out of the obmap), so entity probes
     // cannot see them. True when any live dormant walker's footprint overlaps
-    // probe's bbox on probe's floor — the check spawn placements use so a new
+    // probe's bbox — the check spawn placements use so a new
     // body is never stacked onto (and can never consume) a walker that has
     // not entered the world yet. Side-effect-free, RNG-free; only ever true
     // when a dormant walker exists, so stock levels are byte-identical.
@@ -458,7 +458,7 @@ public:
     // grid bytes an unowned projectile can never pass). Water, lava,
     // boulders, columns and torches stay transparent (projectiles fly over
     // them), so ranged guards keep engaging across them. Deterministic and
-    // RNG-free; cross-floor pairs are never in sight.
+    // RNG-free.
     bool clear_sight_line(const walker* from, const walker* to);
 
     // Search the obmap spiral for the first foe met; fall back to the

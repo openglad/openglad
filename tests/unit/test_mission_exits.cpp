@@ -8,8 +8,8 @@
 // Exit tiles of a mission (og::mission, mission_exits.cpp; docs/multi-level-
 // design.md 6.1 and 6.2): stairs carry a walker to the level above or below,
 // air drops it onto the level below or is a pit, falls hurt as they always
-// did. These are the rules stacked floors of one level used to state, over
-// hand-built missions of stacked levels.
+// did. These are the rules the stacked floors of one level stated until
+// 2026-12-21, over hand-built missions of stacked levels.
 //
 // The heroes stand still (ACT_CONTROL with no seat), so the only thing that
 // moves them is the exit tile under them. A level holding a foe and joined to

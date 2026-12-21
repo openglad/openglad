@@ -835,7 +835,7 @@ walker* seat_at(TestGameWorld& tw, int family, unsigned char team, short x, shor
 
 }  // namespace
 
-// The hand-out above, for a flyer. A level is one floor, so a flyer with no
+// The hand-out above, for a flyer. A level holds no floors, so a flyer with no
 // foe and no leader is handed the nearest foe as anyone is (#512's preference
 // for a foe on a flyer's own floor went with the floors). A grass field 64
 // tiles (1024 px) a side; a team-1 ghost (it flies) with no foe and no leader

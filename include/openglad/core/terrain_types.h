@@ -29,7 +29,8 @@ inline constexpr int TYPE_DIRT_DARK = 7;
 inline constexpr int TYPE_WALL = 8;
 inline constexpr int TYPE_CARPET = 9;
 inline constexpr int TYPE_GRASS_LIGHT = 10;
-// Z-axis / multi-floor genres (see docs/z-axis-design.md). Deliberately omitted
+// Genres of the air, glass and drop-block tiles of stacked levels
+// (docs/multi-level-design.md 6.1). Deliberately omitted
 // from smoother::smooth()'s genre switch so they route to the default branch
 // (inert, never autotiled), mirroring the cliff/jagged precedent.
 inline constexpr int TYPE_AIR = 11;

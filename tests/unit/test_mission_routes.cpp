@@ -278,7 +278,7 @@ TEST_F(MissionRoutes, a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_h
         << "in the heroes' level the hand-out gives it the hero";
 }
 
-// A level is one floor, and a foe scan sees its own level only. A ghost (it
+// A level holds no floors, and a foe scan sees its own level only. A ghost (it
 // flies) of the foes' side stands in the level below at the very spot where
 // the hero stands in the entry level: neither foe search answers it the hero,
 // and it is given the way up and takes the stair as a walker that cannot fly

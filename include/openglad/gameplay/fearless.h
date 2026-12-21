@@ -13,7 +13,7 @@ namespace og::sim {
 
 // A walker that never flees: it wears KIT_FEARLESS, or (with the New
 // Specials setting on) it stands within the rally_radius of a friendly live
-// weapon on its floor (the war banner). Consulted by the flee command and
+// weapon (the war banner). Consulted by the flee command and
 // by the fright binding. RNG-free.
 [[nodiscard]] bool fearless(const walker& w);
 

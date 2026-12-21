@@ -245,7 +245,8 @@ protected:
     // Position: floating-point authoritative, xpos/ypos are display-snapped
     float worldx_value_ = -1.0f;
     float worldy_value_ = -1.0f;
-    // Z height in pixels above the entity's current floor plane (0 == on floor).
+    // Height in pixels above the ground (0 == on the ground): a thrown
+    // weapon's arc, drawn only.
     float worldz_value_ = 0.0f;
 
 private:

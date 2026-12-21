@@ -4,7 +4,8 @@
  * (L24) deliberately kept three classic single-floor defects behind
  * `floor_count() > 1` gates. L2 proved the same defect classes wedge
  * single-floor corridor mazes, so the gates were removed and two new fixes
- * landed. These tests pin each fix class WITHOUT floors:
+ * landed. These tests pin each fix class WITHOUT floors (since 2026-12-21
+ * no level holds floors: the floors became the levels of a mission):
  *
  *   1. A* no-corner-cut on single-floor grids (gameplay_context.cpp) — the
  *      graph must not emit diagonal cell hops past blocked flanking cells
@@ -133,7 +134,7 @@ int chase(walker* chaser, walker* target, int max_ticks, int stop_dist,
 } // namespace
 
 // ---------------------------------------------------------------------------
-// Fix class 1: single-floor A* no-corner-cut.
+// Fix class 1: A* no-corner-cut on every level.
 // ---------------------------------------------------------------------------
 
 // The route finder never emits a diagonal hop past a blocked flank, on a
@@ -198,7 +199,7 @@ TEST(ForestPathing, astar_never_emits_diagonals_past_blocked_flanks)
 }
 
 // ---------------------------------------------------------------------------
-// Fix class 2: single-floor follow-path alignment assist.
+// Fix class 2: follow-path alignment assist on every level.
 // ---------------------------------------------------------------------------
 
 // A misaligned walker aligns into a one-lane corner, walled in trees, on a

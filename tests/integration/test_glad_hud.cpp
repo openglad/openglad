@@ -2105,7 +2105,7 @@ TEST_F(GladHud, score_panel_shows_floor_indicator_in_a_stack)
 
 TEST_F(GladHud, score_panel_floor_row_absent_single_floor)
 {
-    // Byte-identity witness: on a single-floor level the label is empty, the
+    // Byte-identity witness: on a level outside a stack the label is empty, the
     // box keeps its classic 16px height, and the extension band stays clean.
     screen* s = og::runtime::current_session->myscreen_;
     viewscreen* v = s->viewob[0].get();
@@ -2139,7 +2139,7 @@ TEST_F(GladHud, score_panel_floor_row_absent_single_floor)
     s->clearbuffer();
     ASSERT_EQ(1, (int)new_score_panel(s, 1));
     EXPECT_FALSE(trace_contains("hud", "floor "))
-        << "no floor row trace on single-floor levels";
+        << "no FLR row trace on a level outside a stack";
 
     const auto frame = capture_rendered_frame(*s);
     // Zero overscan in the default build: tm == yloc == 0, rm == 320.
@@ -2150,7 +2150,7 @@ TEST_F(GladHud, score_panel_floor_row_absent_single_floor)
             ASSERT_EQ(0, static_cast<int>(
                           frame[static_cast<std::size_t>(y * 320 + x)]))
                 << "pixel at (" << x << "," << y
-                << ") must stay clean: single-floor frames are byte-identical";
+                << ") must stay clean: a lone level's frames are byte-identical";
 
     v->control = old_control;
     v->prefs[PREF_LIFE] = old_pref_life;

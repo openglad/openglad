@@ -116,12 +116,12 @@ build.
 - Sync history (which old-game commit mirrored which table change, and
   the control captures that proved each mirror moved nothing) lives in
   `tests/parity/golden/DRIFT_LEDGER.md`, not here. The old game's
-  `tools/fact_predicate.h` FactKind ordinals sit one behind the current
-  game's from `WalkerOnFloor` onward (a multi-floor kind the old game has
-  no concept for and no table row names); that is harmless because the old
-  game never evaluates a FactKind — it only declares the ones the shared
-  table constructs, which is why the byte-identical table compiles there
-  at all.
+  `tools/fact_predicate.h` declares the same FactKinds in the same order
+  as the current game's (the floor kind the current game once had between
+  them went with the stacked floors). Nothing depends on that: the old game
+  never evaluates a FactKind — it only declares the ones the shared table
+  constructs, which is why the byte-identical table compiles there at all —
+  so a kind added to one side only is harmless.
 
 ## Goldens and the ledger
 

@@ -3,7 +3,7 @@
 // levels (600-604 in builtin-dev/concept.glad) plus the scripted
 // boss arena "The Ninefold Court" (605) are loaded through the production
 // campaign-mount path and pinned against the authoring invariants
-// tools/concept_mapgen promises: each demo a mission of two one-floor levels
+// tools/concept_mapgen promises: each demo a mission of two levels
 // (the entry level and its interior level 1000 + 10 * number + 1) and grid
 // geometry, the start markers, the seeded foes and pillar generators,
 // briefing budgets, the exit chain (600→…→604→605, with the court looping
@@ -14,7 +14,7 @@
 // mount, and its ward/judgment/victory phases driven through real sim
 // ticks. This test is the regression pin for the committed package.
 //
-// The six epic multifloor war stories that used to ship here as levels
+// The six epic war stories of stacked levels that used to ship here as levels
 // 605-610 moved to builtin/westlands.glad
 // (tools/westlands_mapgen, ids 15/14/8/6/17/7); that package is pinned by
 // tests/unit/test_westlands_levels.cpp.

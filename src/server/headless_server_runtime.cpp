@@ -236,14 +236,12 @@ void spawn_team_from_save(GameWorld& world, const SaveData& save)
         // Clear the new guy's battle data
         clear_battle_stats(*created->myguy);
 
-        // Inherit the marker's floor so the team spawns on the authored floor
-        // in multi-floor levels.
         // Scatter the overflowing characters..
         start.place(*created, spot);
         // Record the level-entry spawn point (the classic respawn feature
         // revives heroes here). Read back from the walker so the RNG teleport
-        // fallback position is captured exactly. In a mission its floor byte
-        // names the level.
+        // fallback position is captured exactly. Its level byte is the index
+        // of the level it stands in (0 in a lone level).
         created->set_spawn_point(created->xpos(), created->ypos(),
                                  og::team_start::spawn_level_of(*created));
     }

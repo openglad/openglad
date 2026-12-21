@@ -109,7 +109,7 @@ inline constexpr unsigned char kGlassAlpha = 100;
 // of the camera floor's scroll rate, so it slides relative to the camera floor
 // as the player moves (a fake-3D depth cue — floors below lag, floors above
 // lead, as if the camera hung high on the Z axis). Subtle by design; gated
-// multifloor so single-floor rendering is byte-identical.
+// on a stack of several levels so a lone level renders byte-identical.
 inline constexpr float kParallaxScroll = 0.05f;
 
 // Per-floor scale step for vertical parallax: a floor `d` levels from the camera

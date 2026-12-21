@@ -28,11 +28,12 @@ Only ONE campaign is mounted at a time; cross-campaign exit destinations dangle.
 
 Clone the westlands_mapgen shape: multi-file (one TU per act; builders.h shared
 helpers), ExpectedLevel rows per level, and a SELF-CHECK that hard-fails on:
-footing (every entity passable at its footprint), aligned stair pairs per floor
-boundary, briefing/title/name budgets, army counts, MAXOBS, exit destinations
-exist in the package, EVERY living+generator A*-reachable from the lead start
-marker (empty allowlist unless deliberate), and no walkable-adjacent PIX_AIR
-over unstandable ground (fall-line rule). The tool's expectations and the CI
+footing (every entity passable at its footprint), aligned stair pairs between
+each two stacked levels of a mission, briefing/title/name budgets, army
+counts, MAXOBS, exit destinations exist in the package, EVERY
+living+generator reachable from the lead start marker (empty allowlist
+unless deliberate), and no walkable-adjacent PIX_AIR over unstandable ground
+in the level below (fall-line rule). The tool's expectations and the CI
 test pins move in LOCKSTEP with the package — regenerate + re-pin in one change.
 Regeneration must be reproducible: the tool writes campaigns/<id>/ and an
 unchanged tree must regenerate to a clean `git status` (the built archive is
@@ -77,7 +78,7 @@ fully deterministic too — scripts/make_glad.py pins order, mtimes, method).
   Generators can carry one.
 - Guard wake policy (2026-07-11): a plain ACT_GUARD is an AMBUSH post — it
   holds until a foe is inside lineofsight() range with a clear sight ray
-  (same-floor Bresenham over opaque tiles), then converts to ACT_RANDOM and
+  (Bresenham over opaque tiles of its own level), then converts to ACT_RANDOM and
   hunts, permanently. Design consequence: room-by-room encounters survive
   (no aggro through walls), but every wakeable guard the crew can see WILL
   join the fight — guard-dense open levels get much hotter than their posted
@@ -87,7 +88,8 @@ fully deterministic too — scripts/make_glad.py pins order, mtimes, method).
   hold (both mapgen self-checks enforce allied⟹hold-post on the reloaded
   package). The openscen SELECT panel authors this as the AI cycler
   ROAM/GUARD/HOLD.
-- Weather: ≥40 snow tiles on any floor forces WeatherKind::Snow after the roll.
+- Weather: ≥40 snow tiles over the levels of a mission, counted together,
+  force WeatherKind::Snow after the roll.
 - Decor layer (v11): paint ambience decor (torches/braziers/shrubs/bones/
   pebbles/stones) on the decor plane; base autotiles underneath. Blocking decor
   must stay OFF required routes (the reachability check catches). DECOR_SHRUB

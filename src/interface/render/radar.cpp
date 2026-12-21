@@ -965,7 +965,7 @@ void radar::update(LevelRuntimeData* data)
 				// Z-stairs: two STATIC pinned colors (no pulse, never
 				// ctx().rng — a cycled/random index would strobe the bake).
 				// Tile bytes 140/141 are branch-new and absent from all
-				// legacy content, so single-floor radars stay byte-identical.
+				// legacy content, so a lone level's radar stays byte-identical.
 				case PIX_ZSTAIR_UP:   // climb objective pops (reads on snow)
 					temp = YELLOW;      // 88
 					break;

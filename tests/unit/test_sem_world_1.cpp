@@ -1281,8 +1281,8 @@ std::ptrdiff_t list_index(const GameWorld::EntityList& list, const walker* w)
 
 }  // namespace
 
-// game_world.cpp GameWorld::NearestFoePick, for a flyer. A level is one floor,
-// so a flyer is answered as any searcher is: #512's preference for a foe on a
+// game_world.cpp GameWorld::NearestFoePick, for a flyer. A level holds no
+// floors, so a flyer is answered as any searcher is: #512's preference for a foe on a
 // flyer's own floor went with the floors, and a flyer whose foes are all in
 // another level of a mission takes the stairs to them
 // (MissionRoutes.a_flyer_whose_foes_are_all_in_another_level_flies_the_stair_to_them).

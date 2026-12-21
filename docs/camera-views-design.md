@@ -47,7 +47,7 @@ Mode Lua on the host declares "a camera follows this entity" through a new repli
 | Relayout ordering | `camera_docked_` recomputed at the TOP of `relayout_views()` (before the seat resize loop consumes `layout_pane_count()`); camera geometry applied at the tail | Design-review ruling (a tail-hook recompute lets 4 seats resize against a stale docked flag for one relayout — 5-pane default-arm overlap) |
 | Chrome scope in camera redraw | Explicit `bool camera_view_` flag on `viewscreen`; both redraw overloads skip the `ScopedGameplayUiCanvas`/`ScopedGameplayUiViewLayout` block when set | Design-review ruling (do not rely on the `mynum=-1 → quadrant 3` clamp coincidence in the default layout arm) |
 | Hardenings taken regardless | `kPvpConstructionOrder` explicit `n < 4` bound in `screen::reset`; `viewscreen::prefs` zero-init | D1 graft (two-line closures of known OOB/uninit classes, inert for existing behavior) |
-| Multi-floor targets | Per-frame retarget adopts the resolved target's floor onto the camera view (bare set-floor Teleport snap is acceptable for a camera pane) | Design-review ruling (neither design specified it) |
+| Multi-floor targets | Per-frame retarget adopts the resolved target's floor onto the camera view (bare set-floor Teleport snap is acceptable for a camera pane) | Design-review ruling (neither design specified it). Update (2026-12-21): a level holds no floors any more (`docs/multi-level-design.md`); a pane shows the level that holds its target, and a move to another level of the stack glides or cuts like a seat's pane. |
 | Replay-compare labels | `mode.cameras[0].entity_id` / `.style`, matching the beacons `std::format` style at `replay.cpp:428-441` | D1 graft |
 
 ---

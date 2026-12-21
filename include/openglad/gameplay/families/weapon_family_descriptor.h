@@ -42,8 +42,8 @@ struct WeaponFamilyDescriptor {
     float hp = 0.0f;
 
     // New Specials scenery. rally_radius > 0 makes a live weapon of this
-    // family a rallying point: friendly walkers within that many pixels on
-    // its floor never flee (og::sim::fearless). blocks_placement makes it
+    // family a rallying point: friendly walkers within that many pixels
+    // never flee (og::sim::fearless). blocks_placement makes it
     // solid for the teleport / spawn / landing probes, the way doors, trees
     // and boulders already are. Both default off, so every classic family
     // behaves exactly as before.

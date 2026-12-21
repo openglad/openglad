@@ -6,7 +6,7 @@
  * (at your option) any later version.
  */
 // Render-only effects: the weather overlay (cloud banks + ground shadows,
-// rain + lightning) for the top floor of multifloor levels, water ripple
+// rain + lightning) for the top level of a stack, water ripple
 // rings, projectile trails + falling dust (both fed by a per-entity visual
 // position store), the fire glow, the screen-shake jitter, and the shared
 // reflective-tile mask. The noise field is DELIBERATELY deterministic —

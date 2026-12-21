@@ -1359,9 +1359,9 @@ short new_score_panel(screen* s, short /*do_it*/)
             counter_wave_seconds = static_cast<std::uint32_t>(
                 og::sim::timer_seconds(static_cast<int>(next_wake_ticks)));
 
-            // Floor row (feature B): drawn only when the shared label is
-            // non-empty, so single-floor frames stay byte-identical. Call
-            // sites key on non-empty, never on floor_count (game modes
+            // FLR row (feature B): drawn only when the shared label is
+            // non-empty, so a lone level's frames stay byte-identical. Call
+            // sites key on non-empty, never on the stack's size (game modes
             // re-label inside floor_hud_label).
             // The label is the place of the seat's own level.
             counter_floor_label = floor_hud_label(

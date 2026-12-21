@@ -664,7 +664,7 @@ walker* place_in(GameWorld& level, Order order, int family, int team, short x, s
 // The roster spawn over a mission of two levels: a member takes the marker of
 // the entry level, the next the marker of the interior level, and each is
 // made in its marker's level and stands on that level's map. A spawn point's
-// floor byte names the level (the respawn engine moves a hero home by it).
+// level byte names the level (the respawn engine moves a hero home by it).
 TEST_F(HeadlessServerRuntimeTest, spawn_team_from_save_places_members_in_every_level_of_a_mission)
 {
     og::sim::LobbySaveDataEquivalent lobby_save;

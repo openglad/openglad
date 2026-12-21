@@ -257,7 +257,7 @@ class walker : public og::sim::SimEntity
 		                                                    FireCheckDenial* denial,
 		                                                    bool every_door_stops = false);
 		// fire_check's ray target besides the bodies it meets: `target` when it is a live, visible,
-		// hostile ignored body on the weapon's floor (a mode ball), else none. Defined at the end
+		// hostile ignored body (a mode ball), else none. Defined at the end
 		// of walker.cpp.
 		[[nodiscard]] static const walker* ignored_target(const walker& target, const walker& weapon);
 		// The reach of a configured weapon: its step times its line of sight (the line check's
@@ -819,7 +819,7 @@ class walker : public og::sim::SimEntity
 	private:
 		// The detached weapon fire_pad_answer asks with: `probe` (a walker built
 		// with WeaponProfileProbeTag) configured as weapon_family (-1: the
-		// current weapon), owned by this walker, on its team and floor, standing
+		// current weapon), owned by this walker, on its team, standing
 		// on fire()'s pad (px, py). False for "no probe": a non-living, or a
 		// weapon the loader cannot make.
 		bool pad_probe(walker& probe, std::int32_t weapon_family, short& px, short& py);

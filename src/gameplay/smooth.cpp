@@ -137,7 +137,8 @@ static constexpr auto make_pix_to_genre() {
 	table[PIX_COBBLE_3] = TYPE_COBBLE;
 	table[PIX_COBBLE_4] = TYPE_COBBLE;
 
-	// Z-axis / multi-floor tiles. Mapped for query_genre_x_y consumers but kept
+	// The air, glass, drop-block and stair tiles of stacked levels. Mapped for
+	// query_genre_x_y consumers but kept
 	// out of smooth()'s autotiler switch (inert default branch).
 	table[PIX_AIR] = TYPE_AIR;
 	table[PIX_GLASS] = TYPE_GLASS;

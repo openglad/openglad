@@ -1,5 +1,12 @@
 # Z-Axis / Multi-Floor Design
 
+> **Superseded (2026-12-21) by `docs/multi-level-design.md`.** A level no
+> longer holds stacked floors: the floors of a level became the levels of a
+> mission, each an ordinary level of its own, joined by its stair and air
+> tiles. Nothing below describes the current game; it is kept as the record
+> of what the floors were. An old file of several floors still loads, as a
+> mission (`docs/multi-level-design.md`, 3.4).
+
 Status: shipped, as "Multi-floor scenarios". This document is the reference for
 the Z-axis feature.
 
