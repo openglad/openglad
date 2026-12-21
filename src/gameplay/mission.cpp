@@ -455,7 +455,7 @@ TransferOutcome Mission::apply(const TransferRequest& request)
     //   longer in the object list of the level it was queued in.
     // tests: Mission.a_request_of_a_walker_that_dies_before_the_moves_are_applied_is_dropped
     // tests: Mission.a_request_of_a_walker_that_left_its_level_is_dropped
-    // tests: MissionBelongings.a_ghost_that_queues_a_stair_move_and_possesses_in_the_same_tick_stays_with_its_host
+    // tests: MissionBelongingsGhost.a_ghost_that_queues_a_stair_move_and_possesses_in_the_same_tick_stays_with_its_host
     // tests: MissionBelongings.a_skeleton_digging_in_on_a_stair_is_never_left_buried_without_its_burrow
     if (mover == nullptr || mover->dead() || mover->ignore() || mover->hidden() ||
         !in_object_list(source, *mover))
