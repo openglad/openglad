@@ -5094,7 +5094,7 @@ inline constexpr FactPredicate kFacts_multiplayer_two_teams_scen99[] = {
 };
 
 inline constexpr Mutation kMut_multiplayer_two_teams_scen99 = {
-    "src/gameplay/walker.cpp", 3507,
+    "src/gameplay/walker.cpp", 3508,
     "return headus->team_num() == headtarget->team_num();",
     "return headus == headtarget || headus->team_num() != headtarget->team_num();",
     "Keeps identical owner-chain heads friendly while inverting the team-number comparison for distinct heads, continuing to consume both locals. Because the three scenario walkers have distinct teams and no owners, every relationship becomes friendly: the melee never starts, every walker keeps full HP, and play_sound collapses to one event, below the floor of four."
@@ -13837,7 +13837,7 @@ inline constexpr FactPredicate kFacts_archer_bot_ring_no_cast_fixes_scen99[] = {
     // negative_assertion: no fire arrow with the setting on; the pin lets the ringed orc count for the ring rule and the ring is cast (0 -> 7).
 };
 inline constexpr Mutation kMut_archer_bot_ring_no_cast_fixes_scen99 = {
-    "src/gameplay/game_world.cpp", 4065,
+    "src/gameplay/game_world.cpp", 4063,
     "return asker->door_shut(w);",
     "return asker->door_shut(w) && false;",
     "The cast rules' door filter is dropped: the ringed orc, behind the archer, counts as a foe it does not face, and the ring is cast, so WeaponFamilyCount(FAMILY_FIRE_ARROW, 0, 0) reads 7."
