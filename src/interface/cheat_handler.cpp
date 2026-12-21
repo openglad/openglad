@@ -159,7 +159,10 @@ void handle_cheat_keys(walker*& control, short mynum,
 		run_hero_cheat(control, mynum, game_screen, [](screen& game, walker& hero) {
 			// The foes of every level of the mission, each level run as "the
 			// world" while its foes die. The hero strikes the foes of its own
-			// level; one in another level just dies.
+			// level; one in another level just dies: it is marked dead first,
+			// as a blow that kills marks it, because death() only runs the
+			// effects (a skeleton or a ghost leaves no stain that would mark
+			// it).
 			GameWorld& hero_level = og::mission::level_holding(game.world(), &hero);
 			og::mission::for_each_level(game.world(), [&hero, &hero_level](GameWorld& level) {
 				for (auto& uptr : level.oblist)
@@ -170,6 +173,8 @@ void handle_cheat_keys(walker*& control, short mynum,
 						w->stats()->set_hitpoints(-1);
 						if (&level == &hero_level)
 							hero.attack(w);
+						else
+							w->set_dead(1);
 						w->death();
 					}
 				}

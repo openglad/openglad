@@ -1367,6 +1367,39 @@ int level_editor_test_mission_save_flows()
     check(data.loadLevel(8));
     check(og::mission::level_count(data.level->world()) == 1);
 
+    // An entry level numbered in the band that has other levels (an exit pad
+    // of it naming an interior level joins that level on the next load) is
+    // not saved under another number without a word: the save is refused,
+    // with a message, before anything is written, and the level keeps its
+    // number. Save As, as the message says, gives it one.
+    check(data.add_level_above());
+    {
+        GameWorld& root = data.level->world();
+        GameWorld* above = og::mission::level_above(root);
+        check(above != nullptr);
+        const int above_id = above != nullptr ? above->id : 0;
+        root.id = lone_band;
+        if (above != nullptr)
+            above->below_link.level_id = static_cast<short>(lone_band);
+        const std::vector<int> files_before = list_all_level_numbers();
+        trace_clear();
+        check(!data.saveLevel());
+        check(trace_contains("popup", std::format(
+            "Save Level: Level {} is joined to other levels, and numbers {} to {} are kept for "
+            "the levels of old files: give it another number with Save As.",
+            lone_band, kImportedInteriorLevelFirst, kImportedInteriorLevelLast).c_str()));
+        check(root.id == lone_band && og::mission::level_count(root) == 2);
+        check(list_all_level_numbers() == files_before);
+        check(!has_file(above_id));
+        check(data.saveLevelAs(9));
+        check(root.id == 9 && has_file(9));
+        check(data.loadLevel(9));
+        check(og::mission::level_count(data.level->world()) == 2);
+        delete_level(9);
+        check(!has_file(9) && has_file(lone_band) && has_file(8));
+    }
+    eds().levelchanged = 0;
+
     // delete_level takes the interior levels of its mission with it, but not
     // one another mission reaches: level 6's pad leads into 1051.
     eds().levelchanged = 0;

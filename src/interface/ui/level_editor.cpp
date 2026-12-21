@@ -1198,14 +1198,16 @@ bool LevelEditorData::write_mission()
         if (!in_import_band(number))
             remove_unpacked_level_files(number, grid);
     }
-    // A level numbered in the import band takes a real number first, unless
-    // it is a lone level: no link names it, so it is written as it is.
-    GameWorld& root = level->world();
+    // An interior level numbered in the import band takes a real number
+    // first. The entry level keeps its own: a lone level is written as it
+    // is (no link names it), and saveLevel refuses an entry level of the
+    // band that has other levels.
     std::set<int> taken = taken_level_numbers();
     std::map<int, int> numbers;
-    for (const GameWorld* member : og::mission::levels(root))
+    for (int index = 1; index < og::mission::level_count(level->world()); ++index)
     {
-        if (!in_import_band(member->id) || og::mission::level_count(root) == 1)
+        const GameWorld* member = og::mission::level_at(level->world(), index);
+        if (!in_import_band(member->id))
             continue;
         const std::optional<int> number = free_interior_level_number(level->world().id, taken);
         if (!number)
@@ -1884,6 +1886,24 @@ void get_connected_level_exits(int current_level, const std::list<int>& levels, 
 
 bool LevelEditorData::saveLevel()
 {
+    // An entry level numbered in the import band keeps that number only as a
+    // lone level: in a mission of several levels the band holds the levels
+    // made in memory from an old file, and the writer writes a link to one
+    // as no link. Such an entry level has other levels when an exit pad of
+    // it names an interior level, which joins that level on the next load.
+    // The user gives it a number with Save As; the save does not pick one
+    // without a word.
+    const GameWorld& root = level->world();
+    if (root.id >= kImportedInteriorLevelFirst && root.id <= kImportedInteriorLevelLast &&
+        og::mission::level_count(root) > 1)
+    {
+        const std::string why = std::format(
+            "Level {} is joined to other levels, and numbers {} to {} are kept for the "
+            "levels of old files: give it another number with Save As.",
+            root.id, kImportedInteriorLevelFirst, kImportedInteriorLevelLast);
+        popup_dialog("Save Level", why.c_str());
+        return false;
+    }
     // A mission brought over from another campaign is copied in under the
     // same entry number: its interior levels take numbers free here (one
     // of this campaign's own may hold theirs), and the levels taken out of

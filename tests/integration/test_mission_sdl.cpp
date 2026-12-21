@@ -40,6 +40,7 @@
 #include <openglad/interface/replay_runtime.h>
 #include <openglad/interface/screen.h>
 #include <openglad/interface/ui/level_picker.h>
+#include <openglad/interface/ui/picker_common.h>
 #include <openglad/platform/game_loop.h>
 #include <openglad/platform/game_session.h>
 #include <openglad/platform/local_transport_shadow.h>
@@ -920,6 +921,41 @@ TEST(SdlMissionScreens, the_level_browser_shows_the_foes_and_exits_of_under_the_
     EXPECT_EQ(std::list<int>({8, 9}), exits);
 }
 
+// The scenario roster of Under the Mountain (VIEW SCENARIO and the camp's
+// report, in every client) lists the 21 foes and the generator its two
+// interior levels hold, after the one fighter of the entry level, as it
+// listed them before the level was a mission.
+// Break: the roster's row scan walking the entry level's list only (no foe
+// row and no generator row).
+TEST(SdlMissionScreens, the_scenario_roster_lists_the_foes_of_under_the_mountain)
+{
+    og::test::ScopedCampaignMountState mount_restore;
+    ASSERT_EQ(CampaignPackageIoError::None, mount_campaign_package_with_error("westlands"));
+    LevelRuntimeData mission(6, false, &sdl_level_data_hooks());
+    ASSERT_TRUE(mission.load());
+    ASSERT_EQ(3, og::mission::level_count(mission.world()));
+    SaveData save;
+    const og::ui::ScenarioRosterReport report = og::ui::build_scenario_roster_report(
+        nullptr, og::ui::StagePreviewStatus::None, save, &mission.world());
+    ASSERT_FALSE(report.rows.empty());
+    EXPECT_EQ(0, report.rows.front().team) << "the entry level's fighter comes first";
+    int friends = 0;
+    int foes = 0;
+    int generators = 0;
+    for (const og::ui::ScenarioRosterRow& row : report.rows)
+    {
+        if (row.is_generator)
+            generators += row.count;
+        else if (row.team == 0)
+            friends += row.count;
+        else
+            foes += row.count;
+    }
+    EXPECT_EQ(1, friends);
+    EXPECT_EQ(21, foes);
+    EXPECT_EQ(1, generators);
+}
+
 // Cheat+T on a hero in the level above changes its shape in that level: its
 // body stays filed in that level's collision map and the entry level's map
 // never holds it, before the next tick or after.
@@ -994,6 +1030,49 @@ TEST_F(SdlMission, the_kill_cheat_kills_the_foes_of_every_level_of_the_mission)
     end_game();
 }
 
+// Cheat+F12 with the hero in the level above kills the foes of the other
+// levels whose death leaves no stain (a skeleton, a ghost, a giant skeleton):
+// each is dead at once, no level holds a foe any more, and after the next
+// tick the mission waits for its way out.
+// Break: a foe of another level given its death effects without being marked
+// dead (the three stay alive, the mission counts three foes and is not
+// cleared).
+TEST_F(SdlMission, the_kill_cheat_kills_a_foe_that_leaves_no_stain_in_another_level)
+{
+    GameLoopFrameState st;
+    screen* server = nullptr;
+    walker* hero = nullptr;
+    ASSERT_NO_FATAL_FAILURE(start_with_hero_above(st, server, hero));
+    GameWorld& authority = server->world();
+    const std::vector<std::pair<int, int>> stainless = {
+        {kEntry, FAMILY_SKELETON}, {kBelow, FAMILY_GHOST}, {kFar, FAMILY_GIANT_SKELETON}};
+    std::vector<walker*> foes;
+    for (const auto& [id, family] : stainless)
+    {
+        GameWorld& level = *og::mission::level_by_id(authority, id);
+        walker* const foe = foe_in(level);
+        ASSERT_NE(nullptr, foe) << "level " << id;
+        {
+            ScopedServerWorldContext in_server(*server);
+            MissionLevelScope in_level(level);
+            foe->transform_to(Order::Living, family);
+        }
+        ASSERT_EQ(family, static_cast<int>(foe->family()));
+        ASSERT_EQ(1, static_cast<int>(foe->team_num()));
+        foes.push_back(foe);
+    }
+    ASSERT_EQ(4, authority.remaining_foes(hero)) << "one foe in each level";
+
+    press_cheat(SDLK_F12);
+    for (const walker* const foe : foes)
+        EXPECT_TRUE(foe->dead()) << "family " << static_cast<int>(foe->family());
+    EXPECT_EQ(0, authority.remaining_foes(hero)) << "no level holds a foe";
+
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    EXPECT_EQ(1, authority.level_done) << "the mission waits for its way out";
+    end_game();
+}
+
 // Cheat+F2 with the hero in the level above makes the shield in that level,
 // owned by the hero, and it is still there guarding him a tick later.
 // Break: the shield made in the entry level (no owner there; it dies on its
@@ -1006,7 +1085,7 @@ TEST_F(SdlMission, the_shield_cheat_guards_a_hero_in_the_level_above)
     ASSERT_NO_FATAL_FAILURE(start_with_hero_above(st, server, hero));
     GameWorld& authority = server->world();
     GameWorld& above = *og::mission::level_by_id(authority, kAbove);
-    const auto shield_in = [hero](const GameWorld& level) -> walker* {
+    const auto shield_in = [](const GameWorld& level) -> walker* {
         for (const auto& uptr : level.oblist)
         {
             if (uptr->family() == FAMILY_MAGIC_SHIELD && uptr->query_order() == Order::FX)

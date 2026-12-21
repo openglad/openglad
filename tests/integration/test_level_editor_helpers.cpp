@@ -252,7 +252,8 @@ TEST(LevelEditorHelpers, failed_saves_report_and_keep_the_level_dirty)
 // numbers and leaves the source loadable, Save As refuses (asking nothing) an
 // interior level's number, a number of the mission it edits, a number of the
 // import band and, for a level joined to others, one above 32767, a lone
-// level of the band keeps its number and gets no level above it, a dropped
+// level of the band keeps its number and gets no level above it, Save refuses
+// with a message an entry level of the band that has other levels, a dropped
 // link is named, and the campaign check reads exits out of interior levels.
 TEST(LevelEditorHelpers, the_editor_saves_copies_and_checks_a_mission_as_a_whole)
 {
