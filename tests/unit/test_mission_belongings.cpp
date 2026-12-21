@@ -42,6 +42,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
@@ -769,6 +770,23 @@ TEST_F(MissionBelongings, an_arrow_that_kills_after_its_archer_took_a_stair_cred
     EXPECT_EQ(1u, live_in(root(), Order::Weapon, FAMILY_KNIFE).size()) << "the knife flies on";
     ASSERT_FALSE(mark->dead());
     ASSERT_FALSE(mark2->dead());
+    {  // DIAG
+        walker* a = live_in(root(), Order::Weapon, FAMILY_ARROW).front();
+        walker* k = live_in(root(), Order::Weapon, FAMILY_KNIFE).front();
+        std::fprintf(stderr, "DIAG mark %d,%d size %d,%d mark2 %d,%d act %d,%d\n", mark->xpos(), mark->ypos(),
+                     mark->sizex(), mark->sizey(), mark2->xpos(), mark2->ypos(), int(a->act_type()), int(k->act_type()));
+        for (int t = 0; t < 14; ++t)
+        {
+            std::fprintf(stderr, "DIAG t%d arrow %d,%d d%d lx %.1f ly %.1f los %d dmg %.1f owner %p self %p team %d | knife %d,%d d%d lx %.1f los %d dmg %.1f | m %.1f m2 %.1f\n",
+                         t, a->xpos(), a->ypos(), int(a->dead()), double(a->lastx()), double(a->lasty()), int(a->lineofsight()),
+                         double(a->damage()), static_cast<void*>(a->owner()), static_cast<void*>(a), int(a->team_num()),
+                         k->xpos(), k->ypos(), int(k->dead()), double(k->lastx()), int(k->lineofsight()), double(k->damage()),
+                         double(mark->stats()->hitpoints()), double(mark2->stats()->hitpoints()));
+            if (a->dead() && k->dead())
+                break;
+            tick();
+        }
+    }
 
     ASSERT_TRUE(tick_until([&] { return mark->dead() && mark2->dead(); }, 40))
         << "arrow mark " << mark->stats()->hitpoints() << " knife mark " << mark2->stats()->hitpoints()
