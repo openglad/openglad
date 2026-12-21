@@ -173,6 +173,42 @@ printf '%s\n' "$grid_output"
 grep -Fq 'openglad_demo: captured 2 frames' <<<"$grid_output"
 expect_capture_frames "$test_root/capture-grid" 2 640 200
 
+# A mission of several levels. Stairs (concept 600) keeps its one foe in the
+# interior level above (7001) and none in the entry level. The crew is sized
+# from the foes of every level and made in the entry level, so it is one hero
+# strong. The boss camera finds no foe in an awake level and follows the one
+# in the sleeping level above, once: it hands off only when its foe changes.
+# A demo that read the entry level alone would field no crew and leave the
+# camera where it was.
+mission_output=$(
+    env \
+        SDL_VIDEODRIVER=dummy \
+        SDL_AUDIODRIVER=dummy \
+        SDL_RENDER_DRIVER=software \
+        OPENGLAD_DEMO_GRID=1x1 \
+        OPENGLAD_DEMO_SEED=10 \
+        OPENGLAD_DEMO_CAMPAIGN=concept \
+        OPENGLAD_DEMO_SCENARIOS=600 \
+        OPENGLAD_DEMO_CAPTURE_DIR="$test_root/capture-mission" \
+        OPENGLAD_DEMO_CAPTURE_FOCUS=boss \
+        OPENGLAD_DEMO_CAPTURE_LIMIT=3 \
+        OPENGLAD_CONFIG_DIR="$test_root/capture-mission-config" \
+        "$demo_bin" 2>&1
+)
+printf '%s\n' "$mission_output"
+grep -Fxq '  session 0: scenario 600' <<<"$mission_output"
+grep -Fxq 'openglad_demo: scenario 600 fields a crew of 1' <<<"$mission_output"
+boss_handoffs=$(grep -Fxc \
+    'openglad_demo: boss camera follows a foe in level 7001' \
+    <<<"$mission_output" || true)
+if (( boss_handoffs != 1 )); then
+    printf 'expected the boss camera to take the foe of level 7001 once, got %d\n' \
+        "$boss_handoffs" >&2
+    exit 1
+fi
+grep -Fq 'openglad_demo: captured 3 frames' <<<"$mission_output"
+expect_capture_frames "$test_root/capture-mission" 3 320 200
+
 set +e
 bad_focus_output=$(
     env \

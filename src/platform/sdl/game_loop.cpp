@@ -612,7 +612,7 @@ GameFrameResult game_frame_with_result(screen& s, GameLoopFrameState& st, const 
         s.redraw();
 
         if (og::runtime::current_session->debug_draw_obmap_)
-            obmap_debug_draw(*s.world().myobmap, &s);  // debug drawing for object collision map
+            obmap_debug_draw_shown_level(&s);  // debug drawing for object collision map
 
         score_panel(&s);
         // Inset camera pane (docs/camera-views-design.md §6): after the seat

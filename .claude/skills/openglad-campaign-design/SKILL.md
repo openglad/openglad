@@ -90,7 +90,13 @@ fully deterministic too — scripts/make_glad.py pins order, mtimes, method).
   procedure for retiring the next label. The openscen SELECT panel authors
   this as the "Delay" prompt (ticks, 12/sec), and the OBJECT panel presets
   it on the brush so a whole wave places already delayed; only Livings and
-  Generators can carry one.
+  Generators can carry one. The delay counts the ticks its own level has run,
+  so in an interior level it starts when that level wakes: until someone of
+  the company walks in (or `og.wake_level` wakes it), its delayed spawns count
+  in the `+k` of the HUD's `FOES: a+k` but give no countdown, and the WAVE row
+  is left out when no awake level has one and no respawn is queued. A wave
+  meant to pace the fight in the entry level goes in the entry level or in a
+  level the mission wakes from its on_load.
 - Guard wake policy (2026-07-11): a plain ACT_GUARD is an AMBUSH post — it
   holds until a foe is inside lineofsight() range with a clear sight ray
   (Bresenham over opaque tiles of its own level), then converts to ACT_RANDOM and

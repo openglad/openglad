@@ -1149,6 +1149,55 @@ TEST(PlatformHeadless, text_census_counts_and_lists_every_level_of_a_mission)
         << "the crew record names the cellar: " << census;
 }
 
+// The ready line's num_entities counts the object list of every level of the
+// mission, as state does: on Westlands 9 (The Lost Delve) the catacomb under
+// the crypt holds objects of its own, and the ready line names as many
+// entities as the state printed straight after it lists.
+// Break: the ready line counting the entry level's object list alone.
+TEST(PlatformHeadless, text_ready_line_counts_the_objects_of_every_level)
+{
+    restore_default_campaigns();
+    struct RestoreDefaultCampaignMount
+    {
+        ~RestoreDefaultCampaignMount()
+        {
+            (void)mount_campaign_package_with_error("gladiator");
+        }
+    } restore_default_campaign_mount;
+    ASSERT_EQ(CampaignPackageIoError::None,
+              mount_campaign_package_with_error("westlands"));
+
+    StdinRedirect input("state\nquit\n");
+    CoutRedirect output;
+    og::ui::TextProtocolArgs args;
+    args.campaign = "westlands";
+    args.level = 9;
+    args.team_families = {FAMILY_SOLDIER};
+    args.seed = 7;
+    ASSERT_EQ(0, og::ui::run_text_protocol_session(args));
+    const std::string text = output.str();
+
+    const std::string count_key = "\"num_entities\":";
+    const std::size_t count_at = text.find(count_key);
+    ASSERT_NE(std::string::npos, count_at) << text;
+    const int num_entities = std::stoi(text.substr(count_at + count_key.size()));
+
+    const std::string list_key = "\"cmd\":\"state\",\"entities\":[";
+    const std::size_t list_at = text.find(list_key);
+    ASSERT_NE(std::string::npos, list_at) << text;
+    const std::size_t list_end = text.find("],\"weapons\":[", list_at);
+    ASSERT_NE(std::string::npos, list_end) << text;
+    const std::string entities = text.substr(list_at, list_end - list_at);
+    int listed = 0;
+    for (std::size_t at = entities.find("{\"id\":"); at != std::string::npos;
+         at = entities.find("{\"id\":", at + 1))
+        ++listed;
+
+    EXPECT_NE(std::string::npos, entities.find(",\"level\":1,"))
+        << "the catacomb holds objects of its own";
+    EXPECT_EQ(listed, num_entities) << "every level's objects, as state lists them";
+}
+
 // The scripted-mode observability block, byte-pinned (the json_ctf literal
 // pin's twin). The emitter reads only ModeState, so a hand-built world pins
 // the exact JSON shape all headless harnesses will parse.

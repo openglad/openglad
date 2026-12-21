@@ -33,6 +33,7 @@
 #include <openglad/resources/gparser.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/team_start.h>
 #include <openglad/gameplay/walker.h>
@@ -44,6 +45,7 @@
 #include <openglad/interface/render/effects.h>
 #include <openglad/interface/render/view.h>
 #include <openglad/interface/game_context.h>
+#include <openglad/platform/demo_foes.h>
 #include <openglad/platform/game_loop.h>
 #include <openglad/platform/game_session.h>
 #include <openglad/platform/local_transport_shadow.h>
@@ -61,6 +63,7 @@
 #include <chrono>
 #include <climits>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -123,6 +126,10 @@ static constexpr int NUM_PLAYABLE = static_cast<int>(std::size(PLAYABLE_FAMILIES
 struct DemoSession {
     std::unique_ptr<og::runtime::GameSession> session;
     std::atomic<bool> finished{false};
+    // The entity id of the foe the boss camera last took (0: none yet), so
+    // the log names each hand-off once: the display's control re-sync
+    // re-points the pane every frame, and the focus takes the boss again.
+    std::uint32_t filmed_boss = 0;
 };
 
 // Default campaign for the scenario pool above.
@@ -232,8 +239,10 @@ struct CaptureSettings {
 };
 
 // Re-aim the captured session's camera. Called once per rendered frame, before
-// the draw, with the session scope active.
-static void apply_capture_focus(screen& s, const CaptureSettings& capture)
+// the draw, with the session scope active. `filmed_boss` is the session's
+// DemoSession::filmed_boss.
+static void apply_capture_focus(screen& s, const CaptureSettings& capture,
+                                std::uint32_t& filmed_boss)
 {
     const CaptureFocus focus = capture.focus;
     if (focus == CaptureFocus::Player)
@@ -273,21 +282,18 @@ static void apply_capture_focus(screen& s, const CaptureSettings& capture)
     // says which walker is its boss by giving him a name (BIT_NAMED), and a
     // higher-level anonymous escort should not steal the camera from him.
     // Falls back to the strongest unnamed hostile when nothing is named.
-    // Re-derived every frame so the camera hands off cleanly when one dies.
-    const auto boss_rank = [](const walker* w) {
-        return std::pair{w->stats()->query_bit_flags(BIT_NAMED) ? 1 : 0,
-                         static_cast<int>(w->stats()->level())};
-    };
-    walker* boss = nullptr;
-    for (auto& uptr : s.world().oblist) {
-        walker* w = uptr.get();
-        if (w == nullptr || w->dead() || w->order() != Order::Living ||
-            w->team_num() == 0)
-            continue;
-        if (boss == nullptr || boss_rank(w) > boss_rank(boss))
-            boss = w;
-    }
+    // Every level of the mission is searched, the awake ones first (a
+    // sleeping level stands frozen); the pane shows the level of the walker
+    // it follows. Re-derived every frame so the camera hands off cleanly when
+    // one dies.
+    walker* const boss = og::demo::boss(s.world());
     if (boss != nullptr) {
+        // Once per hand-off, so a capture's log says which level it filmed.
+        if (boss->entity_id() != filmed_boss) {
+            filmed_boss = boss->entity_id();
+            Log("openglad_demo: boss camera follows a foe in level {}\n",
+                og::mission::level_holding(s.world(), boss).id);
+        }
         view->control = boss;
         // §4.5 spectator follow: the watched walker is not user-tagged, so the
         // HUD and radar stay quiet for an AI target.
@@ -504,16 +510,13 @@ struct WorkerSync {
 // ---------------------------------------------------------------------------
 // Scans the level for enemy living entities, then creates a player team
 // with the same size and roughly matching levels but randomized classes.
+// It logs the size of the crew it made, an empty one included.
 static void spawn_random_player_team(screen* s, std::mt19937& rng, int forced_size)
 {
-    // Collect enemy levels
-    std::vector<int> enemy_levels;
-    for (auto& uptr : s->world().oblist) {
-        walker* w = uptr.get();
-        if (w && !w->dead() && w->order() == Order::Living && w->team_num() != 0) {
-            enemy_levels.push_back(static_cast<int>(w->stats()->level()));
-        }
-    }
+    // Collect enemy levels, from every level of the mission, asleep or awake.
+    // The team is still made in the entry level: from there it wakes the
+    // other levels and takes the ways to their foes.
+    std::vector<int> enemy_levels = og::demo::foe_levels(s->world());
 
     // OPENGLAD_DEMO_TEAM_SIZE pins the roster instead of matching the level's
     // living enemies one-for-one. Boss levels field a single high-level
@@ -526,10 +529,9 @@ static void spawn_random_player_team(screen* s, std::mt19937& rng, int forced_si
         enemy_levels.resize(static_cast<std::size_t>(forced_size), strongest);
     }
 
-    if (enemy_levels.empty()) return;
-
     std::uniform_int_distribution<int> fam_dist(0, NUM_PLAYABLE - 1);
 
+    int crew = 0;
     for (int enemy_level : enemy_levels) {
         int fam = PLAYABLE_FAMILIES[static_cast<std::size_t>(fam_dist(rng))];
         guy g(fam);
@@ -551,8 +553,10 @@ static void spawn_random_player_team(screen* s, std::mt19937& rng, int forced_si
             // loop; read it back so the teleport fallback is captured exactly).
             w->set_spawn_point(w->xpos(), w->ypos(),
                                og::team_start::spawn_level_of(*w));
+            ++crew;
         }
     }
+    Log("openglad_demo: scenario {} fields a crew of {}\n", s->world().id, crew);
 }
 
 // ---------------------------------------------------------------------------
@@ -683,6 +687,7 @@ static void init_session_game(DemoSession& demo, int scen_id, std::mt19937& rng,
     }
     demo.session->frame_state_ = {};
     demo.finished.store(false, std::memory_order_relaxed);
+    demo.filmed_boss = 0; // a restart's foes reuse the ids the last run had
 }
 
 // ---------------------------------------------------------------------------
@@ -1303,7 +1308,9 @@ int main(int argc, char* argv[])
 
                 if (capture_writer &&
                     (capture.session_index < 0 || i == capture.session_index))
-                    apply_capture_focus(*s, capture);
+                    apply_capture_focus(
+                        *s, capture,
+                        demos[static_cast<size_t>(i)].filmed_boss);
 
                 render_session_frame(
                     *s, demos[static_cast<size_t>(i)].session->session_surface_);

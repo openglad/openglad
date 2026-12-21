@@ -60,10 +60,12 @@ short score_panel(screen* scr, short do_it);
 short new_score_panel(screen* scr, short do_it);
 // From score_panel.cpp (B5). pending = dormant delayed-spawn hostiles
 // (alive, so subtractable from remaining_foes); pending_respawn = hostile
-// classic-respawn queue entries (corpses, display-only).
+// classic-respawn queue entries (corpses, display-only); counts_down = there
+// is a countdown (a waiting foe in a level that sleeps gives none).
 void pending_hostile_wave_counts(const GameWorld& world, walker* viewer,
                                  short& pending, short& pending_respawn,
-                                 std::uint32_t& next_wake_ticks);
+                                 std::uint32_t& next_wake_ticks,
+                                 bool& counts_down);
 // From score_panel.cpp: forced-flee (scared) countdown source.
 int hud_scared_flee_ticks(walker* viewer);
 
@@ -1534,27 +1536,31 @@ TEST_F(GladHud, pending_hostile_wave_counts_splits_dormant_and_counts_down)
     short pending = 0;
     short respawn = 0;
     std::uint32_t ticks = 0;
-    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks);
+    bool counts_down = false;
+    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks, counts_down);
     EXPECT_EQ(2, static_cast<int>(pending));
     EXPECT_EQ(0, static_cast<int>(respawn));
+    EXPECT_TRUE(counts_down) << "a lone level is awake: its clock runs";
     EXPECT_EQ(49u, ticks);
 
     // Dead dormant hostiles are not pending; the min moves to delay 100.
     wave2p->set_dead(1);
-    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks);
+    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks, counts_down);
     EXPECT_EQ(1, static_cast<int>(pending));
     EXPECT_EQ(89u, ticks);
 
     // Past the wake tick already: the countdown clamps to zero.
     world.set_level_tick_count(500);
-    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks);
+    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks, counts_down);
     EXPECT_EQ(1, static_cast<int>(pending));
+    EXPECT_TRUE(counts_down) << "0 ticks is a countdown that has run out";
     EXPECT_EQ(0u, ticks);
 
     // Null viewer guard.
-    pending_hostile_wave_counts(world, nullptr, pending, respawn, ticks);
+    pending_hostile_wave_counts(world, nullptr, pending, respawn, ticks, counts_down);
     EXPECT_EQ(0, static_cast<int>(pending));
     EXPECT_EQ(0, static_cast<int>(respawn));
+    EXPECT_FALSE(counts_down);
     EXPECT_EQ(0u, ticks);
 
     world.set_level_tick_count(saved_ltc);
@@ -1606,7 +1612,8 @@ TEST_F(GladHud, pending_hostile_wave_counts_includes_classic_respawn_queue)
     short pending = 0;
     short respawn = 0;
     std::uint32_t ticks = 0;
-    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks);
+    bool counts_down = false;
+    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks, counts_down);
     EXPECT_EQ(1, static_cast<int>(pending)) << "the dormant foe";
     EXPECT_EQ(2, static_cast<int>(respawn))
         << "both different-color entries are hostile";
@@ -1614,13 +1621,13 @@ TEST_F(GladHud, pending_hostile_wave_counts_includes_classic_respawn_queue)
 
     // PVP seating mode cannot change the hostility result.
     world.allied_mode = 0;
-    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks);
+    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks, counts_down);
     EXPECT_EQ(2, static_cast<int>(respawn));
     EXPECT_EQ(3u, ticks);
 
     // Engine off: leftover queue entries are ignored entirely.
     world.respawn_mode = 0;
-    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks);
+    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks, counts_down);
     EXPECT_EQ(1, static_cast<int>(pending));
     EXPECT_EQ(0, static_cast<int>(respawn));
     EXPECT_EQ(89u, ticks);
@@ -3431,6 +3438,97 @@ TEST_F(GladHud, counter_box_widens_for_a_two_digit_floor_label)
     // rm-57; nothing may sit left of the widened box on the floor row.
     expect_band_clean(actual, lm + 64, box_left - 1, tm + 17, tm + 24,
                       "two-digit floor counter box");
+}
+
+// A foe waiting in a level nobody of the players' side has entered: that
+// level's clock does not run, so the panel keeps the foe in the "+1" of FOES
+// and draws no WAVE row (a figure that never moves would hide the countdown
+// of the level being played). Once the level is awake its countdown shows.
+// The FOES text and the WAVE row are chosen by two separate conditions, so
+// both are read off the drawn box, pixel for pixel, not off a trace.
+// Break: the WAVE row keyed on the waiting count again (it reads "WAVE: 0s"
+// while the level sleeps), or the FOES row keyed on the countdown (it reads
+// "FOES: 1" and the waiting foe is not shown at all).
+TEST_F(GladHud, score_panel_leaves_the_wave_row_out_for_a_foe_waiting_in_a_sleeping_level)
+{
+    screen* s = og::runtime::current_session->myscreen_;
+    viewscreen* v = s->viewob[0].get();
+    ASSERT_NE(nullptr, v);
+    ASSERT_EQ(1, static_cast<int>(s->numviews))
+        << "the pane geometry below assumes the single-view layout";
+
+    ASSERT_EQ(0, static_cast<int>(v->mynum)) << "pane 0 of the layout";
+
+    HudObListSwap swap;
+    HudStack stack(2);
+    HudPrefRestore restore(v);
+    ViewModeGuard view_mode(v, static_cast<char>(PREF_VIEW_FULL));
+    GameWorld& world = s->world();
+    GameWorld& upstairs = stack.level(1);
+    ASSERT_FALSE(og::mission::is_awake(upstairs)) << "a level added to a mission sleeps";
+
+    auto control = make_player(0);
+    ASSERT_NE(nullptr, control);
+    walker* const controlp = control.get();
+    world.oblist.push_back(std::move(control));
+    auto wave = make_living(FAMILY_ORC, 1);
+    ASSERT_NE(nullptr, wave);
+    wave->set_spawn_delay(60);
+    wave->set_dormant(true);
+    upstairs.oblist.push_back(std::move(wave));
+
+    v->control = controlp;
+    v->prefs[PREF_LIFE] = PREF_LIFE_OFF;
+    v->prefs[PREF_SCORE] = PREF_SCORE_OFF; // the count-up consumes rng()
+    v->prefs[PREF_FOES] = PREF_FOES_ON;
+    v->prefs[PREF_OVERLAY] = PREF_OVERLAY_ON;
+
+    const int tm = v->yloc;
+    const int rm = v->endx;
+    ASSERT_EQ(0, tm);
+    ASSERT_EQ(320, rm) << "the full classic pane";
+
+    trace_clear();
+    s->clearbuffer();
+    ASSERT_EQ(1, static_cast<int>(new_score_panel(s, 1)));
+    const auto asleep = capture_rendered_frame(*s);
+    EXPECT_TRUE(trace_contains("hud", "pending_foes awake=0 pending=1"))
+        << "the waiting foe upstairs is in the FOES row's +1";
+    EXPECT_FALSE(trace_contains("hud", "next_wave"))
+        << "a sleeping level's foe gives no countdown";
+    EXPECT_TRUE(trace_contains("hud", "floor FLR: 1/2"))
+        << "the crew stands in the bottom level of two";
+
+    // Rows: "TEAM: 1" (7), "FOES: 0+1" (9), "FLR: 1/2" (8). Widest 9 ->
+    // left = rm - 4 - 6*9 = rm - 58, text column rm - 56. With no WAVE row
+    // the FLR row is the third, at tm+18, and the box ends at tm+24.
+    expect_counter_box_pixels(
+        s, asleep, rm - 58, tm + 1, rm - 2, tm + 24,
+        {{rm - 56, tm + 2, "TEAM: 1"},
+         {rm - 56, tm + 10, "FOES: 0+1"},
+         {rm - 56, tm + 18, "FLR: 1/2"}},
+        "a foe waiting in a sleeping level");
+
+    // The level wakes (a mirror writes the flag its snapshot carries) and
+    // has run 12 ticks: the foe wakes in 49, 4 s at 12 Hz.
+    og::mission::make_root(world).set_awake(1, true);
+    upstairs.set_level_tick_count(12);
+    trace_clear();
+    s->clearbuffer();
+    ASSERT_EQ(1, static_cast<int>(new_score_panel(s, 1)));
+    const auto awake = capture_rendered_frame(*s);
+    EXPECT_TRUE(trace_contains("hud", "next_wave awake=0 pending=1 secs=4"))
+        << "an awake level's waiting foe counts down on its clock";
+
+    // "WAVE: 4s" joins as the third row, the FLR row moves down to tm+26 and
+    // the box ends at tm+32.
+    expect_counter_box_pixels(
+        s, awake, rm - 58, tm + 1, rm - 2, tm + 32,
+        {{rm - 56, tm + 2, "TEAM: 1"},
+         {rm - 56, tm + 10, "FOES: 0+1"},
+         {rm - 56, tm + 18, "WAVE: 4s"},
+         {rm - 56, tm + 26, "FLR: 1/2"}},
+        "a foe waiting in an awake level");
 }
 
 // ---------------------------------------------------------------------------

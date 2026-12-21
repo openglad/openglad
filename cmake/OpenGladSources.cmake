@@ -253,6 +253,7 @@ set(OG_INTERFACE_COMPONENT_SOURCES
 
 set(OG_PLATFORM_SDL_COMPONENT_SOURCES
     ${SRC_DIR}/platform/game_context.cpp
+    ${SRC_DIR}/platform/sdl/demo_foes.cpp
     ${SRC_DIR}/platform/sdl/game.cpp
     ${SRC_DIR}/platform/sdl/game_loop.cpp
     ${SRC_DIR}/platform/sdl/game_session.cpp

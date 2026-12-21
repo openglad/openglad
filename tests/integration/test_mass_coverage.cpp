@@ -7,6 +7,8 @@
 #include <openglad/interface/render/pal32.h>
 #include <openglad/interface/render/view.h>
 #include <openglad/interface/render/obmap_debug_draw.h>
+#include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/effect.h>
@@ -32,6 +34,7 @@
 #include <cstring>
 #include <filesystem>
 #include <list>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -3145,5 +3148,70 @@ TEST(MassCoverage, obmap_debug_draw_expands_bounding_boxes_all_directions) {
     ASSERT_EQ(32, grown.miny) << "the upward expansion must reach unhash(1)";
     ASSERT_EQ(192, grown.maxy) << "the downward expansion must reach unhash(1+5)";
 
+    reset_level_state();
+}
+
+// F12's overlay draws the collision map of the level pane 0 shows, at pane 0's
+// camera: on a lone level the level's own; with pane 0's character in another
+// level of a mission, exactly that level's map and nothing of the entry
+// level's; nothing for a level that holds no map.
+// Break: obmap_debug_draw_shown_level drawing the session world's map (the
+// entry level's piles at the other level's camera).
+TEST(MassCoverage, obmap_debug_draw_shown_level_draws_the_level_pane_0_shows) {
+    reset_level_state();
+    screen* s = og::runtime::current_session->myscreen_;
+    synced_text(); // the obmap pass writes its pile counts through text_normal
+    ASSERT_NE(nullptr, s->viewob[0].get()) << "setup: view 0 must exist";
+    viewscreen& pane = *s->viewob[0];
+    GameWorld& world = s->world();
+    walker* const saved_control = pane.control;
+    // The whole canvas after `draw` paints on a cleared one.
+    const auto drawn = [s](const auto& draw) {
+        s->clearbuffer();
+        draw();
+        return snapshot_indices(0, 0, s->canvas_w(), s->canvas_h());
+    };
+    const auto overlay = [&] { return drawn([s] { obmap_debug_draw_shown_level(s); }); };
+    const auto map_of = [&](GameWorld& level) {
+        return drawn([s, &level] { obmap_debug_draw(*level.myobmap, s); });
+    };
+
+    walker* home = add_sized_living(0, 200, 100);
+    ASSERT_NE(nullptr, home) << "setup: the entry level's walker must exist";
+    pane.control = home;
+    const std::vector<int> entry_map = map_of(world);
+    EXPECT_EQ(entry_map, overlay()) << "a lone level: its own map";
+    EXPECT_NE(0, nonblack_on_canvas()) << "setup: the entry level's map draws its walker";
+
+    auto made = std::make_unique<GameWorld>(1u);
+    made->clear();
+    made->create_new_grid();
+    made->id = 9990;
+    GameWorld* const inner = og::mission::make_root(world).add_level(std::move(made));
+    ASSERT_NE(nullptr, inner);
+    walker* visitor = nullptr;
+    {
+        og::mission::MissionLevelScope in_inner(*inner);
+        visitor = inner->add_ob(Order::Living, FAMILY_SOLDIER);
+        ASSERT_NE(nullptr, visitor);
+        visitor->set_team_num(0);
+        visitor->set_sizex(1);
+        visitor->set_sizey(1);
+        visitor->setxy(40, 40);
+    }
+    pane.control = visitor;
+    ASSERT_EQ(inner, &pane.shown_level(world)) << "setup: pane 0 shows the inner level";
+    const std::vector<int> inner_map = map_of(*inner);
+    ASSERT_NE(entry_map, inner_map) << "setup: the two levels' maps draw differently";
+    EXPECT_EQ(inner_map, overlay()) << "pane 0 shows the inner level: its map";
+
+    std::unique_ptr<obmap> held = std::move(inner->myobmap);
+    (void)overlay();
+    EXPECT_EQ(0, nonblack_on_canvas()) << "a level with no map draws nothing";
+    inner->myobmap = std::move(held);
+
+    pane.control = saved_control;
+    GameWorld lone_world(0);
+    og::mission::carry_mission(lone_world, world);
     reset_level_state();
 }
