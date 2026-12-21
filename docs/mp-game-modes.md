@@ -486,7 +486,8 @@ generates the shipped campaign and is the reference for authoring:
    Mutant the bots' director steers the bots of each level against the
    fighters of that level, so only the hunters who share the Mutant's
    level close in on it; the free-for-all leader's beacon and the
-   Mutant's follow them into any level. Capture the flag, soccer,
+   Mutant's follow them into any level, and a radar shows them only
+   while it shows that level. Capture the flag, soccer,
    basketball and onslaught keep their objectives in the entry level: the
    flags, the waypoints, the ball and the hoops, the director that plays
    them and their beacons. A ball never takes an exit, a flag carrier who
