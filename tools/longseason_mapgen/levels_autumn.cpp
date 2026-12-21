@@ -374,7 +374,15 @@ void build_cold_seams(const LevelDataHooks& hooks)
     // 19, more than the one map; the nests with the riders, or with any
     // change of the second shift, on none or one of the three. The crew
     // stands 7.33 strong at tick 600 on forty seeds, against 6.90 as
-    // shipped and 6.75 as one map.)
+    // shipped and 6.75 as one map: seed for seed +0.57 at an error of
+    // 0.24, which the measure calls too far. Every change that eases the
+    // nests reads 7.22 to 7.42 there. The nests with one, two or three of
+    // the four first-shift miners clear on 10 to 16 of the twenty and 7
+    // to 17 of seeds 101 to 120, seed for seed within two errors of the
+    // kept change but for two that read harder; the two smallest that
+    // clear two of the pinned three, the nests with the miner at 44,10 or
+    // at 30,34, clear 10 and 7 of seeds 101 to 120. The README of The
+    // Long Season has every variant.)
     place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 37, 15, 1);
     place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 43, 21, 1);
     place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 26, 38, 1, false, false, 1100);
