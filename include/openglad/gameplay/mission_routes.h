@@ -137,9 +137,11 @@ struct RouteMap
 [[nodiscard]] RouteMap routes_from(GameWorld& root, const Routes& routes, int from,
                                    bool awake_only);
 
-// Before the hand-out: a walker that remembers a leader (or an owner) in
-// another level takes it up again when they stand in the same level, and
-// forgets it when it is dead or gone from the mission.
+// A walker that remembers a leader (or an owner) in another level takes it up
+// again when they stand in the same level, and forgets it when it is dead or
+// gone from the mission. Asked in the move that brings the two into one level
+// (Mission::move), so the taking up happens there, and of every walker before
+// the hand-out, where a dead or gone one is forgotten.
 void follow_memory(GameWorld& level, walker& w);
 // The owner half of follow_memory: `w`, which remembers an owner, takes him up
 // when he stands in `level`, and forgets him when he is dead or gone.

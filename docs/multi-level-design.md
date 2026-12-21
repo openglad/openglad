@@ -368,7 +368,11 @@ a hidden walker. Otherwise:
    leader, owner, collision partner and a controller other than itself, with
    its path. Leaders and owners lost this way, on either side, are remembered
    by id in fields of their own and taken up again when both stand in one level
-   (section 7.3). No setter ever stores a pointer to a walker in another level:
+   (section 7.3): the move that brings them into one level takes them up, the
+   mover its remembered leader or owner there, and every live thing of the
+   arrival level that remembers the mover, in list order (objects, effects,
+   weapons), so no seat's input and no turn of the next tick sees the two
+   unlinked. No setter ever stores a pointer to a walker in another level:
    a foe there is refused, and a leader or owner there is remembered by id.
 4. A possessed host carries its hidden rider with it in the same step.
 5. Belongings. Before the links are dropped, the things the mover (and its

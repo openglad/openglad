@@ -188,23 +188,35 @@ void ask_belongings(GameWorld& level, walker& owner,
     }
 }
 
-// `owner` has just arrived in `level`: every live thing of its lists that
-// remembers him as the owner it was left by takes him up at once
-// (take_up_owner), in list order, so that his first act there sees his
-// standing things as his (design 6.4).
-void take_up_left_things(GameWorld& level, const walker& owner)
+// `arrived` has just come into `level` by a move. What the move brings into
+// one level takes each other up again at once (follow_memory), in list order
+// (the object, the effect, then the weapon list): `arrived` a leader or an
+// owner it remembers there, and every live thing of the level that remembers
+// `arrived` as its leader or as the owner it was left by. The move runs at the
+// end of a tick, so no seat's input and no turn of the next tick sees the two
+// in one level and unlinked: an owner's first act there sees his standing
+// things as his, and a caster back in the level of its marker owns it again
+// before it can lay another (design 6.4).
+void take_up_on_arrival(GameWorld& level, walker& arrived)
 {
     MissionLevelScope in_level(level);
-    const auto take_up = [&level, &owner](const GameWorld::EntityList& list) {
+    follow_memory(level, arrived);
+    const auto take_up = [&level, &arrived](const GameWorld::EntityList& list) {
         // plumbing: the three lists, in list order
         for (const auto& uptr : list)
-            // rule: An owner who arrives in a level takes up at once the live things he left
-            //   standing there (a wall, a banner, a mine, a summon): they are his on his first act
-            //   in it, before any of them acts (design 6.4).
+            // rule: A move takes up at once what it brings into one level: the mover a leader or
+            //   an owner it remembers there, and every live thing of the arrival level's lists
+            //   that remembers the mover as its leader or as the owner it was left by (a
+            //   follower, a wall, a banner, a mine, a marker, a summon). They are linked before
+            //   any seat's input and before any turn of the next tick (design 6.4).
             // tests: MissionBelongings.a_skeleton_that_leaves_and_returns_can_shatter_its_walls_and_they_count_toward_its_cap
+            // tests: MissionRoutes.a_leader_back_in_its_followers_level_is_taken_up_by_them_in_the_move
+            // tests: MissionExits.a_seated_mage_back_in_a_level_lays_one_marker_there_on_its_first_tick
+            // tests: MissionExits.a_seated_archmage_keeps_one_marker_in_each_level
             if (uptr != nullptr && uptr->dead() == 0 &&
-                uptr->remembered_owner_id() == owner.entity_id())
-                take_up_owner(level, *uptr);
+                (uptr->remembered_leader_id() == arrived.entity_id() ||
+                 uptr->remembered_owner_id() == arrived.entity_id()))
+                follow_memory(level, *uptr);
     };
     take_up(level.oblist);
     take_up(level.fxlist);
@@ -565,11 +577,12 @@ void Mission::move(GameWorld& source, GameWorld& target, walker& mover, std::int
         carry(source, target, *rider);
         MissionLevelScope in_target(target);
         rider->center_on(&mover);
+        take_up_on_arrival(target, *rider);
     }
     // plumbing: the things that answered "take me" go along, in the order they were asked
     for (const auto& [thing, owner] : along)
         take_along(source, target, *thing, *owner);
-    take_up_left_things(target, mover);
+    take_up_on_arrival(target, mover);
 }
 
 void Mission::seed_streams()

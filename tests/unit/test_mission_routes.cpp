@@ -963,6 +963,46 @@ TEST_F(MissionRoutes, a_follower_left_behind_walks_after_its_leader_and_takes_it
     (void)back;
 }
 
+// A move takes up at once what it brings into one level (design 6.2, 7.3):
+// a hero who comes back to the level where a follower and a summoned
+// creature of its own stayed is their leader and owner again as it lands, and
+// a follower moved to the level its leader stands in follows it as it lands.
+// Nothing waits for a turn of the next tick.
+// Break: Mission::move not taking up the walkers that remember the mover
+// (each link stays remembered by id until that walker's next turn).
+TEST_F(MissionRoutes, a_leader_back_in_its_followers_level_is_taken_up_by_them_in_the_move)
+{
+    GameWorld& other = add_level(2);
+    walker* hero = spawn(root(), 0, 300, 300, ACT_CONTROL);
+    walker* follower = spawn(root(), 0, 64, 120);  // sitters: they stay where they are
+    follower->set_leader(hero);
+    walker* summoned = spawn(root(), 0, 64, 400);
+    summoned->set_summoned(true);
+    summoned->set_owner(hero);
+    summoned->set_lifetime(500);
+    walker* bystander = spawn(root(), 0, 64, 600);
+
+    ASSERT_TRUE(og::mission::move_now(*hero, other, 400, 400));
+    ASSERT_EQ(nullptr, follower->leader());
+    ASSERT_EQ(hero->entity_id(), follower->remembered_leader_id());
+    ASSERT_EQ(nullptr, summoned->owner());
+    ASSERT_EQ(hero->entity_id(), summoned->remembered_owner_id());
+
+    ASSERT_TRUE(og::mission::move_now(*hero, root(), 300, 300));
+    EXPECT_EQ(hero, follower->leader()) << "the follower takes its leader up as it lands";
+    EXPECT_EQ(0u, follower->remembered_leader_id());
+    EXPECT_EQ(hero, summoned->owner()) << "the summoned creature takes its owner up as it lands";
+    EXPECT_EQ(0u, summoned->remembered_owner_id());
+    EXPECT_EQ(nullptr, bystander->leader()) << "a walker that remembers nobody is left alone";
+
+    // The other way round: the follower is the one that moves.
+    ASSERT_TRUE(og::mission::move_now(*hero, other, 400, 400));
+    ASSERT_EQ(hero->entity_id(), follower->remembered_leader_id());
+    ASSERT_TRUE(og::mission::move_now(*follower, other, 200, 200));
+    EXPECT_EQ(hero, follower->leader()) << "a follower that lands by its leader follows it at once";
+    EXPECT_EQ(0u, follower->remembered_leader_id());
+}
+
 TEST_F(MissionRoutes, a_summoned_creature_follows_its_owner_into_another_level)
 {
     GameWorld& other = add_level(2);

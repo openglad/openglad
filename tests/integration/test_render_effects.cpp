@@ -9312,16 +9312,16 @@ TEST_F(RenderEffects, stack_a_forest_walker_hides_only_in_its_own_level_s_trees)
 {
     EffectsCfgGuard guard;
     all_effects_off();
-    const int elf_x = 160 + 3 * GRID_SIZE;
-    const int gx = elf_x / GRID_SIZE;
-    const int gy = 120 / GRID_SIZE;
+    constexpr int elf_x = 160 + 3 * GRID_SIZE;
+    constexpr int gx = elf_x / GRID_SIZE;
+    constexpr int gy = 120 / GRID_SIZE;
     // A hidden walker's outline dithers with random numbers: both runs draw
     // the same ones.
     SeededRandom random(1);
     ScopedRandom rng_swap(&random);
     const std::vector<StoryFrame> stack = stack_frames(
         2, tile(PIX_GRASS1),
-        [&random, elf_x, gx, gy](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+        [&random](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
             random.seed(1);
             walker* const anchor = s.add(1, Order::Living, FAMILY_SOLDIER, 160, 120);
             ASSERT_NE(nullptr, anchor);
@@ -9331,7 +9331,7 @@ TEST_F(RenderEffects, stack_a_forest_walker_hides_only_in_its_own_level_s_trees)
             vs->control = anchor;
             s.give_decor(0);
             s.give_decor(1);
-            const auto paint = [&s, gx, gy](int f, unsigned char t, unsigned char d) {
+            const auto paint = [&s](int f, unsigned char t, unsigned char d) {
                 for (int dy = 0; dy <= 1; ++dy)
                     for (int dx = 0; dx <= 1; ++dx)
                     {

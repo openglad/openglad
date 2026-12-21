@@ -1227,7 +1227,7 @@ TEST_F(MissionBelongings, a_thief_with_its_mines_in_another_level_lays_no_fresh_
 // Then the wall below counts toward its cap: it raises two new walls here,
 // and the second stands whole while the first gives up every segment past
 // six with the three below; the one below never falls from here.
-// Break: Mission::move without take_up_left_things (on its first tick back
+// Break: Mission::move without take_up_on_arrival (on its first tick back
 // the walls are not yet its own: NO WALL STANDING).
 TEST_F(MissionBelongings, a_skeleton_that_leaves_and_returns_can_shatter_its_walls_and_they_count_toward_its_cap)
 {
