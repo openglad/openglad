@@ -20,6 +20,7 @@
 #include <openglad/gameplay/families/family_registry.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/lobby_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/script/family_hooks.h>
@@ -75,6 +76,7 @@ inline constexpr int kFriction = 64;           // shared surface loss, fp/tick
 inline constexpr int kKickoffFreeze = 36;      // T.kickoff_freeze
 inline constexpr int kPauseFireFrequency = 16384;
 inline constexpr int kSpawnMarkBit = 32768;
+inline constexpr int kSocMissionLevel = 9350;  // a second level, no mode row of its own
 
 int count_notifications(const og::sim::SimEventLog& log,
                         const std::string& needle)
@@ -3143,6 +3145,61 @@ TEST_F(ModesSoccer, camped_anchors_cannot_stall_a_respawn)
         << fx.hero->xpos() << "," << fx.hero->ypos() << ")";
 }
 
+// A soccer match over a mission of two levels. A player who dies in the
+// second level is scheduled there and comes back on its team's anchor in the
+// entry level. A side whose only standing player is in the second level is
+// not wiped out, so the kickoff after a goal fields no squad for it.
+// Break: the soccer tick scheduling the dead of the entry level only (the
+// player in the second level stays dead).
+// Break: mode_match.revive_wiped_teams counting the standing players of the
+// entry level only (green is fielded a squad at the kickoff).
+TEST_F(ModesSoccer, a_player_in_another_level_of_the_mission_comes_back_and_keeps_its_side_in_the_match)
+{
+    SoccerWorld fx;
+    GameWorld* second = fx.add_level(kSocMissionLevel);
+    ASSERT_NE(nullptr, second);
+    walker* hero = fx.spawn_hero_in(*second, FAMILY_SOLDIER, 0, 320, 320, 7);
+    walker* green_two = fx.spawn_living_in(*second, FAMILY_SOLDIER, 1, 480, 640);
+    ASSERT_NE(nullptr, hero);
+    ASSERT_NE(nullptr, green_two);
+    fx.world().respawn_mode = 0;
+    fx.world().ctf_requested_respawn_ticks = 10;
+    fx.tick(1);
+    ASSERT_TRUE(fx.soccer_active());
+    ASSERT_TRUE(og::mission::is_awake(*second)) << "the hero in it woke the second level";
+
+    hero->set_dead(1);  // no death hook: the tick's scan is what schedules
+    fx.tick(1);
+    EXPECT_TRUE(player_revive_pending(fx.world(), hero->entity_id()))
+        << "the scan of the second level schedules the dead player";
+    fx.tick(10);
+    ASSERT_FALSE(hero->dead()) << "the player comes back";
+    fx.tick(1);
+    EXPECT_EQ(&fx.world(), og::mission::level_of(*hero))
+        << "sent to a team-0 anchor in the entry level";
+    EXPECT_EQ(96, hero->xpos());
+    EXPECT_TRUE(hero->ypos() == 448 || hero->ypos() == 480) << hero->ypos();
+
+    // Green falls in the entry level and its revive is lost (the drained
+    // queue of goal_kickoff_reprovisions_a_wiped_bot_team); its only
+    // standing player is in the second level.
+    fx.world().ctf_requested_fill[1] = og::sim::kFillFair;
+    fx.thaw_kickoff();
+    fx.green->set_dead(1);
+    fx.tick(2);
+    ASSERT_EQ(0, alive_on_team(fx.world(), 1));
+    fx.world().respawn.respawn_queue.clear();
+    retire_dead_guyless(fx.world(), 1);
+    fx.world().mode.vars[kSocLastTouch1] = 1;  // team 0 touched last
+    fx.set_ball(600, 464, 4 * 256, 0);         // into team 1's strip
+    fx.tick(1);
+    ASSERT_TRUE(has_notification(fx.events, "RED TEAM GOAL!"));
+    EXPECT_EQ(0, alive_on_team(fx.world(), 1))
+        << "no squad for a side still standing in the second level";
+    EXPECT_FALSE(green_two->dead());
+    expect_no_soccer_script_errors(fx.world());
+}
+
 // ===========================================================================
 // Director: chasers on the own-goal side, goalkeeping
 // ===========================================================================
@@ -3592,6 +3649,44 @@ TEST_F(ModesSoccer, manifest_spawn_caps_pause_and_resume_generators)
     align_before_cadence(fx.world());
     fx.tick(1);
     EXPECT_EQ(authored, tent->fire_frequency()) << "resume restores authored";
+}
+
+// In a mission of two levels a side's spawn cap counts its marked spawns in
+// both levels and pauses its tents in both: one spawn in each level makes
+// the cap of two.
+// Break: the soccer tick capping the tents of the entry level only, by the
+// spawns of the entry level only (one spawn is short of the cap and neither
+// tent pauses).
+TEST_F(ModesSoccer, a_sides_spawns_in_every_level_of_the_mission_fill_its_cap)
+{
+    ModesCtfWorld fx(kSoccerLevelD);
+    GameWorld* second = fx.add_level(kSocMissionLevel);
+    ASSERT_NE(nullptr, second);
+    fx.spawn_anchor(0, 96, 448);
+    fx.spawn_anchor(1, 528, 448);
+    fx.spawn_living(FAMILY_SOLDIER, 0, 96, 96);
+    fx.spawn_living(FAMILY_SOLDIER, 1, 528, 96);
+    walker* tent = fx.spawn_generator(FAMILY_TENT, 0, 200, 200);
+    walker* tent_two = fx.spawn_generator_in(*second, FAMILY_TENT, 0, 200, 200);
+    ASSERT_NE(nullptr, tent);
+    ASSERT_NE(nullptr, tent_two);
+    fx.tick(1);
+    ASSERT_TRUE(fx.world().mode.active);
+    ASSERT_EQ(2, fx.team_var(kSocSpawnCap, 0));
+
+    walker* s1 = fx.spawn_living(FAMILY_SKELETON, 0, 250, 200, ACT_GUARD);
+    walker* s2 = fx.spawn_living_in(*second, FAMILY_SKELETON, 0, 250, 200, ACT_GUARD);
+    ASSERT_NE(nullptr, s1);
+    ASSERT_NE(nullptr, s2);
+    s1->stats()->set_bit_flags(kSpawnMarkBit, 1);
+    s2->stats()->set_bit_flags(kSpawnMarkBit, 1);
+    align_before_cadence(fx.world());
+    fx.tick(1);
+    EXPECT_GE(tent->fire_frequency(), static_cast<float>(kPauseFireFrequency))
+        << "the spawns of both levels fill the cap";
+    EXPECT_GE(tent_two->fire_frequency(), static_cast<float>(kPauseFireFrequency))
+        << "and the tent in the second level pauses too";
+    expect_no_soccer_script_errors(fx.world());
 }
 
 // ===========================================================================

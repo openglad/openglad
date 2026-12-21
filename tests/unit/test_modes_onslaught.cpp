@@ -19,6 +19,7 @@
 #include <openglad/gameplay/event.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/lobby_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/script/family_hooks.h>
 #include <openglad/gameplay/script/pack_scripts.h>
@@ -70,6 +71,7 @@ inline constexpr int kGraceTicks = 600;         // T.no_gen_grace_ticks
 inline constexpr int kWpHoldTicks = 36;         // T.wp_hold_ticks
 inline constexpr int kPauseFireFrequency = 16384;
 inline constexpr int kSpawnMarkBit = 32768;
+inline constexpr int kOnsMissionLevel = 9450;  // a second level, no mode row of its own
 
 int count_notifications(const og::sim::SimEventLog& log,
                         const std::string& needle)
@@ -351,6 +353,146 @@ TEST_F(ModesOnslaught, genless_active_team_starts_its_grace_clock)
     EXPECT_EQ(0, fx.team_var(kOnsZeroSince, 0));
     EXPECT_GT(fx.team_var(kOnsZeroSince, 1), 0)
         << "a genless team is on the clock from init";
+}
+
+// In a mission of two levels a team's generators and its spawn cap count
+// over both levels: green's only tent stands in the second level, so green
+// is never on the no-engine clock, and green's marked spawns there fill its
+// cap and pause that tent.
+// Break: the mode tick counting generators in the entry level only (green
+// goes on the clock and is warned on the first tick).
+TEST_F(ModesOnslaught, a_tent_in_another_level_of_the_mission_keeps_its_team_off_the_clock)
+{
+    ModesCtfWorld fx(kOnsLevelA);
+    GameWorld* second = fx.add_level(kOnsMissionLevel);
+    ASSERT_NE(nullptr, second);
+    fx.spawn_anchor(0, 96, 128);
+    fx.spawn_anchor(1, 528, 128);
+    fx.spawn_generator(FAMILY_TENT, 0, 128, 320);
+    fx.spawn_living(FAMILY_SOLDIER, 0, 96, 96);
+    fx.spawn_living(FAMILY_SOLDIER, 1, 528, 96);
+    walker* green_gen = fx.spawn_generator_in(*second, FAMILY_TENT, 1, 480, 480);
+    ASSERT_NE(nullptr, green_gen);
+    fx.tick(1);
+
+    ASSERT_TRUE(fx.world().mode.active);
+    EXPECT_EQ(1, fx.team_var(kOnsGenCount, 1)) << "the tent in the second level counts";
+    EXPECT_EQ(0, fx.team_var(kOnsZeroSince, 1)) << "green is not on the clock";
+    EXPECT_FALSE(has_notification(fx.events, "HAS NO ENGINES"));
+
+    // Green's cap is three: two marked spawns in the second level and one
+    // in the entry level fill it.
+    for (int i = 0; i < 2; ++i)
+    {
+        walker* troop = fx.spawn_living_in(*second, FAMILY_SKELETON, 1, 250, 320 + 30 * i,
+                                           ACT_GUARD);
+        ASSERT_NE(nullptr, troop);
+        troop->stats()->set_bit_flags(kSpawnMarkBit, 1);
+    }
+    walker* home_troop = fx.spawn_living(FAMILY_SKELETON, 1, 400, 320, ACT_GUARD);
+    ASSERT_NE(nullptr, home_troop);
+    home_troop->stats()->set_bit_flags(kSpawnMarkBit, 1);
+    align_before_cadence(fx.world());
+    fx.tick(1);
+    EXPECT_GE(green_gen->fire_frequency(), static_cast<float>(kPauseFireFrequency))
+        << "the spawns of both levels fill green's cap";
+    EXPECT_EQ(0, fx.team_var(kOnsZeroSince, 1));
+    EXPECT_FALSE(has_script_error(fx.world(), ""));
+}
+
+// An eliminated team dies in every level of the mission: green's fighter in
+// the second level falls with its fighter in the entry level, and its body
+// there is scrubbed like theirs.
+// Break: onslaught killing the eliminated team in the entry level only
+// (green's fighter in the second level lives on).
+TEST_F(ModesOnslaught, an_eliminated_team_dies_in_every_level_of_the_mission)
+{
+    ModesCtfWorld fx(kOnsLevelB);  // three teams: the match goes on
+    GameWorld* second = fx.add_level(kOnsMissionLevel);
+    ASSERT_NE(nullptr, second);
+    fx.spawn_anchor(1, 528, 128);
+    fx.spawn_generator(FAMILY_TENT, 0, 128, 320);
+    fx.spawn_generator(FAMILY_TENT, 2, 320, 800);
+    walker* green_gen = fx.spawn_generator(FAMILY_TENT, 1, 480, 320);
+    fx.spawn_living(FAMILY_SOLDIER, 0, 96, 96);
+    walker* green = fx.spawn_living(FAMILY_SOLDIER, 1, 528, 96);
+    fx.spawn_living(FAMILY_SOLDIER, 2, 320, 860);
+    walker* green_two = fx.spawn_living_in(*second, FAMILY_SOLDIER, 1, 320, 320);
+    ASSERT_NE(nullptr, green_two);
+    fx.tick(1);
+    ASSERT_TRUE(fx.world().mode.active);
+
+    // Green loses its only tent and its grace runs out.
+    green_gen->set_team_num(2);
+    green_gen->set_real_team_num(2);
+    fx.tick(1);
+    fx.world().mode.vars[kOnsZeroSince + 1] =
+        static_cast<std::int32_t>(fx.world().tick_count_) - kGraceTicks;
+    fx.tick(1);
+    ASSERT_EQ(1, fx.team_var(kOnsEliminated, 1));
+    ASSERT_FALSE(fx.world().game_ended) << "three-team match continues";
+    ASSERT_FALSE(green_two->dead()) << "the marking tick does not kill";
+
+    // A stain under green's fighter in the second level (the
+    // elimination_scrubs_the_bodies_it_leaves shape), laid in that level.
+    const int gx = green_two->xpos();
+    const int gy = green_two->ypos();
+    {
+        og::mission::MissionLevelScope in_second(*second);
+        walker* stain = second->add_fx_ob(Order::Treasure, FAMILY_STAIN);
+        ASSERT_NE(nullptr, stain);
+        stain->setxy(static_cast<short>(gx), static_cast<short>(gy));
+        stain->set_team_num(1);
+    }
+    ASSERT_TRUE(stain_alive_at(*second, gx, gy));
+
+    fx.tick(1);
+    EXPECT_TRUE(green->dead()) << "the eliminated team dies in the entry level";
+    EXPECT_TRUE(green_two->dead()) << "and in the second level";
+    EXPECT_EQ(second, og::mission::level_of(*green_two));
+    EXPECT_FALSE(stain_alive_at(*second, gx, gy))
+        << "its body in the second level is scrubbed there";
+    EXPECT_FALSE(has_script_error(fx.world(), ""));
+}
+
+// A tent in the second level of a mission struck down in that level's turn
+// changes sides: the mode's hit hook, registered for the second level, turns
+// it to the striker's side instead of letting it die. It answers to its own
+// guard record (the posts of every level are ranked together), not to the
+// record of the entry level's first tent, which changed sides just before.
+// Break: mode_core registering no hit hook for the other levels (the tent in
+// the second level dies).
+// Break: the onslaught guard rank counting the posts of the struck tent's
+// level only (the tent shares the entry tent's record and holds at 1 hp).
+TEST_F(ModesOnslaught, a_tent_struck_down_in_another_level_of_the_mission_changes_sides)
+{
+    OnsWorld fx;
+    GameWorld* second = fx.add_level(kOnsMissionLevel);
+    ASSERT_NE(nullptr, second);
+    walker* tent = fx.spawn_generator_in(*second, FAMILY_TENT, 0, 320, 320);
+    walker* raider = fx.spawn_living_in(*second, FAMILY_SOLDIER, 1, 352, 320, ACT_RANDOM);
+    walker* keeper = fx.spawn_living_in(*second, FAMILY_SOLDIER, 0, 96, 896);
+    ASSERT_NE(nullptr, tent);
+    ASSERT_NE(nullptr, raider);
+    ASSERT_NE(nullptr, keeper);  // red: wakes the second level
+    raider->set_damage(5000.0f);
+    fx.tick(1);
+    ASSERT_TRUE(fx.ons_active());
+    ASSERT_TRUE(og::mission::is_awake(*second));
+
+    // The entry level's first tent (the lowest rank) changes sides now.
+    fx.green->setxy(140, 340);
+    fx.smash(fx.green, fx.red_gen_a);
+    ASSERT_EQ(1, fx.red_gen_a->team_num());
+
+    const float max_hp = tent->stats()->max_hitpoints();
+    for (int i = 0; i < 60 && tent->team_num() == 0 && !tent->dead(); ++i)
+        fx.tick(1);
+    EXPECT_FALSE(tent->dead()) << "a post never dies";
+    EXPECT_EQ(1, tent->team_num()) << "it changes sides";
+    EXPECT_EQ(max_hp, tent->stats()->hitpoints()) << "intact";
+    EXPECT_EQ(2, count_notifications(fx.events, "GREEN TAKES A TENT!"));
+    EXPECT_FALSE(has_script_error(fx.world(), ""));
 }
 
 TEST_F(ModesOnslaught, map_units_box_takes_a_side_and_its_foundries)

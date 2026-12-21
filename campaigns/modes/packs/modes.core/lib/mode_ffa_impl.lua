@@ -91,13 +91,17 @@ end
 -- Fighter c's display name: the character name (D9 — the existing g_name
 -- binding), else the band color name for unnamed fighters and bots;
 -- clipped so every "PREFIX name n" line fits the 25-char budget.
+local function guy_name(w)
+  if w:has_guy() then
+    return w:g_name()
+  end
+  return ""
+end
+
 local function fighter_name(c)
-  local name = ""
-  local w = og.find_by_id(og.mode_get(S.IDS + c))
-  if w ~= nil then
-    if w:has_guy() then
-      name = w:g_name()
-    end
+  local name = core.with_entity(og.mode_get(S.IDS + c), guy_name)
+  if name == nil then
+    name = ""
   end
   if #name == 0 then
     name = og.team_color_name(fighters.band_byte(c))
@@ -302,6 +306,13 @@ local function run_director(livings, bitmap)
   end
 end
 
+-- The director of one level: its fighters hunt the fighters of that level
+-- (a foe is always in the hunter's own level, and the leader is chased
+-- only by the fighters who share its level).
+local function direct_level(obs, bitmap)
+  run_director(core.livings_of(obs), bitmap)
+end
+
 -- ---------------------------------------------------------------------------
 -- Win / timeout / HUD
 -- ---------------------------------------------------------------------------
@@ -338,6 +349,16 @@ local function run_win_check(bitmap, level_tick)
   end
 end
 
+-- The leader's beacon, set inside the level that holds it (a handle reads
+-- only there); a dead leader is not marked.
+local function mark_leader(w, byte)
+  if w:dead() ~= 0 then
+    return false
+  end
+  og.set_beacon(0, w, byte)
+  return true
+end
+
 -- HUD budget (4x25 replicated lines): the two leaders and the goal row.
 -- "1ST " (4) + name (<= 17) + " " + frags (<= 3 digits) = 25 worst case.
 -- The beacon marks the leader once it is within focus_margin of the limit
@@ -354,20 +375,14 @@ local function update_hud(bitmap)
                     fighters.band_byte(second))
   end
   og.set_hud_line(2, "GOAL " .. limit)
-  local beacon = nil
+  local marked = nil
   if first >= 0 then
     if frags_of(first) >= limit - T.focus_margin then
-      beacon = og.find_by_id(og.mode_get(S.IDS + first))
+      marked = core.with_entity(og.mode_get(S.IDS + first), mark_leader,
+                                fighters.band_byte(first))
     end
   end
-  if beacon ~= nil then
-    if beacon:dead() ~= 0 then
-      beacon = nil
-    end
-  end
-  if beacon ~= nil then
-    og.set_beacon(0, beacon, fighters.band_byte(first))
-  else
+  if not marked then
     og.set_beacon(0, nil)
   end
 end
@@ -381,23 +396,14 @@ local function on_mode_tick(level, tick)
   -- Durable origin marking (mode_match.owns_its_life's other half): a
   -- summon orphaned by its owner's death stays out of the frag ledger
   -- and the respawn queue.
-  match.mark_owned_lives(obs)
-  fighters.adopt_new(obs, S.IDS, S.FRAGS, S.BAND_BITMAP)
+  core.each_level(obs, match.mark_owned_lives)
+  core.each_level(obs, fighters.adopt_new, S.IDS, S.FRAGS, S.BAND_BITMAP)
   local bitmap = og.mode_get(S.BAND_BITMAP)
   og.mode_set(S.FIGHTER_COUNT, fighters.band_count(bitmap))
   fighters.schedule_dead(S.IDS, S.BAND_BITMAP, respawn_delay())
   if og.mod(og.world_tick(), T.ai_cadence) == 0 then
     fighters.renormalize(S.IDS, S.BAND_BITMAP)
-    local livings = {}
-    for k = 1, #obs do
-      local w = obs[k]
-      if w:dead() == 0 then
-        if w:order() == C.ORDER_LIVING then
-          livings[#livings + 1] = w
-        end
-      end
-    end
-    run_director(livings, bitmap)
+    core.each_level(obs, direct_level, bitmap)
   end
   items.run(levels.levels[level], S.ITEM_CURSOR, S.ITEM_LAST, T.item_interval)
   -- HUD before the win check: the WINNER line written by a same-tick win

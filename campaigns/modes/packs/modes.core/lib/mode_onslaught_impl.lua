@@ -97,11 +97,11 @@ local GUARD_SLOTS = 10
 local GUARD_WINDOW = 16384
 
 -- The target's rank among live generators in entity-id order — stable for
--- the whole match because the D5 flip keeps every generator alive.
-local function generator_rank(target)
-  local id = og.entity_id(target)
+-- the whole match because the D5 flip keeps every generator alive. In a
+-- mission the generators of every level are ranked together (entity ids
+-- are the mission's), so no two posts share a guard record.
+local function generators_below(obs, id)
   local rank = 0
-  local obs = og.oblist()
   for k = 1, #obs do
     local w = obs[k]
     if w:dead() == 0 then
@@ -112,7 +112,13 @@ local function generator_rank(target)
       end
     end
   end
-  return rank
+  return { rank }
+end
+
+local function generator_rank(target)
+  local id = og.entity_id(target)
+  local obs = og.oblist()
+  return core.levels_total(obs, generators_below(obs, id), generators_below, id)[1]
 end
 
 -- The post changes hands; the troops it spawned do not. A tent's or a bones
@@ -374,7 +380,7 @@ local function on_respawn(ent)
   anchors.place_at_anchor(ent, ent:team_num(), S.ANCHOR_CURSOR, false)
 end
 
-local function eliminate_team(team, livings)
+local function eliminate_team(team)
   fset(S.ELIMINATED, team, 1)
   fset(S.GEN_COUNT, team, 0)
   core.announce(og.team_color_name(team) .. " FALLS!", C.SOUND_ROAR)
@@ -385,24 +391,30 @@ end
 -- so a same-tick double KO spares the lowest team byte (the shared
 -- tiebreak direction). Elimination is terminal: the team's livings die
 -- with it, and late respawn-queue revives are re-killed here every tick.
-local function run_elimination(livings, gen_count)
+local function kill_team(obs, team)
+  for k = 1, #obs do
+    local w = obs[k]
+    if w:dead() == 0 then
+      if w:order() == C.ORDER_LIVING then
+        if w:team_num() == team then
+          -- A bare dead-flag write, so walker::death never runs and
+          -- on_entity_death never scrubs: do it here, or an eliminated
+          -- team leaves a field of stains to raise and farm.
+          w:set_dead(1)
+          core.scrub_corpse(w)
+        end
+      end
+    end
+  end
+end
+
+local function run_elimination(obs, gen_count)
   local mask = og.mode_get(S.TEAM_MASK)
   local now = og.world_tick()
   for team = C.SCORE_TEAM_COUNT - 1, 0, -1 do
     if core.mask_has(mask, team) then
       if fget(S.ELIMINATED, team) ~= 0 then
-        for k = 1, #livings do
-          local w = livings[k]
-          if w:dead() == 0 then
-            if w:team_num() == team then
-              -- A bare dead-flag write, so walker::death never runs and
-              -- on_entity_death never scrubs: do it here, or an eliminated
-              -- team leaves a field of stains to raise and farm.
-              w:set_dead(1)
-              core.scrub_corpse(w)
-            end
-          end
-        end
+        core.each_level(obs, kill_team, team)
       else
         local count = gen_count[team + 1]
         fset(S.GEN_COUNT, team, count)
@@ -425,7 +437,7 @@ local function run_elimination(livings, gen_count)
             end
           end
           if survivors > 1 then
-            eliminate_team(team, livings)
+            eliminate_team(team)
           end
         end
       end
@@ -749,18 +761,9 @@ local function decide(level, inputs, row)
   }
 end
 
--- Init (runs once, at staging): the census + the decide fold first, then
--- the world writes, waypoint banking, strips and grace clocks. Raising
--- reports the failed-init shape: the engine latches inactive and classic
--- rules own the level (the CTF discipline).
-local function on_mode_init(level, row)
-  local inputs = match.census_inputs()
-  local decision = decide(level, inputs, row)
-  if not decision.starts then
-    error(decision.reason)
-  end
-  -- Per-team live generator counts (the grace-clock inputs banked below).
-  local obs = og.oblist()
+-- Live generators per score team in one level's list (a team's count in
+-- a mission adds up every level: mode_core.levels_total).
+local function count_generators(obs)
   local gen_count = { 0, 0, 0, 0 }
   for k = 1, #obs do
     local w = obs[k]
@@ -773,6 +776,22 @@ local function on_mode_init(level, row)
       end
     end
   end
+  return gen_count
+end
+
+-- Init (runs once, at staging): the census + the decide fold first, then
+-- the world writes, waypoint banking, strips and grace clocks. Raising
+-- reports the failed-init shape: the engine latches inactive and classic
+-- rules own the level (the CTF discipline).
+local function on_mode_init(level, row)
+  local inputs = match.census_inputs()
+  local decision = decide(level, inputs, row)
+  if not decision.starts then
+    error(decision.reason)
+  end
+  -- Per-team live generator counts (the grace-clock inputs banked below).
+  local obs = og.oblist()
+  local gen_count = core.levels_total(obs, count_generators(obs), count_generators)
   -- FAIR banking (the fold decided matched-ness and the headcount; the
   -- power TARGET is measured here, D24) — Onslaught fields no squads
   -- (D17), so only the shared census latch is at stake.
@@ -866,36 +885,26 @@ local function on_mode_init(level, row)
 end
 
 -- Per-tick phases (post-act; the engine already ran the respawn timers
--- and owns the win-latch short-circuit).
+-- and owns the win-latch short-circuit). In a mission of several levels a
+-- team's generators, its spawn cap and its fall are counted over every
+-- level, corpses are scheduled in every level and an eliminated team dies
+-- in every level; the waypoints and the director are the entry level's.
 local function on_mode_tick(level, tick)
   local obs = og.oblist()
-  run_death_scan(obs)
-  local livings = {}
+  core.each_level(obs, run_death_scan)
+  local livings = core.livings_of(obs)
   local gens = {}
-  local gen_count = { 0, 0, 0, 0 }
-  local spawn_count = { 0, 0, 0, 0, 0, 0, 0, 0 }
   for k = 1, #obs do
     local w = obs[k]
     if w:dead() == 0 then
-      local order = w:order()
-      if order == C.ORDER_LIVING then
-        livings[#livings + 1] = w
-        if caps.is_marked_spawn(w) then
-          local team = w:team_num()
-          if team < 8 then
-            spawn_count[team + 1] = spawn_count[team + 1] + 1
-          end
-        end
-      elseif order == C.ORDER_GENERATOR then
+      if w:order() == C.ORDER_GENERATOR then
         gens[#gens + 1] = w
-        local team = w:team_num()
-        if team < C.SCORE_TEAM_COUNT then
-          gen_count[team + 1] = gen_count[team + 1] + 1
-        end
       end
     end
   end
-  run_elimination(livings, gen_count)
+  local gen_count = core.levels_total(obs, count_generators(obs), count_generators)
+  local spawn_count = caps.count_spawns(obs)
+  run_elimination(obs, gen_count)
   -- run_elimination kills the eliminated team's members in place, so the
   -- census above is stale by one tick: re-derive before the waypoint hold
   -- or the just-killed still contest their team's disc.
@@ -908,7 +917,7 @@ local function on_mode_tick(level, tick)
   end
   run_waypoints(contenders)
   if og.mod(og.world_tick(), T.ai_cadence) == 0 then
-    caps.apply_caps(gens, spawn_count, S.SPAWN_CAP)
+    caps.apply_mission_caps(obs, spawn_count, S.SPAWN_CAP)
     run_director(livings, gens)
   end
   run_win_check(tick, gen_count)
@@ -916,9 +925,10 @@ local function on_mode_tick(level, tick)
 end
 
 -- One hook table per level, closing over its manifest row (static
--- authored data, read-only — not the mutable upvalue state R6 bans).
+-- authored data, read-only — not the mutable upvalue state R6 bans). Its
+-- hit and death hooks reach every level of a mission (mode_core).
 local function make_hooks(row)
-  return {
+  local hooks = {
     on_mode_init = function(level)
       on_mode_init(level, row)
     end,
@@ -927,6 +937,7 @@ local function make_hooks(row)
     on_damage = on_damage,
     on_entity_death = on_entity_death,
   }
+  return core.mission_hooks(hooks)
 end
 
 return {

@@ -505,7 +505,11 @@ The fallbacks:
   and 3 of 6.2 with no landing search, when its home spot is clear, and
   revives there. When the home spot is not clear it revives where it fell. The
   flush at the end of a mission never moves a hero. A scripted mode's respawn
-  anchors per team are the team start markers of every level.
+  anchors per team are the team start markers of every level. A fired
+  respawn calls the mode's on_respawn in the level the revived walker stands
+  in, after the move home, so its handle reads there. The shipped modes
+  schedule the dead, score kills and count each team over every level
+  (docs/mp-game-modes.md, "Making your own mode map").
 
 ## 8. Ending, score, save
 

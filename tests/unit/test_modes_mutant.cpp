@@ -27,6 +27,7 @@
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/input_state.h>
 #include <openglad/gameplay/lobby_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/possession.h>
 #include <openglad/gameplay/respawn/respawn_state.h>
@@ -73,6 +74,7 @@ inline constexpr int kMutantCadence = 15;
 inline constexpr int kMutantBit = 16384;
 inline constexpr int kBandBase = kFfaTeamBase;    // 16
 inline constexpr int kBandCount = kFfaTeamCount;  // 16
+inline constexpr int kMutMissionLevel = 9260;  // a second level, no mode row of its own
 
 int count_notifications(const og::sim::SimEventLog& log,
                         const std::string& needle)
@@ -797,6 +799,89 @@ TEST_F(ModesMutant, silent_dead_flag_kill_reverts_on_the_next_tick)
     EXPECT_EQ(kPhaseFfa, rig.phase()) << "upkeep reverts a stale crown";
     EXPECT_EQ(0, rig.mutant_id());
     EXPECT_EQ(0, rig.fx.world().mode.beacons[0].entity_id);
+}
+
+// A Mutant match over a mission of two levels. Heroes standing in the
+// second level join the band, and first blood between two of them crowns
+// the killer there. The upkeep reaches the Mutant in that level every tick
+// (its buffs, its beacon, its decay), the hunter of that level is sent after
+// it, and when it lies dead there the next tick strips the crown off its
+// body.
+// Break: the per-tick adoption reading the entry level only (nobody in the
+// second level has a slot, so first blood crowns nobody).
+// Break: the upkeep looking the Mutant up in the level being run only (the
+// crown reverts on the tick after it is won).
+// Break: the director steering the bots of the entry level only (the hunter
+// in the second level is given no order to close in).
+// Break: de_mutate looking the Mutant up in the level being run only (its
+// body keeps the mutant mark).
+TEST_F(ModesMutant, a_mutant_crowned_in_another_level_of_the_mission_reigns_and_falls_there)
+{
+    MutantRig rig;
+    GameWorld* second = rig.fx.add_level(kMutMissionLevel);
+    ASSERT_NE(nullptr, second);
+    walker* killer =
+        rig.fx.spawn_hero_in(*second, FAMILY_SOLDIER, 0, 64, 64, 5, ACT_RANDOM);
+    walker* victim = rig.fx.spawn_hero_in(*second, FAMILY_ORC, 1, 80, 64, 6);
+    // A seated bot queues no order of its own (an idle walk is one no
+    // director order preempts), so whatever stands at the front of its
+    // queue is the director's.
+    walker* hunter =
+        rig.fx.spawn_hero_in(*second, FAMILY_SOLDIER, 2, 576, 896, 7, ACT_SIT);
+    ASSERT_NE(nullptr, killer);
+    ASSERT_NE(nullptr, victim);
+    ASSERT_NE(nullptr, hunter);
+    victim->set_damage(0.0f);
+    victim->stats()->set_hitpoints(1.0f);
+    hunter->set_damage(0.0f);
+    rig.fx.tick(1);
+    ASSERT_TRUE(rig.active());
+    ASSERT_NE(-1, rig.slot_of(killer)) << "the heroes in the second level join the band";
+    ASSERT_NE(-1, rig.slot_of(hunter));
+
+    for (int i = 0; i < 240 && !victim->dead(); ++i)
+        rig.fx.tick(1);
+    ASSERT_TRUE(victim->dead()) << "first blood in the second level";
+    ASSERT_EQ(kPhaseMutant, rig.phase()) << "first blood crowns the killer";
+    ASSERT_EQ(static_cast<std::int32_t>(killer->entity_id()), rig.mutant_id());
+    ASSERT_EQ(second, og::mission::level_of(*killer));
+
+    // The upkeep reaches the Mutant in the second level: its timed buffs
+    // held at their minimum, the beacon on it, its health decaying.
+    killer->stats()->set_heal_per_round(0.0f);
+    killer->stats()->set_current_heal_delay(0);
+    killer->stats()->set_hitpoints(50.0f);
+    rig.fx.tick(24);
+    ASSERT_EQ(kPhaseMutant, rig.phase()) << "the crown holds in the second level";
+    EXPECT_EQ(static_cast<std::int32_t>(killer->entity_id()), rig.mutant_id());
+    EXPECT_EQ(100, killer->invisibility_left()) << "topped up every tick";
+    EXPECT_EQ(30, killer->speed_bonus_left());
+    EXPECT_EQ(48.0f, killer->stats()->hitpoints()) << "two decay steps of 1.0 hp";
+    EXPECT_EQ(static_cast<std::int32_t>(killer->entity_id()),
+              rig.fx.world().mode.beacons[0].entity_id)
+        << "the beacon follows the Mutant into the second level";
+
+    // The hunter of the second level is sent after it.
+    hunter->set_foe(nullptr);
+    align_before_cadence(rig.fx.world());
+    rig.fx.tick(1);
+    EXPECT_EQ(killer->entity_id(), hunter->foe_id());
+    ASSERT_NE(nullptr, hunter->stats());
+    ASSERT_FALSE(hunter->stats()->commands.empty()) << "the director orders the hunter";
+    EXPECT_EQ(COMMAND_GOTO, hunter->stats()->commands.front().commandtype)
+        << "the hunter closes in on the Mutant";
+
+    // It falls in the second level by a bare dead-flag write: the next tick
+    // reverts the match and strips the crown off its body there.
+    killer->set_dead(1);
+    rig.fx.tick(1);
+    EXPECT_EQ(kPhaseFfa, rig.phase());
+    EXPECT_EQ(0, rig.mutant_id());
+    EXPECT_EQ(0, rig.fx.world().mode.beacons[0].entity_id);
+    EXPECT_FALSE(killer->stats()->query_bit_flags(kMutantBit))
+        << "the mark comes off the body in the second level";
+    EXPECT_EQ(0, killer->invisibility_left());
+    EXPECT_FALSE(has_script_error(rig.fx.world(), ""));
 }
 
 TEST_F(ModesMutant, mutant_kills_score_and_heal_the_mutant)

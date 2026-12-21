@@ -148,6 +148,191 @@ local function hud_score_line(slot, team, score, limit)
   og.set_hud_line(slot, og.team_color_name(team) .. " " .. score .. "/" .. limit, team)
 end
 
+-- ---------------------------------------------------------------------------
+-- A mode over every level of its mission
+-- ---------------------------------------------------------------------------
+--
+-- A mission of several levels runs one match: the mode's hooks are the
+-- entry level's, its tick runs once, on the entry level, and its vars,
+-- scores and respawn queue are the mission's. The helpers below are how a
+-- mode reaches the other levels. Each takes the direct path of a lone level
+-- when the mission has one level (the same calls, in the same order, as
+-- the mode made before missions had levels), and otherwise visits every
+-- level in the mission's order, the entry level first, running the work
+-- for a level inside that level (og.in_level), because a handle reads only
+-- in the level that holds its walker.
+
+-- The mission's level numbers, or nil when the mission is one level.
+local function several_levels()
+  local ids = og.mission_levels()
+  if #ids == 1 then
+    return nil
+  end
+  return ids
+end
+
+-- The live Livings of one level's list, in list order: the list a
+-- director steers (a foe is always in its hunter's own level).
+local function livings_of(obs)
+  local livings = {}
+  for k = 1, #obs do
+    local w = obs[k]
+    if w:dead() == 0 then
+      if w:order() == C.ORDER_LIVING then
+        livings[#livings + 1] = w
+      end
+    end
+  end
+  return livings
+end
+
+-- fn(og.oblist(), ...) for the level being run: what og.in_level calls.
+local function call_with_oblist(fn, ...)
+  return fn(og.oblist(), ...)
+end
+
+-- fn(obs, ...) once per level, each with that level's list and inside that
+-- level. On a lone level it is fn(obs, ...) with the caller's own list.
+local function each_level(obs, fn, ...)
+  local ids = several_levels()
+  if ids == nil then
+    fn(obs, ...)
+    return
+  end
+  for i = 1, #ids do
+    og.in_level(ids[i], call_with_oblist, fn, ...)
+  end
+end
+
+-- Per-team (or per-byte) counts over every level of the mission: the sum,
+-- entry by entry, of count_fn(level's list, ...) over the levels. On a
+-- lone level it is `here`, the caller's own count of its list.
+local function levels_total(obs, here, count_fn, ...)
+  local ids = several_levels()
+  if ids == nil then
+    return here
+  end
+  local total = og.in_level(ids[1], call_with_oblist, count_fn, ...)
+  for i = 2, #ids do
+    local counts = og.in_level(ids[i], call_with_oblist, count_fn, ...)
+    for k = 1, #counts do
+      total[k] = total[k] + counts[k]
+    end
+  end
+  return total
+end
+
+-- Whether the level being run holds the entity numbered id.
+local function holds(id)
+  return og.find_by_id(id) ~= nil
+end
+
+-- fn(walker numbered id, ...) for the level being run.
+local function call_with_entity(id, fn, ...)
+  return fn(og.find_by_id(id), ...)
+end
+
+-- fn(w, ...) for the walker numbered id, inside the level that holds it,
+-- answering what fn answers; nil (fn not called) when no level holds it.
+-- On a lone level it is og.find_by_id(id) and fn on what it found.
+local function with_entity(id, fn, ...)
+  local ids = several_levels()
+  if ids == nil then
+    local w = og.find_by_id(id)
+    if w == nil then
+      return nil
+    end
+    return fn(w, ...)
+  end
+  for i = 1, #ids do
+    if og.in_level(ids[i], holds, id) then
+      return og.in_level(ids[i], call_with_entity, id, fn, ...)
+    end
+  end
+  return nil
+end
+
+-- The hooks the engine looks up by the number of the level an event
+-- happens in: a death, a spawn, a hit. The mode hooks (on_mode_init,
+-- on_mode_tick, on_respawn) are looked up by the entry level's number, and
+-- on_load and on_tick describe one level's own map, so neither is carried
+-- to the other levels. Nil when the table has none of the three.
+local function event_hooks(hooks)
+  local events = {}
+  local count = 0
+  if hooks.on_entity_death ~= nil then
+    events.on_entity_death = hooks.on_entity_death
+    count = count + 1
+  end
+  if hooks.on_entity_spawn ~= nil then
+    events.on_entity_spawn = hooks.on_entity_spawn
+    count = count + 1
+  end
+  if hooks.on_damage ~= nil then
+    events.on_damage = hooks.on_damage
+    count = count + 1
+  end
+  if count == 0 then
+    return nil
+  end
+  return events
+end
+
+-- Register the event hooks for every level of the mission but the entry
+-- level (whose own registration carries them).
+local function register_in_other_levels(events)
+  local ids = several_levels()
+  if ids == nil then
+    return
+  end
+  for i = 2, #ids do
+    og.register_level_hooks(ids[i], events)
+  end
+end
+
+-- The hook table a mode registers for its levels: `hooks` itself when it
+-- has no event hooks; otherwise a copy whose on_mode_tick first registers
+-- the event hooks for every other level of the mission, then runs the
+-- mode's own on_mode_tick when it has one. Registering on every tick (one
+-- call per other level, nothing on a lone level) keeps no state in Lua
+-- (R6) and reaches a world restored from a save, whose new VM knows only
+-- the registration scripts (on_mode_init never runs again there). The mode
+-- tick runs at the end of the mission's tick and the other levels sleep
+-- through its first tick, so a new match registers before any of them
+-- takes a turn. A VM built in the middle of a match (a restored save, a
+-- changed pack set) registers at the end of its first tick, so during
+-- that one tick the other levels have no death, spawn or hit hook of the
+-- mode: a kill there scores nothing (the mode tick's death scan still
+-- schedules the body) and a lethal hit there is not turned aside.
+-- The registration replaces whatever death, spawn and hit hooks the other
+-- levels registered under their own numbers, and it stays in the VM, for
+-- those numbers, until the pack set changes; each shipped mode's hooks do
+-- nothing unless its own mode is the one being played.
+local function mission_hooks(hooks)
+  local events = event_hooks(hooks)
+  if events == nil then
+    return hooks
+  end
+  local mode_tick = hooks.on_mode_tick
+  local copy = {
+    on_mode_init = hooks.on_mode_init,
+    on_respawn = hooks.on_respawn,
+    on_lineup_stage = hooks.on_lineup_stage,
+    on_load = hooks.on_load,
+    on_tick = hooks.on_tick,
+    on_entity_death = hooks.on_entity_death,
+    on_entity_spawn = hooks.on_entity_spawn,
+    on_damage = hooks.on_damage,
+  }
+  copy.on_mode_tick = function(level, tick)
+    register_in_other_levels(events)
+    if mode_tick ~= nil then
+      return mode_tick(level, tick)
+    end
+  end
+  return copy
+end
+
 -- The D9 level-id band the manifest may populate (mirrors mode_match).
 local FIRST_LEVEL_ID = 300
 local LAST_LEVEL_ID = 899
@@ -155,7 +340,9 @@ local LAST_LEVEL_ID = 899
 -- Register one mode's hook table for every manifest row carrying its name.
 -- Accepts either a row ARRAY ({ id = level_id, mode = "ctf", ... } entries)
 -- or the og.use("mode_levels") module itself — an id-keyed map with holes,
--- scanned over the D9 band because the sandbox has no pairs.
+-- scanned over the D9 band because the sandbox has no pairs. The table is
+-- registered through mission_hooks, so its event hooks reach every level
+-- of a mission.
 local function register_mode(levels, mode_name, hooks)
   local rows = levels
   if levels.levels ~= nil then
@@ -167,10 +354,11 @@ local function register_mode(levels, mode_name, hooks)
       end
     end
   end
+  local registered = mission_hooks(hooks)
   for i = 1, #rows do
     local row = rows[i]
     if row.mode == mode_name then
-      og.register_level_hooks(row.id, hooks)
+      og.register_level_hooks(row.id, registered)
     end
   end
 end
@@ -193,5 +381,10 @@ return {
   declare_team_win = declare_team_win,
   scrub_corpse = scrub_corpse,
   hud_score_line = hud_score_line,
+  livings_of = livings_of,
+  each_level = each_level,
+  levels_total = levels_total,
+  with_entity = with_entity,
+  mission_hooks = mission_hooks,
   register_mode = register_mode,
 }

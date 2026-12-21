@@ -186,15 +186,17 @@ local function crown(w, c)
 end
 
 -- Strips the mutant state off the current holder (posthumously fine: the
--- corpse respawns as a plain competitor) and clears the beacon.
+-- corpse respawns as a plain competitor) and clears the beacon. The holder
+-- is stripped in whatever level of the mission holds it.
+local function strip_crown(w)
+  w.damage = og.fdiv(og.mode_get(S.MUTANT_BASE_DAMAGE), 256.0)
+  w:s_set_bit_flags(T.mutant_bit, 0)
+  w:set_invisibility_left(0)
+  w:set_speed_bonus_left(0)
+end
+
 local function de_mutate()
-  local w = og.find_by_id(og.mode_get(S.MUTANT_ENTITY))
-  if w ~= nil then
-    w.damage = og.fdiv(og.mode_get(S.MUTANT_BASE_DAMAGE), 256.0)
-    w:s_set_bit_flags(T.mutant_bit, 0)
-    w:set_invisibility_left(0)
-    w:set_speed_bonus_left(0)
-  end
+  core.with_entity(og.mode_get(S.MUTANT_ENTITY), strip_crown)
   og.mode_set(S.MUTANT_ENTITY, 0)
   og.mode_set(S.MUTANT_TEAM, 0)
   og.mode_set(S.MUTANT_BASE_DAMAGE, 0)
@@ -388,18 +390,11 @@ end
 -- Per-tick upkeep: buffs, beacon, HP decay
 -- ---------------------------------------------------------------------------
 
-local function run_mutant_upkeep()
-  local id = og.mode_get(S.MUTANT_ENTITY)
-  local mut = nil
-  if id ~= 0 then
-    mut = og.find_by_id(id)
-  end
-  if mut == nil or mut:dead() ~= 0 then
-    -- A kill that bypassed walker::death (a bare dead-flag write) left a
-    -- stale crown; revert deterministically. Real deaths already ran the
-    -- transfer machine before this phase.
-    revert_to_ffa()
-    return
+-- The upkeep of a live Mutant, inside the level that holds it; false
+-- (nothing done) for a dead one.
+local function keep_up(mut)
+  if mut:dead() ~= 0 then
+    return false
   end
   apply_buffs(mut)
   -- The beacon tint is the ASSIGNED byte from MUTANT_TEAM, never the
@@ -415,6 +410,21 @@ local function run_mutant_upkeep()
       mut.dead = 1
       mut:death()
     end
+  end
+  return true
+end
+
+local function run_mutant_upkeep()
+  local id = og.mode_get(S.MUTANT_ENTITY)
+  local kept = false
+  if id ~= 0 then
+    kept = core.with_entity(id, keep_up)
+  end
+  if not kept then
+    -- A kill that bypassed walker::death (a bare dead-flag write) left a
+    -- stale crown; revert deterministically. Real deaths already ran the
+    -- transfer machine before this phase.
+    revert_to_ffa()
   end
 end
 
@@ -505,6 +515,12 @@ local function run_director(livings, bitmap)
       end
     end
   end
+end
+
+-- The director of one level: its competitors hunt within that level, and
+-- only those who share the Mutant's level converge on it.
+local function direct_level(obs, bitmap)
+  run_director(core.livings_of(obs), bitmap)
 end
 
 -- ---------------------------------------------------------------------------
@@ -660,8 +676,8 @@ local function on_mode_tick(level, tick)
   -- Durable origin marking (mode_match.owns_its_life's other half): a
   -- summon orphaned by its owner's death stays out of the score ledger
   -- and the respawn queue.
-  match.mark_owned_lives(obs)
-  fighters.adopt_new(obs, S.IDS, S.SCORE, S.BAND_BITMAP)
+  core.each_level(obs, match.mark_owned_lives)
+  core.each_level(obs, fighters.adopt_new, S.IDS, S.SCORE, S.BAND_BITMAP)
   local bitmap = og.mode_get(S.BAND_BITMAP)
   og.mode_set(S.FIGHTER_COUNT, fighters.band_count(bitmap))
   fighters.schedule_dead(S.IDS, S.BAND_BITMAP, og.mode_get(S.RESPAWN_TICKS))
@@ -670,16 +686,7 @@ local function on_mode_tick(level, tick)
   end
   if og.mod(og.world_tick(), T.ai_cadence) == 0 then
     fighters.renormalize(S.IDS, S.BAND_BITMAP)
-    local livings = {}
-    for k = 1, #obs do
-      local w = obs[k]
-      if w:dead() == 0 then
-        if w:order() == C.ORDER_LIVING then
-          livings[#livings + 1] = w
-        end
-      end
-    end
-    run_director(livings, bitmap)
+    core.each_level(obs, direct_level, bitmap)
   end
   items.run(levels.levels[level], S.ITEM_CURSOR, S.ITEM_LAST, T.item_interval)
   run_win_check(bitmap, tick)

@@ -597,9 +597,10 @@ end
 -- unless revives are already in flight. `anchors` is the caller's
 -- mode_anchors module: og.use is load-time only and rejects cycles, and
 -- mode_anchors already uses THIS module, so the score-team read arrives
--- as an argument rather than an import.
-local function revive_wiped_teams(anchors, mask, ticks, cursor_slot, shape)
-  local obs = og.oblist()
+-- as an argument rather than an import. In a mission a team is wiped when
+-- no level holds a live Living of it, and its corpses are scheduled in
+-- every level; a fresh squad is fielded in the entry level.
+local function live_per_team(obs)
   local live = { 0, 0, 0, 0 }
   for k = 1, #obs do
     local w = obs[k]
@@ -612,6 +613,10 @@ local function revive_wiped_teams(anchors, mask, ticks, cursor_slot, shape)
       end
     end
   end
+  return live
+end
+
+local function schedule_wiped(obs, anchors, mask, ticks, live)
   for k = 1, #obs do
     local w = obs[k]
     if w:dead() ~= 0 then
@@ -635,6 +640,12 @@ local function revive_wiped_teams(anchors, mask, ticks, cursor_slot, shape)
       end
     end
   end
+end
+
+local function revive_wiped_teams(anchors, mask, ticks, cursor_slot, shape)
+  local obs = og.oblist()
+  local live = core.levels_total(obs, live_per_team(obs), live_per_team)
+  core.each_level(obs, schedule_wiped, anchors, mask, ticks, live)
   for team = 0, C.SCORE_TEAM_COUNT - 1 do
     if core.mask_has(mask, team) then
       if live[team + 1] == 0 then
@@ -759,6 +770,7 @@ return {
   owns_its_life = owns_its_life,
   mark_owned_lives = mark_owned_lives,
   schedule_dead = schedule_dead,
+  live_per_team = live_per_team,
   revive_wiped_teams = revive_wiped_teams,
   foe_scores = foe_scores,
   nearest_enemy = nearest_enemy,

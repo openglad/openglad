@@ -289,8 +289,7 @@ end
 -- while busy > 0) and keeps the inflated value from ever landing.
 -- caps is the manifest's team-keyed table (integer keys WITH HOLES —
 -- index directly, never iterate).
-local function run_generator_caps(obs, caps)
-  local spawned = spawn_census(obs)
+local function toggle_generators(obs, spawned, caps)
   for k = 1, #obs do
     local w = obs[k]
     if w:dead() == 0 then
@@ -317,6 +316,13 @@ local function run_generator_caps(obs, caps)
       end
     end
   end
+end
+
+-- A cap is the team's over the whole mission: the census adds up every
+-- level, and every level's generators toggle by it.
+local function run_generator_caps(obs, caps)
+  local spawned = core.levels_total(obs, spawn_census(obs), spawn_census)
+  core.each_level(obs, toggle_generators, spawned, caps)
 end
 
 -- ---------------------------------------------------------------------------
@@ -408,22 +414,21 @@ end
 -- Per-tick phases (post-act)
 -- ---------------------------------------------------------------------------
 
+-- The director of one level: its livings hunt each other (a foe is
+-- always in the hunter's own level).
+local function direct_level(obs, mask)
+  run_director(core.livings_of(obs), mask)
+end
+
+-- Every level of a mission is the arena: owned lives are marked, corpses
+-- scheduled and hunters steered in each, the entry level first.
 local function on_mode_tick(level, tick)
   local obs = og.oblist()
   local mask = active_mask()
-  match.mark_owned_lives(obs)
-  match.schedule_dead(obs, mask, og.mode_get(S.RESPAWN_TICKS))
+  core.each_level(obs, match.mark_owned_lives)
+  core.each_level(obs, match.schedule_dead, mask, og.mode_get(S.RESPAWN_TICKS))
   if og.mod(og.world_tick(), T.ai_cadence) == 0 then
-    local livings = {}
-    for k = 1, #obs do
-      local w = obs[k]
-      if w:dead() == 0 then
-        if w:order() == C.ORDER_LIVING then
-          livings[#livings + 1] = w
-        end
-      end
-    end
-    run_director(livings, mask)
+    core.each_level(obs, direct_level, mask)
     local row = levels.levels[level]
     if row ~= nil then
       if row.spawn_caps ~= nil then
