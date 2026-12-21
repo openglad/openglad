@@ -16,6 +16,7 @@
 #include <openglad/core/constants.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/interface/ui/picker_common.h>
@@ -25,6 +26,7 @@
 
 #include <array>
 #include <initializer_list>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -810,3 +812,71 @@ TEST_F(ScenarioStagedReport, occupied_team_label_counts_company_plus_squad)
     }
 }
 
+
+// The staged census, its rows and the MAP UNITS census read every level of a
+// mission, entry level first, as the lineup stage counts and strips every
+// level: a team whose map troops stand only in level 1, and a team whose one
+// deployed fighter does, are active with their fills, their rows are listed
+// in level order, and the troops count as map units.
+// Break: census_staged_teams, scan_roster_rows or census_lineup_map_units
+// walking the entry level's list only (green and blue inactive, no orc or
+// Hilda row, green's map units 0).
+TEST_F(ScenarioStagedReport, a_team_that_stands_only_in_an_interior_level_is_reported)
+{
+    ModesCtfWorld fx(kCtfLevelA);
+    fx.world().type = 0;  // a classic staged world
+    auto made = std::make_unique<GameWorld>(4242u);
+    made->clear();
+    made->create_new_grid();
+    made->id = 5101;
+    GameWorld* const interior =
+        og::mission::make_root(fx.world()).add_level(std::move(made));
+    ASSERT_NE(nullptr, interior);
+    ASSERT_NE(nullptr, fx.spawn_living(FAMILY_SOLDIER, 0, 96, 96));
+    {
+        og::mission::MissionLevelScope in_interior(*interior);
+        for (int k = 0; k < 3; ++k)
+        {
+            walker* const orc = interior->add_ob(Order::Living, FAMILY_ORC);
+            ASSERT_NE(nullptr, orc);
+            orc->setxy(160 + 32 * k, 300);
+            orc->set_team_num(1);
+        }
+        walker* const fighter = interior->add_ob(Order::Living, FAMILY_SOLDIER);
+        ASSERT_NE(nullptr, fighter);
+        fighter->setxy(400, 400);
+        fighter->set_team_num(2);
+        fighter->set_owned_myguy(std::make_unique<guy>(FAMILY_SOLDIER));
+        fighter->myguy->id = 7;
+        fighter->myguy->name = "Hilda";
+    }
+
+    SaveData save;
+    const og::ui::ScenarioRosterReport report = staged_report(fx, save);
+    EXPECT_TRUE(report.staged);
+    EXPECT_FALSE(report.is_versus);
+    EXPECT_TRUE(report.team_active[0]);
+    EXPECT_EQ(ScenarioFill::Troops, report.team_fill[0]);
+    EXPECT_EQ(1, report.team_fill_count[0]);
+    EXPECT_TRUE(report.team_active[1]) << "green's troops stand in level 1";
+    EXPECT_EQ(ScenarioFill::Troops, report.team_fill[1]);
+    EXPECT_EQ(3, report.team_fill_count[1]);
+    EXPECT_TRUE(report.team_active[2]) << "blue's fighter stands in level 1";
+    EXPECT_EQ(ScenarioFill::Company, report.team_fill[2]);
+    EXPECT_EQ(1, report.team_fill_count[2]);
+    EXPECT_FALSE(report.team_active[3]);
+
+    ASSERT_EQ(3u, report.rows.size());
+    EXPECT_EQ(0, report.rows[0].team);
+    EXPECT_EQ(FAMILY_SOLDIER, report.rows[0].family);
+    EXPECT_EQ(1, report.rows[1].team);
+    EXPECT_EQ(FAMILY_ORC, report.rows[1].family);
+    EXPECT_EQ(3, report.rows[1].count);
+    EXPECT_EQ(2, report.rows[2].team);
+    EXPECT_TRUE(report.rows[2].named);
+    EXPECT_EQ("Hilda", report.rows[2].name);
+
+    EXPECT_EQ((std::array<int, 4>{1, 3, 0, 0}),
+              og::ui::census_lineup_map_units(fx.world()))
+        << "the troops of level 1 are map units; a fighter is not";
+}

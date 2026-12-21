@@ -19,21 +19,28 @@
 #include <openglad/core/order.h>
 #include <openglad/core/pixdefs.h>
 #include <openglad/core/test_trace.h>
+#include <openglad/gameplay/game_server.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/input_state.h>
 #include <openglad/gameplay/lobby_server.h>
 #include <openglad/gameplay/lobby_state.h>
 #include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/net_transport_inprocess.h>
+#include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/replay.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/world_snapshot.h>
+#include <openglad/interface/cheat_handler.h>
 #include <openglad/interface/input.h>
 #include <openglad/interface/level_runtime_data.h>
+#include <openglad/interface/render/pal32.h>
 #include <openglad/interface/render/view.h>
 #include <openglad/interface/replay_runtime.h>
 #include <openglad/interface/screen.h>
+#include <openglad/interface/ui/level_picker.h>
+#include <openglad/interface/ui/picker_common.h>
 #include <openglad/platform/game_loop.h>
 #include <openglad/platform/game_session.h>
 #include <openglad/platform/local_transport_shadow.h>
@@ -46,9 +53,12 @@
 #include "test_live_game.h"
 #include "test_save_state_guard.h"
 
+#include <SDL3/SDL.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <list>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -107,6 +117,30 @@ bool save_holds_guy_named(const SaveData& save, const std::string& name)
             return true;
     }
     return false;
+}
+
+// Where the cheat and replay tests set the seat's hero in the level above:
+// open ground, away from its start marker, its foe and its stair.
+inline constexpr short kHeroAboveX = 288;
+inline constexpr short kHeroAboveY = 400;
+
+// Presses the cheat key and `key` on view 0's seat the way viewscreen::input
+// hands them to the cheat handler, with Switch Character pressed this frame
+// or not (Cheat+Switch is the team hop).
+void press_cheat(SDL_Keycode key, bool switch_pressed = false)
+{
+    screen& display = *og::runtime::current_session->myscreen_;
+    viewscreen* const view = display.viewob[0].get();
+    ASSERT_NE(nullptr, view);
+    walker* control = view->control;
+    ASSERT_NE(nullptr, control);
+    SDL_Event ev{};
+    ev.type = SDL_EVENT_KEY_DOWN;
+    ev.key.key = key;
+    PlayerInput pi;
+    pi.held[static_cast<int>(InputAction::Cheat)] = true;
+    pi.pressed[static_cast<int>(InputAction::SwitchChar)] = switch_pressed;
+    handle_cheat_keys(control, 0, ev, pi, &display);
 }
 
 // The draw settings these tests read: the floor glide and the small hit
@@ -256,6 +290,46 @@ protected:
     }
 
     static screen& scr() { return *og::runtime::current_session->myscreen_; }
+
+    // A local game of the mission (one seat), four frames in, whose seat's
+    // hero the authority has set in the level above; a frame later the
+    // display shows it there.
+    static void start_with_hero_above(GameLoopFrameState& st, screen*& server, walker*& hero)
+    {
+        write_company(scr());
+        glad_init();
+        ASSERT_TRUE(og::runtime::current_game_session != nullptr);
+        og::runtime::GameSession& session = *og::runtime::current_game_session;
+        ASSERT_TRUE(og::runtime::local_transport_active(session));
+        server = og::runtime::local_transport_shadow_testing_server_screen(session);
+        ASSERT_NE(nullptr, server);
+        GameWorld& authority = server->world();
+        ASSERT_EQ(4, og::mission::level_count(authority));
+        for (int i = 0; i < 4; ++i)
+            ASSERT_NO_FATAL_FAILURE(play_frame(st));
+        hero = seat_hero(authority, 0);
+        ASSERT_NE(nullptr, hero);
+        ASSERT_EQ(&authority, og::mission::level_of(*hero));
+        GameWorld& above = *og::mission::level_by_id(authority, kAbove);
+        {
+            ScopedServerWorldContext in_server(*server);
+            ASSERT_TRUE(og::mission::move_now(*hero, above, kHeroAboveX, kHeroAboveY));
+        }
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
+        ASSERT_EQ(&above, og::mission::level_of(*hero));
+        const viewscreen* const pane = scr().viewob[0].get();
+        ASSERT_NE(nullptr, pane->control);
+        ASSERT_EQ(hero->entity_id(), pane->control->entity_id());
+        ASSERT_EQ(og::mission::level_by_id(scr().world(), kAbove),
+                  og::mission::level_of(*pane->control))
+            << "the display shows the hero in the level above";
+    }
+
+    static void end_game()
+    {
+        scr().world().end = 0;
+        og::runtime::clear_local_transport_shadow(*og::runtime::current_game_session);
+    }
 };
 
 }  // namespace
@@ -790,6 +864,439 @@ TEST_F(SdlMission, the_display_follows_a_hero_down_the_hole_and_through_a_pad)
     EXPECT_FALSE(trace_contains("effects", "floor_glide start")) << "a pad cuts";
     EXPECT_EQ(0, pane->floor_glide_frames_left());
     EXPECT_EQ(0, pane->current_floor_) << "the fourth level is a stack of one";
+
+    scr().world().end = 0;
+    og::runtime::clear_local_transport_shadow(session);
+}
+
+// The level browser (SET LEVEL, the editor's Load and Save As) and the
+// PROGRESS report count the foes of every level of the mission a row starts,
+// and its Exits line lists the pads, in any of its levels, that lead out of
+// it: here one foe in each of the four levels, and the fourth level's pad out
+// to the level after the entry level. The pads between the mission's levels
+// are doors, not exits.
+// Break: getLevelStats walking the entry level's own lists (one foe, no exit).
+TEST_F(SdlMission, the_level_browser_counts_the_foes_and_lists_the_exits_of_every_level)
+{
+    LevelRuntimeData entry(kEntry, false, &sdl_level_data_hooks());
+    ASSERT_TRUE(entry.load());
+    ASSERT_EQ(4, og::mission::level_count(entry.world()));
+    int max_level = 0;
+    float average_level = 0.0f;
+    int foes = 0;
+    float difficulty = 0.0f;
+    std::list<int> exits;
+    getLevelStats(entry, &max_level, &average_level, &foes, &difficulty, exits);
+    EXPECT_EQ(4, foes) << "one foe in each level of the mission";
+    EXPECT_EQ(kFoeLevel, max_level);
+    EXPECT_FLOAT_EQ(static_cast<float>(kFoeLevel), average_level);
+    EXPECT_FLOAT_EQ(static_cast<float>(4 * 3 * kFoeLevel), difficulty)
+        << "three points a level for each foe of the mission";
+    EXPECT_EQ(std::list<int>({kNext}), exits)
+        << "the pad out of the mission, in its fourth level, and no door";
+}
+
+// Under the Mountain (westlands 6) keeps all 21 of its foes and both of its
+// ways out (to levels 8 and 9) in its two interior levels: the browser shows
+// what it showed before the level was a mission.
+// Break: getLevelStats walking the entry level's own lists (Enemies: 0, no
+// Exits line).
+TEST(SdlMissionScreens, the_level_browser_shows_the_foes_and_exits_of_under_the_mountain)
+{
+    og::test::ScopedCampaignMountState mount_restore;
+    ASSERT_EQ(CampaignPackageIoError::None, mount_campaign_package_with_error("westlands"));
+    LevelRuntimeData mission(6, false, &sdl_level_data_hooks());
+    ASSERT_TRUE(mission.load());
+    ASSERT_EQ(3, og::mission::level_count(mission.world()));
+    int max_level = 0;
+    float average_level = 0.0f;
+    int foes = 0;
+    float difficulty = 0.0f;
+    std::list<int> exits;
+    getLevelStats(mission, &max_level, &average_level, &foes, &difficulty, exits);
+    EXPECT_EQ(21, foes);
+    EXPECT_GT(max_level, 0);
+    EXPECT_GT(average_level, 0.0f);
+    EXPECT_GT(difficulty, 0.0f);
+    EXPECT_EQ(std::list<int>({8, 9}), exits);
+}
+
+// The scenario roster of Under the Mountain (VIEW SCENARIO and the camp's
+// report, in every client) lists the 21 foes and the generator its two
+// interior levels hold, as it listed them before the level was a mission.
+// Break: the roster's row scan walking the entry level's list only (no foe
+// row and no generator row).
+TEST(SdlMissionScreens, the_scenario_roster_lists_the_foes_of_under_the_mountain)
+{
+    og::test::ScopedCampaignMountState mount_restore;
+    ASSERT_EQ(CampaignPackageIoError::None, mount_campaign_package_with_error("westlands"));
+    LevelRuntimeData mission(6, false, &sdl_level_data_hooks());
+    ASSERT_TRUE(mission.load());
+    ASSERT_EQ(3, og::mission::level_count(mission.world()));
+    SaveData save;
+    const og::ui::ScenarioRosterReport report = og::ui::build_scenario_roster_report(
+        nullptr, og::ui::StagePreviewStatus::None, save, &mission.world());
+    int foes = 0;
+    int generators = 0;
+    for (const og::ui::ScenarioRosterRow& row : report.rows)
+    {
+        if (row.is_generator)
+            generators += row.count;
+        else if (row.team != 0)
+            foes += row.count;
+    }
+    EXPECT_EQ(21, foes);
+    EXPECT_EQ(1, generators);
+}
+
+// Cheat+T on a hero in the level above changes its shape in that level: its
+// body stays filed in that level's collision map and the entry level's map
+// never holds it, before the next tick or after.
+// Break: the shape change run with the entry level as "the world" (the
+// entry level's map files the hero at its spot in the level above).
+TEST_F(SdlMission, the_shape_change_cheat_keeps_a_hero_in_the_level_it_stands_in)
+{
+    GameLoopFrameState st;
+    screen* server = nullptr;
+    walker* hero = nullptr;
+    ASSERT_NO_FATAL_FAILURE(start_with_hero_above(st, server, hero));
+    GameWorld& authority = server->world();
+    GameWorld& above = *og::mission::level_by_id(authority, kAbove);
+    ASSERT_EQ(0u, authority.myobmap->walker_to_pos.count(hero));
+    ASSERT_EQ(1u, above.myobmap->walker_to_pos.count(hero));
+    ASSERT_EQ(FAMILY_SOLDIER, static_cast<int>(hero->family()));
+
+    press_cheat(SDLK_T);
+    EXPECT_EQ((FAMILY_SOLDIER + 1) % NUM_FAMILIES, static_cast<int>(hero->family()));
+    EXPECT_EQ(&above, og::mission::level_of(*hero));
+    EXPECT_EQ(0u, authority.myobmap->walker_to_pos.count(hero))
+        << "the entry level's collision map never files a hero of another level";
+    EXPECT_EQ(1u, above.myobmap->walker_to_pos.count(hero));
+
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    EXPECT_EQ(0u, authority.myobmap->walker_to_pos.count(hero));
+    EXPECT_EQ(1u, above.myobmap->walker_to_pos.count(hero));
+    end_game();
+}
+
+// Cheat+F12 with the hero in the level above kills the foes of every level of
+// the mission. The hero strikes the foe of its own level (a kill on its
+// record); a foe of another level just dies.
+// Breaks: the kill loop walking the entry level's list (the foes of the other
+// three levels live); the hero striking every foe (four kills on its record).
+TEST_F(SdlMission, the_kill_cheat_kills_the_foes_of_every_level_of_the_mission)
+{
+    GameLoopFrameState st;
+    screen* server = nullptr;
+    walker* hero = nullptr;
+    ASSERT_NO_FATAL_FAILURE(start_with_hero_above(st, server, hero));
+    GameWorld& authority = server->world();
+    std::vector<std::uint32_t> foes;
+    for (int index = 0; index < og::mission::level_count(authority); ++index)
+    {
+        const walker* const foe = foe_in(*og::mission::level_at(authority, index));
+        ASSERT_NE(nullptr, foe) << "level " << index;
+        ASSERT_FALSE(foe->dead());
+        foes.push_back(foe->entity_id());
+    }
+    ASSERT_NE(nullptr, hero->myguy);
+    const int kills_before = hero->myguy->kills;
+
+    press_cheat(SDLK_F12);
+    for (const std::uint32_t id : foes)
+    {
+        const walker* const foe = og::mission::find_by_id(authority, id);
+        ASSERT_NE(nullptr, foe);
+        EXPECT_NE(0, static_cast<int>(foe->death_called())) << "foe " << id << " dies";
+        EXPECT_LE(foe->stats()->hitpoints(), 0.0f) << "foe " << id;
+    }
+    EXPECT_EQ(kills_before + 1, static_cast<int>(hero->myguy->kills))
+        << "the hero strikes the foe of its own level only";
+    EXPECT_FALSE(hero->dead());
+
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    for (const std::uint32_t id : foes)
+    {
+        const walker* const foe = og::mission::find_by_id(authority, id);
+        EXPECT_TRUE(foe == nullptr || foe->dead()) << "foe " << id << " stays dead";
+    }
+    end_game();
+}
+
+// Cheat+F12 with the hero in the level above kills the foes of the other
+// levels whose death leaves no stain (a skeleton, a ghost, a giant skeleton):
+// each is dead at once, no level holds a foe any more, and after the next
+// tick the mission waits for its way out.
+// Break: a foe of another level given its death effects without being marked
+// dead (the three stay alive, the mission counts three foes and is not
+// cleared).
+TEST_F(SdlMission, the_kill_cheat_kills_a_foe_that_leaves_no_stain_in_another_level)
+{
+    GameLoopFrameState st;
+    screen* server = nullptr;
+    walker* hero = nullptr;
+    ASSERT_NO_FATAL_FAILURE(start_with_hero_above(st, server, hero));
+    GameWorld& authority = server->world();
+    const std::vector<std::pair<int, int>> stainless = {
+        {kEntry, FAMILY_SKELETON}, {kBelow, FAMILY_GHOST}, {kFar, FAMILY_GIANT_SKELETON}};
+    std::vector<walker*> foes;
+    for (const auto& [id, family] : stainless)
+    {
+        GameWorld& level = *og::mission::level_by_id(authority, id);
+        walker* const foe = foe_in(level);
+        ASSERT_NE(nullptr, foe) << "level " << id;
+        {
+            ScopedServerWorldContext in_server(*server);
+            MissionLevelScope in_level(level);
+            foe->transform_to(Order::Living, family);
+        }
+        ASSERT_EQ(family, static_cast<int>(foe->family()));
+        ASSERT_EQ(1, static_cast<int>(foe->team_num()));
+        foes.push_back(foe);
+    }
+    ASSERT_EQ(4, authority.remaining_foes(hero)) << "one foe in each level";
+
+    press_cheat(SDLK_F12);
+    for (const walker* const foe : foes)
+        EXPECT_TRUE(foe->dead()) << "family " << static_cast<int>(foe->family());
+    EXPECT_EQ(0, authority.remaining_foes(hero)) << "no level holds a foe";
+
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    EXPECT_EQ(1, authority.level_done) << "the mission waits for its way out";
+    end_game();
+}
+
+// Cheat+F2 with the hero in the level above makes the shield in that level,
+// owned by the hero, and it is still there guarding him a tick later.
+// Break: the shield made in the entry level (no owner there; it dies on its
+// first turn).
+TEST_F(SdlMission, the_shield_cheat_guards_a_hero_in_the_level_above)
+{
+    GameLoopFrameState st;
+    screen* server = nullptr;
+    walker* hero = nullptr;
+    ASSERT_NO_FATAL_FAILURE(start_with_hero_above(st, server, hero));
+    GameWorld& authority = server->world();
+    GameWorld& above = *og::mission::level_by_id(authority, kAbove);
+    const auto shield_in = [](const GameWorld& level) -> walker* {
+        for (const auto& uptr : level.oblist)
+        {
+            if (uptr->family() == FAMILY_MAGIC_SHIELD && uptr->query_order() == Order::FX)
+                return uptr.get();
+        }
+        return nullptr;
+    };
+    ASSERT_EQ(nullptr, shield_in(authority));
+    ASSERT_EQ(nullptr, shield_in(above));
+
+    press_cheat(SDLK_F2);
+    EXPECT_EQ(nullptr, shield_in(authority)) << "no shield in the entry level";
+    walker* const shield = shield_in(above);
+    ASSERT_NE(nullptr, shield) << "the shield is made in the hero's level";
+    EXPECT_EQ(hero, shield->owner());
+    const std::uint32_t shield_id = shield->entity_id();
+
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    const walker* const kept = og::mission::find_by_id(authority, shield_id);
+    ASSERT_NE(nullptr, kept) << "the shield outlasts the tick";
+    EXPECT_FALSE(kept->dead());
+    EXPECT_EQ(hero, kept->owner());
+    end_game();
+}
+
+// Cheat+Switch with the hero in the level above takes the next team's body
+// in that level first: the foe of the level above, not the entry level's.
+// The team it lands on is the mission's, on the entry level and in the save.
+// Break: the hop scanning the entry level first (it takes the entry level's
+// foe).
+TEST_F(SdlMission, the_team_hop_cheat_takes_a_body_in_the_heros_own_level_first)
+{
+    const short saved_save_team = scr().save_data.my_team;
+    GameLoopFrameState st;
+    screen* server = nullptr;
+    walker* hero = nullptr;
+    ASSERT_NO_FATAL_FAILURE(start_with_hero_above(st, server, hero));
+    GameWorld& authority = server->world();
+    walker* const target = foe_in(*og::mission::level_by_id(authority, kAbove));
+    ASSERT_NE(nullptr, target);
+    ASSERT_NE(foe_in(authority), target);
+    og::sim::GameServer* const game_server =
+        og::runtime::local_transport_shadow_testing_server(*og::runtime::current_game_session);
+    ASSERT_NE(nullptr, game_server);
+
+    // A frame with Switch released first frees the hop's debounce.
+    press_cheat(SDLK_UNKNOWN, false);
+    press_cheat(SDLK_UNKNOWN, true);
+    EXPECT_EQ(target, game_server->player_control(0));
+    EXPECT_EQ(0, static_cast<int>(target->user()));
+    EXPECT_EQ(-1, static_cast<int>(hero->user()));
+    EXPECT_EQ(1, server->save_data.my_team);
+    EXPECT_EQ(1, authority.my_team);
+
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    EXPECT_EQ(1, authority.my_team) << "the team stays the mission's after the tick";
+    ASSERT_NE(nullptr, scr().viewob[0]->control);
+    EXPECT_EQ(target->entity_id(), scr().viewob[0]->control->entity_id())
+        << "view 0 follows the seat to the new body";
+
+    press_cheat(SDLK_UNKNOWN, false);
+    end_game();
+    scr().save_data.my_team = saved_save_team;
+    scr().world().my_team = saved_save_team;
+}
+
+// Cheat+F1 with the hero in the level above still freezes the mission: the
+// freeze is the mission's state, held by the entry level.
+// Break: running the whole cheat as the hero's level (the scope hands the
+// state back over the entry level's and the freeze is lost).
+TEST_F(SdlMission, the_freeze_cheat_freezes_the_mission_with_the_hero_in_the_level_above)
+{
+    GameLoopFrameState st;
+    screen* server = nullptr;
+    walker* hero = nullptr;
+    ASSERT_NO_FATAL_FAILURE(start_with_hero_above(st, server, hero));
+    GameWorld& authority = server->world();
+    ASSERT_EQ(0, authority.enemy_freeze);
+
+    press_cheat(SDLK_F1);
+    EXPECT_EQ(50, authority.enemy_freeze);
+    EXPECT_EQ(1, static_cast<int>(authority.current_palette_id));
+
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    EXPECT_EQ(49, authority.enemy_freeze) << "the mission's freeze counts down";
+    EXPECT_EQ(49, scr().world().enemy_freeze) << "and the display shows it";
+    end_game();
+    scr().world().current_palette_id = 0;
+    set_palette(scr().ourpalette);
+}
+
+// A replay whose opening state holds the seat's hero in the level above binds
+// the seat to that hero, though an unseated teammate stands in the entry
+// level: one walker carries the seat, and the view follows it.
+// Break: the bound-hero search reading the entry level only (the teammate
+// is given the seat too).
+TEST_F(SdlMission, a_replay_binds_the_seat_to_its_recorded_hero_in_the_level_above)
+{
+    write_company(scr());
+    ASSERT_EQ(LoadSavedGameError::None, load_saved_game_with_error(nullptr, &scr()));
+    GameWorld& root = scr().world();
+    walker* const hero = seat_hero(root, 0);
+    ASSERT_NE(nullptr, hero);
+    ASSERT_EQ(&root, og::mission::level_of(*hero));
+    const auto unseated_teammate = [](const GameWorld& level) {
+        for (const auto& uptr : level.oblist)
+        {
+            if (!uptr->dead() && uptr->query_order() == Order::Living && uptr->team_num() == 0 &&
+                uptr->user() == -1)
+                return true;
+        }
+        return false;
+    };
+    ASSERT_TRUE(unseated_teammate(root));
+    ASSERT_TRUE(og::mission::move_now(*hero, *og::mission::level_by_id(root, kAbove), kHeroAboveX,
+                                      kHeroAboveY));
+    ASSERT_TRUE(unseated_teammate(root)) << "a teammate the seat could take stays in the entry level";
+    const std::uint32_t hero_id = hero->entity_id();
+
+    og::runtime::begin_replay_recording(scr());
+    ASSERT_TRUE(og::runtime::current_session->replay_recorder_.has_value());
+    const std::vector<std::uint8_t> bytes =
+        og::runtime::current_session->replay_recorder_->serialize();
+    og::runtime::current_session->replay_recorder_.reset();
+    og::sim::ReplayPlayer player;
+    og::sim::ReplayIoError io_error = og::sim::ReplayIoError::None;
+    ASSERT_TRUE(player.load_bytes(bytes, &io_error));
+
+    ASSERT_TRUE(og::runtime::initialize_replay_screen(scr(), player));
+    og::runtime::current_session->replay_playback_active_ = false;
+    GameWorld& played = scr().world();
+    const viewscreen* const pane = scr().viewob[0].get();
+    ASSERT_NE(nullptr, pane->control);
+    EXPECT_EQ(hero_id, pane->control->entity_id());
+    EXPECT_EQ(og::mission::level_by_id(played, kAbove), og::mission::level_of(*pane->control));
+    int seated = 0;
+    og::mission::for_each_object(played, [&seated](walker& w) {
+        if (!w.dead() && w.query_order() == Order::Living && w.user() == 0)
+            ++seated;
+    });
+    EXPECT_EQ(1, seated) << "one walker carries the seat";
+}
+
+// A replay recorded against a mission whose files have since lost a level does
+// not start: its opening state does not fit the levels loaded now. With the
+// files as they were, the same recording starts.
+// Break: initialize_replay_screen ignoring apply_snapshot's refusal (the
+// playback starts from the fresh load).
+TEST_F(SdlMission, a_replay_of_a_mission_that_has_since_lost_a_level_does_not_start)
+{
+    write_company(scr());
+    ASSERT_EQ(LoadSavedGameError::None, load_saved_game_with_error(nullptr, &scr()));
+    ASSERT_EQ(4, og::mission::level_count(scr().world()));
+    og::runtime::begin_replay_recording(scr());
+    ASSERT_TRUE(og::runtime::current_session->replay_recorder_.has_value());
+    const std::vector<std::uint8_t> bytes =
+        og::runtime::current_session->replay_recorder_->serialize();
+    og::runtime::current_session->replay_recorder_.reset();
+    og::sim::ReplayPlayer player;
+    og::sim::ReplayIoError io_error = og::sim::ReplayIoError::None;
+    ASSERT_TRUE(player.load_bytes(bytes, &io_error));
+
+    // The entry level and the level above are no longer joined: the mission
+    // is three levels now.
+    std::vector<PlayLevel> specs = play_levels();
+    ASSERT_EQ(kEntry, specs[0].id);
+    ASSERT_EQ(kAbove, specs[2].id);
+    specs[0].above = {};
+    specs[2].below = {};
+    ASSERT_TRUE(write_play_level(specs[0]));
+    ASSERT_TRUE(write_play_level(specs[2]));
+    EXPECT_FALSE(og::runtime::initialize_replay_screen(scr(), player));
+    EXPECT_FALSE(og::runtime::current_session->replay_playback_active_);
+    EXPECT_EQ(3, og::mission::level_count(scr().world()));
+
+    ASSERT_TRUE(write_play_mission());
+    EXPECT_TRUE(og::runtime::initialize_replay_screen(scr(), player));
+    EXPECT_TRUE(og::runtime::current_session->replay_playback_active_);
+    og::runtime::current_session->replay_playback_active_ = false;
+}
+
+// The local game's authority loads the mission from the files and is seeded
+// with the display's keyframe. When that keyframe does not fit the mission it
+// loaded (here the display's mission has lost its fourth level), no shadow is
+// installed, by the local install or the hosted one, as when the load fails.
+// Breaks: either install ignoring apply_snapshot's refusal (a shadow runs the
+// authority's own load).
+TEST_F(SdlMission, no_local_game_runs_when_the_displays_keyframe_does_not_fit_the_loaded_mission)
+{
+    write_company(scr());
+    glad_init();
+    ASSERT_TRUE(og::runtime::current_game_session != nullptr);
+    og::runtime::GameSession& session = *og::runtime::current_game_session;
+    ASSERT_TRUE(og::runtime::local_transport_active(session)) << "the mission as loaded runs";
+
+    GameWorld& display = scr().world();
+    GameWorld* const far = og::mission::level_by_id(display, kFar);
+    ASSERT_NE(nullptr, far);
+    std::unique_ptr<GameWorld> gone = display.mission()->remove_level(*far);
+    ASSERT_NE(nullptr, gone);
+    ASSERT_EQ(3, og::mission::level_count(display));
+
+    trace_clear();
+    og::runtime::reset_local_transport_shadow(session, scr());
+    EXPECT_FALSE(og::runtime::local_transport_active(session));
+    EXPECT_TRUE(trace_contains("transport_shadow", "display seed refused"));
+
+    trace_clear();
+    auto server_transport = og::sim::InProcessTransport::create_server();
+    auto host_client = server_transport->create_client_transport();
+    const std::vector<og::sim::LobbyPlayerBinding> bindings = {
+        og::sim::LobbyPlayerBinding{
+            .peer_id = host_client->local_peer_id(), .player_index = 0u, .team = 0},
+    };
+    og::runtime::reset_network_host_transport_shadow(session, scr(), server_transport, host_client,
+                                                     bindings, nullptr);
+    EXPECT_FALSE(og::runtime::local_transport_active(session));
+    EXPECT_TRUE(trace_contains("transport_shadow", "display seed refused"));
 
     scr().world().end = 0;
     og::runtime::clear_local_transport_shadow(session);

@@ -249,9 +249,12 @@ TEST(LevelEditorHelpers, failed_saves_report_and_keep_the_level_dirty)
 // The editor writes the mission it holds as a whole: Save writes every level
 // and a reload gives the same mission, a level taken out loses its files at
 // the next save (and not before), Save As copies the mission under fresh
-// numbers and leaves the source loadable, Save As onto an interior level's
-// number asks first, a dropped link is named, and the campaign check reads
-// exits out of interior levels.
+// numbers and leaves the source loadable, Save As refuses (asking nothing) an
+// interior level's number, a number of the mission it edits, a number of the
+// import band and, for a level joined to others, one above 32767, a lone
+// level of the band keeps its number and gets no level above it, Save refuses
+// with a message an entry level of the band that has other levels, a dropped
+// link is named, and the campaign check reads exits out of interior levels.
 TEST(LevelEditorHelpers, the_editor_saves_copies_and_checks_a_mission_as_a_whole)
 {
     ASSERT_EQ(0, level_editor_test_mission_save_flows())

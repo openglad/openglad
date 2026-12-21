@@ -713,6 +713,16 @@ bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
             err = LevelFileIoError::ParseFailed;
             return false;
         }
+        // Its entry level is linked to the level above or below it, and a
+        // link cannot hold a number above kMaxLinkedLevelNumber.
+        if (loaded_floor_count > 1 && world.id > kMaxLinkedLevelNumber)
+        {
+            Log("A level file of {} floors cannot be level {}: a level joined to other "
+                "levels needs a number of at most {}\n",
+                static_cast<int>(loaded_floor_count), world.id, kMaxLinkedLevelNumber);
+            err = LevelFileIoError::ParseFailed;
+            return false;
+        }
         if (loaded_floor_count > 1 && world.mission_root() != nullptr)
         {
             Log("A level file of {} floors cannot be a level of another mission\n",

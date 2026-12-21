@@ -1101,21 +1101,59 @@ int level_editor_test_mission_save_flows()
         check(pad_destination(source) == middle_id);
     }
 
-    // Save As onto an interior level's number asks first, as onto any level
-    // file: a "no" writes nothing.
+    // Save As onto an interior level's number is refused before any
+    // question: the copy would put an entry level in place of the inside of
+    // mission 5, which would not load any more. The "yes" queued for an
+    // overwrite question is never read, and nothing is written.
+    trace_clear();
     level_editor_testing_prompt_queue_push("1051");
-    picker_testing_yes_or_no_queue_push(false);
+    picker_testing_yes_or_no_queue_push(true);
     check(drive_level_picker(data.fileLevelSaveAsButton));
-    check(picker_testing_yes_or_no_queue_remaining() == 0);
+    check(trace_contains("popup",
+                         "Save As: Level 1051 is an interior level of a mission. "
+                         "Choose another number."));
+    check(picker_testing_yes_or_no_queue_remaining() == 1);
+    picker_testing_yes_or_no_queue_clear();
     check(data.level->world().id == 1);
     check(data.loadLevel(5));
     check(og::mission::level_count(data.level->world()) == 2);
+    check(og::mission::level_above(data.level->world()) != nullptr &&
+          og::mission::level_above(data.level->world())->id == 1051);
 
-    // A level numbered in the band of imported levels takes a real number
-    // before it is written, and the link to it follows.
     check(data.loadLevel(1));
     eds().current_level = 1;
     check(data.add_level_above());
+    // Save As refuses, before any question, a number of the mission being
+    // edited (here one of a level not written yet, which the copy would be
+    // written over before that level is saved), a number of the import band,
+    // and a number above 32767 for a level joined to others. Nothing is
+    // written and the mission stays as it is.
+    {
+        const int unwritten = data.edited_level().id;
+        check(unwritten == 1012 && !has_file(unwritten));
+        const std::vector<std::pair<std::string, std::string>> refusals = {
+            {"1012", "Save As: Level 1012 is a level of this mission. Choose another number."},
+            {"32000", "Save As: Level numbers 32000 to 32015 are kept for the levels of old "
+                      "files. Choose another number."},
+            {"40000", "Save As: A level joined to other levels needs a number from 1 to 32767. "
+                      "Choose another number."},
+        };
+        for (const auto& [typed, why] : refusals)
+        {
+            trace_clear();
+            level_editor_testing_prompt_queue_push(typed.c_str());
+            picker_testing_yes_or_no_queue_push(true);
+            check(drive_level_picker(data.fileLevelSaveAsButton));
+            check(trace_contains("popup", why.c_str()));
+            check(picker_testing_yes_or_no_queue_remaining() == 1);
+            picker_testing_yes_or_no_queue_clear();
+            check(data.level->world().id == 1);
+            check(og::mission::level_count(data.level->world()) == 3);
+        }
+        check(!has_file(unwritten) && !has_file(kImportedInteriorLevelFirst) && !has_file(40000));
+    }
+    // A level numbered in the band of imported levels takes a real number
+    // before it is written, and the link to it follows.
     {
         GameWorld& band = data.edited_level();
         GameWorld* under = og::mission::level_below(band);
@@ -1283,6 +1321,84 @@ int level_editor_test_mission_save_flows()
     check(has_file(8) && !has_file(interior_of_8));
     check(data.loadLevel(8));
     check(og::mission::level_count(data.level->world()) == 1);
+
+    // A lone level numbered in the import band is written under its own
+    // number: no link names it. It cannot have a level above it, whose link
+    // would name it; nor can a lone level numbered above 32767.
+    const int lone_band = kImportedInteriorLevelFirst + 1;
+    eds().levelchanged = 0;
+    open_file_level_menu();
+    click_button(data.fileLevelNewButton);
+    data.level->world().id = lone_band;
+    check(data.saveLevel());
+    check(data.level->world().id == lone_band);
+    check(has_file(lone_band));
+    trace_clear();
+    check(!data.add_level_above());
+    check(trace_contains("popup", std::format("Add Level: Level {} cannot have a level above it",
+                                              lone_band).c_str()));
+    check(og::mission::level_count(data.level->world()) == 1);
+    data.level->world().id = 40000;
+    trace_clear();
+    check(!data.add_level_above());
+    check(trace_contains("popup", "Add Level: Level 40000 cannot have a level above it"));
+    check(og::mission::level_count(data.level->world()) == 1);
+    eds().levelchanged = 0;
+
+    // A level taken out of a mission while numbered in the band (made in
+    // memory from an old file) never had a file: the save that forgets it
+    // leaves the file of that number, the lone level's, alone.
+    check(data.loadLevel(8));
+    check(data.add_level_above());
+    {
+        GameWorld& made = data.edited_level();
+        GameWorld* under = og::mission::level_below(made);
+        check(under != nullptr);
+        made.id = lone_band;
+        if (under != nullptr)
+            under->above_link.level_id = static_cast<short>(lone_band);
+    }
+    check(data.remove_top_level());
+    check(data.removed_levels.size() == 1 && data.removed_levels.front().first == lone_band);
+    check(data.saveLevel());
+    check(has_file(lone_band) && has_file(8));
+    check(data.loadLevel(lone_band));
+    check(og::mission::level_count(data.level->world()) == 1);
+    check(data.loadLevel(8));
+    check(og::mission::level_count(data.level->world()) == 1);
+
+    // An entry level numbered in the band that has other levels (an exit pad
+    // of it naming an interior level joins that level on the next load) is
+    // not saved under another number without a word: the save is refused,
+    // with a message, before anything is written, and the level keeps its
+    // number. Save As, as the message says, gives it one.
+    check(data.add_level_above());
+    {
+        GameWorld& root = data.level->world();
+        GameWorld* above = og::mission::level_above(root);
+        check(above != nullptr);
+        const int above_id = above != nullptr ? above->id : 0;
+        root.id = lone_band;
+        if (above != nullptr)
+            above->below_link.level_id = static_cast<short>(lone_band);
+        const std::vector<int> files_before = list_all_level_numbers();
+        trace_clear();
+        check(!data.saveLevel());
+        check(trace_contains("popup", std::format(
+            "Save Level: Level {} is joined to other levels, and numbers {} to {} are kept for "
+            "the levels of old files: give it another number with Save As.",
+            lone_band, kImportedInteriorLevelFirst, kImportedInteriorLevelLast).c_str()));
+        check(root.id == lone_band && og::mission::level_count(root) == 2);
+        check(list_all_level_numbers() == files_before);
+        check(!has_file(above_id));
+        check(data.saveLevelAs(9));
+        check(root.id == 9 && has_file(9));
+        check(data.loadLevel(9));
+        check(og::mission::level_count(data.level->world()) == 2);
+        delete_level(9);
+        check(!has_file(9) && has_file(lone_band) && has_file(8));
+    }
+    eds().levelchanged = 0;
 
     // delete_level takes the interior levels of its mission with it, but not
     // one another mission reaches: level 6's pad leads into 1051.

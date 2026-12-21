@@ -467,6 +467,38 @@ TEST_F(MissionImport, a_file_of_several_floors_numbered_from_the_import_band_doe
     EXPECT_EQ(2, og::mission::level_count(control.world()));
 }
 
+TEST_F(MissionImport, a_file_of_several_floors_numbered_above_32767_does_not_load)
+{
+    // Its entry level would be linked to its first interior level, and a link
+    // holds a number of at most 32767: the link back down would name another
+    // level.
+    ASSERT_TRUE(stage_two_floors());
+    ASSERT_TRUE(put("scen40000.fss", fixture("scen9661.fss")));
+    ASSERT_TRUE(put("scen32767.fss", fixture("scen9661.fss")));
+
+    for (const MissionLoadMode mode : {MissionLoadMode::Strict, MissionLoadMode::Lenient})
+    {
+        TestGameWorld tw(40000);
+        LevelFileMetadata metadata;
+        MissionLoadReport report;
+        EXPECT_FALSE(og::data::load_mission(40000, tw.world(), metadata, &report, mode));
+        EXPECT_EQ(MissionLoadError::LevelFile, report.error);
+        EXPECT_EQ(40000, report.level_id);
+        EXPECT_EQ(LevelFileIoError::ParseFailed, report.file_error);
+        EXPECT_EQ(nullptr, tw.world().mission()) << "no mission is left";
+        EXPECT_TRUE(tw.world().oblist.empty());
+    }
+
+    // The highest number a link holds loads as a mission whose interior level
+    // links back down to it.
+    TestGameWorld control(kMaxLinkedLevelNumber);
+    LevelFileMetadata metadata;
+    ASSERT_TRUE(og::data::load_mission(kMaxLinkedLevelNumber, control.world(), metadata));
+    ASSERT_EQ(2, og::mission::level_count(control.world()));
+    EXPECT_EQ(std::format("{}:0:0", kMaxLinkedLevelNumber),
+              text(og::mission::level_at(control.world(), 1)->below_link));
+}
+
 TEST_F(MissionImport, an_interior_level_drops_the_script_vm_its_floor_was_made_in)
 {
     // A floor's objects are made in a level of their own, numbered as the

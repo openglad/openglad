@@ -600,6 +600,17 @@ void log_shadow_load_failure(const std::string& slot)
     TRACE("transport_shadow", "load_saved_game failed slot=%s", slot.c_str());
 }
 
+// The display's keyframe did not fit the mission the authority loaded (its
+// levels differ in number, number or size): the authority would run its own
+// load, not the game on screen. No shadow is installed, as for a failed load.
+void log_shadow_seed_failure(const std::string& slot)
+{
+    LogError("transport_shadow: the display's keyframe does not fit the levels "
+             "loaded from '{}'; no transport shadow installed\n",
+             slot);
+    TRACE("transport_shadow", "display seed refused slot=%s", slot.c_str());
+}
+
 // Staged adoption (#218): the session settings the legacy display-seed
 // keyframe used to deliver into the authoritative world, now stamped
 // explicitly. The cfg sim cadence (glad_init's
@@ -2431,9 +2442,13 @@ void reset_local_transport_shadow(GameSession& session,
             server_screen->save_data.gameplay_fixes =
                 gameplay_screen.save_data.gameplay_fixes;
             prepare_server_session_for_gameplay(*runtime->server_session);
-            og::sim::apply_snapshot(
-                server_screen->world(),
-                og::sim::capture_keyframe_snapshot(gameplay_screen.world()));
+            if (!og::sim::apply_snapshot(
+                    server_screen->world(),
+                    og::sim::capture_keyframe_snapshot(gameplay_screen.world())))
+            {
+                log_shadow_seed_failure(load_slot);
+                return;
+            }
         }
         // §4.4 "policy off in every local session": the adopted/seeded world
         // replays whatever its source carried — after a networked
@@ -2791,9 +2806,13 @@ void reset_network_host_transport_shadow(
                 gameplay_screen.save_data.gameplay_fixes;
 
             prepare_server_session_for_gameplay(*runtime->server_session);
-            og::sim::apply_snapshot(
-                server_screen->world(),
-                og::sim::capture_keyframe_snapshot(gameplay_screen.world()));
+            if (!og::sim::apply_snapshot(
+                    server_screen->world(),
+                    og::sim::capture_keyframe_snapshot(gameplay_screen.world())))
+            {
+                log_shadow_seed_failure(load_slot);
+                return;
+            }
             // Authoritative roll (see reset_local_transport_shadow): after the
             // display-world seed snapshot, once per hosted round.
             // NOTE: current_session is the SERVER session inside this scope —
