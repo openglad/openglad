@@ -3306,6 +3306,7 @@ void walker::resolve_fall_landing()
 	//   number and plays SOUND_CLANG.
 	// tests: MissionExits.a_fall_that_would_round_to_nothing_still_costs_one_hitpoint
 	// tests: MissionExits.a_fall_of_two_levels_costs_fifteen_percent_in_the_level_it_lands_in
+	// tests: MissionExits.a_fall_of_three_or_four_levels_costs_fifteen_percent_a_level_past_the_first
 	// tests: MissionExits.a_fall_of_five_levels_is_capped_at_half
 	if (dmg < 1.0f)
 		dmg = 1.0f; // nonzero fall damage never rounds away to nothing
