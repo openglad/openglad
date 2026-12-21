@@ -18,6 +18,8 @@
 #include <openglad/interface/ui/picker_lobby_client.h>
 
 #include <atomic>
+#include <functional>
+#include <optional>
 
 // myscreen is now a macro defined in base.h (via game_session.h)
 
@@ -27,6 +29,7 @@ extern int g_picker_mainmenu_calls;
 extern int g_picker_max_mainmenu_calls;
 void picker_testing_yes_or_no_queue_clear();
 void picker_testing_yes_or_no_queue_push(bool value);
+void picker_testing_observe_next_game_frame(std::function<void()> observer);
 
 #ifdef TESTING
 extern std::atomic<bool> g_test_in_game;
@@ -48,6 +51,8 @@ constexpr int kGameAbortTimeoutMs = 20000;
 constexpr short kFairyFragileConstitution = -20;
 constexpr short kFairyFragileArmor = -100;
 constexpr int kFairyPollMs = 10;
+// How long one read of the fairy waits for the game to complete a frame.
+constexpr int kFairyFrameTimeoutMs = 5000;
 constexpr EscapeDoor kFairyEscapeDoors[] = {
     {"back", "back"},
     {"continue_game", "continue_game"},
@@ -176,6 +181,39 @@ static FairyLifeState query_hired_fairy_life_state()
     }
 
     return FairyLifeState::NotSpawned;
+}
+
+// One read of the hired fairy, handed from the game thread to the injector.
+// Shared-owned: a level that ends with the read armed can run it while the
+// injector disarms it, and neither may hold the other's stack frame.
+struct FairyReadHandoff {
+    FairyLifeState state = FairyLifeState::NotSpawned;
+    std::atomic<bool> done{false};
+};
+
+// The hired fairy's state, read on the GAME thread right after a completed
+// frame (picker_testing_observe_next_game_frame), while the sim is between
+// two ticks. Read from the injector thread, the walk over the object list
+// raced the game thread: it ticks that list, and clears it when the level
+// ends (the address checker caught a heap-use-after-free there). Empty when
+// the level ended, or no frame completed in time, before the read ran.
+static std::optional<FairyLifeState> read_hired_fairy_on_the_game_thread()
+{
+    auto handoff = std::make_shared<FairyReadHandoff>();
+    picker_testing_observe_next_game_frame([handoff] {
+        handoff->state = query_hired_fairy_life_state();
+        handoff->done.store(true, std::memory_order_release);
+    });
+    for (int waited_ms = 0; waited_ms < kFairyFrameTimeoutMs &&
+                            !handoff->done.load(std::memory_order_acquire) &&
+                            g_test_in_game.load(std::memory_order_acquire);
+         waited_ms += kFairyPollMs) {
+        SDL_Delay(kFairyPollMs);
+    }
+    picker_testing_observe_next_game_frame(nullptr);
+    if (!handoff->done.load(std::memory_order_acquire))
+        return std::nullopt;
+    return handoff->state;
 }
 
 static void unwind_picker_after_failure(FairyState* state)
@@ -387,7 +425,7 @@ static int fairy_injector(void* data)
         waited_ms = 0;
         while (g_test_in_game.load(std::memory_order_acquire) &&
                waited_ms < kFairyDeathTimeoutMs) {
-            if (query_hired_fairy_life_state() == FairyLifeState::Alive) {
+            if (read_hired_fairy_on_the_game_thread() == FairyLifeState::Alive) {
                 saw_fairy_alive = true;
                 break;
             }
@@ -402,7 +440,9 @@ static int fairy_injector(void* data)
         waited_ms = 0;
         while (g_test_in_game.load(std::memory_order_acquire) &&
                waited_ms < kFairyDeathTimeoutMs) {
-            if (query_hired_fairy_life_state() != FairyLifeState::Alive) {
+            const std::optional<FairyLifeState> now =
+                read_hired_fairy_on_the_game_thread();
+            if (now.has_value() && *now != FairyLifeState::Alive) {
                 state->observed_natural_death = true;
                 break;
             }
