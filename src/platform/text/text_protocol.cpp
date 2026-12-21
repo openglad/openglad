@@ -566,12 +566,16 @@ static void run_ready_line_and_command_loop(LevelRuntimeData& level,
 {
     GameWorld& world = level.world();
 
-    // Output ready message
+    // Output ready message. num_entities counts the object list of every
+    // level of the mission, as state and census do.
+    std::size_t num_entities = 0;
+    for (const GameWorld* member : og::mission::levels(world))
+        num_entities += member->oblist.size();
     std::cout << "{\"status\":\"ready\""
               << ",\"level\":" << level_id
               << ",\"title\":";
     json_string(std::cout, level.world().title);
-    std::cout << ",\"num_entities\":" << level.world().oblist.size()
+    std::cout << ",\"num_entities\":" << num_entities
               << ",\"seed\":" << seed
               << "}\n";
     std::cout.flush();

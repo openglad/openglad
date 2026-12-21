@@ -9,7 +9,8 @@
 // docs/multi-level-design.md): a seat runs in the level its hero stands in
 // and looks for a body in every level; the team enters every level through
 // one start rule; respawns, the protected-character search, the foe count,
-// the roster fold and the win shares cover the whole mission.
+// the roster fold and the win shares cover the whole mission, and so do the
+// HUD's waiting foes and the foes the attract demo reads.
 
 #include "../test_game_world_fixture.h"
 
@@ -33,6 +34,7 @@
 #include <openglad/gameplay/team_start.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/interface/level_runtime_data.h>
+#include <openglad/platform/demo_foes.h>
 #include <openglad/resources/gloader.h>
 #include <openglad/resources/progression.h>
 #include <openglad/resources/save_data.h>
@@ -51,7 +53,8 @@ int get_num_foes(LevelRuntimeData& level, short viewer_team);
 short remaining_team_in(const GameWorld& world, char myteam);
 void pending_hostile_wave_counts(const GameWorld& world, walker* viewer,
                                  short& pending, short& pending_respawn,
-                                 std::uint32_t& next_wake_ticks);
+                                 std::uint32_t& next_wake_ticks,
+                                 bool& counts_down);
 
 namespace {
 
@@ -1000,10 +1003,135 @@ TEST_F(MissionTeam, the_foe_count_covers_every_level_of_the_mission)
     short pending = 0;
     short pending_respawn = 0;
     std::uint32_t next_wake = 0;
-    pending_hostile_wave_counts(root(), h, pending, pending_respawn, next_wake);
+    bool counts_down = true;
+    pending_hostile_wave_counts(root(), h, pending, pending_respawn, next_wake, counts_down);
     EXPECT_EQ(1, pending) << "the waiting foe inside";
     EXPECT_EQ(0, pending_respawn);
-    EXPECT_EQ(51u, next_wake);
+    EXPECT_FALSE(counts_down) << "nobody has entered its level: its clock does not run";
+    EXPECT_EQ(0u, next_wake);
+}
+
+// The HUD's WAVE line counts down only in levels that are awake. A foe waiting
+// in a level nobody of the players' side has entered stays among the waiting
+// foes, but that level's clock does not run, so it gives no countdown and
+// does not hide the one of the level being played; once someone walks in,
+// its wake counts down on its level's clock.
+// Break: pending_hostile_wave_counts folding the countdown over sleeping
+// levels too (the line stays at 151 ticks while the entry level's runs down).
+TEST_F(MissionTeam, the_wave_line_counts_down_only_in_levels_that_are_awake)
+{
+    GameWorld& inner = add_level(2);
+    walker* h = hero(root(), 0, 320, 320, 41);
+    const auto waiting = [this](GameWorld& level, short x, short y, std::uint16_t delay) {
+        walker* w = living(level, 1, x, y);
+        MissionLevelScope in_level(level);
+        w->set_dormant(true);
+        w->set_spawn_delay(delay);
+        return w;
+    };
+    waiting(root(), 480, 760, 600);
+    waiting(inner, 400, 400, 150);
+
+    struct Line
+    {
+        short pending = 0;
+        bool counts_down = false;
+        std::uint32_t ticks = 0;
+    };
+    const auto read = [&] {
+        Line line;
+        short pending_respawn = 0;
+        pending_hostile_wave_counts(root(), h, line.pending, pending_respawn, line.ticks,
+                                    line.counts_down);
+        EXPECT_EQ(0, pending_respawn);
+        return line;
+    };
+
+    Line line = read();
+    EXPECT_EQ(2, line.pending);
+    EXPECT_TRUE(line.counts_down);
+    EXPECT_EQ(601u, line.ticks) << "the entry level's foe; the one inside has no clock";
+
+    tick(100);
+    ASSERT_FALSE(mission().awake(1)) << "nobody has entered the inner level";
+    line = read();
+    EXPECT_EQ(2, line.pending) << "the foe inside still waits";
+    EXPECT_TRUE(line.counts_down);
+    EXPECT_EQ(501u, line.ticks) << "the line runs down with the entry level's clock";
+
+    // The hero walks in: the level wakes at the end of the tick and its clock
+    // starts with its first turn, on the next.
+    ASSERT_TRUE(og::mission::move_now(*h, inner, 320, 320));
+    tick();
+    ASSERT_TRUE(mission().awake(1));
+    line = read();
+    EXPECT_EQ(2, line.pending);
+    EXPECT_TRUE(line.counts_down);
+    EXPECT_EQ(151u, line.ticks) << "the foe inside, from the start of its level's clock";
+
+    tick(10);
+    line = read();
+    EXPECT_EQ(141u, line.ticks) << "and running down with it";
+}
+
+// --- The attract demo over a mission -------------------------------------------
+
+// The attract demo fields one hero per foe, at the foe's level, and counts the
+// foes of every level of the mission, asleep or awake: a mission whose entry
+// level is a quiet start room still gets a crew sized for the fight upstairs.
+// Break: og::demo::foe_levels reading only the entry level (no foe there, so
+// the demo fields no crew at all).
+TEST_F(MissionTeam, the_demo_sizes_its_crew_from_the_foes_of_every_level)
+{
+    GameWorld& inner = add_level(2);
+    hero(root(), 0, 320, 320, 41);
+    living(inner, 1, 400, 400)->stats()->set_level(3);
+    living(inner, 2, 460, 400)->stats()->set_level(5);
+    kill(living(inner, 1, 520, 400));
+    living(inner, 0, 580, 400);
+    ASSERT_FALSE(mission().awake(1)) << "the foes' level sleeps";
+
+    EXPECT_EQ((std::vector<int>{3, 5}), og::demo::foe_levels(root()))
+        << "the live foes of the sleeping level; no ally, no corpse";
+
+    living(root(), 1, 480, 760)->stats()->set_level(2);
+    EXPECT_EQ((std::vector<int>{2, 3, 5}), og::demo::foe_levels(root()))
+        << "the entry level's foes first, then the next level's";
+}
+
+// The demo's Boss camera follows a named foe before an unnamed one, then the
+// highest level, in any level of the mission. A foe in a level that sleeps
+// stands frozen until someone of the players' side walks in, so it is filmed
+// only when no awake level holds a foe.
+// Break: og::demo::boss reading only the entry level (the captain inside is
+// never filmed), or ranking a sleeping level's foes with the awake ones (the
+// camera films the frozen king while the fight runs elsewhere).
+TEST_F(MissionTeam, the_demo_films_the_boss_of_the_awake_levels_first)
+{
+    GameWorld& inner = add_level(2);
+    GameWorld& vault = add_level(3);
+    walker* grunt = living(root(), 1, 480, 760);
+    grunt->stats()->set_level(2);
+    walker* escort = living(inner, 1, 460, 400);
+    escort->stats()->set_level(6);
+    walker* captain = living(inner, 1, 400, 400);
+    captain->stats()->set_level(4);
+    captain->stats()->set_bit_flags(BIT_NAMED, 1);
+    walker* king = living(vault, 1, 400, 400);
+    king->stats()->set_level(9);
+    king->stats()->set_bit_flags(BIT_NAMED, 1);
+    mission().set_awake(1, true);
+    ASSERT_FALSE(mission().awake(2));
+
+    EXPECT_EQ(captain, og::demo::boss(root()))
+        << "the named foe of the awake levels, above a stronger escort";
+    kill(captain);
+    EXPECT_EQ(escort, og::demo::boss(root())) << "then the strongest awake foe";
+    kill(escort);
+    kill(grunt);
+    EXPECT_EQ(king, og::demo::boss(root())) << "no awake level holds a foe: the vault's";
+    kill(king);
+    EXPECT_EQ(nullptr, og::demo::boss(root()));
 }
 
 // --- The roster and the win shares ----------------------------------------------

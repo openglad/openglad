@@ -44,6 +44,7 @@
 #include <openglad/interface/render/effects.h>
 #include <openglad/interface/render/view.h>
 #include <openglad/interface/game_context.h>
+#include <openglad/platform/demo_foes.h>
 #include <openglad/platform/game_loop.h>
 #include <openglad/platform/game_session.h>
 #include <openglad/platform/local_transport_shadow.h>
@@ -273,20 +274,11 @@ static void apply_capture_focus(screen& s, const CaptureSettings& capture)
     // says which walker is its boss by giving him a name (BIT_NAMED), and a
     // higher-level anonymous escort should not steal the camera from him.
     // Falls back to the strongest unnamed hostile when nothing is named.
-    // Re-derived every frame so the camera hands off cleanly when one dies.
-    const auto boss_rank = [](const walker* w) {
-        return std::pair{w->stats()->query_bit_flags(BIT_NAMED) ? 1 : 0,
-                         static_cast<int>(w->stats()->level())};
-    };
-    walker* boss = nullptr;
-    for (auto& uptr : s.world().oblist) {
-        walker* w = uptr.get();
-        if (w == nullptr || w->dead() || w->order() != Order::Living ||
-            w->team_num() == 0)
-            continue;
-        if (boss == nullptr || boss_rank(w) > boss_rank(boss))
-            boss = w;
-    }
+    // Every level of the mission is searched, the awake ones first (a
+    // sleeping level stands frozen); the pane shows the level of the walker
+    // it follows. Re-derived every frame so the camera hands off cleanly when
+    // one dies.
+    walker* const boss = og::demo::boss(s.world());
     if (boss != nullptr) {
         view->control = boss;
         // §4.5 spectator follow: the watched walker is not user-tagged, so the
@@ -506,14 +498,10 @@ struct WorkerSync {
 // with the same size and roughly matching levels but randomized classes.
 static void spawn_random_player_team(screen* s, std::mt19937& rng, int forced_size)
 {
-    // Collect enemy levels
-    std::vector<int> enemy_levels;
-    for (auto& uptr : s->world().oblist) {
-        walker* w = uptr.get();
-        if (w && !w->dead() && w->order() == Order::Living && w->team_num() != 0) {
-            enemy_levels.push_back(static_cast<int>(w->stats()->level()));
-        }
-    }
+    // Collect enemy levels, from every level of the mission, asleep or awake.
+    // The team is still made in the entry level: from there it wakes the
+    // other levels and takes the ways to their foes.
+    std::vector<int> enemy_levels = og::demo::foe_levels(s->world());
 
     // OPENGLAD_DEMO_TEAM_SIZE pins the roster instead of matching the level's
     // living enemies one-for-one. Boss levels field a single high-level

@@ -7,6 +7,8 @@
 #include <openglad/interface/render/pal32.h>
 #include <openglad/interface/render/view.h>
 #include <openglad/interface/render/obmap_debug_draw.h>
+#include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/effect.h>
@@ -32,6 +34,7 @@
 #include <cstring>
 #include <filesystem>
 #include <list>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -3145,5 +3148,69 @@ TEST(MassCoverage, obmap_debug_draw_expands_bounding_boxes_all_directions) {
     ASSERT_EQ(32, grown.miny) << "the upward expansion must reach unhash(1)";
     ASSERT_EQ(192, grown.maxy) << "the downward expansion must reach unhash(1+5)";
 
+    reset_level_state();
+}
+
+// F12's overlay draws the collision map of the level pane 0 shows, at pane 0's
+// camera: on a lone level the level's own; with pane 0's character in another
+// level of a mission, that level's, and nothing of the entry level's; nothing
+// for a level that holds no map.
+// Break: obmap_debug_draw_shown_level drawing the session world's map (the
+// entry level's piles at the other level's camera).
+TEST(MassCoverage, obmap_debug_draw_shown_level_draws_the_level_pane_0_shows) {
+    reset_level_state();
+    screen* s = og::runtime::current_session->myscreen_;
+    synced_text(); // the obmap pass writes its pile counts through text_normal
+    ASSERT_NE(nullptr, s->viewob[0].get()) << "setup: view 0 must exist";
+    viewscreen& pane = *s->viewob[0];
+    ASSERT_EQ(0, pane.topx) << "setup: the camera must sit at the map origin";
+    ASSERT_EQ(0, pane.topy) << "setup: the camera must sit at the map origin";
+    GameWorld& world = s->world();
+    const int label_index = pal_readback_index(YELLOW);
+    walker* const saved_control = pane.control;
+
+    walker* home = add_sized_living(0, 200, 100);
+    ASSERT_NE(nullptr, home) << "setup: the entry level's walker must exist";
+    pane.control = home;
+    s->clearbuffer();
+    obmap_debug_draw_shown_level(s);
+    const IndexExtent lone = index_extent_on_canvas(label_index);
+    EXPECT_EQ(192, lone.minx) << "a lone level's own pile, at unhash(hash(200))";
+    EXPECT_EQ(224, lone.maxx);
+
+    auto made = std::make_unique<GameWorld>(1u);
+    made->clear();
+    made->create_new_grid();
+    made->id = 9990;
+    GameWorld* const inner = og::mission::make_root(world).add_level(std::move(made));
+    ASSERT_NE(nullptr, inner);
+    walker* visitor = nullptr;
+    {
+        og::mission::MissionLevelScope in_inner(*inner);
+        visitor = inner->add_ob(Order::Living, FAMILY_SOLDIER);
+        ASSERT_NE(nullptr, visitor);
+        visitor->set_team_num(0);
+        visitor->set_sizex(1);
+        visitor->set_sizey(1);
+        visitor->setxy(40, 40);
+    }
+    pane.control = visitor;
+    ASSERT_EQ(inner, &pane.shown_level(world)) << "setup: pane 0 shows the inner level";
+    s->clearbuffer();
+    obmap_debug_draw_shown_level(s);
+    const IndexExtent shown = index_extent_on_canvas(label_index);
+    EXPECT_EQ(128 + 8, shown.count) << "one pile box and its \"1\": the inner level's alone";
+    EXPECT_EQ(32, shown.minx) << "the inner level's pile, at unhash(hash(40))";
+    EXPECT_EQ(64, shown.maxx) << "nothing of the entry level's pile at 192";
+
+    std::unique_ptr<obmap> held = std::move(inner->myobmap);
+    s->clearbuffer();
+    obmap_debug_draw_shown_level(s);
+    EXPECT_EQ(0, nonblack_on_canvas()) << "a level with no map draws nothing";
+    inner->myobmap = std::move(held);
+
+    pane.control = saved_control;
+    GameWorld lone_world(0);
+    og::mission::carry_mission(lone_world, world);
     reset_level_state();
 }

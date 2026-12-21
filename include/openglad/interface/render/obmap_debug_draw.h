@@ -14,3 +14,8 @@ class screen;
 // Draws grid cells and walker bounding boxes. Extracted from obmap::draw()
 // so the entities module has no rendering dependency.
 void obmap_debug_draw(obmap& map, screen* scr);
+
+// The overlay F12 shows in the game: the collision map of the level pane 0
+// shows (the level that holds its character, in a mission of several levels),
+// at pane 0's camera. Draws nothing when that level has no map.
+void obmap_debug_draw_shown_level(screen* scr);

@@ -89,13 +89,22 @@ short remaining_team(screen* s, char myteam);
 // belong in the (+x) display and the countdown but NOT in the
 // awake = total - pending subtraction. The queue is snapshot-synced, so
 // mirrors read it the same way.
+//
+// counts_down says whether next_wake_ticks is a countdown at all (0 already
+// means "wakes now"). A level that sleeps runs no clock until someone of the
+// players' side walks in, so its waiting foes are pending but give no
+// countdown; with nothing else pending there is none, and the HUD leaves its
+// WAVE row out. A level's awake flag rides the snapshot, so a mirror reads
+// it too; a lone world is always awake.
 void pending_hostile_wave_counts(const GameWorld& world, walker* viewer,
                                  short& pending, short& pending_respawn,
-                                 std::uint32_t& next_wake_ticks)
+                                 std::uint32_t& next_wake_ticks,
+                                 bool& counts_down)
 {
     pending = 0;
     pending_respawn = 0;
     next_wake_ticks = 0;
+    counts_down = false;
     if (viewer == nullptr)
         return;
 
@@ -109,9 +118,11 @@ void pending_hostile_wave_counts(const GameWorld& world, walker* viewer,
         }
     };
     // Every level of a mission (the foe count it is subtracted from counts
-    // them all); a delayed spawn wakes by its own level's tick count.
+    // them all); a delayed spawn wakes by its own level's tick count, which
+    // runs only while that level is awake.
     for (const GameWorld* level : og::mission::levels(world))
     {
+        const bool clock_runs = og::mission::is_awake(*level);
         const std::uint32_t now = level->level_tick_count();
         for (const auto& uptr : level->oblist)
         {
@@ -121,6 +132,8 @@ void pending_hostile_wave_counts(const GameWorld& world, walker* viewer,
                 continue;
 
             pending = static_cast<short>(pending + 1);
+            if (!clock_runs)
+                continue;
             const std::uint32_t wake_tick =
                 static_cast<std::uint32_t>(w->spawn_delay()) + 1u;
             fold_min(wake_tick > now ? wake_tick - now : 0u);
@@ -142,6 +155,7 @@ void pending_hostile_wave_counts(const GameWorld& world, walker* viewer,
         }
     }
     next_wake_ticks = min_ticks;
+    counts_down = have_min;
 }
 
 short score_panel(screen* s, short do_it);
@@ -1313,6 +1327,7 @@ short new_score_panel(screen* s, short /*do_it*/)
         // classic rm-57 edge stands in for the mode row) whenever this
         // viewport draws no counter box at all.
         std::optional<og::hud_counter_box::Layout> counter_box;
+        bool counter_show_pending = false;
         bool counter_show_wave = false;
         bool counter_show_floor = false;
         int counter_awake_foes = 0;
@@ -1348,14 +1363,19 @@ short new_score_panel(screen* s, short /*do_it*/)
             short pending_foes = 0;
             short pending_respawn_foes = 0;
             std::uint32_t next_wake_ticks = 0;
+            bool wave_counts_down = false;
             pending_hostile_wave_counts(
                 s->world_, control, pending_foes, pending_respawn_foes,
-                next_wake_ticks);
+                next_wake_ticks, wave_counts_down);
             counter_awake_foes = std::max(
                 0, static_cast<int>(tempfoes) - static_cast<int>(pending_foes));
             counter_wave_foes = static_cast<int>(pending_foes) +
                 static_cast<int>(pending_respawn_foes);
-            counter_show_wave = counter_wave_foes > 0;
+            // Foes waiting in a level nobody of the players' side has
+            // entered stay in the "+k"; the WAVE row shows only a countdown
+            // that runs, so it is left out when they are all that waits.
+            counter_show_pending = counter_wave_foes > 0;
+            counter_show_wave = wave_counts_down;
             counter_wave_seconds = static_cast<std::uint32_t>(
                 og::sim::timer_seconds(static_cast<int>(next_wake_ticks)));
 
@@ -1373,7 +1393,7 @@ short new_score_panel(screen* s, short /*do_it*/)
             rows[0] = og::hud_counter_box::split_row(
                 std::format("TEAM: {}", tempallies));
             rows[1] = og::hud_counter_box::split_row(
-                counter_show_wave
+                counter_show_pending
                     ? std::format("FOES: {}+{}", counter_awake_foes,
                                   counter_wave_foes)
                     : std::format("FOES: {}", tempfoes));
@@ -1798,6 +1818,9 @@ short new_score_panel(screen* s, short /*do_it*/)
                                 counter_box->text[1].c_str(),
                                 static_cast<unsigned char>(text_color),
                                 static_cast<short>(1));
+                if (counter_show_pending)
+                    TRACE("hud", "pending_foes awake=%d pending=%d",
+                          counter_awake_foes, counter_wave_foes);
 
                 if (counter_show_wave)
                 {

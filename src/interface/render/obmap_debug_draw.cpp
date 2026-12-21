@@ -10,6 +10,7 @@
 // out of the entity layer.
 
 #include <openglad/interface/render/obmap_debug_draw.h>
+#include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/interface/screen.h>
@@ -87,4 +88,11 @@ void obmap_debug_draw(obmap& map, screen* scr)
             scr->draw_box(x, y, x + bw, y + bh, w->query_team_color(), false);
         }
     }
+}
+
+void obmap_debug_draw_shown_level(screen* scr)
+{
+    obmap* const map = scr->viewob[0]->shown_level(scr->world()).myobmap.get();
+    if (map != nullptr)
+        obmap_debug_draw(*map, scr);
 }
