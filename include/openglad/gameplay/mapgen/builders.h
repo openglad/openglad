@@ -120,9 +120,9 @@ void place_exit(GameWorld& w, int tx, int ty, int destination);
 // and keeps one tile of clearance around every entity (and never covers a
 // Z-stair or mines a fall landing). Boulders are DECOR over the existing
 // biome ground (base-tile boulders only over AIR, sealing upper-storey
-// holes); jagged litter stays a BASE tile.
-void scatter_boulders(GameWorld& w, std::uint32_t seed, int tx0, int ty0,
-                      int tx1, int ty1, int modulus);
+// holes); jagged litter stays a BASE tile. Boulders are scattered in a storey
+// of a draft only (scatter_boulders below): every generator that scatters
+// them builds its levels in a draft.
 void scatter_litter(GameWorld& w, std::uint32_t seed, int tx0, int ty0,
                     int tx1, int ty1, int modulus);
 // Ambience-decor scatter: NON-BLOCKING set dressing — pebbles, bones,

@@ -458,20 +458,30 @@ TEST(MapgenPlacement, hold_post_is_explicit_and_never_inferred_from_team)
 
 TEST(MapgenScatters, invalid_bounds_modulus_zero_and_litter_decor_replacement)
 {
+    // Boulders are scattered in a storey of a draft, the only form there is.
+    {
+        GameWorld services(16u);
+        wire_entity_services(services);
+        StackDraft d(services);
+        init_world(d, 1, 3, 3);
+        ASSERT_TRUE(paint_decor(d, 0, 0, 0, DECOR_BONES));
+
+        const std::vector<unsigned char> original_grid = grid_bytes(d.storey(0));
+        scatter_boulders(d, 101u, 0, 0, 0, 2, 2, 0);
+        EXPECT_EQ(original_grid, grid_bytes(d.storey(0)))
+            << "a disabled boulder scatter must not mutate base terrain";
+        EXPECT_EQ(DECOR_BONES, d.storey(0).decor.data[0]);
+
+        scatter_boulders(d, 101u, 0, -1, -1, -1, -1, 1);
+        EXPECT_EQ(original_grid, grid_bytes(d.storey(0)))
+            << "an entirely out-of-bounds boulder scatter must be inert";
+        EXPECT_EQ(DECOR_BONES, d.storey(0).decor.data[0]);
+    }
+
     GameWorld w(16u);
     init_world(w, 3, 3);
     ASSERT_TRUE(paint_decor(w, 0, 0, DECOR_BONES));
-
     const std::vector<unsigned char> original_grid = grid_bytes(w);
-    scatter_boulders(w, 101u, 0, 0, 2, 2, 0);
-    EXPECT_EQ(original_grid, grid_bytes(w))
-        << "a disabled boulder scatter must not mutate base terrain";
-    EXPECT_EQ(DECOR_BONES, w.decor.data[0]);
-
-    scatter_boulders(w, 101u, -1, -1, -1, -1, 1);
-    EXPECT_EQ(original_grid, grid_bytes(w))
-        << "an entirely out-of-bounds boulder scatter must be inert";
-    EXPECT_EQ(DECOR_BONES, w.decor.data[0]);
 
     ASSERT_TRUE(scatter_decor(w, 101u, -1, -1, -1, -1, 1,
                               DECOR_PEBBLES, {ScatterGround::Grass}));

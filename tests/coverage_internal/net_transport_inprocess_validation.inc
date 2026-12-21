@@ -1,7 +1,7 @@
 // Included by net_transport_inprocess.cpp inside namespace og::sim and only
 // for TESTING builds. Keeping the deliberate mismatch orchestration under
 // tests/ prevents it from being counted as production-source coverage.
-std::array<std::string, 16>
+std::array<std::string, 17>
 inprocess_transport_validation_diagnostics_for_testing()
 {
     const auto render_failure = []<typename T>(std::string_view field,
@@ -104,6 +104,11 @@ inprocess_transport_validation_diagnostics_for_testing()
     const std::string event_text = render_detected_failure(
         "event probe", find_first_event_batch_difference(batch,
                                                            different_batch));
+    different_batch = batch;
+    different_batch.events[0].level = 3;
+    const std::string event_level = render_detected_failure(
+        "event probe", find_first_event_batch_difference(batch,
+                                                           different_batch));
 
     return {
         render_failure("event.kind", EventKind::Notification,
@@ -124,6 +129,7 @@ inprocess_transport_validation_diagnostics_for_testing()
         event_a,
         event_b,
         event_text,
+        event_level,
     };
 }
 

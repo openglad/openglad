@@ -714,12 +714,6 @@ bool scatter_decor_on(const Plane& plane, std::uint32_t seed, int tx0,
 
 } // namespace
 
-void scatter_boulders(GameWorld& w, std::uint32_t seed, int tx0, int ty0,
-                      int tx1, int ty1, int modulus)
-{
-    scatter_boulders_in(LoneStack{w}, seed, 0, tx0, ty0, tx1, ty1, modulus);
-}
-
 void scatter_litter(GameWorld& w, std::uint32_t seed, int tx0, int ty0,
                     int tx1, int ty1, int modulus)
 {
