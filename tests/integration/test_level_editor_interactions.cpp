@@ -2089,7 +2089,7 @@ struct EditorDecorSample
     int base_genre = -1;
 };
 
-// Decor mode (B in Terrain mode) paints the current floor's decor plane
+// Decor mode (B in Terrain mode) paints the edited level's decor plane
 // under the held button and dirties the level; the base grid under the
 // stroke is left alone. The brush is the editor's default, DECOR_TORCH1.
 int editor_decor_brush_injector(void* opaque)
@@ -2121,7 +2121,7 @@ int editor_decor_brush_injector(void* opaque)
         if (ok && level != nullptr)
         {
             GameWorld& world = level->world();
-            const PixieData& plane = world.decor_for_floor(0);
+            const PixieData& plane = world.decor;
             int cells = 0;
             if (plane.valid())
             {
@@ -2135,7 +2135,7 @@ int editor_decor_brush_injector(void* opaque)
                         ++cells;
                         sample.decor_value = d;
                         sample.base_genre =
-                            world.smoother_for_floor(0).query_genre_x_y(x, y);
+                            world.mysmoother.query_genre_x_y(x, y);
                     }
             }
             sample.decor_cells = cells;
