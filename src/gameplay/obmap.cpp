@@ -51,8 +51,7 @@ inline constexpr int OBRES = 32; //GRID_SIZE
 // byte-identical to pre-Z. Clamped to keep the pos_to_walker short key in range.
 inline constexpr int OB_FLOOR_STRIDE = 256;
 // The floor a body is filed under (obmap.h): one rule for a walker's own registration
-// (floor_numx_offset), a pile lookup by floor (floor_cell), og::reach's doors-only question
-// (query_list) and og::reach's maps (reach.cpp), which close a door's cells on this floor.
+// (floor_numx_offset) and a pile lookup by floor (floor_cell).
 int obmap::filed_floor(int f)
 {
 	// rule: Walkers on different floors never share a collision pile, so they never block, hit or
@@ -144,11 +143,6 @@ short obmap::query_list(walker  *ob, short x, short y, bool quiet, bool weapons_
 		return 1;
 	}
 	short fo = floor_numx_offset(ob);
-	// rule: og::reach: the doors-only question asks the piles of the floor it is given (filed as a
-	//   walker's own registration is, obmap::filed_floor), not the asker's own floor.
-	// tests: SemReach.the_door_question_changes_nothing
-	if (doors_only != nullptr)
-		fo = floor_band(doors_only->floor);
 	startnumx = static_cast<short>(hash(x) + fo);
 	endnumx   = static_cast<short>(hash( static_cast<short>(x+ob->sizex()) ) + fo);
 	startnumy = hash(y);

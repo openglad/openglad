@@ -48,13 +48,13 @@ class obmap
 		// blocks, as the loud probe's lost roll blocks (a bot gate's strict
 		// pad question, Gameplay Fixes AV). Still no draw; loud ignores it.
 		// The doors-only question of og::reach (GameWorld::door_bars_at): the box of `ob` at
-		// (x, y) is asked on `floor`'s piles, through this loop's own skips (self, stale, dead,
-		// friendly), its height test and its box test, and only a door that bars `ob`
-		// (og::reach::door_bars) and is not its own foe answers "blocked"; every other body is
-		// passed. Nothing is eaten, opened, collided or drawn. Asked with quiet and weapons_block.
+		// (x, y) is asked through this loop's own skips (self, stale, dead, friendly) and its box
+		// test, and only a door that bars `ob` (og::reach::door_bars) and is not its own foe
+		// answers "blocked"; every other body is passed. Nothing is eaten, opened, collided or
+		// drawn. Asked with quiet and weapons_block.
 		struct DoorsOnly
 		{
-			int floor = 0;
+			int floor = 0;  // floor shim: delete with its last caller
 		};
 		short query_list(walker  *ob, short x, short y, bool quiet = false, bool weapons_block = false,
 		                 const DoorsOnly* doors_only = nullptr);
