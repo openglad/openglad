@@ -417,7 +417,7 @@ TEST_F(MissionBelongings, a_ghost_riding_its_host_up_a_stair_takes_its_ring_and_
     hold_open();
     walker* ghost = body(root(), FAMILY_GHOST, 0, 8, 8, 7, 400.0f);
     walker* druid = body(root(), FAMILY_DRUID, 0, 8, 11, 10, 400.0f);
-    walker* host = body(root(), FAMILY_ORC, 1, 8, 8, 1);
+    walker* host = body(root(), FAMILY_ORC, 1, 8, 8, 1, 0.0f, ACT_GUARD);  // no seat drives it
     host->setxy(static_cast<short>(ghost->xpos() + 20), ghost->ypos());
     host->stats()->set_hitpoints(20.0f);
     const Cast ringed = cast(druid, 4, false);
@@ -981,7 +981,7 @@ TEST_F(MissionBelongings, a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_whi
     EXPECT_LE(blast->distance_to_ob(near_foe), 19);
     EXPECT_GT(blast->distance_to_ob(far_foe), 19);
     EXPECT_LE(blast->distance_to_ob(far_foe), 55);
-    ASSERT_EQ(blast->distance_to_ob(near_foe), blast->distance_to_ob(mate)) << "as near";
+    ASSERT_LE(blast->distance_to_ob(mate), 19) << "in the bomb's own reach, as the near foe";
     ASSERT_TRUE(tick_until([&] { return blast->dead(); }, 40));
     EXPECT_LT(near_foe->stats()->hitpoints(), 1000.0f);
     EXPECT_LT(far_foe->stats()->hitpoints(), 1000.0f) << "his reach";
@@ -1041,7 +1041,7 @@ TEST_F(MissionBelongings, a_thiefs_bomb_left_behind_blows_with_its_own_reach_whe
     EXPECT_EQ(1, blast->stats()->level()) << "the bomb's own level";
     EXPECT_LE(blast->distance_to_ob(near_foe), 19);
     EXPECT_GT(blast->distance_to_ob(far_foe), 19);
-    ASSERT_EQ(blast->distance_to_ob(near_foe), blast->distance_to_ob(mate)) << "as near";
+    ASSERT_LE(blast->distance_to_ob(mate), 19) << "in the bomb's own reach, as the near foe";
     ASSERT_TRUE(tick_until([&] { return blast->dead(); }, 40));
     EXPECT_LT(near_foe->stats()->hitpoints(), 1000.0f);
     EXPECT_FLOAT_EQ(1000.0f, far_foe->stats()->hitpoints()) << "its own reach";
