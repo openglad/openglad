@@ -258,7 +258,10 @@ the walkers of the entry level alone to their level and the difficulty;
 every host scales those of every level, and so does the measure now. With
 them at their level, level 3 reads 7.42 (seeds 7/8/6), against 7.45 before
 the Asteroid Castle became a mission (seed for seed -0.03, with an error of
-0.17); it holds its floor, and nothing is eased.)
+0.17); it holds its floor, and nothing is eased. Measured again on
+2026-12-21, once every rule of a mission was in place: the three levels
+read the same, seed for seed, and the Asteroid Castle's gate runs below
+clear on the same ticks.)
 
 Gate (kill-all): 8-mixed at crew 1 reaches `level_done == 1` within 6000
 ticks on 3/3 seeds. Measured with `scripts/imaginations_playtest.sh` on

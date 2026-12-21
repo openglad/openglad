@@ -324,12 +324,14 @@ void build_cold_seams(const LevelDataHooks& hooks)
     // wake on delays. All-at-once roamers converged and wiped the curve
     // crew at 900; all-guard posts parked the kill-all. The WAVE HUD
     // carries the second shift.)
+    // The four miners of the first shift at level 1 and the four of the
+    // second at 2 (2026-12-21; see the warm nests below).
     static constexpr int miners[8][2] = {{26, 20}, {34, 22}, {38, 28},
                                          {30, 14}, {44, 10}, {48, 24},
                                          {30, 34}, {38, 39}};
     for (int i = 0; i < 8; ++i)
-        place_living(d, FAMILY_SKELETON, 2, 0, miners[i][0], miners[i][1], 2,
-                     false, false, (i % 2) ? 900 : 0);
+        place_living(d, FAMILY_SKELETON, 2, 0, miners[i][0], miners[i][1],
+                     (i % 2) ? 2 : 1, false, false, (i % 2) ? 900 : 0);
     // Vein riders — flyers posted BESIDE the lava. (Design-doc deviation,
     // F4 calibration: the doc anchors them ON the veins, but a guard
     // flyer over lava is permanently melee-unreachable and the kill-all
@@ -352,8 +354,29 @@ void build_cold_seams(const LevelDataHooks& hooks)
     // one map, cleared on thirteen. With a generator's roll and a slime's
     // split counting the livings of both levels (2026-12-20), it clears on
     // two with them at level 2 and on nine at level 1, so they stay at 1.)
-    place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 37, 15, 2);
-    place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 43, 21, 2);
+    // (The two first nests, and the four miners of the first shift above,
+    // at level 1, from 2, since 2026-12-21. The crew comes down the
+    // stairs a few at a time and meets the whole first shift awake; most
+    // of the crew is spent before the second shift wakes. Clears as
+    // above, on the docs' twenty seeds / on seeds 101 to 120 / on the
+    // twenty at curve 6, and which of the pinned three clear: the one map
+    // 13 / 13 / 20, seeds 42 and 1337; as shipped 9 / 8 / 15, seed 42.
+    // The second shift one level lower (its ghosts, its riders, its
+    // miners, or all of it) or its wakes 400 ticks later cleared on 8 to
+    // 10 of the twenty, and its 700 wake moved to 1,100 on 7. Of the
+    // first shift: the nests 14 / 13 / 18, none of the three; the miners
+    // 9 / 3 / 14, the riders 10 / 7 / 14, all four riders 12 / 6 / 17 and
+    // the riders with the warden one level lower 11 / 6 / 18, each on two
+    // of the three but past the twenty no easier than as shipped; all
+    // eight miners 9, the miners with the riders 12, the breach watch 6
+    // and the warden 11. The nests with the miners clear on 15 / 13 / 17 and
+    // on all three, so they are kept; the nests with the warden 18 / 17 /
+    // 19, more than the one map; the nests with the riders, or with any
+    // change of the second shift, on none or one of the three. The crew
+    // stands 7.33 strong at tick 600 on forty seeds, against 6.90 as
+    // shipped and 6.75 as one map.)
+    place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 37, 15, 1);
+    place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 43, 21, 1);
     place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 26, 38, 1, false, false, 1100);
     place_living(d, FAMILY_FIREELEMENTAL, 2, 0, 52, 36, 1, false, false, 1100);
     // The breach warden — the level's mini-boss, and the signpost for the

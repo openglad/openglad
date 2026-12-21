@@ -243,6 +243,12 @@ into the foot within its first 45 ticks, which wakes the foot without the
 pack, so these measures see the wake only in those ticks. A player who holds
 the wall meets the Wild only because the foot is woken.
 
+Measured again on 2026-12-21, once every rule of a mission was in place
+(the bots, the route finder and the reach maps last): the figures above
+for the missions as they ship read the same, seed for seed, on the forty
+seeds and on the playtests of 6, 7, 14 and 22 to tick 6,000, and every
+mission of one level reads seed for seed what it read before missions.
+
 ## Networked play
 
 Campaign state is per-machine, like the campaign cursor: the host's camp

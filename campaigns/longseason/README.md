@@ -474,6 +474,83 @@ level. In the crew of eight the elf, archer, cleric and barbarian have no
 seat, take the stairs, and wake the levels above; that crew stays the
 gate.
 
+### Update (2026-12-21, the finished missions)
+
+Measured again once every rule of a mission was in place, the bots, the
+route finder and the reach maps last, with the stand-in crew of eight,
+Gameplay Fixes and New Specials on. Every level of one map reads seed for
+seed what the game read before missions, its survivors and its damage
+taken at tick 600 on all forty seeds. The four missions read, seed for
+seed, the "now" columns of the update above, and so do their win gates.
+Cold Seams' gate was still not met, so it was eased (below).
+
+The win gates of the game before missions on the same twenty seeds as
+"now" (the table above had ten for Saltmere Bell and The Ledger Debt), and
+on twenty more, seeds 101 to 120: runs that clear the mission, the
+pinned seeds that clear in brackets.
+
+| level | twenty seeds, before | now | seeds 101 to 120, before | now |
+|---|---|---|---|---|
+| 3 | 18 of 20 (1337) | 20 of 20 (42, 1337, 2025) | 18 of 20 | 18 of 20 |
+| 10 | 8 of 20 (1337, 2025) | 9 of 20 (42, 2025) | 5 of 20 | 8 of 20 |
+| 11, as shipped on 2026-12-20 | 13 of 20 (42, 1337) | 9 of 20 (42) | 13 of 20 | 8 of 20 |
+| 11, eased | | 15 of 20 (42, 1337, 2025) | | 13 of 20 |
+| 18 | 0 of 20 | 0 of 20 | 0 of 20 | 0 of 20 |
+
+Cold Seams (11), eased 2026-12-21: the two warm nests of the deep seams'
+first shift and its four dead miners that wake at once are at level 1,
+from 2. The crew comes down the stairs a few at a time and meets the
+whole first shift awake, so most of it is spent before the second shift
+wakes, and the second shift does not decide the run: with the four
+fire elementals of the second shift already at level 1, no change of the
+second shift's levels or delays cleared more than 10 of the twenty. Every
+variant measured, on the twenty seeds (with the pinned seeds that clear),
+on seeds 101 to 120, on the twenty at curve 6, and the crew standing at
+tick 600 on forty seeds:
+
+| deep seams (level 1111) | twenty | 101 to 120 | curve 6 | at 600 |
+|---|---|---|---|---|
+| one map, before missions | 13 (42, 1337) | 13 | 20 | 6.75 |
+| as shipped on 2026-12-20 | 9 (42) | 8 | 15 | 6.90 |
+| second shift: the two ghosts of the 700 wake 2 -> 1 | 9 (42) | | | 6.90 |
+| second shift: the two riders 2 -> 1 | 10 (42) | | | 6.90 |
+| second shift: the four miners 2 -> 1 | 8 (42) | | | 6.90 |
+| second shift: its ghosts and riders 2 -> 1 | 9 (42) | | | 6.90 |
+| second shift: all of it at 1 | 10 (42) | | | 6.90 |
+| second shift: the 700 wake at 1,100 | 7 (none) | | | 6.90 |
+| second shift: every wake 400 ticks later | 9 (42) | | | 6.90 |
+| first shift: the two nests 2 -> 1 | 14 (none) | 13 | 18 | 7.33 |
+| first shift: the four miners 2 -> 1 | 9 (42, 2025) | 3 | 14 | 7.10 |
+| first shift: the two riders 2 -> 1 | 10 (42, 1337) | 7 | 14 | 6.97 |
+| all four riders 2 -> 1 | 12 (42, 1337) | 6 | 17 | 6.97 |
+| all eight miners 2 -> 1 | 9 (42) | | | 7.10 |
+| the breach watch 2 -> 1 | 6 (none) | | | 6.95 |
+| the breach warden 3 -> 2 | 11 (42) | | | 6.95 |
+| first-shift miners and riders | 12 (42) | | | 7.10 |
+| first-shift riders and the warden | 11 (42, 2025) | 6 | 18 | 7.03 |
+| nests and first-shift riders | 12 (none) | | | 7.30 |
+| nests and second-shift riders | 15 (2025) | | | 7.33 |
+| nests and the ghosts of the 700 wake | 15 (none) | 15 | 20 | 7.33 |
+| nests and second-shift miners | 14 (2025) | 12 | 18 | 7.33 |
+| nests and second-shift wakes 400 ticks later | 17 (42) | 11 | 18 | 7.33 |
+| nests and the whole second shift at 1 | 16 (2025) | 19 | 19 | 7.33 |
+| nests and the warden | 18 (42, 1337, 2025) | 17 | 19 | 7.38 |
+| **nests and first-shift miners (kept)** | **15 (42, 1337, 2025)** | **13** | **17** | **7.33** |
+
+The other changes that clear two of the pinned seeds (the first-shift
+miners, the first-shift riders, all four riders, the riders with the
+warden) clear no more than as shipped on seeds 101 to 120: the pinned
+three were a draw. The nests alone bring the clears back to the one map's
+(14 and 13) but clear none of the pinned three. The nests with the
+first-shift miners clear on 15 of the twenty and on all three pinned
+seeds, 13 of seeds 101 to 120, as the one map, and 17 of 20 at curve 6;
+the PASS* gate (2 of 3 pinned) holds again and the mission is no walk
+(under 16 of 20). The nests with the warden cleared more often than the
+one map (18 and 17). The crew of eight now stands 7.33 strong at tick 600
+on forty seeds (seeds 42 / 1337 / 2025: 8 / 6 / 8), against 6.90 as
+shipped and 6.75 as one map: the first shift it meets on arrival is the
+lighter one.
+
 ### F4 CALIBRATION TABLE (measured 2026-07-09 — the contract as shipped)
 
 Method: scripts/longseason_playtest.sh (openglad_text --protocol; since
@@ -505,7 +582,7 @@ assertion was deleted on 2026-11-02; see the update above.
 | 8 | The Paymaster Vanishes | kill | 4 | TRADE | 0/10 wide @4 AND @5; crews reach the hollow and kill 17-19 of 23 (foes 23->4-6), then park — the last remnant set always contains the INVISIBLE lvl-7 Long Tom. The westlands L8 precedent, accepted. **Update (2026-10-17):** the terrace-2 bruisers at lvl 1; crew survivors at 600 now [5,8,5] on the shipped default (bracket not re-run; see the Gameplay Fixes update above). |
 | 9 | Ashfall Fair | defense | 5 | PASS | t0@3000 [8,10,10] vs band 4; kill 3/3 @5 (~1220), 3/3 @6. **Update (2026-09-26, PR #315):** t0@3000 [8,8,10], band 4 and clear 3/3 retained; see the recalibration above. |
 | 10 | The Ledger Debt | kill | 5 | PARTIAL | clears 5/10 wide @5, 6/10 @6 (2/3 pinned @6); crew survives 10/10 both brackets — the coin-flip is the parked-remnant lottery, not the fight |
-| 11 | Cold Seams | kill | 5 | PASS* | 2/3 pinned @5 (gate met); 9/10 wide @5 AND @6 — the pinned @6 triplet (2/3 vs the 3/3 letter) is one unlucky draw. **Update (2026-12-20, missions):** 1/3 pinned @5 now (only seed 42 clears) and 9/20 wide — the gate letter is not met; see the missions update above. |
+| 11 | Cold Seams | kill | 5 | PASS* | 2/3 pinned @5 (gate met); 9/10 wide @5 AND @6 — the pinned @6 triplet (2/3 vs the 3/3 letter) is one unlucky draw. **Update (2026-12-20, missions):** 1/3 pinned @5 now (only seed 42 clears) and 9/20 wide — the gate letter is not met; see the missions update above. **Update (2026-12-21):** the deep seams' first-shift nests and miners at level 1: 3/3 pinned @5, 15/20 wide (13/20 on seeds 101-120, as the one map), 17/20 @6 — the gate is met again; see the update of 2026-12-21. |
 | 12 | The Old Count's Vault (opt) | kill | 6 | TRADE | crew-alive@900 @6 3/3 (its own documented survival gate; 8/8 alive in most runs); clears 0/10 — the ACT_GUARD giant wall + the lvl-9 Count park the AI floor by design ("the giants HOLD their posts" is the doc's pin). **Update (2026-10-19):** the second breach-watch skeleton at lvl 2; crew survivors at 600 now [6,6,7] on the shipped default (bracket not re-run). |
 | 13 | The Smelter's Road | exit | 6 | PASS | crew@900 [6,6,4] >= 4 3/3; Ore Wagon violations: none, either roster |
 | 14 | The Long Toll | defense | 7 | PASS | t0@3000 [9,7,5] vs band 5 (4-sold [8,5,7]) |
