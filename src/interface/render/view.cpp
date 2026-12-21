@@ -174,10 +174,10 @@ struct ClassicRespawnCameraFocus
 // camera follows them (D14: mode.active || classic; a Lua on_respawn that
 // re-places the walker afterwards is an accepted post-fire correction).
 // `world` holds the respawn queue: the session's world, the root of its
-// mission. In a mission the entry's floor byte names the level the body lies
-// in, and its spot is the hero's spawn point, in its home level, when it has
-// one: the camera goes to the level of that spot (an entry naming no level of
-// the mission focuses nothing).
+// mission. In a mission the entry's level index names the level the body
+// lies in, and its spot is the hero's spawn point, in its home level, when
+// it has one: the camera goes to the level of that spot (an entry naming no
+// level of the mission focuses nothing).
 std::optional<ClassicRespawnCameraFocus> classic_respawn_camera_focus(
     GameWorld& world, const walker* control)
 {
@@ -907,7 +907,7 @@ bool viewscreen::redraw(LevelRuntimeData* data, bool draw_radar)
 		    : steady_top;
 		// The parallax scrolls in the tiles of the stack's lowest plane, so a
 		// level's offset only moves where it lies against the others (0 for
-		// a world's own floors and for a stack without offsets).
+		// a stack without offsets).
 		const Sint32 frame_x = planes.at(0).dx * GRID_SIZE;
 		const Sint32 frame_y = planes.at(0).dy * GRID_SIZE;
 		for (Sint32 f = 0; f <= floor_top; ++f)

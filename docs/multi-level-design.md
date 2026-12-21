@@ -497,7 +497,7 @@ The fallbacks:
   then in the other levels in index order. The team is wiped out only when no
   level holds a living member.
 * The respawn step reads every level: the death scan, the pending-foe test, the
-  duplicate test and the corpse lookup. A respawn entry's floor byte is the
+  duplicate test and the corpse lookup. A respawn entry's level byte is the
   index of the level the body lies in. A revive runs under that level's scope.
 * Respawn homes. A hero's home is its spawn point: the spot in the level its
   spawn point names (the level of the marker it was placed on). A hero who died

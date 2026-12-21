@@ -2,6 +2,22 @@
 
 Line anchors below point into commit `fd097693` and have drifted since; find code by the quoted text.
 
+> **Update (2026-12-21):** a level no longer holds stacked floors
+> (`docs/multi-level-design.md`): the floors of a level became the levels
+> of a mission, joined by their stair and air tiles. `apply_z_motion`,
+> `change_floor`, `floor_count`, `smoother_for_floor`, a walker's floor, the
+> parity rows `z_multifloor_walker_floor_transitions` and
+> `z_fall_two_story_scen9301`, the fact `WalkerOnFloor` and
+> `tests/unit/test_zaxis.cpp` are gone. Part II's fall damage is unchanged
+> in its numbers and is charged by a fall between levels of a mission: each
+> level fallen adds one story, and `walker::resolve_fall_landing` charges
+> the fall once when the walker lands on anything but air
+> (`src/gameplay/mission_exits.cpp`; design section 6.2, step 5). The HUD
+> label of Part III takes the level only, `floor_hud_label(const
+> GameWorld&)`, and counts the levels of that level's stack (design section
+> 11). Where the text below names the floor code, it records what was built
+> then.
+
 ---
 
 ## 0. Decision record (conflict resolutions — binding)
@@ -11,8 +27,8 @@ Line anchors below point into commit `fd097693` and have drifted since; find cod
 | D1 | **Seam winner** | Design 4 "Two-Tier Game-Mode Seam": Tier A (sim rulesets, CTF-shaped) stays a documented recipe with zero code changes; Tier B (meta-progression) is a new `og::mode::IProgression` interface in og_resources, identity from campaign.yaml `mode:` key. Grafts: direct-to-user_path floor writes (Design 2), fold double-apply test (Design 2), pin-literal discipline + CTF-gate truth-table recipe (Design 1). |
 | D2 | **Floor-id scheme: monotonic** | Floor N = scen id **700+N** (Gate = 700, floors 701+). The 701/702 ping-pong is REJECTED. Consequences: floors-climbed is DERIVED (`world.id − 700` in-sim, `scen_num − 700` in-session) and never stored as a run counter; SaveData v13 = `tower_best_floor` + `tower_run_seed` only (no `run_floor` field); the HUD relabel contract (D5) becomes satisfiable because the floor number is GameWorld-visible; the MP door's "counter flows via existing replication" claim is true. File growth in user_path is bounded by deepest-floor-ever and pruned at run start. |
 | D3 | **Respawn clamp in tower: YES** | `world.respawn_mode` is clamped to 0 for tower levels. Reason (engineering lens): with respawns active, `respawn_suppress_team_wipe_endgame` makes team-wipe endgame unreachable → an endless score mode that cannot end. Implemented as a *seam hook* (`IProgression::clamp_respawn_mode`, identity for Classic) applied in both `sync_world_from_save_data` twins — reusable, parity-invisible (Classic identity; tower levels never in the parity table). Surfaced to the player via the Gate briefing line "No second lives within." `generator_rate`, difficulty %, and `keep_fallen_heroes` remain player-controlled in tower. Owner may revert by deleting TowerProgression's one-line override. **[OWNER SIGN-OFF #2]** |
-| D4 | **Fall damage: always-on, no knob** | Physics like pit death. Single-floor levels can never see it (`apply_z_motion` early-return); all multifloor content is branch-authored. Escape hatch documented, not built: a `short fall_damage_percent = 0;` world scalar in the game_world.h:392-396 template slot, paid only if ever demanded (full sim-knob plumb per knob-plumbing recipe). **[OWNER SIGN-OFF #5]** |
-| D5 | **Shared HUD element: one function** | `std::string floor_hud_label(const GameWorld&, int walker_floor)` in og_gameplay. Tower relabels by branching inside this function on `(world.type & TYPE_TOWER) && world.id > 700` — both GameWorld-visible, so the "edit only this function" contract holds. Formats: normal multifloor `"FLR: 2/3"`; tower single-story floor `"FLR: 23"`; tower multi-story `"F23: 2/3"`. Curses shows the same string (the tower spec's `"Fl 23"` cosmetic variant is dropped in favor of the shared helper). |
+| D4 | **Fall damage: always-on, no knob** | Physics like pit death. Single-floor levels can never see it (`apply_z_motion` early-return); all multifloor content is branch-authored. Update (2026-12-21): a fall is now a move between levels of a mission, so a level with no stack link never sees it (`docs/multi-level-design.md`, 6.1). Escape hatch documented, not built: a `short fall_damage_percent = 0;` world scalar in the game_world.h:392-396 template slot, paid only if ever demanded (full sim-knob plumb per knob-plumbing recipe). **[OWNER SIGN-OFF #5]** |
+| D5 | **Shared HUD element: one function** | `std::string floor_hud_label(const GameWorld&)` in og_gameplay (Update (2026-12-21): it took the walker's floor as a second argument until a level stopped holding floors; it now reads the level it is given and that level's stack of levels). Tower relabels by branching inside this function on `(world.type & TYPE_TOWER) && world.id > 700` — both GameWorld-visible, so the "edit only this function" contract holds. Formats: a stack of levels `"FLR: 2/3"`; tower single-story floor `"FLR: 23"`; tower multi-story `"F23: 2/3"`. Curses shows the same string (the tower spec's `"Fl 23"` cosmetic variant is dropped in favor of the shared helper). |
 | D6 | **Scoring channels disjoint** | `m_score` keeps stock kill/gold semantics (parity-compared, wire-carried — untouched). Floors climbed = derived. Persistent: `tower_best_floor` (i16) + `tower_run_seed` (u32 as 2×i16), GTL v13. Zero snapshot/protocol changes. |
 | D7 | **File pipeline: direct user_path writes** | The builtin `tower.glad` contains ONLY scen 700 (Gate) + campaign.yaml + icon and **must never contain ids ≥ 701** (mounted campaigns are PREPENDED and would shadow/freeze the run — enforced by a unit test on the zip member list). Generated floors are written to `<user_path>/scen/scenN.fss` + `<user_path>/pix/*.png` via the PhysFS write dir; loads fall through the mounted .glad miss to the user_path mount (og_file fallback chain, verified src/resources/io/og_file.cpp:169-201). NO runtime repack/remount — the editor temp/ race and "files still open" soft-fail are avoided entirely. |
 | D8 | **Generation timing: prefetch at GO** | Floor `scen_num+1` is generated at GO time (`prepare_launch`), not at win-finalize. This makes the in-level exit prompt ("Exit to Floor N+1?", which reads the DESTINATION level's title) work, moves all generation to the safest window (pre-launch: no level files open, no sim context installed — the `GameplayContextGuard` non-reentrancy assert is satisfiable for audits), and makes `advance_cursor` nearly trivial. |
@@ -29,7 +45,7 @@ Line anchors below point into commit `fd097693` and have drifted since; find cod
 ## 1. Global invariants (apply to every work package)
 
 1. **Deterministic SDL-free sim.** No new code may draw `world.rng_`, `ctx().rng`, or libc `rand()` on any path reachable by existing content. Generation uses a scratch `GameWorld(seed)` and counter-hash streams only.
-2. **Single-floor byte-identity.** All fall-damage code lives inside `apply_z_motion`'s existing `floor_count()<=1` early-return (walker.cpp:1942-1944). All HUD code keys on a label that is empty for single-floor non-tower worlds. Radar bake cases key on tile bytes 140/141 absent from all legacy content.
+2. **Single-floor byte-identity.** All fall-damage code lives inside `apply_z_motion`'s existing `floor_count()<=1` early-return (walker.cpp:1942-1944). Update (2026-12-21): `apply_z_motion` went with the floors; a fall is a move between levels of a mission, and the exit tiles are read only in a level that has a stack link (`docs/multi-level-design.md`, 6.1). All HUD code keys on a label that is empty for single-floor non-tower worlds. Radar bake cases key on tile bytes 140/141 absent from all legacy content.
 3. **Wire discipline.** v1 = ZERO wire changes: protocol stays 6 (net_transport.h:64), snapshot 8 (world_snapshot.h:34), replay 9 (replay.h:17); the 5 literal wire-byte tests (test_net_transport.cpp:240, 829-830, 858-859, ~2654; test_input_state_net.cpp:133, 149) and the wrong-version literals (:910/:924/:940) are untouched. The MP door (§5.10) is enumerated and deferred.
 4. **Mutation canary.** Pins are line+TEXT anchored; the in-CI gate checks line-range only, so drift is SILENT — every repin must be sed-verified and dry-run through `scripts/parity/_apply_mutation.py` (exit 6 = wrong line, 7 = ambiguous). Only WP-1 repins anything (walker.cpp 2173 → 2173+Δ at scenario_table.h:4805).
 5. **GCC -Wconversion.** Every new arithmetic site uses the existing cast idioms (`static_cast<Sint32>(...size())`, `static_cast<short>`, `static_cast<float>`).
@@ -292,6 +308,7 @@ All insertions (death() +1, helper ~30, apply_z_motion ~12, TRACEs) sit strictly
 - **Teeth 2 — NEW row `z_fall_two_story_scen9301`:** clone the 5107-5111 row shape; `floor_count=3`; `kZFall2Spawns` (soldier, floor 2, pixel 112,112) + `kZFall2Paints` (PIX_AIR at cell (7,7) on floors 2 AND 1, grass pad floor 0); Invariant + branch_internal ⇒ no golden, no facts, no mutation, no master mirror. Same-gtest teeth: `WalkerOnFloor(soldier,0,0)` alive + `WalkerHpRangeAtFinalTick` band **[10199, 10201]** (120 − 15% = 102.00; regen_delay 50 > remaining tick budget so the value is exact — verify against the real dump before pinning). Add `OG_PARITY_TEST(z_fall_two_story_scen9301)` (test_parity_scenarios.cpp:~205). **Commit the regenerated `tests/parity/scenario_facts_generated.json`** (build regenerates into the source tree; a dirty tree blocks the canary).
 - **Canary baseline:** mutation-less exempt Invariant rows go 4 → 5; `run_mutation_canary.sh --all` still exits 1 by design; **genuine toothless must stay 0**.
   **Update (2026-09-17, PR #292):** both halves of this baseline are void. Branch-internal rows are excluded from every canary mode, so no run reports exempt Invariant rows; `run_mutation_canary.sh --all` exits 0 on a healthy tree (first measured at `ed0076cb`: `rows=222 groups=197 rebuilds=64 zero_flips=0 predicate_toothless=0`, tests/parity/golden/DRIFT_LEDGER.md, "The full `--all` re-measure") and 1 is a real teeth failure. The two tallies that must stay 0 are `zero_flips` and `predicate_toothless`, and the canary runs in CI (`.github/workflows/parity-canary.yml`).
+  **Update (2026-12-21):** both z rows, `Parity.z_multifloor_walker_floor_transitions` and the fact `WalkerOnFloor` went with the floors (`docs/multi-level-design.md`, section 15); the fall's rules moved to the mission unit tests named under 3.7.
 
 ### 3.6 Calibration plan (shipped campaigns)
 
@@ -300,6 +317,7 @@ Extend both mapgen fall audits — westlands `cell_is_fall_landing` (tools/westl
 ### 3.7 Fall-damage tests (tests/unit/test_zaxiscpp — file already in og_unit_sim, no CMake edit; direct `apply_z_motion()` idiom per :110-129)
 
 1. one_story_fall_free (hp unchanged, floor 0, no damage number); 2. two_story_fall_15pct (3-floor stack; EXPECT_NEAR hp = max×0.85; 1 RED damage number; regen_delay 50); 3. cap_at_50pct (6-floor shaft); 4. cascade_no_partial_damage (probe mid-cascade); 5. hover_walkoff_silent_reset (+ `fall_stories_for_test()` accessor under `#ifdef TESTING`); 6. stair/teleport reset (next fall charges only its own stories); 7. invulnerable_skip; 8. lethal_when_wounded (hp preset 10%; dead; heart drop with myguy); 9. knockback_off_ledge_kill (cause-agnostic — shove and walk-off indistinguishable at sim layer); 10. flyer_exempt_hp; 11. pit_death_unchanged (no damage number; invulnerability does not save). **Audit pass required:** existing test_zaxis falls (~:587-900) and AI-chase fixtures (:1164/:1262, pre-set hitpoints) for any ≥2-story drop now perturbing HP asserts — all must pass (no "pre-existing failure" excuses).
+Update (2026-12-21): `tests/unit/test_zaxis.cpp` went with the floors; the same rules are asserted over a mission of stacked levels in `tests/unit/test_mission_exits.cpp` (`MissionExits.a_fall_of_one_level_is_free`, `a_fall_of_two_levels_costs_fifteen_percent_in_the_level_it_lands_in`, `a_fall_of_five_levels_is_capped_at_half`, `an_invulnerable_walker_takes_no_fall_damage`, `a_wounded_walker_dies_of_a_fall_and_nobody_is_credited` and their neighbours).
 
 ### 3.8 Tower coupling
 
@@ -318,14 +336,15 @@ Declaration in `include/openglad/gameplay/game_world.h` after the class (~:436),
 // frames stay byte-identical). Game modes re-label by editing ONLY this
 // function; every surface (SDL FOES-box row, curses status line) updates
 // automatically. Call sites key on non-empty, never on floor_count.
-std::string floor_hud_label(const GameWorld& world, int walker_floor);
+std::string floor_hud_label(const GameWorld& world);
 ```
 Body: `floors = world.floor_count()`; `tower = (world.type & GameWorld::TYPE_TOWER) && world.id > og::kTowerGateLevel`; clamp `f = std::clamp(walker_floor, 0, floors-1)` (mirror int8 safety — walker_floor is attacker-controllable on a network mirror). Returns: non-tower & floors≤1 → `""`; non-tower → `std::format("FLR: {}/{}", f+1, floors)`; tower & floors≤1 → `std::format("FLR: {}", world.id - og::kTowerGateLevel)`; tower & floors>1 → `std::format("F{}: {}/{}", world.id - og::kTowerGateLevel, f+1, floors)` (8 chars for 2-digit floors — fits the classic 8-glyph box). The Gate (id==700) falls through to the non-tower branch. Source is `control->floor()` (sim truth, snapshot-replicated — world_snapshot.h:142-149; same source the radar bakes from), NOT `viewscreen::current_floor_`: during Floor Glide the label snaps with the radar re-bake — intentional consistency. No RNG, no mutation, never on the tick path.
+Update (2026-12-21): a level holds no floors any more, so the label reads `og::mission::stack_of(world)`: `n` is the number of levels in the given level's stack and `f` that level's place in it, from the bottom; the tower's number is its mission's entry level's. There is no walker argument to clamp.
 
 ### 4.2 SDL row — last row of the PREF_FOES box, no pref, no cfg
 
 Stair-overlay precedent ("core usability, deliberately not an effects toggle", view.cpp:1516-1523): no keyprefs slot (avoids the slot-8/9 garbage-sanitize hazard), no cfg key, no ButtonAction. Inside the PREF_FOES block (score_panel.cpp:567-631):
-- Compute `floor_label = floor_hud_label(s->world_, static_cast<int>(control->floor()))`; `show_floor = !floor_label.empty()`.
+- Compute `floor_label = floor_hud_label(s->world_, static_cast<int>(control->floor()))`; `show_floor = !floor_label.empty()`. Update (2026-12-21): the label is now `floor_hud_label(og::mission::level_holding(s->world_, control))`, the place of the seat's own level.
 - Box height: `Sint32 box_bottom = show_wave ? 24 : 16; if (show_floor) box_bottom += 8;` — replaces the literal in `draw_button(rm-57, tm+1, rm-2, tm + box_bottom, 1, 1)` (:588-589).
 - Row drawn AFTER the wave block (:630) at `tm + (show_wave ? 26 : 18)` (drawn once at floor_y; the 2013 `+44+8` touch variant and its `#ifndef USE_TOUCH_INPUT` fork were retired in PR #292), at the counter box's one shared text column, color `text_color`; add `TRACE("hud", "floor %s", floor_label.c_str())` (the shared label, never the fitted text). PR #292 replaced the per-row right-align idiom with a single fit rule in `include/openglad/interface/hud_counter_box.h`: the box's width is derived from its widest row (`left = min(rm-57, rm-4-6*widest)`, floored at `min(lm+66, rm-57)`), every row is left-aligned at `left+2`, and a row that overruns the capacity drops its label before it is truncated. So `FLR: 10/12` now widens the box to rm-64 instead of overflowing it, and the wave row is `WAVE: {s}s`. Single-floor frames are pixel-identical (label empty), and so is every frame whose rows all fit 8 glyphs.
 
@@ -344,7 +363,7 @@ Constants — ZERO new rng draws. Decor still wins per the :732-735 override. Ed
 
 ### 4.5 Curses status line
 
-curses_renderer.cpp line1 builder, immediately after the `Lv` append (~:317), inside the `followed && followed->stats()` block: `const std::string flr = floor_hud_label(world, static_cast<int>(followed->floor())); if (!flr.empty()) line1 += "  " + flr;` — before the CTF group (clip priority: floor is navigation-critical). Tower relabeling flows automatically. Text client: nothing (protocol JSON already carries `floor` — text_protocol.cpp:49/:306).
+curses_renderer.cpp line1 builder, immediately after the `Lv` append (~:317), inside the `followed && followed->stats()` block: `const std::string flr = floor_hud_label(world, static_cast<int>(followed->floor())); if (!flr.empty()) line1 += "  " + flr;` (Update (2026-12-21): now `floor_hud_label(level)`, the level the followed character stands in.) — before the CTF group (clip priority: floor is navigation-critical). Tower relabeling flows automatically. Text client: nothing (protocol JSON already carries `floor` — text_protocol.cpp:49/:306).
 
 ### 4.6 Non-goals
 
@@ -353,9 +372,9 @@ World-view chevrons already ship (draw_stair_overlays — untouched). No pref sl
 ### 4.7 HUD tests
 
 - **Pure label suite** (in `tests/integration/test_glad_hud.cpp`, og_test_view — WP-2 owns this file; keeps tests/unit/test_zaxis.cpp exclusively WP-1's): empty at floor_count 1; "FLR: 2/3" at floor 1 of 3; "FLR: 1/3" at floor 0 (1-index pin); clamp −5→"FLR: 1/3", 99→"FLR: 3/3"; tower branch: TYPE_TOWER + id 723 + 1 story → "FLR: 23"; + 3 stories, floor 1 → "F23: 2/3"; Gate id 700 → "".
-- test_glad_hud: `score_panel_shows_floor_indicator_on_multifloor` (trace_contains("hud","FLR: 2/3") + box-region pixel lambda over x∈[rm-57,rm-2], y∈[tm+17,tm+24]); `score_panel_floor_row_absent_single_floor` (region empty — byte-identity witness); `fps_overlay_clears_extended_foes_counter` (clone of :392's test with floor_count 2 → overlay strictly below tm+24).
+- test_glad_hud: `score_panel_shows_floor_indicator_in_a_stack` (trace_contains("hud","FLR: 2/3") + box-region pixel lambda over x∈[rm-57,rm-2], y∈[tm+17,tm+24]); `score_panel_floor_row_absent_single_floor` (region empty — byte-identity witness); `fps_overlay_clears_extended_foes_counter` (clone of :392's test with floor_count 2 → overlay strictly below tm+24).
 - test_radar_more.cpp: `zstair_tiles_bake_pinned_radar_colors` (westlands-pin pattern :158-198 + fill_floor_grid :35-42; UP→bmp YELLOW, DOWN→LIGHT_BLUE after forced re-bake; restore editor_floor_override_ per :232-235).
-- tests/curses/test_curses_renderer.cpp: `hud_line1_shows_floor_on_multifloor` (HeadlessTerminal; row1 contains "FLR: 2/3"; single-floor row1 has no "FLR").
+- tests/curses/test_curses_renderer.cpp: `draws_the_level_of_the_followed_character_in_a_mission` (HeadlessTerminal; row1 contains "FLR: 1/2") and `hud_line1_has_no_floor_field_on_a_lone_level` (a lone level's row1 has no "FLR"). Update (2026-12-21): the HUD tests stand over a stack of levels since a level stopped holding floors; built as `score_panel_shows_floor_indicator_on_multifloor` and `hud_line1_shows_floor_on_multifloor`.
 - 30-seed `--gtest_shuffle` sweep of og_test_view after landing.
 
 ---
