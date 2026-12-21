@@ -1700,8 +1700,12 @@ The parity goldens are captures from the old game (branch
   row came before its port: the table mirror `cdf90c09` (its pair, below;
   nothing else moved), one new golden, with the setting off; then
   `4bb459da` (BN), which moved the pair's setting-on twin alone, captured
-  there, which became a golden. No setting-off golden moved.
-  `4bb459da` is the commit the goldens are captured from: 452 of 452
+  there, which became a golden. No setting-off golden moved. Then the
+  table mirror `f6876735`, the table after several levels began to run
+  as one mission in place of the stacked floors (its three stacked-floor
+  rows, which never had a golden, and a row's floor fields are gone, and
+  pins follow their lines; nothing moved).
+  `f6876735` is the commit the goldens are captured from: 452 of 452
   goldens `cmp` equal to a full capture there, and every capture there
   `cmp`s equal to this game's run of the same row.
   `tests/parity/golden/DRIFT_LEDGER.md` records each one.
