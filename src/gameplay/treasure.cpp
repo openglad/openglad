@@ -89,6 +89,7 @@ walker  * treasure::find_teleport_target()
     // tests: TreasureEat.treasure_find_teleport_target_loop_and_missing_self
     // tests: TreasureEat.treasure_batch7_explicit_fxlist_teleporter_branches
     // tests: TreasureEat.treasure_round10_find_teleport_target_forward_wrap_and_empty_paths
+    // tests: MissionRoutes.teleporter_pads_pair_inside_their_own_level
     if(mine == ls.end())
     {
         return nullptr;

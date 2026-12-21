@@ -353,6 +353,7 @@ bool walker::teleport()
 	// tests: WalkerSpecials.teleport_marker_lands_centered_and_spends_a_use
 	// tests: WalkerSpecialsUnit.walker_specials_r11_special_and_teleport_paths
 	// tests: Blink.a_blink_ignores_another_casters_marker
+	// tests: MissionExits.a_marker_left_in_another_level_stays_there_and_a_fresh_one_is_laid
 	for(auto& uptr : current_game->world->oblist)
 	{
 	    walker* ob = uptr.get();
@@ -429,6 +430,7 @@ bool walker::teleport()
 	//   leaves the caster where it was.
 	// tests: WalkerSpecialsUnit.walker_specials_r11_special_and_teleport_paths, WalkerSpecialsUnit.teleport_rng_stream_is_legacy_shaped
 	// tests: WalkerSpecialsUnit.teleport_blocked_marker_denied_without_probe_eat, Blink.a_random_blink_tests_every_draw_and_lands_on_a_cell_first_drawn_after_two_hundred_tries, Blink.a_random_blink_with_no_clear_cell_gives_up_and_stays_put
+	// tests: MissionExits.a_marker_left_in_another_level_stays_there_and_a_fresh_one_is_laid
 	do
 	{
 		newx = static_cast<std::int32_t>(world.rng_.next(static_cast<std::uint32_t>(world.grid.w))) * GRID_SIZE;

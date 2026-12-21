@@ -1105,11 +1105,13 @@ TEST_F(MissionTeam, the_time_bonus_of_a_mission_is_the_entry_levels_par_and_limi
     const std::uint32_t bonus = og::progression::calculate_win_time_bonus(root(), save, 0);
     EXPECT_EQ(300u, bonus) << "the entry level's par and limit on the mission timer";
 
+    const std::uint32_t cash_before = save.m_totalcash[0];
     og::progression::WinFoldContext ctx;
     ctx.time_bonus[0] = bonus;
     ctx.finished_level = save.scen_num;
     ctx.outcome.ending = 0;
     ctx.outcome.next_level = 2;
     og::progression::apply_win_fold(save, root(), ctx);
-    EXPECT_EQ(400u * 2u + 300u, save.m_totalcash[0]) << "the score paid twice and the bonus";
+    EXPECT_EQ(cash_before + 400u * 2u + 300u, save.m_totalcash[0])
+        << "the score paid twice and the bonus";
 }
