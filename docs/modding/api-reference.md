@@ -270,7 +270,8 @@ return anything; it is ignored.
 live `self`, is moved to another level of the mission (a stair, a hole, a door
 pad, `w:send_to_level`), before the move drops its links. Every live thing he
 owns in the level he leaves is asked once, in list order (objects, effects,
-weapons), with that level as the level being run, so both handles resolve.
+weapons), with that level as the level being run, so both handles resolve; a
+possessed host's hidden rider is asked about its own things too, after him.
 Return `true` to go along: the thing moves with him in the same step, centred
 on him, owned by him again, with its time and hit points (a protection that
 rides him, a kit marker that keeps his clock). Return anything else, or
