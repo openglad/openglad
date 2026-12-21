@@ -714,21 +714,6 @@ bool scatter_decor_on(const Plane& plane, std::uint32_t seed, int tx0,
 
 } // namespace
 
-void scatter_litter(GameWorld& w, std::uint32_t seed, int tx0, int ty0,
-                    int tx1, int ty1, int modulus)
-{
-    scatter_litter_in(LoneStack{w}, seed, 0, tx0, ty0, tx1, ty1, modulus);
-}
-
-bool scatter_decor(GameWorld& w, std::uint32_t seed, int tx0, int ty0,
-                   int tx1, int ty1, int modulus,
-                   unsigned char decor_id,
-                   std::initializer_list<ScatterGround> grounds)
-{
-    return scatter_decor_on(Plane{w}, seed, tx0, ty0, tx1, ty1, modulus,
-                            decor_id, grounds);
-}
-
 // --- A stack built level by level. ---------------------------------------------
 
 StackDraft::StackDraft(const GameWorld& services) : services_(services)

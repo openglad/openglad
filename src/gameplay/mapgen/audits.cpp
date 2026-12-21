@@ -41,6 +41,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -133,13 +134,14 @@ std::vector<Plane> planes_of(GameWorld& world)
     return planes;
 }
 
-// The plane of level `world`.
+// The plane of level `world`, a level of the mission the planes were made
+// of (every level of a mission is a plane).
 int plane_index(const std::vector<Plane>& planes, const GameWorld& world)
 {
-    for (std::size_t i = 0; i < planes.size(); ++i)
-        if (planes[i].world == &world)
-            return static_cast<int>(i);
-    return -1;
+    const auto found = std::find_if(planes.begin(), planes.end(),
+                                    [&world](const Plane& plane) { return plane.world == &world; });
+    assert(found != planes.end() && "every level of the mission is a plane");
+    return static_cast<int>(found - planes.begin());
 }
 
 // The first team-0 start marker of a world, or of a mission's entry level.
@@ -587,13 +589,10 @@ std::vector<std::string> audit_mission_reachability(GameWorld& root, walker& lea
         }
         return false;
     };
-    // A new spot of level `index`; false when it already is one.
-    auto add_spot = [&](int index, int tx, int ty) {
-        auto& list = spots[static_cast<std::size_t>(index)];
-        if (std::find(list.begin(), list.end(), std::make_pair(tx, ty)) != list.end())
-            return false;
-        list.emplace_back(tx, ty);
-        return true;
+    // Is tile (tx, ty) already a spot of level `index`?
+    auto is_spot = [&](int index, int tx, int ty) {
+        const auto& list = spots[static_cast<std::size_t>(index)];
+        return std::find(list.begin(), list.end(), std::make_pair(tx, ty)) != list.end();
     };
 
     for (bool found = true; found;)
@@ -620,29 +619,30 @@ std::vector<std::string> audit_mission_reachability(GameWorld& root, walker& lea
                     const int lx = tx + target.dx;
                     const int ly = ty + target.dy;
                     const int to = og::mission::index_of(*target.level);
-                    if (std::find(spots[static_cast<std::size_t>(to)].begin(),
-                                  spots[static_cast<std::size_t>(to)].end(),
-                                  std::make_pair(lx, ly)) != spots[static_cast<std::size_t>(to)].end())
+                    if (is_spot(to, lx, ly))
                         continue;
                     if (!target.level->query_grid_passable(static_cast<float>(lx * GRID_SIZE),
                                                            static_cast<float>(ly * GRID_SIZE),
                                                            probe))
                         continue;
                     if (reaches(index, tx * GRID_SIZE, ty * GRID_SIZE))
-                        found = add_spot(to, lx, ly) || found;
+                    {
+                        spots[static_cast<std::size_t>(to)].emplace_back(lx, ly);
+                        found = true;
+                    }
                 }
             // A pad the walk gets to that leads to another level of the
             // mission takes it where a walker coming through lands.
             for (const Door& door : doors_of(level, *probe))
             {
                 const int to = og::mission::index_of(*door.target);
-                if (std::find(spots[static_cast<std::size_t>(to)].begin(),
-                              spots[static_cast<std::size_t>(to)].end(),
-                              std::make_pair(door.land_tx, door.land_ty)) !=
-                    spots[static_cast<std::size_t>(to)].end())
+                if (is_spot(to, door.land_tx, door.land_ty))
                     continue;
                 if (reaches(index, door.pad->xpos(), door.pad->ypos()))
-                    found = add_spot(to, door.land_tx, door.land_ty) || found;
+                {
+                    spots[static_cast<std::size_t>(to)].emplace_back(door.land_tx, door.land_ty);
+                    found = true;
+                }
             }
         }
     }
@@ -807,8 +807,8 @@ bool spawn_body_fits(const Plane& plane, int index,
 // stand on, with the engine's no-corner-cutting rule, its positional Z-stair
 // edges (along each plane's link, at its offset) and, in a mission, its doors
 // (a pad's tile leads to its landing in the other level, as the reachability
-// walk takes it). A lead marker in a level that is no plane (start_plane -1)
-// floods nothing. Returns a reached mask per plane, (ty, tx)-indexed.
+// walk takes it). A lead marker off its level's map floods nothing. Returns a
+// reached mask per plane, (ty, tx)-indexed.
 std::vector<std::vector<char>> flood_spawn_reach(
     const std::vector<Plane>& planes, const std::vector<GeneratorBox>& bodies,
     walker* probe, int start_plane, int start_tx, int start_ty)
@@ -833,8 +833,7 @@ std::vector<std::vector<char>> flood_spawn_reach(
                                                 probe) &&
                !tile_body_blocked(bodies, p, tx, ty);
     };
-    if (start_plane < 0 ||
-        !planes[static_cast<std::size_t>(start_plane)].in_grid(start_tx, start_ty))
+    if (!planes[static_cast<std::size_t>(start_plane)].in_grid(start_tx, start_ty))
         return seen;
 
     // The marker cell is seeded unconditionally: the crew stands there by
@@ -899,7 +898,7 @@ std::vector<std::vector<char>> flood_spawn_reach(
             if (door.pad->xpos() / GRID_SIZE != tx || door.pad->ypos() / GRID_SIZE != ty)
                 continue;
             const int dp = plane_index(planes, *door.target);
-            if (dp < 0 || !planes[static_cast<std::size_t>(dp)].in_grid(door.land_tx, door.land_ty) ||
+            if (!planes[static_cast<std::size_t>(dp)].in_grid(door.land_tx, door.land_ty) ||
                 seen[static_cast<std::size_t>(dp)][index(dp, door.land_tx, door.land_ty)] != 0)
                 continue;
             seen[static_cast<std::size_t>(dp)][index(dp, door.land_tx, door.land_ty)] = 1;

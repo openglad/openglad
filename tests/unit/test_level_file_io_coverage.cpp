@@ -999,6 +999,7 @@ TEST_F(LevelFileIoCoverage,
         Description,
         NpcExtras,
         Decor,
+        StackLink,
     };
     struct FailurePoint
     {
@@ -1023,6 +1024,9 @@ TEST_F(LevelFileIoCoverage,
         {51, PayloadShape::Description, "description bytes"},
         {83, PayloadShape::NpcExtras, "floor count"},
         {51, PayloadShape::Decor, "decor-present byte"},
+        // A level with a stack link is version 12: its two links follow
+        // the floor count and the decor-present byte.
+        {52, PayloadShape::StackLink, "stack links"},
     };
 
     for (std::size_t i = 0; i < std::size(cases); ++i)
@@ -1055,6 +1059,9 @@ TEST_F(LevelFileIoCoverage,
                 break;
             case PayloadShape::Decor:
                 (void)allocate_decor_plane(world, 1);
+                break;
+            case PayloadShape::StackLink:
+                world.above_link = GameWorld::StackLink{2, 0, 0};
                 break;
         }
 
