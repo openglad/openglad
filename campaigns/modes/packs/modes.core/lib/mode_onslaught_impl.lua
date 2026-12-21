@@ -761,18 +761,9 @@ local function decide(level, inputs, row)
   }
 end
 
--- Init (runs once, at staging): the census + the decide fold first, then
--- the world writes, waypoint banking, strips and grace clocks. Raising
--- reports the failed-init shape: the engine latches inactive and classic
--- rules own the level (the CTF discipline).
-local function on_mode_init(level, row)
-  local inputs = match.census_inputs()
-  local decision = decide(level, inputs, row)
-  if not decision.starts then
-    error(decision.reason)
-  end
-  -- Per-team live generator counts (the grace-clock inputs banked below).
-  local obs = og.oblist()
+-- Live generators per score team in one level's list (a team's count in
+-- a mission adds up every level: mode_core.levels_total).
+local function count_generators(obs)
   local gen_count = { 0, 0, 0, 0 }
   for k = 1, #obs do
     local w = obs[k]
@@ -785,6 +776,22 @@ local function on_mode_init(level, row)
       end
     end
   end
+  return gen_count
+end
+
+-- Init (runs once, at staging): the census + the decide fold first, then
+-- the world writes, waypoint banking, strips and grace clocks. Raising
+-- reports the failed-init shape: the engine latches inactive and classic
+-- rules own the level (the CTF discipline).
+local function on_mode_init(level, row)
+  local inputs = match.census_inputs()
+  local decision = decide(level, inputs, row)
+  if not decision.starts then
+    error(decision.reason)
+  end
+  -- Per-team live generator counts (the grace-clock inputs banked below).
+  local obs = og.oblist()
+  local gen_count = core.levels_total(obs, count_generators(obs), count_generators)
   -- FAIR banking (the fold decided matched-ness and the headcount; the
   -- power TARGET is measured here, D24) — Onslaught fields no squads
   -- (D17), so only the shared census latch is at stake.
@@ -877,23 +884,6 @@ local function on_mode_init(level, row)
   core.announce("ONSLAUGHT! HOLD THE LINE", C.SOUND_CHARGE)
 end
 
--- Live generators per score team in one level's list.
-local function count_generators(obs)
-  local gen_count = { 0, 0, 0, 0 }
-  for k = 1, #obs do
-    local w = obs[k]
-    if w:dead() == 0 then
-      if w:order() == C.ORDER_GENERATOR then
-        local team = w:team_num()
-        if team < C.SCORE_TEAM_COUNT then
-          gen_count[team + 1] = gen_count[team + 1] + 1
-        end
-      end
-    end
-  end
-  return gen_count
-end
-
 -- Per-tick phases (post-act; the engine already ran the respawn timers
 -- and owns the win-latch short-circuit). In a mission of several levels a
 -- team's generators, its spawn cap and its fall are counted over every
@@ -902,32 +892,18 @@ end
 local function on_mode_tick(level, tick)
   local obs = og.oblist()
   core.each_level(obs, run_death_scan)
-  local livings = {}
+  local livings = core.livings_of(obs)
   local gens = {}
-  local gen_count = { 0, 0, 0, 0 }
-  local spawn_count = { 0, 0, 0, 0, 0, 0, 0, 0 }
   for k = 1, #obs do
     local w = obs[k]
     if w:dead() == 0 then
-      local order = w:order()
-      if order == C.ORDER_LIVING then
-        livings[#livings + 1] = w
-        if caps.is_marked_spawn(w) then
-          local team = w:team_num()
-          if team < 8 then
-            spawn_count[team + 1] = spawn_count[team + 1] + 1
-          end
-        end
-      elseif order == C.ORDER_GENERATOR then
+      if w:order() == C.ORDER_GENERATOR then
         gens[#gens + 1] = w
-        local team = w:team_num()
-        if team < C.SCORE_TEAM_COUNT then
-          gen_count[team + 1] = gen_count[team + 1] + 1
-        end
       end
     end
   end
-  gen_count = core.levels_total(obs, gen_count, count_generators)
+  local gen_count = core.levels_total(obs, count_generators(obs), count_generators)
+  local spawn_count = caps.count_spawns(obs)
   run_elimination(obs, gen_count)
   -- run_elimination kills the eliminated team's members in place, so the
   -- census above is stale by one tick: re-derive before the waypoint hold

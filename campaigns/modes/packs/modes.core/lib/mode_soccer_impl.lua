@@ -1084,22 +1084,8 @@ local function on_mode_tick(level, tick, row)
   local obs = og.oblist()
   core.each_level(obs, match.schedule_dead, og.mode_get(S.TEAM_MASK),
                   og.mode_get(S.RESPAWN_TICKS))
-  local livings = {}
-  local spawn_count = { 0, 0, 0, 0, 0, 0, 0, 0 }
-  for k = 1, #obs do
-    local w = obs[k]
-    if w:dead() == 0 then
-      if w:order() == C.ORDER_LIVING then
-        livings[#livings + 1] = w
-        if caps.is_marked_spawn(w) then
-          local team = w:team_num()
-          if team < 8 then
-            spawn_count[team + 1] = spawn_count[team + 1] + 1
-          end
-        end
-      end
-    end
-  end
+  local livings = core.livings_of(obs)
+  local spawn_count = caps.count_spawns(obs)
   local ball = og.find_by_id(og.mode_get(S.BALL_ENTITY))
   if ball ~= nil then
     local kicked = run_kicks(ball, livings)

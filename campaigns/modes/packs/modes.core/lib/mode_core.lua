@@ -239,14 +239,14 @@ local function with_entity(id, fn, ...)
   local ids = several_levels()
   if ids == nil then
     local w = og.find_by_id(id)
-    if w == nil then
-      return nil
+    if w ~= nil then
+      return fn(w, ...)
     end
-    return fn(w, ...)
-  end
-  for i = 1, #ids do
-    if og.in_level(ids[i], holds, id) then
-      return og.in_level(ids[i], call_with_entity, id, fn, ...)
+  else
+    for i = 1, #ids do
+      if og.in_level(ids[i], holds, id) then
+        return og.in_level(ids[i], call_with_entity, id, fn, ...)
+      end
     end
   end
   return nil

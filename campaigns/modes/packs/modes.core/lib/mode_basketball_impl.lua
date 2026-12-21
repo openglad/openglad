@@ -2490,9 +2490,9 @@ local function on_mode_init(level, row)
 end
 
 -- Per-tick phases (post-act; the engine already ran the respawn timers
--- and owns the win-latch short-circuit). One oblist walk feeds every
--- consumer; a ball or shadow handle that fails to resolve skips all ball
--- logic this tick (§9 #13). row is the static manifest row make_hooks
+-- and owns the win-latch short-circuit). The census is taken once, before
+-- the ball moves, and feeds every consumer; a ball or shadow handle that
+-- fails to resolve skips all ball logic this tick (§9 #13). row is the static manifest row make_hooks
 -- closed over — the item respawner reads its authored pads (#225). In a
 -- mission of several levels the corpses are scheduled, the live sides
 -- counted and the spawn caps kept in every level; the ball, which takes
@@ -2502,27 +2502,9 @@ local function on_mode_tick(level, tick, row)
   local obs = og.oblist()
   core.each_level(obs, match.schedule_dead, og.mode_get(S.TEAM_MASK),
                   og.mode_get(S.RESPAWN_TICKS))
-  local livings = {}
-  local spawn_count = { 0, 0, 0, 0, 0, 0, 0, 0 }
-  local live_count = { 0, 0, 0, 0 }
-  for k = 1, #obs do
-    local w = obs[k]
-    if w:dead() == 0 then
-      if w:order() == C.ORDER_LIVING then
-        livings[#livings + 1] = w
-        local team = w:team_num()
-        if team < C.SCORE_TEAM_COUNT then
-          live_count[team + 1] = live_count[team + 1] + 1
-        end
-        if caps.is_marked_spawn(w) then
-          if team < 8 then
-            spawn_count[team + 1] = spawn_count[team + 1] + 1
-          end
-        end
-      end
-    end
-  end
-  live_count = core.levels_total(obs, live_count, match.live_per_team)
+  local livings = core.livings_of(obs)
+  local spawn_count = caps.count_spawns(obs)
+  local live_count = core.levels_total(obs, match.live_per_team(obs), match.live_per_team)
   local ball = og.find_by_id(og.mode_get(S.BALL_ENTITY))
   local shadow = og.find_by_id(og.mode_get(S.SHADOW_ENTITY))
   local handles = ball ~= nil
