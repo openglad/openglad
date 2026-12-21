@@ -42,7 +42,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
@@ -197,35 +196,21 @@ protected:
         server_->step();
     }
 
+    // One tick. After it every level's collision map holds only walkers of
+    // that level's own lists: a carried thing has left the map of the level
+    // it left.
     void tick(int count = 1)
     {
         for (int i = 0; i < count; ++i)
         {
             step({});
-            diag_maps();
-        }
-    }
-
-    void diag_maps()  // DIAG
-    {
-        og::mission::Mission& m = mission();
-        for (int i = 0; i < m.level_count(); ++i)
-        {
-            const GameWorld& level = *m.level_at(i);
-            for (const auto& [w, cells] : level.myobmap->walker_to_pos)
+            const og::mission::Mission& m = mission();
+            for (int at = 0; at < m.level_count(); ++at)
             {
-                const auto holds = [w](const GameWorld::EntityList& list) {
-                    return std::any_of(list.begin(), list.end(), [w](const auto& p) { return p.get() == w; });
-                };
-                const bool listed = holds(level.oblist) || holds(level.fxlist) || holds(level.weaplist);
-                if (!listed || w->owning_world() != &level || w->dormant())
-                {
-                    ADD_FAILURE() << "DIAG level " << i << " tick " << root().tick_count_ << " family "
-                                  << int(w->family()) << " order " << int(w->query_order()) << " listed " << listed
-                                  << " owning-other " << (w->owning_world() != &level) << " dormant " << int(w->dormant())
-                                  << " hidden " << int(w->hidden()) << " dead " << int(w->dead());
-                    return;
-                }
+                const walker* stray = stray_in_collision_map(*m.level_at(at));
+                ASSERT_EQ(nullptr, stray)
+                    << "level " << at << ", tick " << root().tick_count_ << ": family "
+                    << int(stray->family()) << ", order " << int(stray->query_order());
             }
         }
     }
@@ -259,7 +244,8 @@ protected:
     static GameWorld* where(const walker* w) { return og::mission::level_of(*w); }
 
     // The first walker a level's collision map files that is not in one of
-    // that level's lists, or is hidden or dormant; null when there is none.
+    // that level's lists, belongs to another level, or is dormant; null when
+    // there is none.
     static const walker* stray_in_collision_map(const GameWorld& level)
     {
         for (const auto& [w, cells] : level.myobmap->walker_to_pos)
@@ -268,7 +254,8 @@ protected:
                 return std::any_of(list.begin(), list.end(),
                                    [w](const auto& p) { return p.get() == w; });
             };
-            if (!holds(level.oblist) && !holds(level.fxlist) && !holds(level.weaplist))
+            if ((!holds(level.oblist) && !holds(level.fxlist) && !holds(level.weaplist)) ||
+                w->owning_world() != &level || w->dormant())
                 return w;
         }
         return nullptr;
@@ -365,8 +352,9 @@ TEST_F(MissionBelongings, a_druids_ring_and_a_magic_shield_go_up_a_stair_with_th
     tick();
 
     ASSERT_EQ(&upper, where(cleric));
-    EXPECT_EQ(nullptr, stray_in_collision_map(root())) << "DIAG root";
-    EXPECT_EQ(nullptr, stray_in_collision_map(upper)) << "DIAG upper";
+    EXPECT_EQ(nullptr, stray_in_collision_map(root()))
+        << "the level it left keeps no carried thing in its collision map";
+    EXPECT_EQ(nullptr, stray_in_collision_map(upper)) << "the level it entered only its own";
     EXPECT_EQ(ring, upper.find_by_id(ring_id)) << "the ring went up with its wearer";
     EXPECT_EQ(mace, upper.find_by_id(mace_id)) << "the mace went up with its wearer";
     EXPECT_EQ(nullptr, root().find_by_id(ring_id));
@@ -401,8 +389,6 @@ TEST_F(MissionBelongings, a_druids_ring_and_a_magic_shield_go_up_a_stair_with_th
     ASSERT_TRUE(tick_until([&] { return beside->stats()->hitpoints() < 1000.0f; }, 16))
         << "the mace strikes a foe beside him";
     EXPECT_LT(mace->stats()->hitpoints(), mace_hp) << "and pays for it";
-    EXPECT_EQ(nullptr, stray_in_collision_map(root())) << "DIAG root end";
-    EXPECT_EQ(nullptr, stray_in_collision_map(upper)) << "DIAG upper end";
 }
 
 // An elemental lights IMMOLATE and takes a stair: the fire goes with it. A
@@ -421,7 +407,10 @@ TEST_F(MissionBelongings, an_immolating_elemental_that_takes_a_stair_still_burns
     walker* below = body(root(), FAMILY_SOLDIER, 1, 8, 8, 4);
     below->setxy(static_cast<short>(e->xpos() + e->sizex() + 2), e->ypos());
     walker* above = body(upper, FAMILY_SOLDIER, 1, 8, 8, 4);
-    above->setxy(static_cast<short>(e->xpos() + e->sizex() + 2), e->ypos());
+    {
+        MissionLevelScope in_upper(upper);
+        above->setxy(static_cast<short>(e->xpos() + e->sizex() + 2), e->ypos());
+    }
     below->stats()->set_max_hitpoints(1000.0f);
     below->stats()->set_hitpoints(1000.0f);
     above->stats()->set_max_hitpoints(1000.0f);
@@ -533,14 +522,6 @@ TEST_F(MissionBelongings, a_skeleton_digging_in_on_a_stair_is_never_left_buried_
         if (t < kTicks)
             paint(root(), 4 + 3 * t, 8, PIX_ZSTAIR_UP);
         tick();
-        {
-            const walker* sr = stray_in_collision_map(root());
-            const walker* su = stray_in_collision_map(upper);
-            ASSERT_EQ(nullptr, sr) << "DIAG root tick " << t << " family " << (sr ? int(sr->family()) : -1)
-                << " order " << (sr ? int(sr->query_order()) : -1) << " in upper " << (sr && where(sr) == &upper);
-            ASSERT_EQ(nullptr, su) << "DIAG upper tick " << t << " family " << (su ? int(su->family()) : -1)
-                << " order " << (su ? int(su->query_order()) : -1);
-        }
         for (int k = 0; k < kTicks; ++k)
         {
             const walker* s = skels[static_cast<std::size_t>(k)];
@@ -797,28 +778,8 @@ TEST_F(MissionBelongings, an_arrow_that_kills_after_its_archer_took_a_stair_cred
     EXPECT_EQ(1u, live_in(root(), Order::Weapon, FAMILY_KNIFE).size()) << "the knife flies on";
     ASSERT_FALSE(mark->dead());
     ASSERT_FALSE(mark2->dead());
-    {  // DIAG
-        walker* a = live_in(root(), Order::Weapon, FAMILY_ARROW).front();
-        walker* k = live_in(root(), Order::Weapon, FAMILY_KNIFE).front();
-        std::fprintf(stderr, "DIAG mark %d,%d size %d,%d mark2 %d,%d act %d,%d\n", mark->xpos(), mark->ypos(),
-                     mark->sizex(), mark->sizey(), mark2->xpos(), mark2->ypos(), int(a->act_type()), int(k->act_type()));
-        for (int t = 0; t < 14; ++t)
-        {
-            std::fprintf(stderr, "DIAG t%d arrow %d,%d d%d lx %.1f ly %.1f los %d dmg %.1f owner %p self %p team %d | knife %d,%d d%d lx %.1f los %d dmg %.1f | m %.1f m2 %.1f\n",
-                         t, a->xpos(), a->ypos(), int(a->dead()), double(a->lastx()), double(a->lasty()), int(a->lineofsight()),
-                         double(a->damage()), static_cast<void*>(a->owner()), static_cast<void*>(a), int(a->team_num()),
-                         k->xpos(), k->ypos(), int(k->dead()), double(k->lastx()), int(k->lineofsight()), double(k->damage()),
-                         double(mark->stats()->hitpoints()), double(mark2->stats()->hitpoints()));
-            if (a->dead() && k->dead())
-                break;
-            tick();
-        }
-    }
 
-    ASSERT_TRUE(tick_until([&] { return mark->dead() && mark2->dead(); }, 40))
-        << "arrow mark " << mark->stats()->hitpoints() << " knife mark " << mark2->stats()->hitpoints()
-        << ", arrows " << live_in(root(), Order::Weapon, FAMILY_ARROW).size() << " knives "
-        << live_in(root(), Order::Weapon, FAMILY_KNIFE).size();
+    ASSERT_TRUE(tick_until([&] { return mark->dead() && mark2->dead(); }, 40));
     for (walker* h : {archer, thief})
     {
         SCOPED_TRACE(h == archer ? "the archer" : "the thief");
@@ -1242,6 +1203,7 @@ TEST_F(MissionBelongings, a_follower_that_rejoins_its_leader_in_a_level_with_no_
     GameWorld& other = add_level(2);
     hold_open();
     const auto pad = [](GameWorld& level, short x, short y, int destination) {
+        MissionLevelScope in_level(level);
         walker* p = level.add_fx_ob(Order::Treasure, FAMILY_EXIT);
         EXPECT_NE(nullptr, p);
         p->setxy(x, y);
