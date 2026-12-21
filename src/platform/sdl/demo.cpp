@@ -63,6 +63,7 @@
 #include <chrono>
 #include <climits>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -125,6 +126,10 @@ static constexpr int NUM_PLAYABLE = static_cast<int>(std::size(PLAYABLE_FAMILIES
 struct DemoSession {
     std::unique_ptr<og::runtime::GameSession> session;
     std::atomic<bool> finished{false};
+    // The entity id of the foe the boss camera last took (0: none yet), so
+    // the log names each hand-off once: the display's control re-sync
+    // re-points the pane every frame, and the focus takes the boss again.
+    std::uint32_t filmed_boss = 0;
 };
 
 // Default campaign for the scenario pool above.
@@ -234,8 +239,10 @@ struct CaptureSettings {
 };
 
 // Re-aim the captured session's camera. Called once per rendered frame, before
-// the draw, with the session scope active.
-static void apply_capture_focus(screen& s, const CaptureSettings& capture)
+// the draw, with the session scope active. `filmed_boss` is the session's
+// DemoSession::filmed_boss.
+static void apply_capture_focus(screen& s, const CaptureSettings& capture,
+                                std::uint32_t& filmed_boss)
 {
     const CaptureFocus focus = capture.focus;
     if (focus == CaptureFocus::Player)
@@ -282,9 +289,11 @@ static void apply_capture_focus(screen& s, const CaptureSettings& capture)
     walker* const boss = og::demo::boss(s.world());
     if (boss != nullptr) {
         // Once per hand-off, so a capture's log says which level it filmed.
-        if (view->control != boss)
+        if (boss->entity_id() != filmed_boss) {
+            filmed_boss = boss->entity_id();
             Log("openglad_demo: boss camera follows a foe in level {}\n",
                 og::mission::level_holding(s.world(), boss).id);
+        }
         view->control = boss;
         // §4.5 spectator follow: the watched walker is not user-tagged, so the
         // HUD and radar stay quiet for an AI target.
@@ -678,6 +687,7 @@ static void init_session_game(DemoSession& demo, int scen_id, std::mt19937& rng,
     }
     demo.session->frame_state_ = {};
     demo.finished.store(false, std::memory_order_relaxed);
+    demo.filmed_boss = 0; // a restart's foes reuse the ids the last run had
 }
 
 // ---------------------------------------------------------------------------
@@ -1298,7 +1308,9 @@ int main(int argc, char* argv[])
 
                 if (capture_writer &&
                     (capture.session_index < 0 || i == capture.session_index))
-                    apply_capture_focus(*s, capture);
+                    apply_capture_focus(
+                        *s, capture,
+                        demos[static_cast<size_t>(i)].filmed_boss);
 
                 render_session_frame(
                     *s, demos[static_cast<size_t>(i)].session->session_surface_);
