@@ -1538,13 +1538,13 @@ TEST_F(MissionFiles, every_level_of_the_hand_made_campaigns_saves_to_the_bytes_i
             LevelFileMetadata metadata;
             ASSERT_TRUE(og::data::load_level(file, tw.world(), metadata));
             const std::string grid_png = metadata.grid_file + ".png";
-            const PixieData shipped_grid = og::io::read_pixie_file(grid_png.c_str());
+            const PixieData shipped_grid = read_pixie_file(grid_png.c_str());
             ASSERT_TRUE(shipped_grid.valid()) << grid_png;
             const std::string again = std::format("scen{}.fss", scratch++);
             const bool saved = og::data::save_level(tw.world(), again, metadata);
             const std::vector<std::uint8_t> written = saved_bytes(again);
             const PixieData written_grid =
-                og::io::read_pixie_file(("temp/pix/" + grid_png).c_str());
+                read_pixie_file(("temp/pix/" + grid_png).c_str());
             std::error_code ec;
             std::filesystem::remove(std::filesystem::path(get_user_path()) / saved_path(again), ec);
             remove_saved_grids(metadata.grid_file);
