@@ -837,14 +837,19 @@ void build_lost_delve(const LevelDataHooks& hooks)
     // sleeps until the crew comes down, and a dormant foe wakes on its own
     // level's clock, so the four came out 900 ticks after the crew's
     // arrival, the same however slow the crew had been above, one of them
-    // beside the deep road's door while the kill-all waited on them. Crews
-    // come down after tick 900, and posted from the start the four stand
-    // where such a crew met them when the two storeys were one map. On the
-    // stand-in crew of eight at curve 6, forty seeds, survivors at tick 600
-    // and damage taken by then: as one map 0.85 and 2,702, with the four
-    // dormant 0.825 and 2,711, posted 0.825 and 2,711, the survivors seed
-    // for seed as with the four dormant. The westlands.fire README, Sieges,
-    // has the measure.)
+    // beside the deep road's door while the kill-all waited on them. Posted
+    // from the start, the four stand where a crew that came down after tick
+    // 900 met them when the two storeys were one map; a crew that comes
+    // down sooner meets them at once, where on the one map they came out at
+    // tick 900. On the stand-in crew of eight at curve 6, forty seeds,
+    // survivors at tick 600 and damage taken by then: as one map 0.85 and
+    // 2,702, with the four dormant 0.825 and 2,711, posted 0.825 and 2,711,
+    // the survivors seed for seed as with the four dormant. Damage taken
+    // moved on seeds 3 and 107, so there the catacomb was awake before tick
+    // 600. Played on to tick 6,000 on ten seeds, someone of the company
+    // reached the catacomb before tick 300 on seed 3, and the four stayed
+    // dormant to tick 6,000 on the other nine. The westlands.fire README,
+    // Sieges, has the measure.)
     static constexpr int catacomb_skels[3][2] = {{23, 24}, {31, 30}, {36, 40}};
     for (const auto& p : catacomb_skels)
         place_living(w, FAMILY_SKELETON, 2, 0, p[0], p[1], 5);
