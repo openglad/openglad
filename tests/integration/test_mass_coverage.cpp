@@ -3153,8 +3153,8 @@ TEST(MassCoverage, obmap_debug_draw_expands_bounding_boxes_all_directions) {
 
 // F12's overlay draws the collision map of the level pane 0 shows, at pane 0's
 // camera: on a lone level the level's own; with pane 0's character in another
-// level of a mission, that level's, and nothing of the entry level's; nothing
-// for a level that holds no map.
+// level of a mission, exactly that level's map and nothing of the entry
+// level's; nothing for a level that holds no map.
 // Break: obmap_debug_draw_shown_level drawing the session world's map (the
 // entry level's piles at the other level's camera).
 TEST(MassCoverage, obmap_debug_draw_shown_level_draws_the_level_pane_0_shows) {
@@ -3163,20 +3163,25 @@ TEST(MassCoverage, obmap_debug_draw_shown_level_draws_the_level_pane_0_shows) {
     synced_text(); // the obmap pass writes its pile counts through text_normal
     ASSERT_NE(nullptr, s->viewob[0].get()) << "setup: view 0 must exist";
     viewscreen& pane = *s->viewob[0];
-    ASSERT_EQ(0, pane.topx) << "setup: the camera must sit at the map origin";
-    ASSERT_EQ(0, pane.topy) << "setup: the camera must sit at the map origin";
     GameWorld& world = s->world();
-    const int label_index = pal_readback_index(YELLOW);
     walker* const saved_control = pane.control;
+    // The whole canvas after `draw` paints on a cleared one.
+    const auto drawn = [s](const auto& draw) {
+        s->clearbuffer();
+        draw();
+        return snapshot_indices(0, 0, s->canvas_w(), s->canvas_h());
+    };
+    const auto overlay = [&] { return drawn([s] { obmap_debug_draw_shown_level(s); }); };
+    const auto map_of = [&](GameWorld& level) {
+        return drawn([s, &level] { obmap_debug_draw(*level.myobmap, s); });
+    };
 
     walker* home = add_sized_living(0, 200, 100);
     ASSERT_NE(nullptr, home) << "setup: the entry level's walker must exist";
     pane.control = home;
-    s->clearbuffer();
-    obmap_debug_draw_shown_level(s);
-    const IndexExtent lone = index_extent_on_canvas(label_index);
-    EXPECT_EQ(192, lone.minx) << "a lone level's own pile, at unhash(hash(200))";
-    EXPECT_EQ(224, lone.maxx);
+    const std::vector<int> entry_map = map_of(world);
+    EXPECT_EQ(entry_map, overlay()) << "a lone level: its own map";
+    EXPECT_NE(0, nonblack_on_canvas()) << "setup: the entry level's map draws its walker";
 
     auto made = std::make_unique<GameWorld>(1u);
     made->clear();
@@ -3196,16 +3201,12 @@ TEST(MassCoverage, obmap_debug_draw_shown_level_draws_the_level_pane_0_shows) {
     }
     pane.control = visitor;
     ASSERT_EQ(inner, &pane.shown_level(world)) << "setup: pane 0 shows the inner level";
-    s->clearbuffer();
-    obmap_debug_draw_shown_level(s);
-    const IndexExtent shown = index_extent_on_canvas(label_index);
-    EXPECT_EQ(128 + 8, shown.count) << "one pile box and its \"1\": the inner level's alone";
-    EXPECT_EQ(32, shown.minx) << "the inner level's pile, at unhash(hash(40))";
-    EXPECT_EQ(64, shown.maxx) << "nothing of the entry level's pile at 192";
+    const std::vector<int> inner_map = map_of(*inner);
+    ASSERT_NE(entry_map, inner_map) << "setup: the two levels' maps draw differently";
+    EXPECT_EQ(inner_map, overlay()) << "pane 0 shows the inner level: its map";
 
     std::unique_ptr<obmap> held = std::move(inner->myobmap);
-    s->clearbuffer();
-    obmap_debug_draw_shown_level(s);
+    (void)overlay();
     EXPECT_EQ(0, nonblack_on_canvas()) << "a level with no map draws nothing";
     inner->myobmap = std::move(held);
 
