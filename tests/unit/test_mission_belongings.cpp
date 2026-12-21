@@ -603,8 +603,8 @@ TEST_F(MissionBelongings, a_legion_window_goes_up_a_stair_and_kills_there_still_
 // ends, and the boomerang ends: nothing of them is left below. In the level
 // above he throws again, and when that blade comes home he has his one
 // throw: never two.
-// Break: weapon_knife's on_owner_leaves_level answering false without the
-// refund (the blade flies on below, its return never reaches him: no throw).
+// Break: weapon_knife's on_owner_leaves_level without the refund (the blade
+// ends at the move and the throw never comes back: no throw above).
 TEST_F(MissionBelongings, a_soldier_with_a_blade_out_takes_a_stair_and_can_throw_again)
 {
     GameWorld& upper = add_level(2);
