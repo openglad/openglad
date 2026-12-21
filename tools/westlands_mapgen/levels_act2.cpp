@@ -826,8 +826,16 @@ void build_lost_delve(const LevelDataHooks& hooks)
     place_living(w, FAMILY_SKELETON, 2, 1, 42, 24, 3); // the entry watch
     place_living(w, FAMILY_SKELETON, 2, 1, 44, 25, 4);
     // The catacomb dead: three wanderers below, two posted lights, and the
-    // four that stir late (tick 900, then stand vigil over the bones —
-    // the catacomb thickens against slow looters instead of marching up).
+    // four guards that stand vigil over the bones (posted, so the catacomb
+    // holds its dead instead of marching them up).
+    // (The four guards were dormant until tick 900 and are posted from the
+    // start since 2026-12-21. The catacomb is a level of its own now: it
+    // sleeps until the crew comes down, and a dormant foe wakes on its own
+    // level's clock, so the four came out 900 ticks after the crew's
+    // arrival, the same however slow the crew had been above, one of them
+    // beside the deep road's door while the kill-all waited on them. Crews
+    // come down after tick 900, and posted from the start the four stand
+    // where such a crew met them when the two storeys were one map.)
     // NO generators: the delve is a FINITE set-piece (the second harness
     // pass showed a BONES stream grinding the sheltered Bearer down by
     // single-file attrition long after the brawl was decided — an endless
@@ -840,7 +848,7 @@ void build_lost_delve(const LevelDataHooks& hooks)
     static constexpr int dead_stir[4][2] = {{22, 28}, {30, 24},
                                             {24, 44}, {33, 36}};
     for (const auto& p : dead_stir)
-        place_living(w, FAMILY_GHOST, 2, 0, p[0], p[1], 6, true, false, 900);
+        place_living(w, FAMILY_GHOST, 2, 0, p[0], p[1], 6, true);
 
     // The point of the level: five hoards, checkerboard gold/silver (cells
     // under a warden's feet stay bare), provisions, and the unique prizes.
@@ -1399,7 +1407,7 @@ std::vector<ExpectedLevel> act2_expectations()
         {8, {8, 1081}, "The Bridge of Shadow",
          17, 4, 0, 0, 0, 33, 1, 0, 2, true, {10}},
         {9, {9, 1091}, "The Lost Delve",
-         10, 1, 0, 0, 0, 37, 0, 4, 1, true, {8, 6}},
+         10, 1, 0, 0, 0, 37, 0, 0, 1, true, {8, 6}},
         {10, {10, 1101}, "The Golden Wood",
          12, 8, 4, 0, 0, 40, 1, 14, 1, true, {11, 8}},
         {11, {11}, "The Great River",
