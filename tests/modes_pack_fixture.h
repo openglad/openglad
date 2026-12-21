@@ -919,13 +919,13 @@ struct ModesCtfWorld : TestGameWorld
         return spawn_anchor_in(world(), team, x, y);
     }
 
-    // The `_in` spawn helpers add the walker to `level`, this world or
+    // The `_in` spawn helpers add the walker to `where`, this world or
     // another level of its mission (add_level below), while that level is
     // the level being run, as the level's own load would add it.
-    walker* spawn_anchor_in(GameWorld& level, int team, int x, int y)
+    walker* spawn_anchor_in(GameWorld& where, int team, int x, int y)
     {
-        og::mission::MissionLevelScope in_level(level);
-        walker* marker = level.add_ob(Order::Special, FAMILY_RESERVED_TEAM);
+        og::mission::MissionLevelScope in_level(where);
+        walker* marker = where.add_ob(Order::Special, FAMILY_RESERVED_TEAM);
         if (marker == nullptr)
             return nullptr;
         marker->setxy(static_cast<short>(x), static_cast<short>(y));
@@ -971,11 +971,11 @@ struct ModesCtfWorld : TestGameWorld
         return spawn_generator_in(world(), family, team, x, y, gen_level);
     }
 
-    walker* spawn_generator_in(GameWorld& level, int family, int team, int x,
+    walker* spawn_generator_in(GameWorld& where, int family, int team, int x,
                                int y, int gen_level = 1)
     {
-        og::mission::MissionLevelScope in_level(level);
-        walker* gen = level.add_ob(Order::Generator, family);
+        og::mission::MissionLevelScope in_level(where);
+        walker* gen = where.add_ob(Order::Generator, family);
         if (gen == nullptr)
             return nullptr;
         gen->setxy(static_cast<short>(x), static_cast<short>(y));
@@ -993,11 +993,11 @@ struct ModesCtfWorld : TestGameWorld
         return spawn_living_in(world(), family, team, x, y, act_type);
     }
 
-    walker* spawn_living_in(GameWorld& level, int family, int team, int x,
+    walker* spawn_living_in(GameWorld& where, int family, int team, int x,
                             int y, int act_type = ACT_CONTROL)
     {
-        og::mission::MissionLevelScope in_level(level);
-        walker* w = level.add_ob(Order::Living, family);
+        og::mission::MissionLevelScope in_level(where);
+        walker* w = where.add_ob(Order::Living, family);
         if (w == nullptr)
             return nullptr;
         w->setxy(static_cast<short>(x), static_cast<short>(y));
@@ -1013,10 +1013,10 @@ struct ModesCtfWorld : TestGameWorld
         return spawn_hero_in(world(), family, team, x, y, guy_id, act_type);
     }
 
-    walker* spawn_hero_in(GameWorld& level, int family, int team, int x, int y,
+    walker* spawn_hero_in(GameWorld& where, int family, int team, int x, int y,
                           int guy_id, int act_type = ACT_CONTROL)
     {
-        walker* w = spawn_living_in(level, family, team, x, y, act_type);
+        walker* w = spawn_living_in(where, family, team, x, y, act_type);
         if (w == nullptr)
             return nullptr;
         w->set_owned_myguy(std::make_unique<guy>(family));
