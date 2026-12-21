@@ -817,6 +817,103 @@ TEST_F(ModesTdm, a_kill_in_another_level_of_the_mission_frags_and_the_dead_come_
     EXPECT_FALSE(has_script_error(rig.fx.world(), ""));
 }
 
+// A team's generator cap in a mission of two levels counts its generators'
+// spawns in both levels and pauses its generators in both: two spawns in
+// each level make the four of level 305's cap.
+// Break: the TDM spawn census reading the entry level only (two spawns are
+// short of the cap and neither tent pauses).
+// Break: TDM toggling the generators of the entry level only (the tent in
+// the second level fires on).
+TEST_F(ModesTdm, a_teams_spawns_in_every_level_of_the_mission_fill_its_cap)
+{
+    // Level 305's manifest caps: team bytes 0-3 -> 4 live spawns each.
+    ModesCtfWorld fx(305);
+    GameWorld* second = fx.add_level(kTdmMissionLevel);
+    ASSERT_NE(nullptr, second);
+    fx.spawn_anchor(0, 96, 96);
+    fx.spawn_anchor(1, 544, 800);
+    fx.spawn_living(FAMILY_SOLDIER, 0, 100, 100);
+    fx.spawn_living(FAMILY_SOLDIER, 1, 400, 700);
+    walker* gen = fx.spawn_generator(FAMILY_TENT, 0, 432, 432);
+    walker* gen_two = fx.spawn_generator_in(*second, FAMILY_TENT, 0, 432, 432);
+    ASSERT_NE(nullptr, gen);
+    ASSERT_NE(nullptr, gen_two);
+    fx.tick(1);
+    ASSERT_EQ(kModeIdTdm, fx.var(kTdmSlotModeId));
+    ASSERT_LT(gen->fire_frequency(), kGenPauseOffset);
+    ASSERT_LT(gen_two->fire_frequency(), kGenPauseOffset);
+
+    for (int i = 0; i < 2; ++i)
+    {
+        walker* spawn = fx.spawn_living(FAMILY_SKELETON, 0, 500 + 20 * i, 500);
+        ASSERT_NE(nullptr, spawn);
+        spawn->set_owner(gen);
+        walker* spawn_two =
+            fx.spawn_living_in(*second, FAMILY_SKELETON, 0, 500 + 20 * i, 500);
+        ASSERT_NE(nullptr, spawn_two);
+        spawn_two->set_owner(gen_two);
+    }
+    align_before_cadence(fx.world());
+    fx.tick(1);
+    EXPECT_GE(gen->fire_frequency(), kGenPauseOffset)
+        << "the spawns of both levels fill the cap";
+    EXPECT_GE(gen_two->fire_frequency(), kGenPauseOffset)
+        << "and the tent in the second level pauses too";
+    EXPECT_FALSE(has_script_error(fx.world(), ""));
+}
+
+namespace {
+
+// A mode a pack registers through mode_core.register_mode with a death hook
+// and no on_mode_tick (level 9098, under the rules pack id so og.use
+// resolves mode_core). The dtor swaps in an empty chunk, as
+// TeamCountProbeScript's does.
+inline constexpr int kNoModeTickProbeLevel = 9098;
+
+struct NoModeTickProbeScript
+{
+    NoModeTickProbeScript()
+    {
+        og::script::register_pack_script(
+            {kRulesPackId, "zz_no_mode_tick_probe.lua",
+             "local core = og.use(\"mode_core\")\n"
+             "core.register_mode({ { id = 9098, mode = \"probe\" } }, \"probe\", {\n"
+             "  on_mode_init = function(level) end,\n"
+             "  on_entity_death = function(ent, killer, killer_team) end,\n"
+             "})\n"});
+    }
+
+    ~NoModeTickProbeScript()
+    {
+        og::script::register_pack_script(
+            {kRulesPackId, "zz_no_mode_tick_probe.lua", ""});
+    }
+};
+
+}  // namespace
+
+// A mode with a death hook and no on_mode_tick of its own, played over a
+// mission of two levels: the tick mode_core gives it registers the death
+// hook for the second level and runs nothing more, with no script error.
+// Break: mode_core's tick calling the mode's on_mode_tick whatever the table
+// holds (a script error on every tick).
+TEST_F(ModesTdm, a_mode_without_a_mode_tick_plays_a_mission_without_error)
+{
+    NoModeTickProbeScript probe;
+    ModesCtfWorld fx(kNoModeTickProbeLevel);
+    GameWorld* second = fx.add_level(kTdmMissionLevel);
+    ASSERT_NE(nullptr, second);
+    fx.spawn_living(FAMILY_SOLDIER, 0, 200, 200);
+    fx.tick(3);
+    ASSERT_TRUE(fx.world().mode.active);
+    constexpr std::uint32_t kEntityDeathBit = 1u << 2;  // LevelHook::EntityDeath
+    EXPECT_EQ(kEntityDeathBit,
+              og::script::hooks::level_hook_kinds_for(kTdmMissionLevel) & kEntityDeathBit)
+        << "the death hook reaches the second level";
+    for (const auto& err : fx.world().scripts().host().errors())
+        ADD_FAILURE() << "script error: " << err.where << ": " << err.message;
+}
+
 TEST_F(ModesTdm, combat_kill_schedules_through_the_death_hook)
 {
     TdmRig rig;

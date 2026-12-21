@@ -974,15 +974,7 @@ end
 local function on_mode_tick(level, tick)
   local obs = og.oblist()
   core.each_level(obs, run_death_scan)
-  local livings = {}
-  for k = 1, #obs do
-    local w = obs[k]
-    if w:dead() == 0 then
-      if w:order() == C.ORDER_LIVING then
-        livings[#livings + 1] = w
-      end
-    end
-  end
+  local livings = core.livings_of(obs)
   run_carried_flags()
   run_dropped_flags()
   run_control_points(livings)

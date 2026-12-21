@@ -292,14 +292,22 @@ end
 
 -- The hook table a mode registers for its levels: `hooks` itself when it
 -- has no event hooks; otherwise a copy whose on_mode_tick first registers
--- the event hooks for every other level of the mission. Registering on
--- every tick (one call per other level, nothing on a lone level) keeps no
--- state in Lua (R6) and reaches a world restored from a save, whose new VM
--- knows only the registration scripts (on_mode_init never runs again
--- there). The mode tick runs at the end of the mission's tick and the
--- other levels sleep through its first tick, so a new match registers
--- before any of them takes a turn; a restored one registers at the end of
--- its first tick.
+-- the event hooks for every other level of the mission, then runs the
+-- mode's own on_mode_tick when it has one. Registering on every tick (one
+-- call per other level, nothing on a lone level) keeps no state in Lua
+-- (R6) and reaches a world restored from a save, whose new VM knows only
+-- the registration scripts (on_mode_init never runs again there). The mode
+-- tick runs at the end of the mission's tick and the other levels sleep
+-- through its first tick, so a new match registers before any of them
+-- takes a turn. A VM built in the middle of a match (a restored save, a
+-- changed pack set) registers at the end of its first tick, so during
+-- that one tick the other levels have no death, spawn or hit hook of the
+-- mode: a kill there scores nothing (the mode tick's death scan still
+-- schedules the body) and a lethal hit there is not turned aside.
+-- The registration replaces whatever death, spawn and hit hooks the other
+-- levels registered under their own numbers, and it stays in the VM, for
+-- those numbers, until the pack set changes; each shipped mode's hooks do
+-- nothing unless its own mode is the one being played.
 local function mission_hooks(hooks)
   local events = event_hooks(hooks)
   if events == nil then
@@ -318,7 +326,9 @@ local function mission_hooks(hooks)
   }
   copy.on_mode_tick = function(level, tick)
     register_in_other_levels(events)
-    return mode_tick(level, tick)
+    if mode_tick ~= nil then
+      return mode_tick(level, tick)
+    end
   end
   return copy
 end

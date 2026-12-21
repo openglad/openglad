@@ -882,12 +882,18 @@ TEST_F(MissionScripts, a_lone_world_is_a_mission_of_one_level)
 
 // The mission's own hooks are the entry level's in every level. A scripted
 // mission runs the entry level's on_mode_init and on_mode_tick on its tick,
-// handed the entry level's number and tick count; for a hero revived in the
+// handed the entry level's number and tick count; the two dispatchers,
+// handed the second level, run the entry level's hooks with the entry
+// level's number and tick count all the same; for a hero revived in the
 // second level it runs the entry level's on_respawn inside the second level;
 // and the lineup step, handed the second level, runs the entry level's hook.
 // The second level's own table of the four never runs.
 // Break: level_respawn looking on_respawn up by the number of the level being
 // run (the second level's hook runs).
+// Break: level_mode_init and level_mode_tick looking their hook up by the
+// number of the level they are handed (the second level's hooks run).
+// Break: level_mode_tick handing the tick count of the level it is handed
+// (30, the second level's).
 TEST_F(MissionScripts, the_missions_own_hooks_are_the_entry_levels_in_every_level)
 {
     scripted();
@@ -914,10 +920,19 @@ TEST_F(MissionScripts, the_missions_own_hooks_are_the_entry_levels_in_every_leve
 
     tick();
     EXPECT_TRUE(contains(vm_log(), "init\t1\t1")) << join(vm_log());
-    EXPECT_TRUE(contains(vm_log(), "mode tick\t1\t" + std::to_string(root().level_tick_count()) +
-                                       "\t1"))
-        << "the entry level's tick count\n"
-        << join(vm_log());
+    const std::string entry_mode_tick =
+        "mode tick\t1\t" + std::to_string(root().level_tick_count()) + "\t1";
+    EXPECT_TRUE(contains(vm_log(), entry_mode_tick)) << "the entry level's tick count\n"
+                                                     << join(vm_log());
+
+    // Handed the second level, the two dispatchers still run the entry
+    // level's hooks, with its number and its tick count (the second level
+    // has run 30 ticks of its own).
+    ASSERT_NE(root().level_tick_count(), second.level_tick_count());
+    EXPECT_TRUE(hooks::level_mode_init(&second));
+    hooks::level_mode_tick(&second);
+    EXPECT_EQ(2, count_prefixed(vm_log(), "init\t1\t1")) << join(vm_log());
+    EXPECT_EQ(2, count_prefixed(vm_log(), entry_mode_tick)) << join(vm_log());
     kill(home_in_second);
     for (int i = 0; i < 20 && home_in_second->dead(); ++i)
         tick();
