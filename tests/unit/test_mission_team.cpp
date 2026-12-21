@@ -1107,6 +1107,7 @@ TEST_F(MissionTeam, the_time_bonus_of_a_mission_is_the_entry_levels_par_and_limi
 
     og::progression::WinFoldContext ctx;
     ctx.time_bonus[0] = bonus;
+    ctx.finished_level = save.scen_num;
     ctx.outcome.ending = 0;
     ctx.outcome.next_level = 2;
     og::progression::apply_win_fold(save, root(), ctx);

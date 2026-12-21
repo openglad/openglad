@@ -10,6 +10,7 @@
 #include <openglad/interface/button.h>
 #include <openglad/interface/input.h>
 #include <openglad/interface/level_runtime_data.h>
+#include <openglad/interface/render/view.h>
 #include <openglad/interface/screen.h>
 #include <openglad/interface/sound.h>
 #include <openglad/interface/ui/results_screen.h>

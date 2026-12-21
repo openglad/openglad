@@ -1197,6 +1197,9 @@ TEST_F(MissionExits, a_marker_left_in_another_level_stays_there_and_a_fresh_one_
     EXPECT_EQ(1u, markers_of(root(), nullptr).size()) << "two live markers, one in each level";
     EXPECT_EQ(1u, markers_of(upper, nullptr).size());
 
+    put(mage, 10, 8); // off the stair it arrived on, which rearms it
+    tick(8);
+    ASSERT_EQ(&upper, where(mage));
     put(mage, 8, 8);
     tick_until_in(mage, root(), 8);
     ASSERT_EQ(&root(), where(mage)) << "the stair took the mage down";

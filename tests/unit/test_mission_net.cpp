@@ -1341,14 +1341,16 @@ TEST(MissionNet, the_snapshot_hash_covers_every_field_of_an_interior_level)
 // A replay of a mission steers a seat's hero through it. The hero stands in
 // an interior level (number 2), walks right onto the stair up to the level
 // above (number 3) and throws a knife there; every tick's input is recorded
-// as the server took it, with a checkpoint every tick. Played back on a
-// mission rebuilt from the replay's first keyframe, through a server of its
-// own fed the frames the replay holds, the same input runs in the same
-// levels: every one of the 40 checkpoints is verified and matches, and the
-// hero ends in level 3 at the spot it reached in the recording.
+// as the server took it, with a checkpoint every tick. (The entry level has
+// a wall across the hero's way where level 2 has none: a walk run in the
+// wrong level stops at it.) Played back on a mission rebuilt from the
+// replay's first keyframe, through a server of its own fed the frames the
+// replay holds, the same input runs in the same levels: every one of the 40
+// checkpoints is verified and matches, and the hero ends in level 3 at the
+// spot it reached in the recording.
 // Break: GameServer::apply_polled_inputs running each seat's input in the
-// entry level, whatever level holds the seat's hero (the knife is thrown into
-// the entry level).
+// entry level, whatever level holds the seat's hero (the walk stops at the
+// entry level's wall).
 // Break: ReplayRecorder::record_input keeping no frame (the playback has no
 // input to feed and verifies no checkpoint).
 TEST(MissionNet, a_replay_steers_a_hero_through_interior_levels_and_verifies_every_tick)
@@ -1360,6 +1362,8 @@ TEST(MissionNet, a_replay_steers_a_hero_through_interior_levels_and_verifies_eve
         side.level(2).below_link = GameWorld::StackLink{2, 0, 0};
         cell(side.level(1), 12, 10) = PIX_ZSTAIR_UP;
         cell(side.level(2), 12, 10) = PIX_ZSTAIR_DOWN;
+        for (int cy = 8; cy <= 12; ++cy)
+            cell(side.root(), 11, cy) = PIX_WALL2;
     };
     MissionSide host({2, 3});
     stack_two_over_three(host);
@@ -1384,7 +1388,10 @@ TEST(MissionNet, a_replay_steers_a_hero_through_interior_levels_and_verifies_eve
     const std::uint32_t first_tick = host.root().tick_count_ + 1u;
     InputState idle;
     idle.clear();
-    std::size_t knives_in_level_three = 0;
+    std::set<const walker*> knives_in_level_three;
+    const auto is_knife = [](const walker& w) {
+        return w.query_order() == Order::Weapon && w.family() == FAMILY_KNIFE;
+    };
     for (std::uint32_t step = 1; step <= kTicks; ++step)
     {
         const InputState input = step <= 30 ? holding(InputAction::MoveRight)
@@ -1400,17 +1407,19 @@ TEST(MissionNet, a_replay_steers_a_hero_through_interior_levels_and_verifies_eve
                 << "the walk took the hero up the stair to level 3";
             ASSERT_TRUE(host.awake(2)) << "and its arrival woke level 3";
         }
-        if (step == 31)
+        if (step >= 31)
         {
+            // The knife leaves when the throw's animation ends, a few ticks
+            // after the press.
             for (const auto& shot : host.level(2).weaplist)
-                if (shot->owner() == hero)
-                    ++knives_in_level_three;
+                if (is_knife(*shot) && shot->owner() == hero)
+                    knives_in_level_three.insert(shot.get());
             for (int index : {0, 1})
                 for (const auto& shot : host.level(index).weaplist)
-                    EXPECT_NE(hero, shot->owner()) << "no knife of the hero's in level " << index;
+                    EXPECT_FALSE(is_knife(*shot)) << "a knife in level " << index;
         }
     }
-    ASSERT_EQ(1u, knives_in_level_three) << "the throw flew in the hero's own level";
+    ASSERT_EQ(1u, knives_in_level_three.size()) << "the throw flew in the hero's own level";
     ASSERT_EQ(first_tick + kTicks - 1u, host.root().tick_count_);
 
     og::sim::ReplayPlayer player;
