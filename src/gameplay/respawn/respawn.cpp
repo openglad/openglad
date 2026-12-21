@@ -62,7 +62,7 @@ walker* classic_fire_respawn(GameWorld& world, const RespawnEntry& entry,
 {
     // rule: The level byte of a respawn entry for a body with no spawn point holds the index of the
     //   level the body lies in (0 in a lone world).
-    // tests: MissionTeam.a_bot_with_no_spawn_point_respawns_where_it_fell_in_its_level
+    // tests: MissionTeam.a_hero_with_no_spawn_point_is_queued_in_the_level_it_lies_in
     // tests: ClassicRespawn.entry_records_death_position_without_a_spawn_point
     return static_cast<std::uint8_t>(og::mission::index_of(level));
 }
@@ -563,6 +563,7 @@ void schedule_respawn(GameWorld& world, walker* corpse)
     // tests: SemRespawn.a_respawn_is_queued_at_its_spawn_point_or_where_it_fell
     // tests: MissionTeam.a_foe_that_follows_the_crew_down_a_stair_respawns_at_its_post_in_the_entry_level
     // tests: MissionTeam.a_foe_authored_below_that_dies_above_respawns_below
+    // tests: MissionTeam.a_hero_with_no_spawn_point_is_queued_in_the_level_it_lies_in
     if (corpse->spawn_x() >= 0 && corpse->spawn_y() >= 0)
     {
         entry.x = corpse->spawn_x();

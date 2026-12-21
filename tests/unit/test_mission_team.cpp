@@ -891,28 +891,28 @@ TEST_F(MissionTeam, a_bot_respawns_in_its_own_level)
     (void)h;
 }
 
-// Endless battle: a bot with no spawn point that dies in an interior level is
-// queued for that level and comes back where it fell there.
+// A hero with no spawn point that dies in an interior level is queued for the
+// level it lies in, and revives where it fell there.
 // Break: the entry of a body with no spawn point naming the entry level.
-TEST_F(MissionTeam, a_bot_with_no_spawn_point_respawns_where_it_fell_in_its_level)
+TEST_F(MissionTeam, a_hero_with_no_spawn_point_is_queued_in_the_level_it_lies_in)
 {
-    respawns(og::sim::kRespawnModeEveryone);
+    respawns(og::sim::kRespawnModeHeroes);
     GameWorld& inner = add_level(2);
-    hero(root(), 0, 320, 320, 41);
-    walker* bot = living(inner, 1, 420, 420, FAMILY_ARCHER);
-    ASSERT_LT(bot->spawn_x(), 0) << "the staging: no spawn point";
-    kill(bot);
+    living(root(), 1, 480, 760);
+    walker* h = hero(inner, 0, 320, 320, 41);
+    ASSERT_LT(h->spawn_x(), 0) << "the staging: no spawn point";
+    tick();
+    kill(h);
     tick();
     ASSERT_EQ(1u, root().respawn.respawn_queue.size());
     EXPECT_EQ(1, root().respawn.respawn_queue[0].level_index) << "the entry names the interior";
     tick(13);
 
-    walker* back = alive_of_family(inner, FAMILY_ARCHER, 1);
-    ASSERT_NE(nullptr, back) << "the bot is back in the level it fell in";
-    EXPECT_EQ(420, back->xpos());
-    EXPECT_EQ(420, back->ypos());
-    EXPECT_EQ(1, back->spawn_level());
-    EXPECT_EQ(nullptr, alive_of_family(root(), FAMILY_ARCHER, 1));
+    ASSERT_FALSE(h->dead());
+    EXPECT_EQ(&inner, og::mission::level_of(*h)) << "revived in the level it fell in";
+    EXPECT_EQ(320, h->xpos());
+    EXPECT_EQ(320, h->ypos());
+    EXPECT_TRUE(on_map(inner, h));
 }
 
 // Endless battle (design 7.4): a foe placed in the entry level follows the
