@@ -11,8 +11,11 @@ Until now a mission was one level. A mission is now one or more levels that are
 loaded together and joined by exits. A mission of one level plays exactly as
 before.
 
-1. **A level sleeps until someone from the players' side walks in.** Nothing in
-   a sleeping level acts: no foe moves, no tent spawns, no script hook runs.
+1. **A level sleeps until someone from the players' side walks in.** The
+   players' side is every colour a player plays: the player's team, and the
+   colour of each live character a seat drives, in any level of the mission.
+   Bots of those colours count. Nothing in a sleeping level acts: no foe moves,
+   no tent spawns, no script hook runs.
    From the moment it wakes it runs until the mission ends, whether or not
    anybody is still inside. A level script can wake a level itself, so a
    mission whose foes come to the crew (a siege, or generators that press the
@@ -108,7 +111,9 @@ beside it for tools and tests) loads level N and then its mission: breadth
 first, every interior level named by a stack link or by an exit pad of a level
 already in the mission. Order is fixed: the entry level is index 0; the rest
 follow in discovery order (a level's below link, then its above link, then its
-exit pads in object order).
+exit pads in object order). Once every level is in, the loader notes each
+level's arrival spot (6.3) and gives every placed walker's spawn point its
+level's index (7.4).
 
 A pad that names a level that is not interior does not pull that level in; it
 leads out of the mission. Load errors, for play: a stack link that names a
@@ -289,7 +294,9 @@ arrival, a respawn, a snapshot's apply, `og.in_level`.
    levels and steps 3 to 6 are skipped and the transfer queue is emptied.
 3. Apply the transfers queued so far, in queue order (section 6).
 4. Wake every sleeping level that now holds a living, visible, non-dormant
-   character friendly to `my_team`. A level a script asked to wake
+   character of the players' side (7.1): friendly to `my_team`, or of the
+   colour of a live character a seat drives in any level of the mission. A
+   level a script asked to wake
    (`og.wake_level`, since the last time this step ran) wakes here too, by the
    same step, and takes its first turn on the next tick.
 5. Mission tail, on the root: the foe census over every level (asleep
@@ -397,17 +404,23 @@ pads pair inside their own level.
 
 ### 7.1 Waking
 
-A level wakes at the end of the tick in which the first living character
-friendly to `my_team` stands in it. A dormant or hidden character does not wake
-a level. A foe that arrives in a sleeping level sleeps with it.
+A level wakes at the end of the tick in which the first living character of
+the players' side stands in it. A character is of the players' side when it is
+friendly to `my_team`, or to the colour of a live character a seat drives
+(`user() != -1`) in any level of the mission. A bot of a seat's colour counts,
+so a second seat of another colour, and its bots, wake the levels they walk
+into. One predicate (`og::mission::on_players_side` over `players_colours`)
+answers for waking here and for the routes of 7.2. A dormant or hidden
+character does not wake a level. A foe that arrives in a sleeping level sleeps
+with it.
 
 ### 7.2 Nothing to fight here
 
 Today a walker with no foe and no leader is handed the nearest foe in its
 level. In a mission, when its own level has none:
 
-* a character friendly to `my_team` looks for the nearest level, by number of
-  exits crossed, that holds a foe, asleep or awake;
+* a character of the players' side (7.1) looks for the nearest level, by
+  number of exits crossed, that holds a foe, asleep or awake;
 * any other character looks for the nearest **awake** level that holds an
   enemy of its own, by a route that crosses awake levels only.
 
@@ -433,7 +446,7 @@ How the way is chosen:
   same distance, the one with the lower mission index wins.
 * A level holds a foe of the walker when it holds a live Living or generator
   of another colour, neither dormant nor hidden. There is no cloak roll.
-* A route for a walker that is not friendly to `my_team` crosses awake levels
+* A route for a walker that is not of the players' side crosses awake levels
   only.
 * Of the stair tiles that start the route, the walker takes the nearest
   (Manhattan distance from the tile of its box's top-left corner), the first in
@@ -445,6 +458,14 @@ How the way is chosen:
 * A bot with a way takes it instead of wandering: a SEARCH order of 300
   rounds that walks the way while the bot has no live foe. It draws no random
   number for this.
+* The walk to the way's tile is a walk to a point: it keeps a memory of the
+  closest it has come, and while it is no closer it follows the wall on its
+  right. The hand-out's foe search resets that memory every tick. A walker
+  given again the way it is walking (the same tile of the same level) gets the
+  memory back, so where no route is planned (a level of more than 200 bodies,
+  or within 100 px of the tile) it follows a wall round instead of stepping to
+  and fro against it. A new way, or a way to another tile or level, starts
+  afresh. A lone level is untouched: no walker there has a way.
 
 ### 7.3 Followers
 
@@ -490,15 +511,29 @@ The fallbacks:
   body stands in another level spends the tick on the change: the body takes
   the seat and drops its queued commands, weapon and leader, as any body the
   seat changes to does, and does nothing else until the seat's next input.
-* The seat search order. Switching character cycles the seat's own level first;
-  when nobody there qualifies, it takes the first eligible body, in list order,
-  of the other levels in index order. The search for a new character when
-  yours dies, with either control policy, looks in your own level first and
-  then in the other levels in index order. The team is wiped out only when no
-  level holds a living member.
+* The seat search order. Switch Character walks the whole mission as one
+  ring: after the current body, the rest of the seat's level in list order;
+  then every other level in index order, starting after the seat's level and
+  wrapping, each entered at its first eligible body and walked in list order;
+  the seat's level's bodies before the current one come last. Shift walks the
+  same ring backwards. A lone level cycles exactly as before. The search for a
+  new character when yours dies, with either control policy, looks in your
+  own level first and then in the other levels in index order. The team is
+  wiped out only when no level holds a living member.
 * The respawn step reads every level: the death scan, the pending-foe test, the
-  duplicate test and the corpse lookup. A respawn entry's floor byte is the
-  index of the level the body lies in. A revive runs under that level's scope.
+  duplicate test and the corpse lookup. A respawn entry's level byte is the
+  level its spawn point names when the walker has one, and the index of the
+  level the body lies in when it has none. A bot is replaced under the scope of
+  the level its entry names: a foe that followed the crew into another level
+  and died there comes back at its post, in its post's level. Its body is
+  looked for in every level; its stain is scrubbed and it is retired under the
+  scope of the level it lies in. A lone level's entries keep byte 0.
+* Spawn levels. A level file gives every object it places a spawn point with
+  level byte 0; the file does not know its level's place in the mission. Once
+  every level's file is in, before the team is placed, the mission loader
+  stamps every walker of every level with its level's index
+  (`og::mission::note_spawn_levels`), old files of several floors included. A
+  lone level keeps byte 0, so its bytes on the wire do not move.
 * Respawn homes. A hero's home is its spawn point: the spot in the level its
   spawn point names (the level of the marker it was placed on). A hero who died
   in another level is moved home at once, inside the respawn step, by steps 2

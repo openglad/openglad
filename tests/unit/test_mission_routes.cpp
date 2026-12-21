@@ -536,8 +536,10 @@ TEST_F(MissionRoutes, a_bot_walking_to_a_point_on_a_lone_level_walks_as_before)
         if (t % 50 == 0)
             samples.emplace_back(orc->xpos(), orc->ypos());
     }
-    EXPECT_EQ((std::vector<std::pair<int, int>>{}), samples);
-    EXPECT_EQ(0ull, trail);
+    // It never gets round: it steps to and fro under the wall (row 12 ends at y 208).
+    EXPECT_EQ((std::vector<std::pair<int, int>>{{336, 208}, {292, 208}, {344, 208}, {320, 208}}),
+              samples);
+    EXPECT_EQ(6380338511457042435ull, trail) << "every position of the 200 ticks";
 }
 
 TEST_F(MissionRoutes, the_nearest_level_wins_and_a_tie_goes_to_the_lower_index)
