@@ -328,6 +328,7 @@ void walker::set_leader(walker* target)
 	else if (target != nullptr)
 	{
 		remembered_leader_id_ = 0;
+		remembered_follow_ = false;
 		way_ = og::mission::Way{};
 	}
 	leader_ = target;
@@ -340,15 +341,17 @@ void walker::set_leader(walker* target)
 void walker::set_owner(walker* target)
 {
 	// rule: An owner in another level of the mission is remembered (by id), not pointed at; an
-	//   owner in the walker's own level ends the memory; no owner (null) leaves the memory as it is.
+	//   owner in the walker's own level ends the memory; no owner (null), and the walker itself
+	//   (a weapon that owns itself while its owner is away), leave the memory as it is.
 	// tests: MissionRoutes.no_setter_stores_a_pointer_into_another_level
 	// tests: MissionRoutes.a_summoned_creature_follows_its_owner_into_another_level
+	// tests: MissionBelongings.an_arrow_that_kills_after_its_archer_took_a_stair_credits_him
 	if (target != nullptr && og::mission::in_other_level(*this, *target))
 	{
 		remembered_owner_id_ = target->entity_id();
 		target = nullptr;
 	}
-	else if (target != nullptr)
+	else if (target != nullptr && target != this)
 		remembered_owner_id_ = 0;
 	owner_ = target;
 	// plumbing: set_foe/set_leader/set_owner/set_collide_ob mirror the pointer into a stable entity

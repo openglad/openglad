@@ -26,6 +26,72 @@ local function compute_explosion_range(level, skip_exit)
   return range
 end
 
+-- The level of the walker of entity id `id` in the level being run (og.in_level
+-- reads an owner who left the bomb's level).
+local function level_of_walker(id)
+  return (og.find_by_id(id) --[[@as og.Walker]]).level
+end
+
+-- The colour the walker of entity id `id` fights for, in the level being run
+-- (og.in_level reads an owner who left the blast's level).
+local function side_of_walker(id)
+  return (og.find_by_id(id) --[[@as og.Walker]]):fights_for_team()
+end
+
+-- What a dying bomb, mine or exploding shot (`from`) leaves (`made`: its
+-- blast, or a mine's poison puff) when the owner `from` was left by lives in
+-- another level of the mission (design 6.4): `made` remembers him, so its
+-- blows pay him, and the answer is his level, which a blast takes for its
+-- reach and its shove. With the owner here, dead or gone, `made` is left as it
+-- is and the answer is nil.
+local function made_for_left_owner(made, from)
+  local owner_id, where = from:owner_elsewhere()
+  -- rule: A blast or a poison puff left by a bomb, a mine or an exploding shot whose owner left its
+  --   level for another level of the mission, and lives, is his: it remembers him, so its blows pay
+  --   him, and a blast reaches and shoves with his level (design 6.4). An owner who is here, dead
+  --   or gone keeps the rules of the dying thing's own owner arm.
+  -- tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_while_he_lives_below
+  -- tests: MissionBelongings.a_thiefs_bomb_left_behind_blows_with_its_own_reach_when_he_is_dead
+  -- tests: MissionBelongings.an_archers_exploding_bolt_left_behind_blows_with_his_reach_and_pays_him
+  -- tests: MissionBelongings.a_kill_by_the_puff_of_a_mine_left_behind_pays_its_thief
+  if not owner_id then
+    return nil
+  end
+  made:set_owner_by_id(owner_id)
+  -- owner_elsewhere answers the id and the level together: an owner has a level
+  return og.in_level(where --[[@as integer]], level_of_walker, owner_id)
+end
+
+-- The colour the owner a blast was left by fights for, read in his level,
+-- while he lives in another level of the mission; nil otherwise.
+local function left_owner_side(blast)
+  local owner_id, where = blast:owner_elsewhere()
+  -- rule: Classic, a blast whose owner left its level for another level of the mission, and lives,
+  --   halves on his side (explosion_on_death); an owner who is here, dead or gone has no side
+  --   read in another level.
+  -- tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_while_he_lives_below
+  -- tests: MissionBelongings.a_thiefs_bomb_left_behind_blows_with_its_own_reach_when_he_is_dead
+  if not owner_id then
+    return nil
+  end
+  -- owner_elsewhere answers the id and the level together: an owner has a level
+  return og.in_level(where --[[@as integer]], side_of_walker, owner_id)
+end
+
+-- Whether `w` fights for `side`, the side of an owner who left the blast's
+-- level (left_owner_side); with no such owner (nil) nobody does, and `w` is
+-- not asked.
+local function fights_for(w, side)
+  -- rule: Classic, a blast halves on the side of a live owner who left its level
+  --   (explosion_on_death); with no such owner no walker is on it.
+  -- tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_while_he_lives_below
+  -- tests: MissionBelongings.a_thiefs_bomb_left_behind_blows_with_its_own_reach_when_he_is_dead
+  if side == nil then
+    return false
+  end
+  return w:fights_for_team() == side
+end
+
 -- bomb_on_death: the bomb itself carries no blast; dying it spawns the
 -- EXPLOSION effect centred on itself, inheriting owner/level/damage.
 local function bomb_on_death(self)
@@ -53,7 +119,13 @@ local function bomb_on_death(self)
   end
   gf.made_by(blast, self:owner(), self)  -- with the setting on the blast wears the bomb's or the mine's colour (Gameplay Fixes AZ)
   blast.hp = 0
-  blast.level = self:owner().level
+  -- rule: A bomb or a mine whose thrower left its level for another level of the mission, and
+  --   lives, blows for him: the blast remembers him and reaches with his level (made_for_left_owner,
+  --   design 6.4); otherwise with its owner's level, its own when the thrower is dead (above).
+  -- tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_while_he_lives_below
+  -- tests: MissionBelongings.a_thiefs_bomb_left_behind_blows_with_its_own_reach_when_he_is_dead
+  -- tests: EffectMorePaths.effect_batch3_bomb_owner_dead_fallback_path
+  blast.level = made_for_left_owner(blast, self) or self:owner().level
   blast.ani_type = C.ANI_EXPLODE
   blast:center_on(self)
   blast.damage = self:damage()
@@ -88,6 +160,18 @@ local function explosion_on_death(self)
     return false
   end
 
+  -- Classic, the side a blast halves on is its live owner's; one who left the
+  -- blast's level for another level of the mission is read there, once.
+  local left_side = nil
+  -- rule: Classic (Gameplay Fixes off), a blast whose owner left its level for another level of the
+  --   mission, and lives, halves on his side as if he stood here (design 6.4); with the setting on
+  --   the blast's own colour decides (below), and no side is read.
+  -- tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_while_he_lives_below
+  -- tests: SemLibsBomb.a_blast_halves_on_the_colour_it_wears_with_the_setting_on
+  if not gf.on() then
+    left_side = left_owner_side(self)
+  end
+
   -- plumbing: iterates the finder's result; rules below
   for i = 1, #nearby do
     local w = nearby[i]
@@ -114,10 +198,13 @@ local function explosion_on_death(self)
       -- Damage (attack) the object
       -- rule: A blast strikes its owner at a quarter (known by who he is). With Gameplay Fixes AZ (#502, #533)
       --   it halves on its own side (walker:sides_friendly: what wears its colour), so a dead or charmed
-      --   thrower's blast still softens on his side; classic, the owner's live allies and a SUPERNOVA's colour.
+      --   thrower's blast still softens on his side; classic, the owner's live allies, the side of a
+      --   live owner who left its level (design 6.4) and a SUPERNOVA's colour.
       -- tests: PackLuaExplosion.a_blast_softens_but_does_not_spare_its_own_side, parity:effect_explosion_ally_tier_scen99
       -- tests: KitElemental.an_unmarked_ownerless_blast_hits_its_own_colour_in_full, KitElemental.supernova_spends_all_health_blasts_a_ring_and_the_starburst_follows
       -- tests: SemLibsBomb.a_blast_halves_on_the_colour_it_wears_with_the_setting_on, SemLibsBomb.a_dying_tents_blasts_halve_on_the_tents_colour_only_with_the_setting_on, parity:thief_bomb_charmed_thrower_fixes_scen99
+      -- tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_while_he_lives_below
+      -- tests: MissionBelongings.a_thiefs_bomb_left_behind_blows_with_its_own_reach_when_he_is_dead
       if w == self:owner() then
         local full_damage = self:damage()
         -- shim kept: damage is a C++ float: the quarter cut rounds through float.
@@ -128,6 +215,7 @@ local function explosion_on_death(self)
           or not gf.on()
              and (self:owner():dead() == 0
                   and self:owner():is_friendly(w)
+                  or fights_for(w, left_side)
                   or (self:kit_state() & C.KIT_NOVA) ~= 0
                      and w:team_num() == self:team_num()) then
         local full_damage = self:damage()
@@ -146,7 +234,9 @@ end
 -- The declarations that reference this module (packs/core/families/):
 --   core:bomb       on_death = bomb.bomb_on_death
 --   core:explosion  on_death = bomb.explosion_on_death
+-- (lib/effect_mine.lua and lib/weapon_projectiles.lua call made_for_left_owner)
 return {
   bomb_on_death = bomb_on_death,
   explosion_on_death = explosion_on_death,
+  made_for_left_owner = made_for_left_owner,
 }

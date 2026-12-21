@@ -158,6 +158,7 @@
 ---@field move_myguy_to fun(self: og.Walker, target: og.Walker)
 ---@field order fun(self: og.Walker): integer
 ---@field owner fun(self: og.Walker): og.Walker?
+---@field owner_elsewhere fun(self: og.Walker): integer, integer # walker:owner_elsewhere() -> id, level_id | nil: the owner the walker left behind in another level of the mission (design 6.4), while he lives: his entity id...
 ---@field pad_room fun(self: og.Walker, order: og.OrderName, family: integer, weapon_family: integer?): boolean # walker:pad_room(order, family [, weapon_family]) → boolean — is there room on the pad fire() would place this living's weapon on (the current one, or weapon_...
 ---@field pass_door fun(self: og.Walker, mover: og.Walker): boolean # walker:pass_door(mover) -> bool: queues the mover's move through this exit pad into the level of the mission it leads to.
 ---@field possess_link fun(self: og.Walker): integer # walker:possess_link() -> integer (the partner's entity id, 0 = none)
@@ -249,6 +250,7 @@
 ---@field set_lifetime fun(self: og.Walker, value: integer)
 ---@field set_lineofsight fun(self: og.Walker, value: integer)
 ---@field set_owner fun(self: og.Walker, owner: og.Walker?) # walker:set_owner(w): make w this walker's owner; nil clears it, and the call is refused when this walker is already on w's owner chain.
+---@field set_owner_by_id fun(self: og.Walker, id: integer) # walker:set_owner_by_id(id): makes the walker of that entity id, in any level of the mission, the walker's owner: a pointer when he stands in the walker's lev...
 ---@field set_real_team_num fun(self: og.Walker, value: integer)
 ---@field set_save_all_protected fun(self: og.Walker, value: any)
 ---@field set_shifter_down fun(self: og.Walker, value: integer)
@@ -350,6 +352,7 @@
 ---@field on_animate? fun(self: og.Walker): boolean
 ---@field on_death? fun(self: og.Walker): boolean
 ---@field on_hit_target? fun(weapon: og.Walker, target: og.Walker, owner: og.Walker)
+---@field on_owner_leaves_level? fun(self: og.Walker, owner: og.Walker): boolean
 
 -- Hook table for og.register_hooks(order = "treasure").
 ---@class og.TreasureHooks
@@ -363,6 +366,7 @@
 ---@class og.FxHooks
 ---@field on_act? fun(self: og.Walker): boolean
 ---@field on_death? fun(self: og.Walker): boolean
+---@field on_owner_leaves_level? fun(self: og.Walker, owner: og.Walker): boolean
 
 -- Hook table for og.register_level_hooks.
 ---@class og.LevelHooks
@@ -749,6 +753,7 @@
 ---@field family fun(order_str: og.OrderName, arg2: table)
 ---@field family_flag fun(order: og.OrderName, fam: integer, flag: "has_returning_weapon"|"is_stationary"|"is_undead"|"leaves_bloodspot"): boolean? # og.family_flag("living", family_byte, flag_name) → descriptor boolean.
 ---@field family_id fun(order_str: og.OrderName, family_str: string): integer? # og.family_id(order, family_str) → wire byte (tests/diagnostics; also lets scripts compare walker:family() against named families).
+---@field family_tuning fun(order: og.OrderName, family: integer): table<string, any> # og.family_tuning(order, family) → the same frozen table og.tuning gives a walker of that order ("living", "weapon", "fx", ...) and family (an og.family_id wi...
 ---@field fdiv fun(a: number, b: number): number
 ---@field fearless fun(entity: og.Walker): boolean # og.fearless(ent) -> boolean (og::sim::fearless: the kit mark, or a friendly banner's rally aura with the setting on)
 ---@field find_by_id fun(id: integer): og.Walker? # og.find_by_id(id) — entity id -> handle; nil for 0, absent, or dead-and-swept ids.
@@ -790,6 +795,7 @@
 ---@field mode_winner fun(): integer # og.mode_winner() — ModeState.winner_team; -1 while undecided.
 ---@field my_team fun(): integer
 ---@field oblist fun(): og.Walker[]
+---@field owned fun(caster: og.Walker, order: integer, family: integer): integer, og.Walker? # og.owned(caster, order, family) → count, first: the live walkers of that order (an og.C.ORDER_* number) and family (an og.family_id wire byte) the caster own...
 ---@field pack fun(arg1: table)
 ---@field possess fun(rider: og.Walker, host: og.Walker, ticks: integer): boolean, string # og.possess(rider, host, ticks) -> true | false, reason.
 ---@field query_genre fun(tx: integer, ty: integer): integer # og.query_genre(tile_x, tile_y) → int — the smoother's terrain genre of the level being run for a TILE coordinate (the passable queries above all take pixels;...
@@ -833,7 +839,7 @@
 ---@field team_score fun(team: integer): integer # og.team_score(t) — read GameWorld::m_score[t] (og.award_score's counter); errors outside [0, 3].
 ---@field timer_seconds fun(ticks: integer): integer # og.timer_seconds(ticks) -> whole seconds, rounded to the nearest: the one ticks-to-seconds rule every countdown a player reads goes through (og::sim::timer_s...
 ---@field trunc fun(x: number): integer
----@field tuning fun(entity: og.Walker): table<string, any> # og.tuning(self) → the `tuning` map self's family declared, as a frozen read-only table — key access only; writes raise; no iteration is provided (and none is...
+---@field tuning fun(entity: og.Walker): table<string, any>
 ---@field u8 fun(v: integer): integer # Narrowing helpers reproducing C++ integer truncation (modular, C++20; cookbook R3, core pack only).
 ---@field use fun(spec: string): any # TODO(stubgen): signature not fully inferred — og.use("name") → the frozen export of packs/<current pack>/lib/<name>.lua, or og.use("<pack-id>:name") → the same module out of ANOTHER installed pack's lib/...
 ---@field wake_level fun(level_id: integer): boolean # og.wake_level(level_id) -> true: wakes that level of the mission as a hero's arrival would: at the end of the tick (og.level_awake answers true from then), a...

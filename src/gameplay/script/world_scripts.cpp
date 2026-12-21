@@ -81,11 +81,13 @@ constexpr HookName kWeaponHooks[] = {
     {"on_death", FamilyHook::WeaponOnDeath},
     {"on_animate", FamilyHook::WeaponOnAnimate},
     {"on_hit_target", FamilyHook::WeaponOnHitTarget},
+    {"on_owner_leaves_level", FamilyHook::OwnerLeavesLevel},
 };
 
 constexpr HookName kEffectHooks[] = {
     {"on_act", FamilyHook::EffectOnAct},
     {"on_death", FamilyHook::EffectOnDeath},
+    {"on_owner_leaves_level", FamilyHook::OwnerLeavesLevel},
 };
 
 constexpr HookName kTreasureHooks[] = {
@@ -3026,6 +3028,7 @@ const char* hook_where(FamilyHook hook)
             return "hook:generator.customize_spawn";
         case FamilyHook::OnActOverride: return "hook:on_act_override";
         case FamilyHook::OnKill: return "hook:on_kill";
+        case FamilyHook::OwnerLeavesLevel: return "hook:on_owner_leaves_level";
         default: return "hook:?";
     }
 }
@@ -3071,6 +3074,7 @@ bool hook_has_engine_default(FamilyHook hook)
         case FamilyHook::EffectOnDeath:
         case FamilyHook::GeneratorCustomizeSpawn:
         case FamilyHook::OnKill:
+        case FamilyHook::OwnerLeavesLevel:
         case FamilyHook::Count:
             break;
     }
@@ -3589,6 +3593,21 @@ bool weapon_on_hit_target(const WeaponFamilyDescriptor* wfd, walker* weapon,
                         owner))
         return true;
     return false;
+}
+
+std::optional<bool> on_owner_leaves_level(walker* self, walker* owner)
+{
+    // rule: A thing's owner leaving its level (design 6.4) asks the thing's own family, weapon or
+    //   effect, for its answer; a family with no on_owner_leaves_level hook, or one whose hook
+    //   fails, answers nothing and the thing stays where it stands.
+    // tests: SemScript3.every_hook_wrapper_reaches_the_hook_of_a_family_with_a_descriptor
+    // tests: SemScript3.the_failure_line_says_nothing_ran_only_for_a_hook_with_no_engine_default
+    // tests: MissionBelongings.a_druids_ring_and_a_magic_shield_go_up_a_stair_with_their_wearer_and_still_protect_there
+    if (auto r = try_script_hook(self->query_order(),
+                                 static_cast<int>(static_cast<unsigned char>(self->family())),
+                                 FamilyHook::OwnerLeavesLevel, true, self, owner))
+        return r;
+    return std::nullopt;
 }
 
 std::optional<bool> effect_on_act(const EffectFamilyDescriptor* efd,

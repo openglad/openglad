@@ -682,6 +682,24 @@ class walker : public og::sim::SimEntity
 		{
 			remembered_owner_id_ = id;
 		}
+		// Whether this walker was on a FOLLOW order when the leader it
+		// remembers left its level: og::mission::follow_memory gives it the
+		// order again when it takes that leader up. Server-only, like the ids.
+		[[nodiscard]] bool remembered_follow() const noexcept
+		{
+			return remembered_follow_;
+		}
+		void set_remembered_follow(bool following) noexcept
+		{
+			remembered_follow_ = following;
+		}
+		// The owner this walker remembers (above) while that owner lives in a
+		// level of the mission and this walker owns nobody but itself: the
+		// walker whose record its blows pay (walker::attack, design 6.4) and
+		// whose values a thing it left standing reads (w:owner_elsewhere).
+		// Null otherwise, and for a walker charmed_head names. A lone level
+		// remembers nobody. Defined in walker_specials.cpp.
+		[[nodiscard]] walker* owner_left_elsewhere() const;
 
 		// The way out of this walker's level (og::mission, mission_routes.h):
 		// chosen by the hand-out of a mission of several levels for a walker
@@ -881,6 +899,7 @@ class walker : public og::sim::SimEntity
 		// See remembered_leader_id above: server-only, never replicated.
 		std::uint32_t remembered_leader_id_ = 0;
 		std::uint32_t remembered_owner_id_ = 0;
+		bool remembered_follow_ = false;
 		// See way above: server-only, never replicated.
 		og::mission::Way way_;
 		// Kill-attribution stamp (see the accessors above): server-only,

@@ -1129,14 +1129,14 @@ inline constexpr FactPredicate kFacts_family_tower1_scen99[] = {
 // family-specific behavior and data.
 
 inline constexpr Mutation kMut_combat_damage = {
-    "src/gameplay/walker_combat.cpp", 281,
+    "src/gameplay/walker_combat.cpp", 308,
     "target->stats()->set_hitpoints(target->stats()->hitpoints() - tempdamage);",
     "target->stats()->set_hitpoints(target->stats()->hitpoints() - 0);",
     "Zeroes the per-hit damage applied to combat targets in walker::do_combat_damage; for any scenario that actually exercises melee combat this leaves the target alive and flips WalkerDiedByFinal and team-alive predicates."
 };
 
 inline constexpr Mutation kMut_walker_ai_wander = {
-    "src/gameplay/walker_combat.cpp", 492,
+    "src/gameplay/walker_combat.cpp", 535,
     "do_combat_damage(attacker, target, tempdamage_i);",
     "do_combat_damage(attacker, target, 0);",
     "Forces the walker_combat dispatch site to pass tempdamage=0 into do_combat_damage; in AI-driven combat scenarios the target takes no damage so AI walkers don't lose HP. Distinct from kMut_combat_damage (line 189) which mutates the target HP decrement inside the do_combat_damage body."
@@ -1157,7 +1157,7 @@ inline constexpr Mutation kMut_smoke_inputs_no_move = {
 };
 
 inline constexpr Mutation kMut_smoke_tick_freeze = {
-    "src/gameplay/game_world.cpp", 2620,
+    "src/gameplay/game_world.cpp", 2631,
     "tick_count_++;",
     "tick_count_ += 0;",
     "Stops the per-tick world counter from advancing, freezing the schema-v1 tick field at 0. smoke_empty_scen99 flips TickReached(1) through --evaluate-facts because its Invariant gtest checks capture determinism; smoke_nonempty_scen99 flips TickReached(60) and its SemanticParity result.",
@@ -2099,7 +2099,7 @@ inline constexpr FactPredicate kFacts_weapon_knife_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_knife_emission = {
-    "src/gameplay/walker.cpp", 1862,
+    "src/gameplay/walker.cpp", 1865,
     "weapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "weapon->set_stepsize((weapon->stepsize() * 512.0f) / 256.0f);",
     "Inflates the cardinal-facing projectile stepsize multiplier (walker.cpp:1190, applied in create_weapon() for FACE_UP/RIGHT/DOWN/LEFT). FAMILY_KNIFE fires FACE_RIGHT at the adjacent target; base stepsize 5 normally scales by 362/256 (~1.414) to ~7 giving a constant dx=7,dy=waver step of hypot(7,1)*100 = 707 centi-px/tick. Changing 362->512 scales to 10, raising the per-tick step to ~1005 centi-px/tick, which exceeds the WeaponSpeed(FAMILY_KNIFE,600,800) upper bound and flips that trajectory predicate. The only travelling weaplist family in this arena is the knife (FAMILY_BLOOD stays stationary), so the speed flip is unambiguous. WeaponNetTravel STRAIGHT stays satisfied because the path is still straight, but WeaponSpeed alone flipping satisfies the >=1-predicate canary requirement."
@@ -2122,7 +2122,7 @@ inline constexpr FactPredicate kFacts_weapon_rock_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_rock_emission = {
-    "src/gameplay/walker.cpp", 1862,
+    "src/gameplay/walker.cpp", 1865,
     "weapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "weapon->set_stepsize((weapon->stepsize() * 181.0f) / 256.0f);",
     "Halves the cardinal-facing weapon stepsize scale. FAMILY_ROCK remains emitted and travels straight, but its per-tick step falls below the exact 800-centipixel speed pin, flipping WeaponSpeed."
@@ -2145,7 +2145,7 @@ inline constexpr FactPredicate kFacts_weapon_arrow_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_arrow_emission = {
-    "src/gameplay/walker.cpp", 1862,
+    "src/gameplay/walker.cpp", 1865,
     "weapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "weapon->set_stepsize((weapon->stepsize() * 256.0f) / 256.0f);",
     "walker::create_weapon scales every fired projectile's stepsize by 362/256 (~1.414) for the cardinal/diagonal facing cases; FAMILY_ARROW is a data-only weapon family (descriptor installed from packs/core/families/weapon-02-arrow.lua, no script movement hook) so its per-tick speed is exactly this scaled stepsize. Dropping the scale (362->256) cuts the arrow's step from ~11.3px/tick to 8px/tick, so weapon_tracks seq=0 max_step_centi falls from 1105 to ~800, below WeaponSpeed(FAMILY_ARROW,1000,1250)'s lower bound, flipping that predicate. The path stays straight so WeaponNetTravel(STRAIGHT) is unaffected, demonstrating the speed teeth are independent of the path-class teeth."
@@ -2175,7 +2175,7 @@ inline constexpr FactPredicate kFacts_weapon_fireball_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_fireball_emission = {
-    "src/gameplay/walker.cpp", 1862,
+    "src/gameplay/walker.cpp", 1865,
     "(weapon->stepsize() * 362.0f)",
     "(weapon->stepsize() * 256.0f)",
     "Removes the sqrt(2)=362/256 cardinal-fire velocity scale applied to the fired FIREBALL's stepsize in walker::create_weapon(); the projectile's per-tick step drops from ~922 to ~600-667 centi-px/tick, so WeaponSpeed(FAMILY_FIREBALL,850,1000) observes a max consecutive step below 850 and flips pass->fail. Path stays straight so WeaponNetTravel(STRAIGHT) is unaffected (>=1 trajectory predicate flips, as required)."
@@ -2254,7 +2254,7 @@ inline constexpr FactPredicate kFacts_weapon_meteor_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_meteor_emission = {
-    "src/gameplay/walker.cpp", 1862,
+    "src/gameplay/walker.cpp", 1865,
     "362.0f",
     "181.0f",
     "Halves the cardinal-fire stepsize boost (362/256 ~= 1.414 -> 181/256 ~= 0.707) applied in walker::create_weapon() to projectiles fired UP/RIGHT/DOWN/LEFT. FAMILY_METEOR is fired RIGHT (cardinal), so its per-tick stepsize halves: max_step_centi drops from ~1020 to ~510 centi-px/tick, falling below the 950 floor of WeaponSpeed(FAMILY_METEOR,950,1100), which flips pass->fail."
@@ -2278,7 +2278,7 @@ inline constexpr FactPredicate kFacts_weapon_sprinkle_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_sprinkle_emission = {
-    "src/gameplay/walker.cpp", 1862,
+    "src/gameplay/walker.cpp", 1865,
     "\t\t\tweapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "\t\t\tweapon->set_stepsize((weapon->stepsize() * 181.0f) / 256.0f);",
     "Halves the cardinal-fire stepsize boost. FAMILY_SPRINKLE fires right, so its speed drops below WeaponSpeed's 900 floor and its net displacement drops below WeaponNetTravel's 2500 threshold; both trajectory predicates flip."
@@ -2357,7 +2357,7 @@ inline constexpr FactPredicate kFacts_weapon_blob_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_blob_emission = {
-    "src/gameplay/walker.cpp", 1862,
+    "src/gameplay/walker.cpp", 1865,
     "weapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "weapon->set_stepsize((weapon->stepsize() * 256.0f) / 256.0f);",
     "Neutralizes the cardinal-facing 1.414x stepsize boost (362/256) applied to weapons fired straight (FACE_UP/RIGHT/DOWN/LEFT) in create_weapon(). The FAMILY_BLOB the slime fires FACE_RIGHT now keeps its base stepsize (~2.12 px/tick instead of ~3 px/tick), so its max consecutive-tick step drops from 316 to ~224 centi-px/tick, below the WeaponSpeed(FAMILY_BLOB, 280, 360) floor of 280 -> WeaponSpeed flips pass->fail. BLOB is still emitted and still tracked with consecutive samples (no Indeterminate), and the path stays straight so WeaponNetTravel still holds. The from/to omit the line's leading TABs and match as the unique substring of walker.cpp:1190 (the canary's _apply_mutation does a substring str.replace, and the lint parser transports the from-text through a tab-delimited line, so embedded tabs would corrupt the canary's IFS parse — identical convention to the sibling kMut_weapon_knife_emission/_rock/_arrow which target the same line)."
@@ -2726,7 +2726,7 @@ inline constexpr FactPredicate kFacts_weapon_hammer_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_hammer_emission = {
-    "src/gameplay/walker.cpp", 1862,
+    "src/gameplay/walker.cpp", 1865,
     "\t\t\tweapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "\t\t\tweapon->set_stepsize((weapon->stepsize() * 181.0f) / 256.0f);",
     "Halves the cardinal-facing weapon stepsize multiplier. HAMMER fires right, so its per-tick step falls from about 922 to 460 centipixels, below WeaponSpeed's 850 floor; emission and straight-path predicates remain satisfied."
@@ -2875,7 +2875,7 @@ inline constexpr FactPredicate kFacts_effect_ghost_scare_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_ghost_scare_emission = {
-    "packs/core/families/effect-01-ghost_scare.lua", 22,
+    "packs/core/families/effect-01-ghost_scare.lua", 23,
     "  on_death = ghost_scare.on_death,",
     "  on_death = function() return false end,",
     "Neuters core:ghost_scare's on_death hook (returning false = \"not handled\", the no-registered-hook path), so the scare never force_commands the frightened foe away from the ghost; the soldier walks LEFT to melee instead of being shoved RIGHT and the whole trajectory diverges from the golden."
@@ -3046,7 +3046,7 @@ inline constexpr FactPredicate kFacts_effect_magic_shield_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_magic_shield_emission = {
-    "packs/core/families/effect-05-magic_shield.lua", 21,
+    "packs/core/families/effect-05-magic_shield.lua", 22,
     "  on_act = shield.magic_shield_on_act,",
     "  on_act = function() return false end,",
     "Neuters core:magic_shield's on_act hook (false = \"not handled\", the no-registered-hook path), so the shield stops orbiting and re-centring on its owner and falls to the default animate path, flipping the shield-emission predicates."
@@ -3134,7 +3134,7 @@ inline constexpr FactPredicate kFacts_effect_boomerang_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_boomerang_emission = {
-    "packs/core/families/effect-07-boomerang.lua", 21,
+    "packs/core/families/effect-07-boomerang.lua", 22,
     "  on_act = shield.boomerang_on_act,",
     "  on_act = function() return false end,",
     "Neuters core:boomerang's on_act hook (false = \"not handled\", the no-registered-hook path), so the boomerang stops flying its arc and returning to the soldier, flipping the boomerang-emission predicates."
@@ -3309,7 +3309,7 @@ inline constexpr FactPredicate kFacts_effect_hit_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_hit_emission = {
-    "src/gameplay/walker_combat.cpp", 185,
+    "src/gameplay/walker_combat.cpp", 212,
     "            walker* newob = current_game->world->add_ob(Order::FX, FAMILY_HIT);",
     "            walker* newob = current_game->world->add_fx_ob(Order::FX, FAMILY_HIT);",
     "do_hit_effects() emits the combat HIT animation via add_ob(Order::FX, FAMILY_HIT), which routes the object into world.oblist (game_world.cpp:564) where it is dumped as a team-0 walker. Repointing add_ob -> add_fx_ob (game_world.cpp:567, public, identical 2-arg signature) routes the HIT into world.fxlist instead, so it reaches the dump's effects[] and EffectFamilyCount(FAMILY_HIT, 0, 0) flips. (This rationale used to say the HIT would no longer be counted by WalkerOfTeamAlive(team 0); the golden's team 0 is empty and that count never moved, and since #448 it counts livings only.) This is a genuine break of HIT-effect emission routing."
@@ -3422,7 +3422,7 @@ inline constexpr FactPredicate kFacts_event_notification_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_event_notification_emission = {
-    "src/gameplay/walker_combat.cpp", 109,
+    "src/gameplay/walker_combat.cpp", 136,
     "og::sim::EventKind::ScoreChange,",
     "og::sim::EventKind::None,",
     "Replaces the ScoreChange event kind emitted on combat damage with EventKind::None at walker_combat.cpp:89; the resulting score_change drop cascades into the downstream notification chain (death messages, level-end notifications) flipping the notification count."
@@ -3438,7 +3438,7 @@ inline constexpr FactPredicate kFacts_event_set_palette_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_event_set_palette_emission = {
-    "src/gameplay/walker_combat.cpp", 109,
+    "src/gameplay/walker_combat.cpp", 136,
     "og::sim::EventKind::ScoreChange,",
     "og::sim::EventKind::None,",
     "Same line as kMut_event_notification_emission; the score_change drop indirectly suppresses the downstream palette-set event triggered on certain combat / score milestones."
@@ -3454,7 +3454,7 @@ inline constexpr FactPredicate kFacts_event_request_redraw_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_event_request_redraw_emission = {
-    "src/gameplay/walker_combat.cpp", 109,
+    "src/gameplay/walker_combat.cpp", 136,
     "og::sim::EventKind::ScoreChange,",
     "og::sim::EventKind::None,",
     "Same line as kMut_event_notification_emission; score_change ultimately drives HUD request_redraw counts which fall when the line is neutered."
@@ -3469,7 +3469,7 @@ inline constexpr FactPredicate kFacts_event_end_game_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_event_end_game_emission = {
-    "src/gameplay/walker_combat.cpp", 281,
+    "src/gameplay/walker_combat.cpp", 308,
     "target->stats()->set_hitpoints(target->stats()->hitpoints() - tempdamage);",
     "target->stats()->set_hitpoints(target->stats()->hitpoints() - 0);",
     "Zeroes per-hit damage in walker::do_combat_damage; the lone-player-vs-three-enemies arena no longer kills the player so end_game (which fires when the last team-0 walker dies) is never reached."
@@ -3484,7 +3484,7 @@ inline constexpr FactPredicate kFacts_event_set_end_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_event_set_end_emission = {
-    "src/gameplay/game_world.cpp", 2908,
+    "src/gameplay/game_world.cpp", 2919,
     "level_done = 0; // an awake foe",
     "level_done = 2; // an awake foe",
     "Neuters the enemy-alive guard in GameWorld::tick's normal living-act loop (the branch that runs for awake enemies; the sibling guards cover dormant, frozen, and weapon walkers): instead of resetting level_done to 0 when a live non-friendly Living enemy acts, it forces level_done to stay 2. With enemies still alive the level_done==2 completion check latches game_ended and the server layer pushes EventKind::SetEnd, so the arena's set_end suppression is broken and the event sneaks through. (`level_done = 0;` has textual twins in this function -- the dormant guard above and the frozen guard below, byte-identical including indentation -- so the pin names the awake one by its trailing comment, which only that line carries.)"
@@ -4537,7 +4537,7 @@ inline constexpr FactPredicate kFacts_generator_saturation_scen99[] = {
 };
 
 inline constexpr Mutation kMut_generator_saturation_scen99 = {
-    "src/gameplay/walker.cpp", 2435,
+    "src/gameplay/walker.cpp", 2438,
     "if (crowd < MAXOBS)",
     "if (false && crowd < MAXOBS)",
     "Disables the act_generate emission-roll block; the generator never fires, zero FAMILY_MAGE spawn, and WalkerFamilyCount(FAMILY_MAGE, 27, 27) fails."
@@ -4905,7 +4905,7 @@ inline constexpr FactPredicate kFacts_input_hold_fire_search_scen99[] = {
 };
 
 inline constexpr Mutation kMut_input_hold_fire_search_scen99 = {
-    "src/gameplay/walker.cpp", 642,
+    "src/gameplay/walker.cpp", 645,
     "set_busy(busy() + fire_frequency());",
     "set_busy(busy() + fire_frequency() * 100.0f);",
     "Inflates walker::init_fire's post-throw busy pause by 100x. The first throw blocks later held-fire re-arms, collapsing the sustained knife stream and dropping play_sound below five."
@@ -5063,7 +5063,7 @@ inline constexpr FactPredicate kFacts_multiplayer_two_teams_scen99[] = {
 };
 
 inline constexpr Mutation kMut_multiplayer_two_teams_scen99 = {
-    "src/gameplay/walker.cpp", 3514,
+    "src/gameplay/walker.cpp", 3517,
     "return headus->team_num() == headtarget->team_num();",
     "return headus == headtarget || headus->team_num() != headtarget->team_num();",
     "Keeps identical owner-chain heads friendly while inverting the team-number comparison for distinct heads, continuing to consume both locals. Because the three scenario walkers have distinct teams and no owners, every relationship becomes friendly: the melee never starts, every walker keeps full HP, and play_sound collapses to one event, below the floor of four."
@@ -5125,7 +5125,7 @@ inline constexpr FactPredicate kFacts_midcombat_partial_hp_scen99[] = {
     pred::EventKindAtLeast(/*play_sound*/1, 4),
 };
 inline constexpr Mutation kMut_midcombat_partial_hp_scen99 = {
-    "src/gameplay/walker_combat.cpp", 281,
+    "src/gameplay/walker_combat.cpp", 308,
     "    target->stats()->set_hitpoints(target->stats()->hitpoints() - tempdamage);",
     "    target->stats()->set_hitpoints(target->stats()->hitpoints() - 0);",
     "Zeroes the central per-hit combat-damage write in walker::do_combat_damage; neither soldier takes damage and both finish at full HP (12000), leaving no FAMILY_SOLDIER in the WalkerHpRangeAtFinalTick band -- flipping it."
@@ -6883,7 +6883,7 @@ inline constexpr FactPredicate kFacts_effect_bomb_bystander_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_bomb_bystander_scen99 = {
-    "packs/core/lib/effect_bomb.lua", 59,
+    "packs/core/lib/effect_bomb.lua", 131,
     "  blast.damage = self:damage()",
     "  blast.damage = 0",
     "Severs the bomb -> explosion damage inheritance. The FAMILY_EXPLOSION still spawns, still emits SOUND_EXPLODE and still shoves, but carries no damage, so get_base_damage(0) leaves the bystander at its full 13000 cents and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 0, ...) fails."
@@ -7282,7 +7282,7 @@ inline constexpr FactPredicate kFacts_effect_knife_back_catch_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_knife_back_catch_scen99 = {
-    "packs/core/lib/effect_knife_back.lua", 69,
+    "packs/core/lib/effect_knife_back.lua", 70,
     "    owner:set_weapons_left(owner:weapons_left() + 1)",
     "    owner:set_weapons_left(owner:weapons_left() + 0)",
     "Removes the returning blade's arrival credit. The blade still flies home and still probes for collisions, but the thrower never re-arms: soldier.lua's on_fire_weapon refuses every release after the first, the target takes one knife instead of ~8, and both the HP band and the play_sound floor fail."
@@ -7388,7 +7388,7 @@ inline constexpr FactPredicate kFacts_weapon_boulder_explode_damage_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_boulder_explode_damage_scen99 = {
-    "packs/core/lib/weapon_projectiles.lua", 36,
+    "packs/core/lib/weapon_projectiles.lua", 44,
     "  explosion.damage = og.fmul(self:damage(), 2.0)",
     "  explosion.damage = og.fmul(self:damage(), 0.0)",
     "Zeroes the doubled blast damage explode_on_death hands the FAMILY_EXPLOSION (openglad-master/src/weap.cpp:206, `newob->damage = damage*2`). The explosion still spawns, still plays SOUND_EXPLODE and still shoves, so WeaponFamilyEmitted and the play_sound floor stay green; the laterally offset ORC's only damage source vanishes and it finishes at a full 14000 cents, outside WalkerHpRangeAtFinalTick's ceiling -- that predicate alone flips."
@@ -7600,7 +7600,7 @@ inline constexpr FactPredicate kFacts_weapon_fire_arrow_explode_damage_scen99[] 
 };
 
 inline constexpr Mutation kMut_weapon_fire_arrow_explode_damage_scen99 = {
-    "packs/core/lib/weapon_projectiles.lua", 12,
+    "packs/core/lib/weapon_projectiles.lua", 13,
     "  if self:skip_exit() == 0 then",
     "  if self:skip_exit() ~= 0 then",
     "Inverts the legacy sentinel gate (openglad-master/src/weap.cpp:192, `if (!skip_exit) break;  // skip_exit means we're supposed to explode :)`): the ARMED bolt now takes the early return and an ORDINARY arrow would explode instead. No FAMILY_EXPLOSION is spawned, so the offset ORC stays at a full 14000 cents and the SOUND_EXPLODE contribution to the play_sound floor disappears. Deliberately a DIFFERENT (line, text) anchor from kMut_weapon_boulder_explode_damage_scen99's damage-multiplier flip in the same file."
@@ -7752,7 +7752,7 @@ inline constexpr Mutation kMut_archer_hit_response_backpedal_scen99 = {
 // Spawns prepend, so oblist order is the reverse of this array: the player orc is the
 // head (ACT_CONTROL), then the FAMILY_TOWER generator, then the skeleton. Harness-spawned
 // generators have hitpoints == 0, so trunc(hp/30) == 0 and og.rand0(0 * mult) must answer
-// 0 WITHOUT advancing the stream (src/gameplay/script/bindings_entity.cpp:2751 `if (n <= 0) {` == master screen.cpp:66). The
+// 0 WITHOUT advancing the stream (src/gameplay/script/bindings_entity.cpp:2826 `if (n <= 0) {` == master screen.cpp:66). The
 // skeleton is iterated second with con == 2, so any spurious draw at the tower shifts its
 // stun roll and every downstream draw for the rest of the run.
 inline constexpr SpawnSpec kFamilySpawns_orc_yell_zero_constitution_scen99[] = {
@@ -8157,7 +8157,7 @@ inline constexpr FactPredicate kFacts_effect_explosion_ally_tier_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_explosion_ally_tier_scen99 = {
-    "packs/core/lib/effect_bomb.lua", 135,
+    "packs/core/lib/effect_bomb.lua", 223,
     "        self.damage = og.fdiv(full_damage, 2.0)",
     "        self.damage = og.fdiv(full_damage, 8.0)",
     "Widens the ally divisor from the half tier to an eighth. The blast still fires, still emits SOUND_EXPLODE, still shoves and still lands the quarter tier on its owner (the caster stays on 5200 cents), so only the allied victim moves: the team-0 TOWER1 finishes on 12000 cents instead of 8500 and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 8500, 8500) has no walker left in its window."
@@ -9019,7 +9019,7 @@ inline constexpr FactPredicate kFacts_cleric_turn_no_undead_fixes_scen99[] = {
         "consequence: with the setting on a ring with foes but nothing undead is refused (NO UNDEAD IN RANGE) before any roll: no SOUND_HEAL, five combat sounds (the soldier bot, with no heading at tick 0, is refused the CHARGE that would rush nowhere and takes its ordinary act instead, fix W)"),
 };
 inline constexpr Mutation kMut_cleric_turn_no_undead_fixes_scen99 = {
-    "src/gameplay/walker_specials.cpp", 549,
+    "src/gameplay/walker_specials.cpp", 550,
     "if (!any_undead)",
     "if (!any_undead && false)",
     "Disables the refusal (the ring's undead check never refuses), so the cast goes on with only a living soldier in reach, turns nothing and plays SOUND_HEAL: EventKindExactly(play_sound, 5) reads 6."
@@ -10653,7 +10653,7 @@ inline constexpr FactPredicate kFacts_soldier_bot_charge_door_fixes_scen99[] = {
         "consequence: with the setting on the gate walks the rush's path, meets the door before the tower and refuses the charge: no charge sound in the budget, only the tower's two shots and the soldier's knife"),
 };
 inline constexpr Mutation kMut_soldier_bot_charge_door_fixes_scen99 = {
-    "packs/core/lib/gates.lua", 670,
+    "packs/core/lib/gates.lua", 641,
     "if not og.quiet_passable(ax - 1, ay - 1, self) then",
     "if false then",
     "Drops the path test, so the rush's steps run past the door's top row to the tower and the bot charges at tick 4, when its coin falls on CHARGE: EventKindExactly(play_sound, 3) reads 4."
@@ -11915,7 +11915,7 @@ inline constexpr FactPredicate kFacts_thief_bomb_colour_score_scen99[] = {
         "the classic thief's own team is paid nothing for its bomb"),
 };
 inline constexpr Mutation kMut_thief_bomb_colour_score_scen99 = {
-    "src/gameplay/walker_combat.cpp", 507,
+    "src/gameplay/walker_combat.cpp", 550,
     "gameplay_fixes != 0 ? playerteam : team_num()",
     "gameplay_fixes != 0 ? playerteam : headguy->team_num()",
     "The classic payments pay the chain head's team, so the blast's blow on the tower pays team 1: ScoreDelta(0, 91, 93) reads 0 and ScoreDelta(1, 0, 0) reads 91 to 93."
@@ -11941,7 +11941,7 @@ inline constexpr FactPredicate kFacts_thief_bomb_colour_score_fixes_scen99[] = {
         "consequence: with the setting on the blow's score goes to the colour the blast wears, the thief's, which the bomb took when it was dropped: the 85 to 93 hp the tower lost plus its level 1"),
 };
 inline constexpr Mutation kMut_thief_bomb_colour_score_fixes_scen99 = {
-    "packs/core/lib/effect_bomb.lua", 54,
+    "packs/core/lib/effect_bomb.lua", 120,
     "gf.made_by(blast, self:owner(), self)",
     "gf.made_by(blast, self:owner(), blast)",
     "The blast keeps the team it was made with, red: it is not the player's team (1) and the thief has no record, so it pays nobody: ScoreDelta(1, 86, 94) reads 0."
@@ -12095,7 +12095,7 @@ inline constexpr FactPredicate kFacts_archer_charmed_arrow_in_flight_fixes_scen9
     // rng_drift: the blow is compute_base_damage's roll on the fire arrow's 7, 5.68 + rng(2) against no armour, so the rule allows exactly 6 or 7 hp and the band is those two values; commit 497a97652
 };
 inline constexpr Mutation kMut_archer_charmed_arrow_in_flight_fixes_scen99 = {
-    "src/gameplay/walker_specials.cpp", 815,
+    "src/gameplay/walker_specials.cpp", 816,
     "return this;",
     "return chain_head();",
     "Friendliness climbs the owner chain again for everything that does not ride a walker, so the fire arrow in the air follows the charmed archer onto the thief's side and passes him: WalkerHpRangeAtFinalTick(FAMILY_THIEF, 6800, 6900) reads 7500."
@@ -12334,7 +12334,7 @@ inline constexpr FactPredicate kFacts_tower_foe_between_spots_scen99[] = {
         "consequence: the classic check steps over the soldier between its spots at y 120 and 97, so the tower never fires"),
 };
 inline constexpr Mutation kMut_tower_foe_between_spots_scen99 = {
-    "src/gameplay/walker.cpp", 2349,
+    "src/gameplay/walker.cpp", 2352,
     "weapon->ypos() + static_cast<float>(i) * weapon->lasty());",
     "weapon->ypos() + weapon->lasty());",
     "The classic loop steps one step a spot instead of 0, 1, 3, 6 ... steps out, so its second spot (y 108) meets the soldier on tick 4: direct_walk starts the ATTACK order, the arrow leaves on tick 6 and lands on tick 8, and WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 115 or 116."
@@ -12685,7 +12685,7 @@ inline constexpr FactPredicate kFacts_tower_blow_names_door_scen99[] = {
         "consequence: the classic blow makes the door the tower's foe, so once a bot the tower shoots at the door: the seat's arrow on tick 1 and, on this seed, the bot's arrows on ticks 15 and 20"),
 };
 inline constexpr Mutation kMut_tower_blow_names_door_scen99 = {
-    "src/gameplay/walker_combat.cpp", 531,
+    "src/gameplay/walker_combat.cpp", 574,
     "if (current_game->world->gameplay_fixes == 0 || !target->is_door())",
     "if (current_game->world->gameplay_fixes != 0 || !target->is_door())",
     "A blow on a door names no foe with the setting off too, as Gameplay Fixes BF has it with the setting on: the classic tower, a bot from tick 6, holds no foe its arrows reach and shoots nothing more, so EventKindAtLeast(play_sound, 2) reads 1."
@@ -12699,7 +12699,7 @@ inline constexpr FactPredicate kFacts_tower_blow_names_door_fixes_scen99[] = {
         "consequence: with the setting on the blow that lands on the door names no foe, so once a bot the tower holds no foe its arrows reach and shoots nothing more: the seat's arrow is the one sound"),
 };
 inline constexpr Mutation kMut_tower_blow_names_door_fixes_scen99 = {
-    "src/gameplay/walker_combat.cpp", 531,
+    "src/gameplay/walker_combat.cpp", 574,
     "if (current_game->world->gameplay_fixes == 0 || !target->is_door())",
     "if (true)",
     "A blow names whatever it lands on again, as before Gameplay Fixes BF: the seat's arrow makes the door the tower's foe, and the bot shoots at it on ticks 8, 13, 18 and 23, its check passing on its foe, so EventKindExactly(play_sound, 1) reads 5."
@@ -13052,7 +13052,7 @@ inline constexpr FactPredicate kFacts_archer_bot_bolt_door_pad_scen99[] = {
     // negative_assertion: no fire arrow flies on either value: the classic one never leaves the pad, and with the setting on none is fired.
 };
 inline constexpr Mutation kMut_archer_bot_bolt_door_pad_scen99 = {
-    "packs/core/lib/gates.lua", 776,
+    "packs/core/lib/gates.lua", 747,
     "    if not gf.on() then",
     "    if false then",
     "Every fixed rule behind a classic gate answers with the setting off too: the archer's, as Gameplay Fixes BH has it with the setting on, finds the enemy door with its strict pad question and holds EXPLODING BOLT, so EventKindExactly(play_sound, 1) reads 0."
@@ -13757,7 +13757,7 @@ inline constexpr FactPredicate kFacts_archer_bot_ring_no_cast_fixes_scen99[] = {
     // negative_assertion: no fire arrow with the setting on; the pin lets the ringed orc count for the ring rule and the ring is cast (0 -> 7).
 };
 inline constexpr Mutation kMut_archer_bot_ring_no_cast_fixes_scen99 = {
-    "src/gameplay/game_world.cpp", 4016,
+    "src/gameplay/game_world.cpp", 4030,
     "return asker->door_shut(w);",
     "return asker->door_shut(w) && false;",
     "The cast rules' door filter is dropped: the ringed orc, behind the archer, counts as a foe it does not face, and the ring is cast, so WeaponFamilyCount(FAMILY_FIRE_ARROW, 0, 0) reads 7."

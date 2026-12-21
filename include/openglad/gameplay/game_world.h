@@ -808,10 +808,17 @@ private:
     [[nodiscard]] bool census_foe(const walker& ob) const;
     // A live exit pad (an exit treasure that is not dead).
     [[nodiscard]] static bool live_exit_pad(const walker& ob);
-    // A walker that changes level leaves this level's object list (no removed
-    // id logged, the living census follows) / joins it, keeping its id.
-    std::unique_ptr<walker> release_from_oblist(walker& entity);
-    void adopt_into_oblist(std::unique_ptr<walker> entity);
+    // A walker that changes level leaves the list of this level that holds it
+    // (the object list, the effect list or the weapon list; no removed id
+    // logged, the living census follows) / joins the same list of the level it
+    // enters, keeping its id. `list` is 0, 1 or 2 for those three lists.
+    struct Departure
+    {
+        int list = 0;
+        std::unique_ptr<walker> entity;
+    };
+    Departure release(walker& entity);
+    void adopt(Departure departure);
 
     // A new grid (made, resized or freed): the network delta's dirty tiles start over, and so do
     // og::reach's terrain maps.

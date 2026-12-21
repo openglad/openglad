@@ -1326,6 +1326,61 @@ int og_find_in_range(lua_State* L)
     return 2;
 }
 
+// og.owned(caster, order, family) → count, first: the live walkers of that
+// order (an og.C.ORDER_* number) and family (an og.family_id wire byte) the
+// caster owns, over every level of the mission (design 6.4): count, and the
+// first of them in the level being run (nil when none stands here).
+int og_owned(lua_State* L)
+{
+    GameWorld* world = world_arg(L);
+    walker* caster = resolve_walker(L, 1, /*required=*/true);
+    const lua_Integer order = luaL_checkinteger(L, 2);
+    const lua_Integer family = luaL_checkinteger(L, 3);
+    const std::uint32_t caster_id = caster->entity_id();
+    lua_Integer count = 0;
+    walker* first = nullptr;
+    // plumbing: every level of the mission, in index order (a lone level alone)
+    for (const GameWorld* level : og::mission::levels(*world))
+    {
+        // rule: A caster's summons and standing things are counted over the whole mission (design
+        //   6.4): the live walkers of the order AND family asked (family numbers collide across
+        //   orders) whose owner is the caster, or who remember him by id as the owner they were
+        //   left by; weapons from each level's weapon list (the tangible ones, as a range scan
+        //   finds them), everything else from each object list. The first one answered stands in
+        //   the level being run.
+        // tests: BotGatesLib.owned_tests_the_order
+        // tests: SemGatesProbe.owned_answers_zero_and_no_first_when_the_caster_owns_none
+        // tests: MissionBelongings.a_captain_with_a_full_warband_in_another_level_is_refused_a_second
+        // tests: MissionBelongings.a_thief_with_its_mines_in_another_level_lays_no_fresh_one
+        const auto& list = order == static_cast<lua_Integer>(Order::Weapon) ? level->weaplist
+                                                                           : level->oblist;
+        // plumbing: (the same scan, in list order)
+        for (const auto& uptr : list)
+        {
+            const walker* ob = uptr.get();
+            // rule: (the same rule: live, of the order and family, his by pointer or by memory, and a
+            //   weapon only while tangible)
+            // tests: BotGatesLib.owned_tests_the_order
+            // tests: MissionBelongings.a_thief_with_its_mines_in_another_level_lays_no_fresh_one
+            if (ob == nullptr || ob->dead() != 0 ||
+                static_cast<lua_Integer>(ob->query_order()) != order ||
+                static_cast<lua_Integer>(ob->family()) != family ||
+                (ob->owner() != caster && ob->remembered_owner_id() != caster_id) ||
+                (order == static_cast<lua_Integer>(Order::Weapon) &&
+                 (ob->dormant() || ob->hidden())))
+                continue;
+            ++count;
+            // rule: (the same rule: the first one answered stands in the level being run)
+            // tests: MissionBelongings.a_thief_with_its_mines_in_another_level_lays_no_fresh_one
+            if (first == nullptr && level == world)
+                first = const_cast<walker*>(ob);
+        }
+    }
+    lua_pushinteger(L, count);
+    push_walker_here(L, first);
+    return 2;
+}
+
 // og.find_foe_weapons_in_range(list, range, self) returns live hostile weapons; normal projectiles use list "weap"; allegiance is walker:is_friendly's.
 int og_find_foe_weapons_in_range(lua_State* L)
 {
@@ -1896,9 +1951,8 @@ int og_scare_radius(lua_State* L)
 // generation — a world VM built before a remount keeps serving the values
 // its scripts were loaded against, matching how the scripts themselves
 // behave.
-int og_tuning(lua_State* L)
+int push_tuning_view(lua_State* L, Order order, int family)
 {
-    walker* w = resolve_walker(L, 1, /*required=*/true);
     VmState* st = &vm_state(L);
     // plumbing: og_tuning cache generation: rebuild the per-VM cache when a pack reinstall bumps
     //   the tuning store generation.
@@ -1909,8 +1963,7 @@ int og_tuning(lua_State* L)
         st->tuning_cache_gen = family_tuning_generation();
     }
     const lua_Integer key =
-        static_cast<lua_Integer>(w->query_order()) * 4096 +
-        static_cast<lua_Integer>(w->family());
+        static_cast<lua_Integer>(order) * 4096 + static_cast<lua_Integer>(family);
     lua_rawgeti(L, LUA_REGISTRYINDEX, st->tuning_cache_ref);
     lua_rawgeti(L, -1, key);
     // rule: A family's tuning constants reach its scripts as a frozen read-only table keyed per
@@ -1928,8 +1981,7 @@ int og_tuning(lua_State* L)
     }
     lua_pop(L, 1);
     lua_newtable(L);  // cache, data
-    if (const TuningMap* map =
-            family_tuning(w->query_order(), static_cast<int>(w->family()))) {
+    if (const TuningMap* map = family_tuning(order, family)) {
         // plumbing: og_tuning: copies each declared tuning pair into the table; see
         //   above.
         for (const TuningPair& p : *map) {
@@ -1974,6 +2026,29 @@ int og_tuning(lua_State* L)
     lua_rawseti(L, -3, key);  // cache[key] = view
     lua_remove(L, -2);        // drop the cache table, leave the view
     return 1;
+}
+
+int og_tuning(lua_State* L)
+{
+    walker* w = resolve_walker(L, 1, /*required=*/true);
+    return push_tuning_view(L, w->query_order(), static_cast<int>(w->family()));
+}
+
+// og.family_tuning(order, family) → the same frozen table og.tuning gives a
+// walker of that order ("living", "weapon", "fx", ...) and family (an
+// og.family_id wire byte), for a family none of whose walkers is at hand (the
+// thief's mine cap while all his mines stand in other levels).
+int og_family_tuning(lua_State* L)
+{
+    const Order order = order_from_string(L, 1);
+    const lua_Integer family = luaL_checkinteger(L, 2);
+    // rule: og.family_tuning(order, family) serves the tuning table of a family by its wire byte
+    //   (0..255), the same view og.tuning gives one of its walkers; any other number is a script
+    //   error naming it.
+    // tests: MissionScripts.family_tuning_serves_a_familys_table_by_its_number
+    if (family < 0 || family > 255)
+        script_raise(L, "og.family_tuning: family %I is not a family number", family);
+    return push_tuning_view(L, order, static_cast<int>(family));
 }
 
 // ---------------------------------------------------------------------------
@@ -2998,13 +3073,16 @@ int m_send_to_level(lua_State* L)
     // rule: w:send_to_level(id, x, y) queues a move of the walker to pixel (x, y) of that level of
     //   the mission, made at the end of the tick with the other moves (the landing search of a
     //   move made by a script), to a sleeping level as well, and answers true. It queues nothing
-    //   and answers false for a weapon, an effect or a treasure (they never change level), for a
-    //   walker already in that level, and for a walker that already has a move queued this tick.
+    //   and answers false for a weapon, an effect or a treasure (they never change level, design
+    //   6.4), for a hidden walker (a possession rider goes only with its host, a buried walker
+    //   stays in the ground: the end of the tick would drop the move, design 6.2), for a walker
+    //   already in that level, and for a walker that already has a move queued this tick.
     // tests: MissionScripts.send_to_level_moves_the_walker_at_the_end_of_the_tick
     // tests: MissionScripts.send_to_level_outside_a_tick_waits_for_the_next_ticks_moves
     // tests: MissionScripts.send_to_level_refuses_weapons_effects_and_treasure
+    // tests: MissionScripts.send_to_level_refuses_a_hidden_walker
     // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
-    if (order == Order::Weapon || order == Order::FX || order == Order::Treasure)
+    if (order == Order::Weapon || order == Order::FX || order == Order::Treasure || w->hidden())
     {
         lua_pushboolean(L, 0);
         return 1;
@@ -3014,6 +3092,51 @@ int m_send_to_level(lua_State* L)
         og::mission::TransferKind::Script);
     lua_pushboolean(L, queued ? 1 : 0);
     return 1;
+}
+
+// walker:owner_elsewhere() -> id, level_id | nil: the owner the walker left
+// behind in another level of the mission (design 6.4), while he lives: his
+// entity id and the number of the level that holds him. nil when the walker
+// has an owner here, remembers none, or remembers one who is dead or gone.
+int m_owner_elsewhere(lua_State* L)
+{
+    walker* w = self_arg(L);
+    walker* const left = w->owner_left_elsewhere();
+    // rule: w:owner_elsewhere() names the owner a thing or a summon was left by in another level
+    //   (walker::owner_left_elsewhere): his id and the number of his level while he lives; nil
+    //   otherwise, so a script keeps today's rule for a dead or gone owner.
+    // tests: MissionScripts.owner_elsewhere_names_the_owner_a_thing_was_left_by_while_he_lives
+    if (left == nullptr)
+    {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(left->entity_id()));
+    lua_pushinteger(L, static_cast<lua_Integer>(left->owning_world()->id));
+    return 2;
+}
+
+// walker:set_owner_by_id(id): makes the walker of that entity id, in any level
+// of the mission, the walker's owner: a pointer when he stands in the
+// walker's level, a remembered id when he stands in another (walker::
+// set_owner). An id no level holds sets nothing.
+int m_set_owner_by_id(lua_State* L)
+{
+    walker* w = self_arg(L);
+    const lua_Integer id = luaL_checkinteger(L, 2);
+    // rule: w:set_owner_by_id(id) gives a thing made in a level its owner's credit while he stands
+    //   in another level (design 6.4): the owner is pointed at in its own level and remembered by
+    //   id from another; an id that is no entity id (0, negative, past 32 bits) or that no level
+    //   of the mission holds leaves the walker as it is.
+    // tests: MissionScripts.set_owner_by_id_points_at_an_owner_here_and_remembers_one_elsewhere
+    if (id <= 0 || id > static_cast<lua_Integer>(std::numeric_limits<std::uint32_t>::max()))
+        return 0;
+    walker* const owner = og::mission::find_by_id(*world_arg(L), static_cast<std::uint32_t>(id));
+    // rule: (the same rule: an id no level holds sets nothing)
+    // tests: MissionScripts.set_owner_by_id_points_at_an_owner_here_and_remembers_one_elsewhere
+    if (owner != nullptr)
+        w->set_owner(owner);
+    return 0;
 }
 
 // walker:level_id() -> integer: the number of the level of the mission that
@@ -4251,6 +4374,7 @@ const luaL_Reg kWalkerMethods[] = {
     {"xpos", m_xpos}, {"ypos", m_ypos},
     {"sizex", m_sizex}, {"sizey", m_sizey},
     {"send_to_level", m_send_to_level}, {"level_id", m_level_id},
+    {"owner_elsewhere", m_owner_elsewhere}, {"set_owner_by_id", m_set_owner_by_id},
     {"worldx", m_worldx}, {"worldy", m_worldy}, {"worldz", m_worldz},
     {"team_num", m_team_num}, {"set_team_num", m_set_team_num},
     {"real_team_num", m_real_team_num},
@@ -4452,6 +4576,7 @@ const luaL_Reg kOgWorldFuncs[] = {
     {"find_foes_in_range", og_find_foes_in_range},
     {"find_friends_in_range", og_find_friends_in_range},
     {"find_in_range", og_find_in_range},
+    {"owned", og_owned},
     {"find_foe_weapons_in_range", og_find_foe_weapons_in_range},
     {"foes_in_range", og_foes_in_range},
     {"oblist", og_oblist},
@@ -4541,6 +4666,7 @@ const luaL_Reg kOgWorldFuncs[] = {
     {"sign", og_sign},
     // Per-family tuning constants.
     {"tuning", og_tuning},
+    {"family_tuning", og_family_tuning},
     {nullptr, nullptr},
 };
 

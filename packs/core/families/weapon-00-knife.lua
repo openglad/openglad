@@ -24,4 +24,5 @@ og.family("weapon", {
   radar_jitter = 0,
 
   on_death = knife.on_death,
+  on_owner_leaves_level = knife.on_owner_leaves_level,
 })

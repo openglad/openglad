@@ -85,6 +85,11 @@ enum class FamilyHook : std::uint8_t {
     // `self` (the head of the killing chain) has killed a living and the
     // victim's death() has finished, so its corpse and life gem exist.
     OnKill,
+    // weapon and effect (appended): on_owner_leaves_level(self, owner) runs
+    // once for each live thing a walker owns in the level it leaves, before
+    // the move drops its links (og::mission, design 6.4). true = "take me":
+    // the thing goes with its owner; anything else leaves it in its level.
+    OwnerLeavesLevel,
     Count,
 };
 
@@ -200,6 +205,10 @@ std::optional<bool> effect_on_act(const EffectFamilyDescriptor* efd,
                                   effect* self);
 std::optional<bool> effect_on_death(const EffectFamilyDescriptor* efd,
                                     effect* self);
+
+// Weapon- and effect-family hook (see FamilyHook::OwnerLeavesLevel): the
+// thing's answer, or nullopt when its family has no such hook (or it failed).
+std::optional<bool> on_owner_leaves_level(walker* self, walker* owner);
 
 // Treasure-family hooks.
 std::optional<bool> treasure_on_eat(const TreasureFamilyDescriptor* tfd,
