@@ -1346,6 +1346,12 @@ TEST(ViewRedraw, damage_number_cache_prunes_removed_walkers)
     const std::uint32_t saved_tick = active->world().tick_count_;
 
     prepare_view_world();
+    // The render state lives on the screen and outlives the world a test
+    // empties, and a single draw no longer prunes it: start from the state
+    // an empty world keeps (none), whatever an earlier test drew.
+    active->damage_number_render_context().prune_dead_owners(active->world());
+    ASSERT_EQ(0u, damage_number_render_state_count(active))
+        << "precondition: no render state survives a previous scene";
 
     const std::string previous_damage_numbers =
         cfg.get_setting("effects", "damage_numbers");
@@ -1388,7 +1394,12 @@ TEST(ViewRedraw, damage_number_cache_prunes_removed_walkers)
     EXPECT_LT(second->damage_numbers.front().t, initial_t);
     EXPECT_EQ(1u, damage_number_render_state_count(active));
 
+    // Leave no render state behind for the next test's walkers, which take
+    // ids from 1 again.
     vs->control = nullptr;
+    EXPECT_TRUE(active->world().remove_ob(second));
+    active->damage_number_render_context().prune_dead_owners(active->world());
+    EXPECT_EQ(0u, damage_number_render_state_count(active));
     active->world().tick_count_ = saved_tick;
     cfg.apply_setting(
         "effects",
