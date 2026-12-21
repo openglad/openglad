@@ -69,7 +69,8 @@ local function bomb_on_death(self)
   -- tests: MissionBelongings.a_thiefs_bomb_left_behind_blows_with_its_own_reach_when_he_is_dead
   if thrower then
     blast:set_owner_by_id(thrower)
-    blast.level = og.in_level(where, level_of_walker, thrower)
+    -- owner_elsewhere answers the id and the level together: a thrower has a level
+    blast.level = og.in_level(where --[[@as integer]], level_of_walker, thrower)
   end
   blast.ani_type = C.ANI_EXPLODE
   blast:center_on(self)

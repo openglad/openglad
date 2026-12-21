@@ -273,7 +273,8 @@ local function meteor_rain_act(marker)
   if owner then
     t, team = og.tuning(owner), owner.team
   else
-    t, team = og.in_level(where, caster_values, owner_id)
+    -- owner_elsewhere answers the id and the level together: a caster has a level
+    t, team = og.in_level(where --[[@as integer]], caster_values, owner_id)
   end
   marker.lifetime = marker:lifetime() - 1
   if og.mod(marker:lifetime(), t.rain_cadence) == 0 then
