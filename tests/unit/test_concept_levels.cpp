@@ -7,7 +7,8 @@
 // (the entry level and its interior level 1000 + 10 * number + 1) and grid
 // geometry, the start markers, the seeded foes and pillar generators,
 // briefing budgets, the exit chain (600→…→604→605, with the court looping
-// home to 600), aligned stair pairs on the stack links that have them, and
+// home to 600), aligned stair pairs on the stack links that have them,
+// pits that drop their fallers onto ground they can stand on, and
 // every authored entity standing on ground its own footprint can occupy. The court's
 // embedded pack (packs/concept.showcase/scripts/court.lua
 // inside the .glad) is additionally pinned end to end: registered on
