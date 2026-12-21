@@ -847,7 +847,7 @@ TEST_F(ModesMutant, a_mutant_crowned_in_another_level_of_the_mission_reigns_and_
     ASSERT_EQ(second, og::mission::level_of(*killer));
 
     // The upkeep reaches the Mutant in the second level: its timed buffs
-    // held at their floor, the beacon on it, its health decaying.
+    // held at their minimum, the beacon on it, its health decaying.
     killer->stats()->set_heal_per_round(0.0f);
     killer->stats()->set_current_heal_delay(0);
     killer->stats()->set_hitpoints(50.0f);
