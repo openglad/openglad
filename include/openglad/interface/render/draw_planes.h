@@ -39,8 +39,6 @@ public:
     [[nodiscard]] int count() const noexcept;
     // Plane f, 0 the lowest; f is below count().
     [[nodiscard]] DrawPlane at(int f) const noexcept;
-    // True when the planes are the levels of a mission's stack.
-    [[nodiscard]] bool is_stack() const noexcept;
     // The pane's own plane: its level's place in the stack (0 for a level
     // that is one plane).
     [[nodiscard]] int own() const noexcept { return own_; }

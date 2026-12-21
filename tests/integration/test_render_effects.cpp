@@ -8297,18 +8297,36 @@ constexpr unsigned char tile(int pix)
 // depth_fx_tint_cools_the_pixels_of_the_level_below,
 // depth_fx_fog_animates_while_the_other_modes_hold_still and
 // depth_fx_mist_scene_has_no_blended_in_between_colors: the levels below the
-// camera's show through its air, faded, in every depth treatment.
+// camera's show through its air, faded, in every depth treatment. The probe
+// is tile (7, 9): first the camera's level draws cobble there itself, at full
+// strength; then the tile opens to air over the cobble of the level below,
+// which must come through changed.
 TEST_F(RenderEffects, stack_lower_levels_fade_through_air_in_every_depth_mode)
 {
     EffectsCfgGuard guard;
     all_effects_off();
+    // The mean colour of a box, per channel.
+    const auto mean = [](const std::vector<RGB>& box) {
+        std::array<long, 3> sum{};
+        for (const RGB& c : box)
+        {
+            sum[0] += c.r;
+            sum[1] += c.g;
+            sum[2] += c.b;
+        }
+        const long n = std::max(1L, static_cast<long>(box.size()));
+        return std::array<long, 3>{sum[0] / n, sum[1] / n, sum[2] / n};
+    };
     for (const char* mode : {"off", "tint", "haze", "mist", "fog"})
     {
         SCOPED_TRACE(mode);
         cfg.apply_setting("effects", "depth_fx", mode);
+        std::vector<RGB> unfaded;
+        std::vector<RGB> through_air;
         const std::vector<StoryFrame> stack = stack_frames(
             3, tile(PIX_GRASS1),
-            [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+            [&unfaded, &through_air](Stories& s, viewscreen* vs,
+                                     std::vector<StoryFrame>& frames) {
                 s.fill(1, tile(PIX_COBBLE_1));
                 s.set_tile(2, 5, 5, tile(PIX_AIR));
                 s.set_tile(2, 12, 4, tile(PIX_AIR));
@@ -8318,7 +8336,15 @@ TEST_F(RenderEffects, stack_lower_levels_fade_through_air_in_every_depth_mode)
                 ASSERT_NE(nullptr, s.add(1, Order::Living, FAMILY_SOLDIER, 76, 76));
                 ASSERT_NE(nullptr, s.add(0, Order::Living, FAMILY_SOLDIER, 190, 60));
                 vs->control = w;
+                s.set_tile(2, 7, 9, tile(PIX_COBBLE_1));
                 frames.push_back(story_frame(vs));
+                const int px0 = world_to_screen_x(vs, 7 * GRID_SIZE);
+                const int py0 = world_to_screen_y(vs, 9 * GRID_SIZE);
+                unfaded = grab_rect(px0, py0, GRID_SIZE, GRID_SIZE);
+                s.set_tile(2, 7, 9, tile(PIX_AIR));
+                effects_advance_frame();
+                frames.push_back(story_frame(vs));
+                through_air = grab_rect(px0, py0, GRID_SIZE, GRID_SIZE);
                 effects_advance_frame();
                 frames.push_back(story_frame(vs));
                 effects_advance_frame();
@@ -8330,6 +8356,17 @@ TEST_F(RenderEffects, stack_lower_levels_fade_through_air_in_every_depth_mode)
         }
         ASSERT_FALSE(stack.empty());
         EXPECT_EQ(2, stack.back().camera_floor) << "the camera's level is the top of three";
+        ASSERT_EQ(static_cast<std::size_t>(GRID_SIZE * GRID_SIZE), unfaded.size());
+        ASSERT_EQ(unfaded.size(), through_air.size());
+        const std::array<long, 3> a = mean(unfaded);
+        const std::array<long, 3> b = mean(through_air);
+        const long apart = std::labs(a[0] - b[0]) + std::labs(a[1] - b[1]) +
+            std::labs(a[2] - b[2]);
+        EXPECT_GE(apart, 30L)
+            << "the cobble of the level below must come through the air faded, "
+            << "not as the camera's level draws it: unfaded mean (" << a[0] << ","
+            << a[1] << "," << a[2] << "), through the air (" << b[0] << "," << b[1]
+            << "," << b[2] << ")";
     }
 }
 
@@ -8453,6 +8490,12 @@ TEST_F(RenderEffects, stack_camera_level_effects_stay_on_the_camera_level)
     EXPECT_TRUE(any_trace(stack, "ripples floor=1"));
     EXPECT_TRUE(any_trace(stack, "trails floor=1"));
     EXPECT_TRUE(any_trace(stack, "fire_glow floor=1"));
+    // The swimmer in the water below and the fireball flying there would
+    // draw all four on their own level; seen from the level above, none.
+    EXPECT_FALSE(any_trace(stack, "reflections floor=0"));
+    EXPECT_FALSE(any_trace(stack, "ripples floor=0"));
+    EXPECT_FALSE(any_trace(stack, "trails floor=0"));
+    EXPECT_FALSE(any_trace(stack, "fire_glow floor=0"));
 }
 
 // Beside clouds_draw_on_top_floor_and_gate_off_byte_identically,
@@ -8653,15 +8696,21 @@ TEST_F(RenderEffects, stack_glide_cause_and_duration_matrix)
 
 // Beside deep_levels_stop_shrinking_at_half_scale_when_steady and
 // deep_levels_stop_shrinking_at_half_scale_mid_glide: six levels under the
-// camera's, seen down a shaft of air, steady and mid-fall.
+// camera's, seen down a shaft of air, steady and mid-fall. The bottom level
+// would shrink below half scale; it stops there, while a nearer level keeps
+// its own scale.
 TEST_F(RenderEffects, stack_deep_levels_stop_shrinking_at_half_scale)
 {
     EffectsCfgGuard guard;
     all_effects_off();
     cfg.apply_setting("effects", "floor_glide", "on");
+    viewscreen::FloorPassParams steady_bottom{};
+    viewscreen::FloorPassParams steady_near{};
+    viewscreen::FloorPassParams falling_bottom{};
+    viewscreen::FloorPassParams falling_near{};
     const std::vector<StoryFrame> stack = stack_frames(
         7, tile(PIX_GRASS1),
-        [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+        [&](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
             for (int f = 1; f < 7; ++f)
                 for (int j = 4; j <= 9; ++j)
                     for (int i = 6; i <= 13; ++i)
@@ -8674,17 +8723,39 @@ TEST_F(RenderEffects, stack_deep_levels_stop_shrinking_at_half_scale)
             frames.push_back(story_frame(vs));
             effects_advance_frame();
             frames.push_back(story_frame(vs));
+            steady_bottom = vs->compute_floor_pass(0, 7, false);
+            steady_near = vs->compute_floor_pass(2, 7, false);
             effects_advance_frame();
             s.move(w, 3);
             for (int step = 0; step < 6; ++step)
             {
                 frames.push_back(story_frame(vs));
+                if (step == 0)
+                {
+                    falling_bottom = vs->compute_floor_pass(0, 7, false);
+                    falling_near = vs->compute_floor_pass(4, 7, false);
+                }
                 effects_advance_frame();
             }
         });
     ASSERT_EQ(8u, stack.size());
     EXPECT_EQ(6, stack[0].camera_floor);
     EXPECT_EQ(3, stack.back().camera_floor);
+    // Steady on level 6: level 0 is six below (0.4 unclamped), level 2 four.
+    EXPECT_FLOAT_EQ(0.4f, 1.0f + 2.0f * steady_bottom.pf) << "setup: six levels below";
+    EXPECT_FLOAT_EQ(0.5f, steady_bottom.fscale)
+        << "a level six below the camera's stops at half scale";
+    EXPECT_FLOAT_EQ(0.6f, steady_near.fscale) << "a level four below keeps its scale";
+    // The first frame of the fall to level 3: the camera is still just
+    // under level 6.
+    EXPECT_GT(stack[2].glide_left, 0) << "setup: the fall glides";
+    EXPECT_LT(1.0f + 2.0f * falling_bottom.pf, 0.5f)
+        << "setup: level 0 is more than five below the falling camera";
+    EXPECT_FLOAT_EQ(0.5f, falling_bottom.fscale)
+        << "mid-fall, a level far below still stops at half scale";
+    EXPECT_NEAR(1.0f + 2.0f * falling_near.pf, falling_near.fscale, 1e-5f)
+        << "mid-fall, a nearer level keeps its continuous scale";
+    EXPECT_LT(0.5f, falling_near.fscale);
 }
 
 // Beside StairOverlay.overlay_follows_the_camera_level
@@ -8941,21 +9012,32 @@ TEST_F(RenderEffects, stack_glide_retarget_switches_cause_and_stays_continuous)
 
 // Beside glide_departing_pass_is_terrain_only: going down a stair,
 // the level left behind is drawn without its walkers while the camera
-// glides.
+// glides. The same descent runs with a monster on the level left and
+// without one: mid-glide the two differ only where the monster's blob
+// shadow falls at its feet, never in its body.
 TEST_F(RenderEffects, stack_glide_departing_level_is_drawn_terrain_only)
 {
     EffectsCfgGuard guard;
     all_effects_off();
     cfg.apply_setting("effects", "floor_glide", "on");
+    std::vector<StoryFrame> runs[2];
+    int sprite_w = 0;
+    int sprite_h = 0;
+    int monster_sx = 0;
+    int monster_sy = 0;
     for (const bool with_monster : {true, false})
     {
         SCOPED_TRACE(with_monster ? "a monster on the level left" : "no monster");
         const std::vector<StoryFrame> stack = stack_frames(
             2, tile(PIX_GRASS1),
-            [with_monster](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+            [&, with_monster](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
+                walker* monster = nullptr;
                 if (with_monster)
                 {
-                    ASSERT_NE(nullptr, s.add(1, Order::Living, FAMILY_SOLDIER, 200, 120));
+                    monster = s.add(1, Order::Living, FAMILY_SOLDIER, 200, 120);
+                    ASSERT_NE(nullptr, monster);
+                    sprite_w = monster->sizex();
+                    sprite_h = monster->sizey();
                 }
                 walker* const w =
                     settle_on_a_stair(s, vs, frames, 1, tile(PIX_ZSTAIR_DOWN));
@@ -8965,11 +9047,52 @@ TEST_F(RenderEffects, stack_glide_departing_level_is_drawn_terrain_only)
                 s.move(w, 0);
                 for (int f = 0; f < 5; ++f)
                     frames.push_back(story_frame(vs));
+                if (monster != nullptr)
+                {
+                    monster_sx = world_to_screen_x(vs, 200);
+                    monster_sy = world_to_screen_y(vs, 120);
+                }
             });
         ASSERT_EQ(8u, stack.size());
         EXPECT_TRUE(any_trace(stack, "floor_glide start cause=1"));
         for (std::size_t k = 3; k < 8; ++k)
             EXPECT_GT(stack[k].glide_left, 0) << "frame " << k << " glides";
+        runs[with_monster ? 0 : 1] = stack;
+    }
+    const std::vector<StoryFrame>& with = runs[0];
+    const std::vector<StoryFrame>& without = runs[1];
+    ASSERT_GT(sprite_w, 0);
+    ASSERT_GT(sprite_h, 0);
+    ASSERT_FALSE(rects_equal(with[2].pixels, without[2].pixels))
+        << "setup: the monster shows on the level before the descent";
+    // The blob shadow of a walker one level above: squashed under its feet,
+    // nudged two pixels down and right (glide_departing_pass_is_terrain_only).
+    const viewscreen* const vs = view0();
+    const int feet = monster_sy + 2 + sprite_h;
+    const int shadow_top = feet - (sprite_h + 2) / 3 - 2;
+    const int left = monster_sx;
+    const int right = monster_sx + 2 + sprite_w + 2;
+    for (std::size_t k = 3; k < 8; ++k)
+    {
+        SCOPED_TRACE(testing::Message() << "glide frame " << k);
+        ASSERT_EQ(with[k].pixels.size(), without[k].pixels.size());
+        std::size_t changed = 0;
+        for (std::size_t i = 0; i < with[k].pixels.size(); ++i)
+        {
+            if (same(with[k].pixels[i], without[k].pixels[i]))
+                continue;
+            ++changed;
+            const int x = static_cast<int>(vs->xloc) +
+                static_cast<int>(i % static_cast<std::size_t>(vs->xview));
+            const int y = static_cast<int>(vs->yloc) +
+                static_cast<int>(i / static_cast<std::size_t>(vs->xview));
+            ASSERT_GE(y, shadow_top) << "a pixel of the monster's body at (" << x << ","
+                                     << y << "): the level left must be terrain only";
+            ASSERT_LE(y, feet + 1) << "a stray pixel under the feet at (" << x << "," << y << ")";
+            ASSERT_GE(x, left) << "a stray pixel left of the shadow at (" << x << "," << y << ")";
+            ASSERT_LE(x, right) << "a stray pixel right of the shadow at (" << x << "," << y << ")";
+        }
+        EXPECT_GT(changed, 0u) << "the monster's blob shadow still marks where it stands";
     }
 }
 
@@ -9757,7 +9880,6 @@ TEST_F(RenderEffects, draw_planes_are_the_levels_of_a_stack)
     {
         const DrawPlanes lone(world);
         EXPECT_EQ(1, lone.count());
-        EXPECT_FALSE(lone.is_stack());
         EXPECT_EQ(&world, lone.at(0).world);
         EXPECT_EQ(0, lone.own());
         EXPECT_EQ(&world, &lone.level());
@@ -9777,7 +9899,6 @@ TEST_F(RenderEffects, draw_planes_are_the_levels_of_a_stack)
     {
         const DrawPlanes stack(*middle);
         EXPECT_EQ(3, stack.count());
-        EXPECT_TRUE(stack.is_stack());
         EXPECT_EQ(1, stack.own());
         EXPECT_EQ(middle, &stack.level());
         const DrawPlane bottom = stack.at(0);
@@ -9790,7 +9911,6 @@ TEST_F(RenderEffects, draw_planes_are_the_levels_of_a_stack)
         EXPECT_EQ(-2, upper.dy);
         const DrawPlanes single(*apart);
         EXPECT_EQ(1, single.count());
-        EXPECT_FALSE(single.is_stack());
         EXPECT_EQ(apart, single.at(0).world);
     }
     world.above_link = GameWorld::StackLink{};

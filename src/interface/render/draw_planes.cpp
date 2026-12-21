@@ -38,8 +38,3 @@ DrawPlane DrawPlanes::at(int f) const noexcept
         return DrawPlane{level_, 0, 0};
     return stack_[static_cast<std::size_t>(f)];
 }
-
-bool DrawPlanes::is_stack() const noexcept
-{
-    return !stack_.empty();
-}
