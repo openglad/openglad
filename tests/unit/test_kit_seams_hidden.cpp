@@ -147,7 +147,7 @@ TEST(KitSeams, hidden_walker_is_inert_and_skipped_by_every_finder)
     EXPECT_NE(orc_cycle, orc->drawcycle()) << "revealed, it acts again";
 }
 
-// The two public landing probes the respawn engine and the floor change use
+// The two public landing probes the respawn engine and a move between levels use
 // treat a hidden walker as not there (it is not in the obmap piles either).
 TEST(KitSeams, landing_probes_ignore_a_hidden_walker)
 {
@@ -173,7 +173,7 @@ TEST(KitSeams, landing_probes_ignore_a_hidden_walker)
     EXPECT_TRUE(og::sim::respawn_spot_clear(world, lander, 96, 96))
         << "the respawn probe skips a hidden walker itself";
     EXPECT_TRUE(world.landing_clear(lander, 96.0f, 96.0f))
-        << "and so does the floor-landing probe";
+        << "and so does the landing probe";
     world.myobmap->remove(sitter);
 }
 
