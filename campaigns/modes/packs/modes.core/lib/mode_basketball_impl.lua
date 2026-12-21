@@ -2536,7 +2536,7 @@ end
 -- authored data, read-only — not the mutable upvalue state R6 bans). Its
 -- hit hook reaches every level of a mission (mode_core).
 local function make_hooks(row)
-  return core.mission_hooks({
+  local hooks = {
     on_mode_init = function(level)
       on_mode_init(level, row)
     end,
@@ -2545,7 +2545,8 @@ local function make_hooks(row)
     end,
     on_respawn = on_respawn,
     on_damage = on_damage,
-  })
+  }
+  return core.mission_hooks(hooks)
 end
 
 return {
