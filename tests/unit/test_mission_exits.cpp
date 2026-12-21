@@ -1129,16 +1129,18 @@ std::vector<walker*> markers_of(const GameWorld& level, const walker* mage)
 // number. Up there a teleport finds no marker of the mage's in its own level
 // and blinks inside that level; the marker below keeps its uses. Laying a
 // marker there lays a second one, and the first, in another level, is not
-// the mage's to take away. Back down the stair, the first marker takes its
-// owner up again on the next tick, and a teleport lands the mage on it.
+// the mage's to take away. Back down the stair, the first marker is the
+// mage's again as it arrives (an owner takes back at once what it left
+// standing in a level), and a teleport lands the mage on it.
 // Each teleport runs as the game runs it: an unshifted TELEPORT starts the
 // fade-out, and the teleport itself is made when the fade-out ends, in the
 // mage's own turn of the mission's tick, which runs it in the mage's level.
 // Break: walker::teleport looking for the caster's marker in the entry
 // level's list by its remembered owner too (in the level above the mage is
 // set on the spot of the marker below, which spends a use).
-// Break: follow_memory not taking a remembered owner up again (back in the
-// entry level the marker has no owner and the teleport blinks instead).
+// Break: Mission::move not handing a mover the things it left in the level
+// it arrives in (back in the entry level the marker has no owner on the tick
+// of the arrival).
 TEST_F(MissionExits, a_marker_left_in_another_level_stays_there_and_a_fresh_one_is_laid)
 {
     GameWorld& upper = add_level(2);
@@ -1221,9 +1223,7 @@ TEST_F(MissionExits, a_marker_left_in_another_level_stays_there_and_a_fresh_one_
     put(mage, 8, 8);
     tick_until_in(mage, root(), 8);
     ASSERT_EQ(&root(), where(mage)) << "the stair took the mage down";
-    EXPECT_EQ(nullptr, first->owner()) << "taken up on the next tick, not in the move";
-    tick();
-    EXPECT_EQ(mage, first->owner()) << "the first marker takes its owner up again";
+    EXPECT_EQ(mage, first->owner()) << "the first marker is the mage's again as it arrives";
     EXPECT_EQ(0u, first->remembered_owner_id());
 
     ASSERT_TRUE(teleport_in_the_tick()) << "the fade-out ended and the teleport was made";
