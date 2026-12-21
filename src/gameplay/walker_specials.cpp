@@ -946,12 +946,12 @@ walker* walker::owner_left_elsewhere() const
 	//   a charmed or possessed head stays its own credit. A lone level remembers nobody.
 	// tests: MissionBelongings.an_arrow_that_kills_after_its_archer_took_a_stair_credits_him
 	// tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_while_he_lives_below
-	// tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_its_own_reach_when_he_is_dead
+	// tests: MissionBelongings.a_thiefs_bomb_left_behind_blows_with_its_own_reach_when_he_is_dead
 	if ((owner() != nullptr && owner() != this) || remembered_owner_id_ == 0 || charmed_head())
 		return nullptr;
 	walker* const left = og::mission::find_by_id(*current_game->world, remembered_owner_id_);
 	// rule: (the same rule: a dead or gone owner pays nobody and is read by nobody)
-	// tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_its_own_reach_when_he_is_dead
+	// tests: MissionBelongings.a_thiefs_bomb_left_behind_blows_with_its_own_reach_when_he_is_dead
 	if (left == nullptr || left->dead() != 0)
 		return nullptr;
 	return left;

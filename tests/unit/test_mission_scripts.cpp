@@ -587,6 +587,138 @@ TEST_F(MissionScripts, send_to_level_refuses_weapons_effects_and_treasure)
     EXPECT_NE(nullptr, stain);
 }
 
+// A hidden walker (a possession rider, a buried skeleton) is never sent on
+// its own: the end of the tick would drop its move, so the script is told no
+// and nothing is queued; the same walker in sight is sent.
+TEST_F(MissionScripts, send_to_level_refuses_a_hidden_walker)
+{
+    walker* rider = spawn(root(), 0, 64, 64);
+    GameWorld& second = add_level(2);
+    spawn(second, 1, 400, 400);
+    rider->set_hidden(true);
+    lua("og.register_level_hooks(1, {\n"
+        "  on_tick = function(level, tick)\n"
+        "    og.log('sent', og.find_by_id(" + std::to_string(rider->entity_id()) +
+        "):send_to_level(2, 96, 96))\n"
+        "  end,\n"
+        "})\n");
+
+    dispatch_entry_tick();
+    EXPECT_TRUE(contains(vm_log(), "sent\tfalse")) << join(vm_log());
+    EXPECT_TRUE(mission().transfers().empty()) << "nothing is queued";
+
+    rider->set_hidden(false);
+    dispatch_entry_tick();
+    EXPECT_TRUE(contains(vm_log(), "sent\ttrue")) << "in sight it is sent\n" << join(vm_log());
+    EXPECT_EQ(1u, mission().transfers().size());
+    EXPECT_TRUE(root().scripts().host().errors().empty()) << vm_errors();
+}
+
+// A thing left by its owner in another level names him: his entity id and
+// the number of his level. A thing whose owner stands in its own level, a
+// thing that remembers nobody, and a thing whose remembered owner died
+// answer nil.
+TEST_F(MissionScripts, owner_elsewhere_names_the_owner_a_thing_was_left_by_while_he_lives)
+{
+    walker* here = spawn(root(), 0, 64, 64);
+    walker* left = spawn(root(), 0, 96, 64);
+    walker* fallen_left = spawn(root(), 0, 128, 64);
+    walker* nobodys = spawn(root(), 0, 160, 64);
+    GameWorld& second = add_level(2);
+    walker* owner = spawn(second, 0, 400, 400);
+    walker* fallen = spawn(second, 0, 300, 400);
+    here->set_owner(spawn(root(), 0, 200, 200));
+    left->set_owner(owner);
+    fallen_left->set_owner(fallen);
+    ASSERT_EQ(owner->entity_id(), left->remembered_owner_id());
+    ASSERT_EQ(nullptr, left->owner());
+    fallen->set_dead(1);
+    const auto id = [](const walker* w) { return std::to_string(w->entity_id()); };
+    lua("og.register_level_hooks(1, {\n"
+        "  on_tick = function(level, tick)\n"
+        "    og.log('left', og.find_by_id(" + id(left) + "):owner_elsewhere())\n"
+        "    og.log('here', og.find_by_id(" + id(here) + "):owner_elsewhere())\n"
+        "    og.log('fallen', og.find_by_id(" + id(fallen_left) + "):owner_elsewhere())\n"
+        "    og.log('nobody', og.find_by_id(" + id(nobodys) + "):owner_elsewhere())\n"
+        "  end,\n"
+        "})\n");
+
+    dispatch_entry_tick();
+    EXPECT_TRUE(contains(vm_log(), "left\t" + id(owner) + "\t2")) << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "here\tnil")) << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "fallen\tnil")) << "a dead owner is today's rule\n"
+                                                    << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "nobody\tnil")) << join(vm_log());
+    EXPECT_TRUE(root().scripts().host().errors().empty()) << vm_errors();
+}
+
+// set_owner_by_id points a thing at an owner in its own level, remembers one
+// in another (no pointer crosses levels), and leaves the thing as it is for
+// an id that is no entity id or that no level holds.
+TEST_F(MissionScripts, set_owner_by_id_points_at_an_owner_here_and_remembers_one_elsewhere)
+{
+    walker* thing = spawn(root(), 0, 64, 64);
+    walker* near_owner = spawn(root(), 0, 96, 64);
+    GameWorld& second = add_level(2);
+    walker* far_owner = spawn(second, 0, 400, 400);
+    const auto id = [](const walker* w) { return std::to_string(w->entity_id()); };
+    lua("local call = 0\n"
+        "og.register_level_hooks(1, {\n"
+        "  on_tick = function(level, tick)\n"
+        "    local thing = og.find_by_id(" + id(thing) + ")\n"
+        "    call = call + 1\n"
+        "    if call == 1 then\n"
+        "      thing:set_owner_by_id(" + id(near_owner) + ")\n"
+        "    elseif call == 2 then\n"
+        "      thing:set_owner_by_id(" + id(far_owner) + ")\n"
+        "    else\n"
+        "      thing:set_owner_by_id(0)\n"
+        "      thing:set_owner_by_id(-5)\n"
+        "      thing:set_owner_by_id(8589934592)\n"
+        "      thing:set_owner_by_id(4000000000)\n"
+        "    end\n"
+        "  end,\n"
+        "})\n");
+
+    dispatch_entry_tick();
+    EXPECT_EQ(near_owner, thing->owner()) << "a pointer in its own level";
+    EXPECT_EQ(0u, thing->remembered_owner_id());
+    dispatch_entry_tick();
+    EXPECT_EQ(nullptr, thing->owner()) << "no pointer into another level";
+    EXPECT_EQ(far_owner->entity_id(), thing->remembered_owner_id()) << "remembered instead";
+    dispatch_entry_tick();
+    EXPECT_EQ(nullptr, thing->owner());
+    EXPECT_EQ(far_owner->entity_id(), thing->remembered_owner_id())
+        << "no entity id, and an id no level holds, change nothing";
+    EXPECT_TRUE(root().scripts().host().errors().empty()) << vm_errors();
+}
+
+// og.family_tuning serves the tuning a walker of that family reads, by the
+// family's number, and refuses a number that is no family's.
+TEST_F(MissionScripts, family_tuning_serves_a_familys_table_by_its_number)
+{
+    walker* soldier = spawn(root(), 0, 64, 64);
+    lua("og.register_level_hooks(1, {\n"
+        "  on_tick = function(level, tick)\n"
+        "    local mine = og.family_id('fx', 'core:mine')\n"
+        "    og.log('mine', og.family_tuning('fx', mine).mine_cap)\n"
+        "    og.log('same', og.family_tuning('living', og.find_by_id(" +
+        std::to_string(soldier->entity_id()) + "):family()) == og.tuning(og.find_by_id(" +
+        std::to_string(soldier->entity_id()) + ")))\n"
+        "    for _, n in ipairs({-1, 256}) do\n"
+        "      local ok, err = pcall(og.family_tuning, 'fx', n)\n"
+        "      og.log('refused', n, ok, string.find(err, 'is not a family number', 1, true) ~= nil)\n"
+        "    end\n"
+        "  end,\n"
+        "})\n");
+
+    dispatch_entry_tick();
+    EXPECT_TRUE(contains(vm_log(), "mine\t3")) << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "same\ttrue")) << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "refused\t-1\tfalse\ttrue")) << join(vm_log());
+    EXPECT_TRUE(contains(vm_log(), "refused\t256\tfalse\ttrue")) << join(vm_log());
+}
+
 // --- walker:level_id ------------------------------------------------------------
 
 // A walker's level number is the level that holds it. Its handle resolves

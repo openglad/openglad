@@ -66,7 +66,7 @@ local function bomb_on_death(self)
   --   lives, blows for him: the blast remembers him (its kills pay him) and reaches with his level
   --   (design 6.4). A dead thrower's keeps the rule above.
   -- tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_while_he_lives_below
-  -- tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_its_own_reach_when_he_is_dead
+  -- tests: MissionBelongings.a_thiefs_bomb_left_behind_blows_with_its_own_reach_when_he_is_dead
   if thrower then
     blast:set_owner_by_id(thrower)
     blast.level = og.in_level(where, level_of_walker, thrower)

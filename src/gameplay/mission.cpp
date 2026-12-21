@@ -50,7 +50,7 @@ bool on_follow(const walker& w)
     const statistics* stats = w.stats();
     // rule: A follower that rejoins its leader follows again (design 7.3): a walker whose leader
     //   leaves its level is noted as following when its current order is FOLLOW.
-    // tests: MissionRoutes.a_follower_that_rejoins_its_leader_in_a_level_with_no_foe_follows_and_answers_the_next_yell
+    // tests: MissionBelongings.a_follower_that_rejoins_its_leader_in_a_level_with_no_foe_follows_and_answers_the_next_yell
     return stats != nullptr && !stats->commands.empty() &&
            stats->commands.front().commandtype == COMMAND_FOLLOW;
 }

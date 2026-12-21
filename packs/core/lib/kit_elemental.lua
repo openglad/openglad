@@ -203,9 +203,9 @@ end
 
 -- One meteor: a fire explosion somewhere in the rain's square, x then y.
 -- skip_exit makes it the archmage heartburst's magical blast: the 16 px
--- range, and the caster is never caught in its own rain.
--- One meteor of a rain: owned by `owner`, or with `owner` nil by the caster
--- of entity id `owner_id` who left the rain's level (design 6.4), on `team`.
+-- range, and the caster is never caught in its own rain. It is owned by
+-- `owner`, or with `owner` nil by the caster of entity id `owner_id` who
+-- left the rain's level (design 6.4), and fights for `team`.
 local function strike(marker, t, owner, owner_id, team)
   local blast = og.add_ob("fx", FX_EXPLOSION)
   -- plumbing: og.add_ob / km.spawn nil when the world is full: flash, ember, meteor strike,

@@ -745,9 +745,13 @@ TEST_F(SemScript3, every_hook_wrapper_reaches_the_hook_of_a_family_with_a_descri
            "og.register_hooks('weapon', 'core:knife', {\n"
            "  on_animate = function() og.log('weapon.on_animate') return true end,\n"
            "  on_hit_target = function() og.log('weapon.on_hit_target') end,\n"
+           "  on_owner_leaves_level = function(self, owner)\n"
+           "    og.log('weapon.on_owner_leaves_level', og.entity_id(owner)) return true\n"
+           "  end,\n"
            "})\n"
            "og.register_hooks('fx', 'core:boomerang', {\n"
            "  on_death = function() og.log('effect.on_death') return true end,\n"
+           "  on_owner_leaves_level = function() og.log('effect.on_owner_leaves_level') end,\n"
            "})\n"
            "og.register_hooks('treasure', 'core:drumstick', {\n"
            "  on_eat = function() og.log('treasure.on_eat') return true end,\n"
@@ -762,6 +766,10 @@ TEST_F(SemScript3, every_hook_wrapper_reaches_the_hook_of_a_family_with_a_descri
     ASSERT_NE(nullptr, knife);
     ASSERT_NE(nullptr, boomerang);
     ASSERT_NE(nullptr, drumstick);
+    walker* blade = tw.world().add_ob(Order::Weapon, FAMILY_KNIFE);
+    walker* spin = tw.world().add_ob(Order::FX, FAMILY_BOOMERANG);
+    ASSERT_NE(nullptr, blade);
+    ASSERT_NE(nullptr, spin);
     living* me = static_cast<living*>(self);
 
     EXPECT_EQ(std::optional<bool>(true), hooks::check_special_ai(fd, me));
@@ -783,6 +791,10 @@ TEST_F(SemScript3, every_hook_wrapper_reaches_the_hook_of_a_family_with_a_descri
     EXPECT_EQ(std::optional<bool>(true), hooks::effect_on_death(boomerang, nullptr));
     EXPECT_EQ(std::optional<bool>(true),
               hooks::treasure_on_eat(drumstick, nullptr, self));
+    EXPECT_EQ(std::optional<bool>(true), hooks::on_owner_leaves_level(blade, self))
+        << "a weapon's family answers";
+    EXPECT_EQ(std::optional<bool>(false), hooks::on_owner_leaves_level(spin, self))
+        << "an effect's family answers (nil is false)";
 
     EXPECT_EQ((std::vector<std::string>{
                   "check_special_ai", "hit_response", "set_difficulty",
@@ -790,7 +802,9 @@ TEST_F(SemScript3, every_hook_wrapper_reaches_the_hook_of_a_family_with_a_descri
                   "on_fire_weapon", "handle_teleport", "on_create",
                   "customize_weapon", "on_ani_complete", "on_melee_hit",
                   "on_kill", "weapon.on_animate", "weapon.on_hit_target",
-                  "effect.on_death", "treasure.on_eat"}),
+                  "effect.on_death", "treasure.on_eat",
+                  "weapon.on_owner_leaves_level\t" + std::to_string(self->entity_id()),
+                  "effect.on_owner_leaves_level"}),
               vm_log())
         << "descriptor-present arm: each wrapper ran its own hook, in order";
     EXPECT_EQ(0u, hooks::hook_failures().count);
@@ -1019,10 +1033,10 @@ TEST_F(SemScript3, a_hit_response_hook_that_errors_still_attacks_the_attacker)
     EXPECT_EQ(1u, count_of(said, "default ran in its place")) << said;
 }
 
-// #463: the failure line of every one of the 23 family hooks says what its
+// #463: the failure line of every one of the 24 family hooks says what its
 // caller did in its place: the engine's default ran (the twelve hooks whose
 // caller has one), or nothing ran (do_special, whose cast is refused free,
-// and the notification hooks).
+// the notification hooks, and on_owner_leaves_level, whose thing stays).
 TEST_F(SemScript3, the_failure_line_says_nothing_ran_only_for_a_hook_with_no_engine_default)
 {
     World42 tw;
@@ -1046,6 +1060,7 @@ TEST_F(SemScript3, the_failure_line_says_nothing_ran_only_for_a_hook_with_no_eng
            "  on_death = function() error('weapon on_death broke') end,\n"
            "  on_animate = function() error('weapon on_animate broke') end,\n"
            "  on_hit_target = function() error('weapon on_hit_target broke') end,\n"
+           "  on_owner_leaves_level = function() error('owner leaves broke') end,\n"
            "})\n"
            "og.register_hooks('fx', 'core:boomerang', {\n"
            "  on_act = function() error('effect on_act broke') end,\n"
@@ -1069,6 +1084,8 @@ TEST_F(SemScript3, the_failure_line_says_nothing_ran_only_for_a_hook_with_no_eng
     ASSERT_NE(nullptr, knife);
     ASSERT_NE(nullptr, boomerang);
     ASSERT_NE(nullptr, drumstick);
+    walker* blade = tw.world().add_ob(Order::Weapon, FAMILY_KNIFE);
+    ASSERT_NE(nullptr, blade);
     living* me = static_cast<living*>(self);
 
     const struct {
@@ -1102,6 +1119,8 @@ TEST_F(SemScript3, the_failure_line_says_nothing_ran_only_for_a_hook_with_no_eng
          [&] { (void)hooks::treasure_on_eat(drumstick, nullptr, self); }},
         {"hook:generator.customize_spawn", false,
          [&] { (void)hooks::generator_customize_spawn(0 /*FAMILY_TENT*/, nullptr, self); }},
+        {"hook:on_owner_leaves_level", false,
+         [&] { (void)hooks::on_owner_leaves_level(blade, self); }},
     };
     ASSERT_EQ(static_cast<std::size_t>(FamilyHook::Count), std::size(cases))
         << "every family hook has its case";

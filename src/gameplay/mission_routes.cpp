@@ -271,14 +271,14 @@ void take_up_leader(walker& w, walker& leader)
     //   the order Yell gives (FOLLOW, 100 rounds), so it walks to him, lets go by the usual rules
     //   and answers the next Yell. Any other walker only takes the leader up (a grunt on a march,
     //   a helper called by a yell for help).
-    // tests: MissionRoutes.a_follower_that_rejoins_its_leader_in_a_level_with_no_foe_follows_and_answers_the_next_yell
+    // tests: MissionBelongings.a_follower_that_rejoins_its_leader_in_a_level_with_no_foe_follows_and_answers_the_next_yell
     // tests: MissionRoutes.a_follower_left_behind_walks_after_its_leader_and_takes_it_up_again
     const bool follows = w.query_order() == Order::Living && w.act_type() != ACT_CONTROL &&
                          w.action() != ACTION_FOLLOW && stats != nullptr &&
                          (stats->commands.empty() || w.remembered_follow());
     w.set_leader(&leader);
     // rule: (the same rule: only such a walker is given the order)
-    // tests: MissionRoutes.a_follower_that_rejoins_its_leader_in_a_level_with_no_foe_follows_and_answers_the_next_yell
+    // tests: MissionBelongings.a_follower_that_rejoins_its_leader_in_a_level_with_no_foe_follows_and_answers_the_next_yell
     if (follows)
         stats->force_command(COMMAND_FOLLOW, 100, 0, 0);
 }

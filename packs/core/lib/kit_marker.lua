@@ -77,6 +77,9 @@ function M.on_owner_leaves_level(self)
   --   keeps its remaining time there; a meteor rain stands on its spot, remembering him (design
   --   6.4).
   -- tests: MissionBelongings.an_immolating_elemental_that_takes_a_stair_still_burns_there
+  -- tests: MissionBelongings.a_warded_skeleton_that_falls_through_a_hole_keeps_its_ward_on_its_clock
+  -- tests: MissionBelongings.a_skeleton_digging_in_on_a_stair_is_never_left_buried_without_its_burrow
+  -- tests: MissionBelongings.a_legion_window_goes_up_a_stair_and_kills_there_still_rise
   -- tests: MissionBelongings.a_meteor_rain_left_behind_runs_out_its_time_and_its_kills_are_credited
   return not STAYS[self:ani_type()]
 end
