@@ -1716,7 +1716,7 @@ walker* resolve_or_spawn_seat_walker(GameWorld& world,
     og::sim::ensure_obmap_registration(og::mission::level_holding(world, stock),
                                        stock);
     stock->set_spawn_point(stock->xpos(), stock->ypos(),
-                           og::team_start::spawn_floor_byte(*stock));
+                           og::team_start::spawn_level_of(*stock));
     spawned_out = true;
     return stock;
 }

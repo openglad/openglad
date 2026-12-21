@@ -245,7 +245,7 @@ void spawn_team_from_save(GameWorld& world, const SaveData& save)
         // fallback position is captured exactly. In a mission its floor byte
         // names the level.
         created->set_spawn_point(created->xpos(), created->ypos(),
-                                 og::team_start::spawn_floor_byte(*created));
+                                 og::team_start::spawn_level_of(*created));
     }
 
     // Destroy all player markers (by setting them to dead)

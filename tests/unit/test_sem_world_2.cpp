@@ -1032,7 +1032,7 @@ TEST(SemWorld, the_lineup_step_never_runs_where_a_mode_owns_the_level)
 }
 
 // ---------------------------------------------------------------------------
-// game_world.cpp:2104 landing_blocked_by / 2128 floor_landing_clear
+// game_world.cpp:2104 landing_blocked_by / 2128 landing_clear
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -1053,7 +1053,7 @@ bool landing_clear_with(const std::function<walker*(TestGameWorld&)>& make,
     }
     if (occupant_in_obmap != nullptr)
         *occupant_in_obmap = in_obmap(tw, occupant);
-    return tw.world().floor_landing_clear(lander, 96.0f, 96.0f);
+    return tw.world().landing_clear(lander, 96.0f, 96.0f);
 }
 
 walker* make_at(TestGameWorld& tw, Order order, int family, short x, short y)
@@ -1140,7 +1140,7 @@ TEST(SemWorld, the_landing_probe_never_eats_the_treasure_on_the_spot)
     ASSERT_TRUE(lander && gold);
     const std::uint32_t gold_id = gold->entity_id();
     const auto score_before = tw.save.m_totalcash[0];
-    EXPECT_TRUE(world.floor_landing_clear(lander, 96.0f, 96.0f))
+    EXPECT_TRUE(world.landing_clear(lander, 96.0f, 96.0f))
         << "treasure overlaps: clear";
     ASSERT_EQ(gold, world.find_by_id(gold_id));
     EXPECT_FALSE(gold->dead()) << "the treasure is still there";

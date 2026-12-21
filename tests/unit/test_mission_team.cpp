@@ -553,7 +553,7 @@ TEST_F(MissionTeam, start_markers_in_two_levels_place_the_team_in_both)
         ASSERT_NE(nullptr, member);
         start.place(*member, spot);
         member->set_spawn_point(member->xpos(), member->ypos(),
-                                og::team_start::spawn_floor_byte(*member));
+                                og::team_start::spawn_level_of(*member));
         team.push_back(member);
     }
     start.finish();
@@ -561,13 +561,13 @@ TEST_F(MissionTeam, start_markers_in_two_levels_place_the_team_in_both)
     EXPECT_EQ(&root(), og::mission::level_of(*team[0]));
     EXPECT_EQ(64, team[0]->xpos());
     EXPECT_TRUE(on_map(root(), team[0]));
-    EXPECT_EQ(0, team[0]->spawn_floor());
+    EXPECT_EQ(0, team[0]->spawn_level());
     EXPECT_EQ(&inner, og::mission::level_of(*team[1]));
     EXPECT_EQ(192, team[1]->xpos());
     EXPECT_EQ(192, team[1]->ypos());
     EXPECT_TRUE(on_map(inner, team[1]));
     EXPECT_FALSE(on_map(root(), team[1]));
-    EXPECT_EQ(1, team[1]->spawn_floor()) << "the spawn point names the interior";
+    EXPECT_EQ(1, team[1]->spawn_level()) << "the spawn point names the interior";
     EXPECT_TRUE(m0->dead());
     EXPECT_TRUE(m1->dead());
 
@@ -625,7 +625,7 @@ TEST_F(MissionTeam, a_member_with_no_marker_left_is_scattered_in_the_entry_level
     EXPECT_TRUE(in_list(root().oblist, scattered));
     EXPECT_EQ(&root(), og::mission::level_of(*scattered));
     EXPECT_TRUE(on_map(root(), scattered));
-    EXPECT_EQ(0, og::team_start::spawn_floor_byte(*scattered));
+    EXPECT_EQ(0, og::team_start::spawn_level_of(*scattered));
 }
 
 // A member that could not be made leaves its marker to the next member.
@@ -756,7 +756,7 @@ TEST_F(MissionTeam, a_bot_respawns_in_its_own_level)
     ASSERT_NE(nullptr, back) << "the bot is back in its own level";
     EXPECT_EQ(400, back->xpos());
     EXPECT_EQ(400, back->ypos());
-    EXPECT_EQ(1, back->spawn_floor());
+    EXPECT_EQ(1, back->spawn_level());
     EXPECT_TRUE(on_map(inner, back));
     EXPECT_EQ(nullptr, alive_of_family(root(), FAMILY_ARCHER, 1));
     EXPECT_FALSE(root().game_ended);

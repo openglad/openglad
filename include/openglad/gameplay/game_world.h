@@ -414,11 +414,11 @@ public:
     // there. Unlike query_object_passable it never routes through
     // ob_pass_check, so probing cannot eat treasures or fire collide() side
     // effects ("no-eat").
-    bool floor_landing_clear(walker* ob, float x, float y);
+    bool landing_clear(walker* ob, float x, float y);
     // The ring search of every blocked arrival (a stair, a fall or any other
     // move to another level of a mission): the top-left pixel of the
     // nearest grid cell around cell (cx, cy) of this level where ob may
-    // land (floor_landing_clear), searched ring by ring out to `rings`, each
+    // land (landing_clear), searched ring by ring out to `rings`, each
     // ring row by row from the north-west, no RNG; `avoid_air` refuses air
     // cells. Nothing when no cell within reach is clear. Defined in walker.cpp.
     [[nodiscard]] std::optional<std::pair<std::int32_t, std::int32_t>>

@@ -159,11 +159,11 @@ TEST(KitSeams, landing_probes_ignore_a_hidden_walker)
     ASSERT_TRUE(lander && sitter);
 
     EXPECT_FALSE(og::sim::respawn_spot_clear(world, lander, 96, 96));
-    EXPECT_FALSE(world.floor_landing_clear(lander, 96.0f, 96.0f));
+    EXPECT_FALSE(world.landing_clear(lander, 96.0f, 96.0f));
     sitter->set_hidden(true);
     EXPECT_TRUE(og::sim::respawn_spot_clear(world, lander, 96, 96))
         << "a hidden walker does not block a respawn spot";
-    EXPECT_TRUE(world.floor_landing_clear(lander, 96.0f, 96.0f))
+    EXPECT_TRUE(world.landing_clear(lander, 96.0f, 96.0f))
         << "nor a floor landing";
 
     // The probes do not lean on the obmap alone: a hidden walker that is
@@ -172,7 +172,7 @@ TEST(KitSeams, landing_probes_ignore_a_hidden_walker)
     ASSERT_TRUE(in_obmap(tw, sitter));
     EXPECT_TRUE(og::sim::respawn_spot_clear(world, lander, 96, 96))
         << "the respawn probe skips a hidden walker itself";
-    EXPECT_TRUE(world.floor_landing_clear(lander, 96.0f, 96.0f))
+    EXPECT_TRUE(world.landing_clear(lander, 96.0f, 96.0f))
         << "and so does the floor-landing probe";
     world.myobmap->remove(sitter);
 }

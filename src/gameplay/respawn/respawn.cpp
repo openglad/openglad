@@ -742,7 +742,7 @@ namespace {
     // tests: ClassicRespawn.hero_scheduled_on_death_and_revives_at_spawn_point
     if (!in_mission(world))
         return &world;
-    return og::mission::level_at(world, w.spawn_floor());
+    return og::mission::level_at(world, w.spawn_level());
 }
 
 walker* classic_fire_player_respawn(GameWorld& world,

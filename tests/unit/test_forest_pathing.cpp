@@ -138,7 +138,7 @@ int chase(walker* chaser, walker* target, int max_ticks, int stop_dist,
 
 // The route finder never emits a diagonal hop past a blocked flank, on a
 // plain level of one floor (the rule once held only on levels of floors).
-TEST(SingleFloorPathing, astar_never_emits_diagonals_past_blocked_flanks)
+TEST(ForestPathing, astar_never_emits_diagonals_past_blocked_flanks)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
@@ -205,7 +205,7 @@ TEST(SingleFloorPathing, astar_never_emits_diagonals_past_blocked_flanks)
 // plain level of one floor (the rule once held only on levels of floors). Pre-fix: walkstep's fixed fallback bounced
 // the misaligned body out of alignment every other tick — a deterministic
 // oscillation that pinned the chaser at the corner forever.
-TEST(SingleFloorPathing, misaligned_walker_aligns_into_a_one_lane_tree_gap)
+TEST(ForestPathing, misaligned_walker_aligns_into_a_one_lane_tree_gap)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
@@ -254,7 +254,7 @@ TEST(SingleFloorPathing, misaligned_walker_aligns_into_a_one_lane_tree_gap)
 // navigate a two-baffle tree maze (turns, a one-lane gap, and an X-pinch at
 // the second gap) and reach a foe on the far side within budget, without the
 // cell-revisit signature of a corner wedge.
-TEST(SingleFloorPathing, orc_behind_tree_wall_reaches_foe_across_the_maze)
+TEST(ForestPathing, orc_behind_tree_wall_reaches_foe_across_the_maze)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();

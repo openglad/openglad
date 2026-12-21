@@ -404,7 +404,7 @@ bool terrain_passes(World& world, Walker& w, int x, int y, StepTest test, bool n
     //   non-forestwalkers, water for non-swimmers, off-map), nor past a flank such terrain holds.
     // tests: Decor.grounder_routes_around_decor_boulder_strip_flyer_crosses
     // tests: NewTiles.grounder_routes_around_lava_strip_flyer_crosses
-    // tests: SingleFloorPathing.astar_never_emits_diagonals_past_blocked_flanks
+    // tests: ForestPathing.astar_never_emits_diagonals_past_blocked_flanks
     if (!world.query_grid_passable(static_cast<float>(x), static_cast<float>(y), &w))
         return false;
     // In a level of a mission air is an exit (og::mission, mission_exits.h)
@@ -475,7 +475,7 @@ void for_each_step(int x1, int y1, Cells&& cells, Emit&& emit)
             // rule: The AI never plans a diagonal step past a blocked corner: a diagonal needs
             //   both orthogonal neighbours open (and, for non-flyers, not air). Deliberate fix
             //   on every level, ported to the old game.
-            // tests: SingleFloorPathing.astar_never_emits_diagonals_past_blocked_flanks
+            // tests: ForestPathing.astar_never_emits_diagonals_past_blocked_flanks
             // tests: GameContext.pathfinding_state_supports_move_construction_and_assignment
             // tests: WalkerPathing.direct_solver_returns_expected_route_and_cost
             // tests: SemPathing.a_non_flyer_never_plans_a_diagonal_past_an_air_flank
@@ -484,7 +484,7 @@ void for_each_step(int x1, int y1, Cells&& cells, Emit&& emit)
                 // rule: The AI never plans a diagonal step past a blocked corner: a diagonal
                 //   needs both orthogonal neighbours open (and, for non-flyers, not air); the
                 //   flank across x is asked first, as the classic loop asked it.
-                // tests: SingleFloorPathing.astar_never_emits_diagonals_past_blocked_flanks
+                // tests: ForestPathing.astar_never_emits_diagonals_past_blocked_flanks
                 // tests: SemPathing.a_non_flyer_never_plans_a_diagonal_past_an_air_flank
                 if (!cells(adj_x, y1, StepTest::Flank) || !cells(x1, adj_y, StepTest::Flank))
                     continue;

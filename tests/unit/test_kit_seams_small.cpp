@@ -243,7 +243,7 @@ TEST_F(KitSeamsSmall, fearless_bit_and_rally_radius_block_the_flee_walk)
 // does not declare it stays as passable as a knife. The teleport case uses
 // range 1, so every one of teleport_ranged's candidate spots overlaps the
 // scenery: with the flag every try is refused and the hop fails.
-TEST_F(KitSeamsSmall, blocks_placement_weapon_stops_teleport_spawn_and_floor_landing)
+TEST_F(KitSeamsSmall, blocks_placement_weapon_stops_teleport_spawn_and_a_landing_between_levels)
 {
     const int wall_id = install_weapon(
         "og.family('weapon', { id = 'kitprobe:wall', wire_id = 'auto',\n"
@@ -272,8 +272,8 @@ TEST_F(KitSeamsSmall, blocks_placement_weapon_stops_teleport_spawn_and_floor_lan
 
         EXPECT_EQ(!solid, og::sim::respawn_spot_clear(world, hopper, kX, kY))
             << "respawn / spawn probe";
-        EXPECT_EQ(!solid, world.floor_landing_clear(hopper, kX, kY))
-            << "floor landing probe";
+        EXPECT_EQ(!solid, world.landing_clear(hopper, kX, kY))
+            << "landing probe of a move between levels";
         EXPECT_EQ(!solid, hopper->teleport_ranged(1))
             << "teleport_ranged: every candidate overlaps the scenery";
         if (solid) {

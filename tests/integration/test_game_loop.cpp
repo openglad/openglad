@@ -9236,7 +9236,7 @@ TEST(GameLoop, classic_respawn_e2e_revives_hero_at_entry_point_and_reclaims_cont
     const std::uint32_t hero_id = hero->entity_id();
     const short entry_x = hero->spawn_x();
     const short entry_y = hero->spawn_y();
-    const std::uint8_t entry_level = hero->spawn_floor();
+    const std::uint8_t entry_level = hero->spawn_level();
     ASSERT_GE(entry_x, 0) << "the level deploy must record the entry point";
     ASSERT_EQ(entry_x, hero->xpos())
         << "the recorded entry point is where the hero was deployed";
@@ -11069,7 +11069,7 @@ TEST(GameLoop, a_local_mission_follows_its_hero_to_another_level_and_seats_joine
     EXPECT_EQ(&server_level, og::mission::level_of(*beside));
     EXPECT_LE(std::abs(beside->xpos() - hero->xpos()), 3 * GRID_SIZE);
     EXPECT_LE(std::abs(beside->ypos() - hero->ypos()), 3 * GRID_SIZE);
-    EXPECT_EQ(1, static_cast<int>(beside->spawn_floor())) << "its home is that level";
+    EXPECT_EQ(1, static_cast<int>(beside->spawn_level())) << "its home is that level";
     ASSERT_NE(nullptr, beside->stats());
     EXPECT_EQ(6, static_cast<int>(beside->stats()->level()))
         << "matched to the team's level, counted in every level";

@@ -550,7 +550,7 @@ static void spawn_random_player_team(screen* s, std::mt19937& rng, int forced_si
             // Record the level-entry spawn point (mirrors the game.cpp deploy
             // loop; read it back so the teleport fallback is captured exactly).
             w->set_spawn_point(w->xpos(), w->ypos(),
-                               og::team_start::spawn_floor_byte(*w));
+                               og::team_start::spawn_level_of(*w));
         }
     }
 }

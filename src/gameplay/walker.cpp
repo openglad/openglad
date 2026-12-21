@@ -3235,7 +3235,7 @@ GameWorld::nearest_landing_cell(walker& ob, std::int32_t cx, std::int32_t cy,
 				// tests: MissionExits.a_fall_onto_a_wall_lands_on_the_nearest_clear_cell_ring_by_ring
 				// tests: MissionExits.a_stair_arrival_is_never_nudged_onto_air
 				// tests: MissionExits.a_blocked_stair_arrival_lands_beside_the_blocker
-				if (!floor_landing_clear(&ob, static_cast<float>(px), static_cast<float>(py)))
+				if (!landing_clear(&ob, static_cast<float>(px), static_cast<float>(py)))
 					continue;
 				return std::make_pair(px, py);
 			}
