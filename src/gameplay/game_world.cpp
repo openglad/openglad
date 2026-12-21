@@ -3507,12 +3507,12 @@ bool GameWorld::run_lineup_stage_step()
 //
 // Side-effect-free "can ob stand at (x, y) in this level?" used by the
 // mission's landing search before every move between levels (and by the wake
-// relocation). Mirrors the CTF spawn probe (ctf.cpp spawn_spot_clear /
-// classic_spot_clear): query_passable would route through ob_pass_check,
-// which EATS treasures on overlap and fires collide() side effects — a probe
-// must never do either. Grid probe plus a manual blocking-entity sweep over
-// the obmap buckets instead. Only ever called on an arrival or a wake, so
-// classic levels stay byte-identical.
+// relocation). Mirrors the spawn probe (og.spawn_spot_clear, which is
+// respawn_spot_clear in respawn.cpp): query_passable would route through
+// ob_pass_check, which EATS treasures on overlap and fires collide() side
+// effects — a probe must never do either. Grid probe plus a manual
+// blocking-entity sweep over the obmap buckets instead. Only ever called
+// on an arrival or a wake, so classic levels stay byte-identical.
 
 namespace
 {
@@ -3828,16 +3828,16 @@ bool GameWorld::holds_save_all_protected() const
 // Floor-awareness HUD label (contract in game_world.h). D5: game modes
 // re-label by branching HERE and only here — both inputs (world.type,
 // world.id) are GameWorld-visible, so no campaign lookup is ever needed.
-// Formats: "" (single-floor non-tower, and the Gate); "FLR: f/n" (normal
-// multifloor, 1-indexed); "FLR: N" (tower single-story floor N); "F N: f/n"
-// as "F{N}: {f}/{n}" (tower multi-story). Appended at EOF: the parity canary
-// pins in this file (1680/1682/1803) sit far above and must never shift.
-std::string floor_hud_label(const GameWorld& world, int walker_floor)
+// Formats: "" (non-tower outside a stack of levels, and the Gate); "FLR: f/n"
+// (a stack of n levels, 1-indexed from the bottom); "FLR: N" (tower floor N
+// of one storey); "F N: f/n" as "F{N}: {f}/{n}" (tower floor of storeys).
+// Appended at EOF: the parity canary pins in this file sit far above.
+std::string floor_hud_label(const GameWorld& world, int /*walker_floor*/)
 {
     // A level of a mission is the place of a story: its stack's levels are
     // the floors (stack_of only reads the links), and the mission's entry
     // level (its root) names the tower floor.
-    // rule: A level with stacked floors counts its floors and shows the walker's (clamped); a level
+    // rule: A level outside a stack of several levels counts as one floor; a level
     //   of a mission's stack of several levels counts the stack's levels and shows its own place in
     //   it (the bottom level is 1); a tower's floor number is its mission's entry level's.
     // tests: FloorHudLabel.multifloor_is_one_indexed, FloorHudLabel.clamps_out_of_range_walker_floor
@@ -3847,20 +3847,18 @@ std::string floor_hud_label(const GameWorld& world, int walker_floor)
         og::mission::stack_of(const_cast<GameWorld&>(world));
     const GameWorld* const root = world.mission_root();
     const GameWorld& entry = (root != nullptr) ? *root : world;
-    const bool in_stack = world.floor_count() <= 1 && stack.size() > 1;
-    const int floors = in_stack ? static_cast<int>(stack.size()) : world.floor_count();
+    const int floors = static_cast<int>(stack.size());
     const auto here = std::find_if(stack.begin(), stack.end(),
                                    [&world](const og::mission::StackPlane& plane) {
                                        return plane.level == &world;
                                    });
-    const int f = in_stack ? static_cast<int>(here - stack.begin())
-                           : std::clamp(walker_floor, 0, floors - 1);
+    const int f = static_cast<int>(here - stack.begin());
     // The Gate (id == kTowerGateLevel) deliberately falls through to the
     // non-tower branch: it is floor 0 of the climb, not a numbered floor.
     const bool tower = (world.type & GameWorld::TYPE_TOWER) != 0
         && entry.id > og::kTowerGateLevel;
-    // rule: The HUD floor label is empty on single-floor levels and the tower Gate, 'FLR: f/n'
-    //   (1-based, clamped) on multi-floor levels, 'FLR: N' on a single-story tower floor N (id -
+    // rule: The HUD floor label is empty outside a stack of levels and on the tower Gate, 'FLR: f/n'
+    //   (1-based) in a stack of n levels, 'FLR: N' on a single-story tower floor N (id -
     //   gate), and 'FN: f/n' on a multi-story tower floor.
     // tests: FloorHudLabel.empty_on_single_floor, FloorHudLabel.multifloor_is_one_indexed
     // tests: FloorHudLabel.clamps_out_of_range_walker_floor
