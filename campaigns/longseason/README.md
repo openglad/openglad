@@ -549,7 +549,46 @@ the PASS* gate (2 of 3 pinned) holds again and the mission is no walk
 one map (18 and 17). The crew of eight now stands 7.33 strong at tick 600
 on forty seeds (seeds 42 / 1337 / 2025: 8 / 6 / 8), against 6.90 as
 shipped and 6.75 as one map: the first shift it meets on arrival is the
-lighter one.
+lighter one. Seed for seed that is +0.57 at an error of 0.24 against the
+one map, more than two errors higher, which the measure calls "too far"
+(as shipped it read +0.15 at 0.24, "back"). Every change that eases the
+two nests reads about as high at tick 600 (7.22 to 7.42 in the tables
+here), and every change that leaves them at level 2 and still clears two
+of the pinned seeds clears only 3 to 7 of seeds 101 to 120.
+
+The nests with one, two or three of the four first-shift miners at level
+1, measured after the kept change on the same seeds (the miners named by
+their tiles):
+
+| first-shift miners at level 1, with the nests | twenty | 101 to 120 | curve 6 | at 600 |
+|---|---|---|---|---|
+| 26,20 | 14 (1337) | 14 | 20 | 7.33 |
+| 38,28 | 14 (2025) | 13 | 16 | 7.38 |
+| 44,10 | 16 (42, 1337, 2025) | 10 | 19 | 7.38 |
+| 30,34 | 14 (42, 1337, 2025) | 7 | 19 | 7.40 |
+| 26,20 and 38,28 | 16 (42, 1337) | 12 | 19 | 7.22 |
+| 26,20 and 44,10 | 14 (42) | 17 | 18 | 7.40 |
+| 26,20 and 30,34 | 16 (42) | 13 | 20 | 7.38 |
+| 38,28 and 44,10 | 15 (42, 1337) | 14 | 18 | 7.40 |
+| 38,28 and 30,34 | 10 (42, 2025) | 14 | 18 | 7.42 |
+| 44,10 and 30,34 | 13 (42) | 12 | 19 | 7.35 |
+| all but 30,34 | 15 (42, 1337) | 12 | 20 | 7.33 |
+| all but 44,10 | 16 (42, 1337) | 14 | 19 | 7.22 |
+| all but 38,28 | 15 (none) | 11 | 18 | 7.30 |
+| all but 26,20 | 11 (1337) | 14 | 20 | 7.42 |
+| all four (kept) | 15 (42, 1337, 2025) | 13 | 17 | 7.33 |
+
+Seven of the fourteen clear two or three of the pinned seeds, and on
+every column they scatter about the kept change by no more than twenty
+runs can tell apart: the nests do the easing, and which miners join them
+decides little. The two smallest that clear two of the pinned three, the
+nests with the miner at 44,10 or with the one at 30,34, clear 10 and 7 of
+seeds 101 to 120, against the one map's 13. The nests with the miners at
+26,20 and 38,28 read +0.47 at 0.24 against the one map at tick 600, just
+under the measure's line of two errors, but seed for seed they read the
+same as the kept change (-0.10 at 0.12). So the kept change stays: all
+three pinned seeds, 15 of the twenty and 13 of seeds 101 to 120, as the
+one map.
 
 ### F4 CALIBRATION TABLE (measured 2026-07-09 — the contract as shipped)
 
