@@ -383,3 +383,49 @@ TEST(LevelProgress, classic_progress_report_still_counts_what_was_cleared)
     verify_captured_frames("classic_progress", 1);
     save.scen_num = 1;
 }
+
+// The PROGRESS report's Foes column counts the foes of every level of the
+// mission a row starts: Under the Mountain (westlands 6) keeps all 21 of its
+// foes in its two interior levels, and its row says 21, as the old
+// three-floor file's did.
+// Break: getLevelStats walking the entry level's own lists (the row says 0).
+TEST(LevelProgress, the_progress_report_counts_the_foes_of_every_level_of_a_mission)
+{
+    trace_clear();
+    og::data::ScopedActiveCompany pin("save0");
+    ASSERT_TRUE(pin.applied()) << "save0 must be a valid company slot";
+    ASSERT_EQ(CampaignPackageIoError::None,
+              mount_campaign_package_with_error("westlands"));
+    write_save0_with_two_soldiers("westlands", 6);
+    SaveData& save = og::runtime::current_session->myscreen_->save_data;
+    ASSERT_TRUE(seed_open_company(save, "save0", newest_company_stamp() + 1))
+        << "save0 must be seeded as the most recent company on disk";
+
+    VersusProgressState state;
+    state.shot = "progress_westlands";
+    SDL_Thread* thread =
+        SDL_CreateThread(versus_progress_injector, "mission_progress", &state);
+    ASSERT_NE(nullptr, thread);
+    g_picker_mainmenu_calls = 0;
+    g_picker_max_mainmenu_calls = 1;
+    picker_main(0, nullptr);
+    state.test_finished.store(true);
+    int thread_result = 0;
+    SDL_WaitThread(thread, &thread_result);
+    escape_tail_join_hygiene();
+    cleanup_picker_state();
+    g_picker_max_mainmenu_calls = 0;
+
+    EXPECT_EQ(0, thread_result)
+        << "the injector gave up at leg " << thread_result;
+    ASSERT_TRUE(state.progress_open);
+    EXPECT_TRUE(trace_contains("progress", "row 6 CURRENT"));
+    EXPECT_TRUE(trace_contains("progress", "foes 6 21"))
+        << "the row of westlands 6 counts the foes of its interior levels";
+    verify_captured_frames("mission_progress", 1);
+
+    ASSERT_EQ(CampaignPackageIoError::None,
+              mount_campaign_package_with_error("gladiator"));
+    save.current_campaign = "gladiator";
+    save.scen_num = 1;
+}

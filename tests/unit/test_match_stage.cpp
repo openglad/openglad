@@ -1608,6 +1608,55 @@ TEST_F(MatchStageTest, mirror_keyframe_decode_failure_gates_the_timed_retry)
     EXPECT_EQ(stage.stage_generation(), mirror.applied_generation());
 }
 
+// A keyframe that names a level this machine's load of the staged level does
+// not hold (another build of the campaign, say) is refused: the preview says it
+// is unavailable rather than show the fresh load as the owner's staged match.
+// Break: apply_retained_pair ignoring apply_snapshot's refusal (the mirror
+// reports Staged over a world the keyframe never reached).
+TEST_F(MatchStageTest, mirror_refuses_a_keyframe_whose_levels_do_not_match_the_loaded_level)
+{
+    ASSERT_EQ(CampaignPackageIoError::None,
+              mount_campaign_package_with_error("modes"));
+
+    og::server::MatchStage stage({.networked = true});
+    stage.observe_inputs(make_modes_inputs(1001u), /*now_ms=*/0);
+    ASSERT_EQ(og::server::StageStatus::Staged, stage.status());
+    ASSERT_NE(nullptr, stage.world());
+    ASSERT_EQ(nullptr, stage.world()->mission()) << "the staged level is a lone level";
+
+    og::sim::WorldSnapshot snapshot =
+        og::sim::deserialize_snapshot(stage.staged_keyframe_bytes());
+    ASSERT_TRUE(snapshot.members.empty());
+    og::sim::MemberSnapshot extra;
+    extra.level_id = 9999;
+    extra.grid_width = 1;
+    extra.grid_height = 1;
+    extra.grid_dirty = true;
+    extra.grid_full_resend = true;
+    extra.full_grid_data = {0};
+    snapshot.members.push_back(std::move(extra));
+    og::sim::StagedMatchKeyframeMessage keyframe = make_keyframe_message(stage);
+    keyframe.snapshot_bytes = og::sim::serialize_snapshot(snapshot);
+
+    og::server::StagedPreviewMirror mirror;
+    mirror.receive_setup(make_setup_message(stage));
+    mirror.receive_keyframe(keyframe);
+    testing::internal::CaptureStderr();
+    mirror.ensure_applied("modes", /*difficulty=*/1, /*now_ms=*/0);
+    const std::string diagnostics = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(og::server::MirrorStatus::Unavailable, mirror.status());
+    EXPECT_EQ("staged preview does not match this machine's levels", mirror.error());
+    EXPECT_EQ(nullptr, mirror.world());
+    EXPECT_NE(std::string::npos,
+              diagnostics.find("staged_preview_mirror_unavailable"));
+
+    // The owner's own keyframe for the same setup heals it.
+    mirror.receive_keyframe(make_keyframe_message(stage));
+    mirror.ensure_applied("modes", /*difficulty=*/1, /*now_ms=*/1);
+    EXPECT_EQ(og::server::MirrorStatus::Staged, mirror.status());
+    EXPECT_NE(nullptr, mirror.world());
+}
+
 // The broadcast + per-peer catch-up duplicate: a re-delivery of the SAME
 // generation-paired keyframe after a successful apply must not re-arm the
 // apply — the refresh serial (the preview's re-render key) stays put.
