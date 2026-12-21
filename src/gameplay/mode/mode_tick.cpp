@@ -171,41 +171,33 @@ void mode_declare_winner(GameWorld& world, int team)
     // winner_is_player: any live myguy walker wearing the winning team's
     // color — the EXACT ctf.cpp run_win_check semantics (team_num equality,
     // not is_friendly_to_team), computed AFTER the flush so just-revived
-    // heroes count.
-    bool winner_is_player = false;
-    // rule: A declared winner is the player's win when any live hero (myguy) wears exactly that
-    //   team number (not merely an ally of it); a player win advances to the next level, otherwise
-    //   the level replays.
+    // heroes count. In a mission the heroes of every level count, and the
+    // next level is named from the entry level's number, whichever level's
+    // script declared the winner.
+    const auto wears_the_winning_team = [team](const walker& w) {
+        return !w.dead() && w.query_order() == Order::Living &&
+               w.team_num() == static_cast<unsigned char>(team) &&
+               w.myguy != nullptr;
+    };
+    const bool winner_is_player =
+        og::mission::find_object(world, wears_the_winning_team) != nullptr;
+    const int entry_id = og::mission::root_of(world).id;
+    // rule: A declared winner is the player's win when any live hero (myguy) of any level of the
+    //   mission wears exactly that team number (not merely an ally of it); a player win advances
+    //   to the level after the entry level, otherwise the entry level replays.
     // tests: ModeTick.declare_winner_is_one_shot_and_reasserted_every_tick
     // tests: ModeTick.latch_arming_revives_player_corpses_before_winner_check
     // tests: ModeBindings.declare_winner_records_team_and_validates
     // tests: ModeBindings.declare_winner_accepts_band_rejects_gap_and_beyond
     // tests: ModesTdm.bot_only_win_is_rematch_shape
     // tests: SemMode.a_declared_winner_is_the_players_only_with_a_live_hero_on_that_team
-    for (const auto& uptr : world.oblist)
-    {
-        walker* w = uptr.get();
-        // rule: A declared winner is the player's win when any live hero (myguy) wears exactly that
-        //   team number (not merely an ally of it).
-        // tests: ModeTick.declare_winner_is_one_shot_and_reasserted_every_tick
-        // tests: ModeTick.latch_arming_revives_player_corpses_before_winner_check
-        // tests: ModeBindings.declare_winner_records_team_and_validates
-        // tests: ModeBindings.declare_winner_accepts_band_rejects_gap_and_beyond
-        // tests: ModesTdm.bot_only_win_is_rematch_shape
-        // tests: SemMode.a_declared_winner_is_the_players_only_with_a_live_hero_on_that_team
-        if (w != nullptr && !w->dead() && w->query_order() == Order::Living &&
-            w->team_num() == static_cast<unsigned char>(team) &&
-            w->myguy != nullptr)
-        {
-            winner_is_player = true;
-            break;
-        }
-    }
+    // tests: MissionTeam.a_winner_declared_on_the_mode_tick_counts_a_hero_in_an_interior_level
+    // tests: MissionTeam.a_winner_declared_in_an_interior_levels_turn_names_the_level_after_the_entry
     world.mode.winner_is_player = winner_is_player;
     world.mode.win_latched = true;
     world.mode.win_ending = 0;
     world.mode.win_next_level = static_cast<std::int16_t>(
-        winner_is_player ? world.id + 1 : world.id);
+        winner_is_player ? entry_id + 1 : entry_id);
 }
 
 namespace {

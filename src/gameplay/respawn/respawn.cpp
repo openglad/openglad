@@ -626,13 +626,20 @@ void respawn_run_timers(GameWorld& world)
         if (scripted)
         {
             // rule: In a scripted mode a fired respawn calls the level's on_respawn hook with the
-            //   revived walker (alive, at its recorded spot) so the mode can place it.
+            //   revived walker (alive, at its recorded spot) so the mode can place it. In a mission
+            //   of several levels the hook runs in the level that holds the walker once it stands
+            //   up (after a hero's move home), so its handle reads there.
             // tests: ModeTick.respawn_fires_in_place_and_dispatches_hook
             // tests: SemRespawn.on_respawn_runs_only_for_a_scripted_fire_that_revived_someone
             // tests: SemRespawn.a_full_queue_refuses_a_player_and_fields_an_evicted_bot_at_once
             // tests: SemRespawn.the_win_flush_fields_queued_bots_and_restores_true_teams_without_lua
+            // tests: MissionScripts.on_respawn_reads_a_hero_revived_in_an_interior_level
             if (walker* revived = classic_fire_respawn(world, fired))
+            {
+                og::mission::LevelScopeInMission in_level(
+                    og::mission::level_holding(world, revived));
                 og::script::hooks::level_respawn(&world, revived);
+            }
         }
         else
             classic_fire_respawn(world, fired);
