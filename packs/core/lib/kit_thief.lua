@@ -26,10 +26,11 @@ local function mine(self)
   local count = og.owned(self, C.ORDER_FX, FX_MINE)
   -- rule: A thief may keep at most mine_cap (3) live mines of its own, in every level of the
   --   mission (the ones he left in another level count: a thief gets no fresh mines per level);
-  --   another thief's mines and dead mines do not count; the fourth is refused for free.
+  --   another thief's mines and dead mines do not count; the fourth is refused for free. A thief
+  --   with no mine standing is never refused, whatever a pack sets the cap to.
   -- tests: KitThief.fourth_mine_is_refused
   -- tests: MissionBelongings.a_thief_with_its_mines_in_another_level_lays_no_fresh_one
-  if count >= og.family_tuning("fx", FX_MINE).mine_cap then
+  if count > 0 and count >= og.family_tuning("fx", FX_MINE).mine_cap then
     return false, "MINE LIMIT REACHED"
   end
   local laid = og.add_ob("fx", FX_MINE)

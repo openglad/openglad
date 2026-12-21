@@ -83,6 +83,8 @@ local function leave_puff(self, t)
     return
   end
   puff:set_owner(self:owner())
+  -- a thief who left the mine's level, and lives, owns the puff: its kills pay him (design 6.4)
+  bomb.made_for_left_owner(puff, self)
   puff.team = self.team
   puff:center_on(self)
   puff:set_ignore(1)

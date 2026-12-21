@@ -187,6 +187,29 @@ void ask_belongings(GameWorld& level, walker& owner,
     }
 }
 
+// `owner` has just arrived in `level`: every live thing of its lists that
+// remembers him as the owner it was left by takes him up at once
+// (take_up_owner), in list order, so that his first act there sees his
+// standing things as his (design 6.4).
+void take_up_left_things(GameWorld& level, const walker& owner)
+{
+    MissionLevelScope in_level(level);
+    const auto take_up = [&level, &owner](const GameWorld::EntityList& list) {
+        // plumbing: the three lists, in list order
+        for (const auto& uptr : list)
+            // rule: An owner who arrives in a level takes up at once the live things he left
+            //   standing there (a wall, a banner, a mine, a summon): they are his on his first act
+            //   in it, before any of them acts (design 6.4).
+            // tests: MissionBelongings.a_skeleton_that_leaves_and_returns_can_shatter_its_walls_and_they_count_toward_its_cap
+            if (uptr != nullptr && uptr->dead() == 0 &&
+                uptr->remembered_owner_id() == owner.entity_id())
+                take_up_owner(level, *uptr);
+    };
+    take_up(level.oblist);
+    take_up(level.fxlist);
+    take_up(level.weaplist);
+}
+
 // The level's collision map learns a walker that arrives at (x, y), unless it
 // is ignored, dormant or hidden.
 void place(GameWorld& level, walker& w, std::int16_t x, std::int16_t y)
@@ -526,8 +549,10 @@ void Mission::move(GameWorld& source, GameWorld& target, walker& mover, std::int
     std::vector<std::pair<walker*, walker*>> along;
     ask_belongings(source, mover, along);
     // rule: A possessed host that changes level carries its hidden rider with it, and the two keep
-    //   their link; the rider's things are asked too.
+    //   their link; the rider's things are asked too, after the host's (its ring goes along, its
+    //   scare ends).
     // tests: Mission.a_possessed_host_carries_its_hidden_rider
+    // tests: MissionBelongings.a_ghost_riding_its_host_up_a_stair_takes_its_ring_and_ends_its_scare
     if (rider != nullptr)
         ask_belongings(source, *rider, along);
     move_alone(source, target, mover, x, y);
@@ -543,6 +568,7 @@ void Mission::move(GameWorld& source, GameWorld& target, walker& mover, std::int
     // plumbing: the things that answered "take me" go along, in the order they were asked
     for (const auto& [thing, owner] : along)
         take_along(source, target, *thing, *owner);
+    take_up_left_things(target, mover);
 }
 
 void Mission::seed_streams()

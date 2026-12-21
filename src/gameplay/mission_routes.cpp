@@ -306,16 +306,23 @@ void follow_memory(GameWorld& level, walker& w)
     // rule: (the same rule for a remembered owner)
     // tests: MissionRoutes.a_summoned_creature_follows_its_owner_into_another_level
     if (w.remembered_owner_id() != 0)
-    {
-        walker* const owner = find_by_id(level, w.remembered_owner_id());
-        // rule: (the same rule: the dead and the gone are forgotten, the near taken up)
-        // tests: MissionRoutes.a_summoned_creature_follows_its_owner_into_another_level
-        // tests: MissionRoutes.the_memory_is_dropped_when_the_leader_dies_or_leaves_the_mission
-        if (owner == nullptr || owner->dead())
-            w.set_remembered_owner_id(0);
-        else if (owner->owning_world() == &level)
-            w.set_owner(owner);
-    }
+        take_up_owner(level, w);
+}
+
+void take_up_owner(GameWorld& level, walker& w)
+{
+    walker* const owner = find_by_id(level, w.remembered_owner_id());
+    // rule: A walker that remembers an owner takes it up again (set_owner) once they stand in the
+    //   same level, and forgets it when it is dead or gone from the mission (follow_memory's rule
+    //   for an owner; also asked at once of the things an owner left standing in a level he
+    //   arrives in, Mission::move).
+    // tests: MissionRoutes.a_summoned_creature_follows_its_owner_into_another_level
+    // tests: MissionRoutes.the_memory_is_dropped_when_the_leader_dies_or_leaves_the_mission
+    // tests: MissionBelongings.a_skeleton_that_leaves_and_returns_can_shatter_its_walls_and_they_count_toward_its_cap
+    if (owner == nullptr || owner->dead())
+        w.set_remembered_owner_id(0);
+    else if (owner->owning_world() == &level)
+        w.set_owner(owner);
 }
 
 void choose_way(GameWorld& level, walker& w)

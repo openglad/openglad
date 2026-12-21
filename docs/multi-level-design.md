@@ -402,16 +402,18 @@ effect or a treasure to another level.
 
 When a character changes level, every live thing it owns in the level it
 leaves is asked, once, in list order (objects, effects, weapons), what it does.
-The level it leaves is the level being run while they answer. The question is
-the family hook `on_owner_leaves_level(self, owner)`. There are three answers.
+A possessed host's hidden rider is asked about its own things too, after the
+host's. The level it leaves is the level being run while they answer. The
+question is the family hook `on_owner_leaves_level(self, owner)`. There are
+three answers.
 
 * **It goes along.** What is part of the character answers true: the hidden
   rider of a possession (it goes anyway, 6.2), a kit marker that keeps time or
   state for the character (a burrow, a LEGION window, IMMOLATE's fire, PHASE's
-  veil, a ward), and a protection that rides it (the druid's ring, the magic
-  shield and MYSTIC MACE). It moves in the same step, into the same list of the
-  new level, centred on its owner, his again, with its remaining time and hit
-  points.
+  veil, a ward), and a protection that rides it (the druid's ring, and the
+  magic shield that the cleric's MYSTIC MACE and the F2 cheat spin about
+  him). It moves in the same step, into the same list of the new level,
+  centred on its owner, his again, with its remaining time and hit points.
 * **It ends.** An attack that rides its owner or comes back to him ends at the
   move, quietly, and settles what it owes: the soldier's knife in flight and
   his blade on its way home each give the throw back once; a boomerang, a hook
@@ -419,14 +421,20 @@ the family hook `on_owner_leaves_level(self, owner)`. There are three answers.
 * **It stays.** Everything else has no hook and stays where it is: a shot in
   flight flies on and hits what it hits; a mine, a bomb, a banner, bone walls,
   embers and a meteor rain stand and keep working. A thing that stays
-  remembers its owner by id (6.2, point 3).
+  remembers its owner by id (6.2, point 3). A bolt that homes on a foe and
+  needs its caster as it flies (chain lightning, a ghost's wail) stays too, and
+  fades on its next act, as when its caster dies: it strikes nobody.
 
 A thing that stays reads what it needs from its owner (reach, cadence, spread,
 tuning, team) from the cast, or from the remembered owner while he lives in
-another level. An owner who is dead keeps today's rule exactly: a bomb whose
-thrower died blows with its own reach. When the owner comes back, his standing
-things are his again, weapons included, so caps and abilities that look for
-"my wall" or "my banner" see them.
+another level. What it leaves when it dies is his in the same way: the blast
+of a bomb, a mine or an exploding shot (an archer's bolt, a barbarian's
+boulder) remembers him, reaches and shoves with his level and, with Gameplay
+Fixes off, halves on his side; a mine's poison puff remembers him. An owner
+who is dead keeps today's rule exactly: a bomb whose thrower died blows with
+its own reach. When the owner comes back, his standing things are his again
+the moment he arrives, before any of them or he acts there, weapons included,
+so caps and abilities that look for "my wall" or "my banner" see them.
 
 Credit follows the remembered owner. A hit or a kill by a thing whose owner
 lives in another level pays that owner: experience, hits, kills and score, and

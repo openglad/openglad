@@ -162,6 +162,20 @@ protected:
         level.grid.data[static_cast<std::size_t>(cx + cy * level.grid.w)] = tile;
     }
 
+    // Paints `tile` on the cell under `w`'s centre.
+    static void paint_under(GameWorld& level, const walker* w, unsigned char tile)
+    {
+        paint(level, (w->xpos() + w->sizex() / 2) / GRID_SIZE, (w->ypos() + w->sizey() / 2) / GRID_SIZE,
+              tile);
+    }
+
+    // The live walker of entity id `id` in `level`'s lists, or null.
+    static walker* live_by_id(GameWorld& level, std::uint32_t id)
+    {
+        walker* w = level.find_by_id(id);
+        return (w != nullptr && !w->dead()) ? w : nullptr;
+    }
+
     // Seats player 0 on `h`, through the real server: from now on every tick
     // is a server step with that seat's input.
     void seat(walker* h)
@@ -387,6 +401,55 @@ TEST_F(MissionBelongings, a_druids_ring_and_a_magic_shield_go_up_a_stair_with_th
     ASSERT_GT(ring->xpos() + ring->sizex(), bx) << "the ring reaches past him";
     EXPECT_FALSE(upper.query_object_passable(bx, by, barred, true)) << "it bars a foe";
     EXPECT_TRUE(upper.query_object_passable(bx, by, cleric, true)) << "never him";
+}
+
+// A druid rings a ghost; the ghost lets out a SCARE and possesses a weak foe
+// (under 30 hit points it never resists), and the foe it rides stands on a
+// stair. The ghost goes up hidden in its host, and its own things are asked
+// as the host's are: the ring goes up with it, its again, and the scare ends
+// at the move, in neither level after that tick.
+// Break: Mission::move without asking the rider's things (the ring and the
+// scare stay below).
+TEST_F(MissionBelongings, a_ghost_riding_its_host_up_a_stair_takes_its_ring_and_ends_its_scare)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* ghost = body(root(), FAMILY_GHOST, 0, 8, 8, 7, 400.0f);
+    walker* druid = body(root(), FAMILY_DRUID, 0, 8, 11, 10, 400.0f);
+    walker* host = body(root(), FAMILY_ORC, 1, 8, 8, 1);
+    host->setxy(static_cast<short>(ghost->xpos() + 20), ghost->ypos());
+    host->stats()->set_hitpoints(20.0f);
+    const Cast ringed = cast(druid, 4, false);
+    ASSERT_TRUE(ringed.ok) << ringed.reason;
+    walker* ring = nullptr;
+    for (walker* r : live_in(root(), Order::Weapon, FAMILY_CIRCLE_PROTECTION))
+        if (r->owner() == ghost)
+            ring = r;
+    ASSERT_NE(nullptr, ring) << "the druid rings the ghost";
+    const Cast scared = cast(ghost, 1, false);
+    ASSERT_TRUE(scared.ok) << scared.reason;
+    walker* scare = nullptr;
+    for (walker* s : live_in(root(), Order::FX, FAMILY_GHOST_SCARE))
+        if (s->owner() == ghost)
+            scare = s;
+    ASSERT_NE(nullptr, scare) << "the scare rides the ghost";
+    const Cast rode = cast(ghost, 3, false);
+    ASSERT_TRUE(rode.ok) << rode.reason;
+    ASSERT_EQ(host->entity_id(), ghost->possess_link()) << "the ghost rides the foe";
+    ASSERT_TRUE(ghost->hidden());
+    const std::uint32_t ring_id = ring->entity_id();
+    const std::uint32_t scare_id = scare->entity_id();
+
+    paint_under(root(), host, PIX_ZSTAIR_UP);
+    tick();
+    ASSERT_EQ(&upper, where(host));
+    ASSERT_EQ(&upper, where(ghost)) << "the rider goes with its host";
+    EXPECT_EQ(ring, live_by_id(upper, ring_id)) << "the ring went up with the ghost";
+    EXPECT_EQ(ghost, ring->owner()) << "its again";
+    EXPECT_EQ(nullptr, root().find_by_id(ring_id));
+    for (GameWorld* level : {&root(), &upper})
+        EXPECT_EQ(nullptr, live_by_id(*level, scare_id)) << "the scare ended at the move";
 }
 
 // An elemental lights IMMOLATE and takes a stair: the fire goes with it. A
@@ -686,6 +749,42 @@ TEST_F(MissionBelongings, a_soldier_whose_blade_is_flying_home_takes_a_stair_and
     EXPECT_EQ(1, s->weapons_left()) << "once";
 }
 
+// A captain throws his HOOK BLADE and a ghost lets out a SCARE; on the next
+// tick both stand on a stair and go up. Each attack ends at the move: once
+// that tick is over neither is alive in either level.
+// Break: core:hook_blade's on_owner_leaves_level removed (the blade stays
+// below, ownerless, until its next act); the same for core:ghost_scare (the
+// scare stays below and runs out its frames).
+TEST_F(MissionBelongings, a_hook_blade_and_a_scare_end_when_their_casters_take_a_stair)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* captain = body(root(), FAMILY_BIG_ORC, 0, 8, 8, 6, 1000.0f);
+    walker* ghost = body(root(), FAMILY_GHOST, 0, 8, 14, 7, 400.0f);
+    const Cast hooked = cast(captain, 3, false);
+    ASSERT_TRUE(hooked.ok) << hooked.reason;
+    const Cast scared = cast(ghost, 1, false);
+    ASSERT_TRUE(scared.ok) << scared.reason;
+    const std::vector<walker*> blades = live_in(root(), Order::FX, fx_family("core:hook_blade"));
+    ASSERT_EQ(1u, blades.size());
+    const std::vector<walker*> scares = live_in(root(), Order::FX, FAMILY_GHOST_SCARE);
+    ASSERT_EQ(1u, scares.size());
+    const std::uint32_t blade_id = blades[0]->entity_id();
+    const std::uint32_t scare_id = scares[0]->entity_id();
+
+    paint_under(root(), captain, PIX_ZSTAIR_UP);
+    paint_under(root(), ghost, PIX_ZSTAIR_UP);
+    tick();
+    ASSERT_EQ(&upper, where(captain));
+    ASSERT_EQ(&upper, where(ghost));
+    for (GameWorld* level : {&root(), &upper})
+    {
+        EXPECT_EQ(nullptr, live_by_id(*level, blade_id)) << "the hook blade ended at the move";
+        EXPECT_EQ(nullptr, live_by_id(*level, scare_id)) << "the scare ended at the move";
+    }
+}
+
 // --- What stands stays, and works for its owner --------------------------------
 
 // An elemental calls METEOR RAIN on a crowd of foes and takes a stair. The
@@ -787,9 +886,62 @@ TEST_F(MissionBelongings, an_arrow_that_kills_after_its_archer_took_a_stair_cred
     }
 }
 
+// An archmage sends CHAIN LIGHTNING and a ghost a WAIL at foes across the
+// field, and on the next tick both take a stair. A bolt that homes on its
+// foe reads its caster as it flies: it stays below and fades on its next
+// act, as when its caster dies, and strikes nobody.
+// Break: effect_chain's on_act flying on without its caster (the bolt
+// strikes its foe).
+TEST_F(MissionBelongings, a_chain_bolt_and_a_wail_whose_casters_took_a_stair_fade_and_strike_nobody)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* mage = body(root(), FAMILY_ARCHMAGE, 0, 8, 8, 10, 1000.0f);
+    walker* ghost = body(root(), FAMILY_GHOST, 0, 8, 14, 7, 400.0f);
+    walker* bolted = body(root(), FAMILY_SOLDIER, 1, 14, 8, 1);
+    walker* wailed = body(root(), FAMILY_SOLDIER, 1, 14, 14, 1);
+    for (walker* f : {bolted, wailed})
+    {
+        f->stats()->set_max_hitpoints(1000.0f);
+        f->stats()->set_hitpoints(1000.0f);
+    }
+    const int wail = fx_family("core:wail");
+    const Cast chained = cast(mage, 2, true);
+    ASSERT_TRUE(chained.ok) << chained.reason;
+    const Cast wailing = cast(ghost, 1, true);
+    ASSERT_TRUE(wailing.ok) << wailing.reason;
+    ASSERT_EQ(1u, live_in(root(), Order::FX, FAMILY_CHAIN).size());
+    ASSERT_EQ(1u, live_in(root(), Order::FX, wail).size());
+
+    paint_under(root(), mage, PIX_ZSTAIR_UP);
+    paint_under(root(), ghost, PIX_ZSTAIR_UP);
+    tick();
+    ASSERT_EQ(&upper, where(mage));
+    ASSERT_EQ(&upper, where(ghost));
+    EXPECT_EQ(1u, live_in(root(), Order::FX, FAMILY_CHAIN).size()) << "the chain bolt stays below";
+    EXPECT_EQ(1u, live_in(root(), Order::FX, wail).size()) << "and so does the wail";
+    tick();
+    for (GameWorld* level : {&root(), &upper})
+    {
+        EXPECT_TRUE(live_in(*level, Order::FX, FAMILY_CHAIN).empty()) << "the chain bolt faded";
+        EXPECT_TRUE(live_in(*level, Order::FX, wail).empty()) << "the wail faded";
+    }
+    tick(40);
+    for (const walker* f : {bolted, wailed})
+    {
+        EXPECT_FLOAT_EQ(1000.0f, f->stats()->hitpoints()) << "nobody is struck";
+        EXPECT_TRUE(f->stats()->commands.empty()) << "nobody is frightened";
+    }
+}
+
 // A thief of level 10 drops a bomb at a stair and goes down it. The bomb
-// blows with his reach (55 px, not its own 19), and its blast is his.
-// Break: bomb_on_death without the arm for a thrower who left.
+// blows with his reach (55 px, not its own 19), and its blast is his. With
+// the setting off it halves on his side, read in the level he went to: his
+// mate beside the bomb takes half of what the foe as near takes.
+// Break: bomb_on_death without the arm for a thrower who left; for the mate,
+// explosion_on_death without the side of an owner who left (he takes it in
+// full).
 TEST_F(MissionBelongings, a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_while_he_lives_below)
 {
     GameWorld& lower = add_level(2);
@@ -799,9 +951,11 @@ TEST_F(MissionBelongings, a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_whi
     seat(thief);
     walker* near_foe = body(root(), FAMILY_SOLDIER, 1, 8, 8, 1);
     walker* far_foe = body(root(), FAMILY_SOLDIER, 1, 8, 8, 1);
+    walker* mate = body(root(), FAMILY_SOLDIER, 0, 8, 8, 1);
     near_foe->setxy(static_cast<short>(thief->xpos() + 9), static_cast<short>(thief->ypos() - 5));
     far_foe->setxy(static_cast<short>(thief->xpos() - 40), thief->ypos());
-    for (walker* f : {near_foe, far_foe})
+    mate->setxy(static_cast<short>(thief->xpos() - 9), static_cast<short>(thief->ypos() + 5));
+    for (walker* f : {near_foe, far_foe, mate})
     {
         f->stats()->set_max_hitpoints(1000.0f);
         f->stats()->set_hitpoints(1000.0f);
@@ -827,16 +981,22 @@ TEST_F(MissionBelongings, a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_whi
     EXPECT_LE(blast->distance_to_ob(near_foe), 19);
     EXPECT_GT(blast->distance_to_ob(far_foe), 19);
     EXPECT_LE(blast->distance_to_ob(far_foe), 55);
+    ASSERT_EQ(blast->distance_to_ob(near_foe), blast->distance_to_ob(mate)) << "as near";
     ASSERT_TRUE(tick_until([&] { return blast->dead(); }, 40));
     EXPECT_LT(near_foe->stats()->hitpoints(), 1000.0f);
     EXPECT_LT(far_foe->stats()->hitpoints(), 1000.0f) << "his reach";
+    const float foe_loss = 1000.0f - near_foe->stats()->hitpoints();
+    const float mate_loss = 1000.0f - mate->stats()->hitpoints();
+    EXPECT_GT(mate_loss, 0.0f) << "his mate is struck";
+    EXPECT_LT(mate_loss, foe_loss * 0.75f) << "at half: his side";
 }
 
 // The same bomb when the thief died below before it blew: today's rule, the
-// bomb's own reach (19 px). He drops it standing over a shaft and falls two
-// levels; the second costs him his last hit points, at the end of a tick,
-// so his body is still on the books of the level he died in when the bomb,
-// its fuse cut, blows on the next tick in the level that runs first.
+// bomb's own reach (19 px), and no side of his: his mate beside the bomb is
+// struck in full, as the foe as near. He drops it standing over a shaft and
+// falls two levels; the second costs him his last hit points, at the end of
+// a tick, so his body is still on the books of the level he died in when the
+// bomb, its fuse cut, blows on the next tick in the level that runs first.
 // Break: owner_left_elsewhere answering a dead owner.
 TEST_F(MissionBelongings, a_thiefs_bomb_left_behind_blows_with_its_own_reach_when_he_is_dead)
 {
@@ -855,9 +1015,11 @@ TEST_F(MissionBelongings, a_thiefs_bomb_left_behind_blows_with_its_own_reach_whe
     thief->stats()->set_hitpoints(3.0f);
     walker* near_foe = body(root(), FAMILY_SOLDIER, 1, 8, 8, 1);
     walker* far_foe = body(root(), FAMILY_SOLDIER, 1, 8, 8, 1);
+    walker* mate = body(root(), FAMILY_SOLDIER, 0, 8, 8, 1);
     near_foe->setxy(static_cast<short>(thief->xpos() + 9), static_cast<short>(thief->ypos() - 5));
     far_foe->setxy(static_cast<short>(thief->xpos() - 40), thief->ypos());
-    for (walker* f : {near_foe, far_foe})
+    mate->setxy(static_cast<short>(thief->xpos() - 9), static_cast<short>(thief->ypos() + 5));
+    for (walker* f : {near_foe, far_foe, mate})
     {
         f->stats()->set_max_hitpoints(1000.0f);
         f->stats()->set_hitpoints(1000.0f);
@@ -879,9 +1041,121 @@ TEST_F(MissionBelongings, a_thiefs_bomb_left_behind_blows_with_its_own_reach_whe
     EXPECT_EQ(1, blast->stats()->level()) << "the bomb's own level";
     EXPECT_LE(blast->distance_to_ob(near_foe), 19);
     EXPECT_GT(blast->distance_to_ob(far_foe), 19);
+    ASSERT_EQ(blast->distance_to_ob(near_foe), blast->distance_to_ob(mate)) << "as near";
     ASSERT_TRUE(tick_until([&] { return blast->dead(); }, 40));
     EXPECT_LT(near_foe->stats()->hitpoints(), 1000.0f);
     EXPECT_FLOAT_EQ(1000.0f, far_foe->stats()->hitpoints()) << "its own reach";
+    EXPECT_FLOAT_EQ(1000.0f - near_foe->stats()->hitpoints(), 1000.0f - mate->stats()->hitpoints())
+        << "in full: a dead thief has no side";
+}
+
+// An archer of level 10 looses an EXPLODING BOLT at a foe and takes a stair
+// before it lands. The bolt flies on in the level he left and blows on that
+// foe: the blast is his (it remembers him), it reaches with his level (55
+// px, not the bolt's own 19), and the weak foe it kills out there is his
+// kill.
+// Break: made_for_left_owner answering nil without naming the owner (the
+// blast is the bolt's: its own level and reach, and once the bolt is gone it
+// pays nobody).
+TEST_F(MissionBelongings, an_archers_exploding_bolt_left_behind_blows_with_his_reach_and_pays_him)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* archer = hero(root(), FAMILY_ARCHER, 8, 8, 10, 400.0f);
+    archer->myguy->kills = 0;
+    archer->set_lastx(1.0f);
+    archer->set_lasty(0.0f);
+    walker* struck = body(root(), FAMILY_SOLDIER, 1, 12, 8, 1);
+    struck->stats()->set_max_hitpoints(10000.0f);
+    struck->stats()->set_hitpoints(10000.0f);
+    walker* weak = body(root(), FAMILY_SOLDIER, 1, 11, 6, 1);
+    weak->stats()->set_max_hitpoints(1.0f);
+    weak->stats()->set_hitpoints(1.0f);
+    weak->stats()->set_armor(0.0f);  // any blow kills
+    const Cast loosed = cast(archer, 3, false);
+    ASSERT_TRUE(loosed.ok) << loosed.reason;
+    ASSERT_EQ(1u, live_in(root(), Order::Weapon, FAMILY_FIRE_ARROW).size());
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+    tick();
+    ASSERT_EQ(&upper, where(archer));
+    ASSERT_EQ(1u, live_in(root(), Order::Weapon, FAMILY_FIRE_ARROW).size()) << "the bolt flies on";
+
+    walker* blast = nullptr;
+    ASSERT_TRUE(tick_until(
+        [&] {
+            const std::vector<walker*> b = live_in(root(), Order::FX, FAMILY_EXPLOSION);
+            blast = b.empty() ? nullptr : b.front();
+            return blast != nullptr;
+        },
+        20))
+        << "the bolt blows on the foe";
+    EXPECT_EQ(10, blast->stats()->level()) << "with his level";
+    EXPECT_EQ(nullptr, blast->owner());
+    EXPECT_EQ(archer->entity_id(), blast->remembered_owner_id()) << "and it is his";
+    EXPECT_GT(blast->distance_to_ob(weak), 19);
+    EXPECT_LE(blast->distance_to_ob(weak), 55);
+    ASSERT_FALSE(weak->dead());
+    ASSERT_EQ(0, archer->myguy->kills);
+    ASSERT_TRUE(tick_until([&] { return blast->dead(); }, 40));
+    EXPECT_TRUE(weak->dead()) << "his reach";
+    EXPECT_FALSE(struck->dead());
+    EXPECT_EQ(1, archer->myguy->kills) << "his kill";
+}
+
+// A thief of level 10 lays a mine and takes a stair. A foe steps on it in
+// the level he left: the mine blows, and the poison puff it leaves (a mine of
+// level 7 and up does) is his: it remembers him, and a foe it kills once the
+// blast is over is his kill.
+// Break: made_for_left_owner answering nil without naming the owner (the
+// puff is the mine's, and once the mine is gone it pays nobody).
+TEST_F(MissionBelongings, a_kill_by_the_puff_of_a_mine_left_behind_pays_its_thief)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* thief = hero(root(), FAMILY_THIEF, 8, 8, 10, 1000.0f);
+    seat(thief);
+    thief->myguy->kills = 0;
+    const int mine = fx_family("core:mine");
+    const Cast laid = cast(thief, 1, true);
+    ASSERT_TRUE(laid.ok) << laid.reason;
+    ASSERT_EQ(1u, live_in(root(), Order::FX, mine).size());
+    walker* m = live_in(root(), Order::FX, mine).front();
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+    tick();
+    ASSERT_EQ(&upper, where(thief));
+    ASSERT_FALSE(m->dead());
+    paint(root(), 8, 8, PIX_GRASS1);  // the foe steps on ground, not on the stair
+
+    walker* tripper = body(root(), FAMILY_SOLDIER, 1, 0, 0, 1);
+    tripper->stats()->set_max_hitpoints(10000.0f);
+    tripper->stats()->set_hitpoints(10000.0f);
+    tripper->setxy(m->xpos(), m->ypos());
+    walker* puff = nullptr;
+    ASSERT_TRUE(tick_until(
+        [&] {
+            const std::vector<walker*> p = live_in(root(), Order::FX, FAMILY_CLOUD);
+            puff = p.empty() ? nullptr : p.front();
+            return puff != nullptr;
+        },
+        4))
+        << "the mine blows and leaves its puff";
+    EXPECT_EQ(nullptr, puff->owner());
+    EXPECT_EQ(thief->entity_id(), puff->remembered_owner_id()) << "the puff is his";
+
+    ASSERT_TRUE(tick_until([&] { return live_in(root(), Order::FX, FAMILY_EXPLOSION).empty(); }, 10))
+        << "the blast is over";
+    ASSERT_FALSE(puff->dead()) << "the puff outlasts it";
+    ASSERT_EQ(0, thief->myguy->kills);
+    walker* weak = body(root(), FAMILY_SOLDIER, 1, 0, 0, 1);
+    weak->stats()->set_max_hitpoints(1.0f);
+    weak->stats()->set_hitpoints(1.0f);
+    weak->stats()->set_armor(0.0f);  // any blow kills
+    weak->setxy(static_cast<short>(puff->xpos() + puff->sizex() / 2 - weak->sizex() / 2),
+                static_cast<short>(puff->ypos() + puff->sizey() / 2 - weak->sizey() / 2));
+    ASSERT_TRUE(tick_until([&] { return weak->dead(); }, 6)) << "the puff kills it";
+    EXPECT_EQ(1, thief->myguy->kills) << "his kill";
 }
 
 // --- Caps count the whole mission ----------------------------------------------
@@ -948,13 +1222,13 @@ TEST_F(MissionBelongings, a_thief_with_its_mines_in_another_level_lays_no_fresh_
 
 // A skeleton of level 1 keeps two walls (six segments). It raises two walls,
 // goes down a stair, raises one below and comes back up another stair. Its
-// walls above are its own again: BONE STORM shatters them (and only them:
-// the one below stands). Then the wall below counts toward its cap: it
-// raises two new walls here, and the second stands whole while the first
-// gives up every segment past six with the three below; the one below
-// never falls from here.
-// Break: the weapon loop without follow_memory (the walls stay ownerless:
-// NO WALL STANDING).
+// walls above are its own again the moment it arrives: BONE STORM, pressed on
+// its first tick back, shatters them (and only them: the one below stands).
+// Then the wall below counts toward its cap: it raises two new walls here,
+// and the second stands whole while the first gives up every segment past
+// six with the three below; the one below never falls from here.
+// Break: Mission::move without take_up_left_things (on its first tick back
+// the walls are not yet its own: NO WALL STANDING).
 TEST_F(MissionBelongings, a_skeleton_that_leaves_and_returns_can_shatter_its_walls_and_they_count_toward_its_cap)
 {
     GameWorld& lower = add_level(2);
@@ -1003,7 +1277,6 @@ TEST_F(MissionBelongings, a_skeleton_that_leaves_and_returns_can_shatter_its_wal
         },
         40))
         << "it walks to the stair up and comes back";
-    tick(2);
 
     press_special(3, true);
     EXPECT_EQ(0, standing(root(), above)) << "BONE STORM shatters its walls here";
