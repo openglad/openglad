@@ -578,12 +578,15 @@ their tiles):
 | all but 26,20 | 11 (1337) | 14 | 20 | 7.42 |
 | all four (kept) | 15 (42, 1337, 2025) | 13 | 17 | 7.33 |
 
-Seven of the fourteen clear two or three of the pinned seeds, and on
-every column they scatter about the kept change by no more than twenty
-runs can tell apart: the nests do the easing, and which miners join them
-decides little. The two smallest that clear two of the pinned three, the
-nests with the miner at 44,10 or with the one at 30,34, clear 10 and 7 of
-seeds 101 to 120, against the one map's 13. The nests with the miners at
+Seven of the fourteen clear two or three of the pinned seeds. Seed for
+seed, every other figure in the table lies within two errors of the kept
+change's: the nests do the easing, and which miners join them decides
+little. The two that do not both read harder: the nests with the miners
+at 38,28 and 30,34 clear 10 of the twenty, and the nests with the miner
+at 30,34 alone 7 of seeds 101 to 120. The two smallest that clear two of
+the pinned three, the nests with the miner at 44,10 or with the one at
+30,34, clear 10 and 7 of seeds 101 to 120, against the one map's 13. The
+nests with the miners at
 26,20 and 38,28 read +0.47 at 0.24 against the one map at tick 600, just
 under the measure's line of two errors, but seed for seed they read the
 same as the kept change (-0.10 at 0.12). So the kept change stays: all
