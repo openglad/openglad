@@ -78,6 +78,20 @@ local function left_owner_side(blast)
   return og.in_level(where --[[@as integer]], side_of_walker, owner_id)
 end
 
+-- Whether `w` fights for `side`, the side of an owner who left the blast's
+-- level (left_owner_side); with no such owner (nil) nobody does, and `w` is
+-- not asked.
+local function fights_for(w, side)
+  -- rule: Classic, a blast halves on the side of a live owner who left its level
+  --   (explosion_on_death); with no such owner no walker is on it.
+  -- tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_while_he_lives_below
+  -- tests: MissionBelongings.a_thiefs_bomb_left_behind_blows_with_its_own_reach_when_he_is_dead
+  if side == nil then
+    return false
+  end
+  return w:fights_for_team() == side
+end
+
 -- bomb_on_death: the bomb itself carries no blast; dying it spawns the
 -- EXPLOSION effect centred on itself, inheriting owner/level/damage.
 local function bomb_on_death(self)
@@ -201,7 +215,7 @@ local function explosion_on_death(self)
           or not gf.on()
              and (self:owner():dead() == 0
                   and self:owner():is_friendly(w)
-                  or left_side ~= nil and w:fights_for_team() == left_side
+                  or fights_for(w, left_side)
                   or (self:kit_state() & C.KIT_NOVA) ~= 0
                      and w:team_num() == self:team_num()) then
         local full_damage = self:damage()
