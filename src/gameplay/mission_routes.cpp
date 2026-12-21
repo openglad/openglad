@@ -312,6 +312,25 @@ void take_up_leader(walker& w, walker& leader)
         stats->force_command(COMMAND_FOLLOW, 100, 0, 0);
 }
 
+// The owner half of follow_memory: `w`, which remembers an owner, takes him up
+// when he stands in `level`, and forgets him when he is dead or gone.
+void take_up_owner(GameWorld& level, walker& w)
+{
+    walker* const owner = find_by_id(level, w.remembered_owner_id());
+    // rule: A walker that remembers an owner takes it up again (set_owner) once they stand in the
+    //   same level, and forgets it when it is dead or gone from the mission (follow_memory's rule
+    //   for an owner; also asked at once of the things an owner left standing in a level he
+    //   arrives in, Mission::move).
+    // tests: MissionRoutes.a_summoned_creature_follows_its_owner_into_another_level
+    // tests: MissionRoutes.the_memory_is_dropped_when_the_leader_dies_or_leaves_the_mission
+    // tests: MissionBelongings.a_skeleton_that_leaves_and_returns_can_shatter_its_walls_and_they_count_toward_its_cap
+    // tests: MissionExits.a_marker_left_in_another_level_stays_there_and_a_fresh_one_is_laid
+    if (owner == nullptr || owner->dead())
+        w.set_remembered_owner_id(0);
+    else if (owner->owning_world() == &level)
+        w.set_owner(owner);
+}
+
 }  // namespace
 
 void follow_memory(GameWorld& level, walker& w)
@@ -338,23 +357,6 @@ void follow_memory(GameWorld& level, walker& w)
     // tests: MissionExits.a_marker_left_in_another_level_stays_there_and_a_fresh_one_is_laid
     if (w.remembered_owner_id() != 0)
         take_up_owner(level, w);
-}
-
-void take_up_owner(GameWorld& level, walker& w)
-{
-    walker* const owner = find_by_id(level, w.remembered_owner_id());
-    // rule: A walker that remembers an owner takes it up again (set_owner) once they stand in the
-    //   same level, and forgets it when it is dead or gone from the mission (follow_memory's rule
-    //   for an owner; also asked at once of the things an owner left standing in a level he
-    //   arrives in, Mission::move).
-    // tests: MissionRoutes.a_summoned_creature_follows_its_owner_into_another_level
-    // tests: MissionRoutes.the_memory_is_dropped_when_the_leader_dies_or_leaves_the_mission
-    // tests: MissionBelongings.a_skeleton_that_leaves_and_returns_can_shatter_its_walls_and_they_count_toward_its_cap
-    // tests: MissionExits.a_marker_left_in_another_level_stays_there_and_a_fresh_one_is_laid
-    if (owner == nullptr || owner->dead())
-        w.set_remembered_owner_id(0);
-    else if (owner->owning_world() == &level)
-        w.set_owner(owner);
 }
 
 void choose_way(GameWorld& level, walker& w, std::uint32_t memory)

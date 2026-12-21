@@ -1523,3 +1523,56 @@ TEST_F(MissionBelongings, a_follower_that_rejoins_its_leader_in_a_level_with_no_
     step({InputAction::Yell});
     EXPECT_TRUE(following()) << "the next Yell gathers it";
 }
+
+// The hero yells and a computer-run ghost follows him. The ghost possesses a
+// weak orc and rides it, hidden. The hero takes a stair: the ghost, hidden in
+// the orc below, remembers him as the leader it lost. Then the orc takes the
+// stair and carries the ghost into the hero's level. A hidden rider takes no
+// turn, so only the move can give the ghost its leader back: he is its
+// leader from the tick it lands, and stays so while it rides. The orc
+// remembered nobody and is left as it was.
+// Break: Mission::move not taking up what the move brings into one level for
+// the rider (the ghost keeps him only as a memory for as long as it rides).
+TEST_F(MissionBelongings, a_ghost_riding_a_host_into_its_leaders_level_follows_him_from_the_tick_it_lands)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* leader = hero(root(), FAMILY_SOLDIER, 20, 20, 4, 0.0f);
+    seat(leader);
+    walker* ghost = body(root(), FAMILY_GHOST, 0, 8, 8, 7, 400.0f, ACT_RANDOM);
+
+    step({InputAction::Yell});
+    ASSERT_EQ(leader, ghost->leader()) << "the Yell gathers the ghost";
+
+    walker* host = body(root(), FAMILY_ORC, 1, 8, 8, 1, 0.0f, ACT_GUARD);  // no seat drives it
+    host->setxy(static_cast<short>(ghost->xpos() + 20), ghost->ypos());
+    host->stats()->set_hitpoints(20.0f);
+    const Cast rode = cast(ghost, 3, false);
+    ASSERT_TRUE(rode.ok) << rode.reason;
+    ASSERT_EQ(host->entity_id(), ghost->possess_link()) << "the ghost rides the orc";
+    ASSERT_TRUE(ghost->hidden());
+    ASSERT_EQ(leader, ghost->leader()) << "a possession leaves the rider's leader alone";
+
+    paint_under(root(), leader, PIX_ZSTAIR_UP);
+    tick();
+    ASSERT_EQ(&upper, where(leader)) << "the hero goes up the stair";
+    ASSERT_EQ(&root(), where(ghost));
+    ASSERT_EQ(nullptr, ghost->leader());
+    ASSERT_EQ(leader->entity_id(), ghost->remembered_leader_id())
+        << "the ghost left below remembers the hero";
+
+    paint_under(root(), host, PIX_ZSTAIR_UP);
+    tick();
+    ASSERT_EQ(&upper, where(host)) << "the orc goes up the stair";
+    ASSERT_EQ(&upper, where(ghost)) << "carrying the ghost";
+    ASSERT_TRUE(ghost->hidden());
+    EXPECT_EQ(leader, ghost->leader()) << "the hero leads the ghost from the tick it lands";
+    EXPECT_EQ(0u, ghost->remembered_leader_id());
+    EXPECT_EQ(nullptr, host->leader()) << "the orc remembered nobody";
+    EXPECT_EQ(0u, host->remembered_leader_id());
+
+    tick(5);
+    ASSERT_EQ(host->entity_id(), ghost->possess_link()) << "still riding";
+    EXPECT_EQ(leader, ghost->leader()) << "and still led by him";
+}

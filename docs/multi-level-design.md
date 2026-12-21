@@ -370,11 +370,17 @@ a hidden walker. Otherwise:
    by id in fields of their own and taken up again when both stand in one level
    (section 7.3): the move that brings them into one level takes them up, the
    mover its remembered leader or owner there, and every live thing of the
-   arrival level that remembers the mover, in list order (objects, effects,
-   weapons), so no seat's input and no turn of the next tick sees the two
-   unlinked. No setter ever stores a pointer to a walker in another level:
-   a foe there is refused, and a leader or owner there is remembered by id.
-4. A possessed host carries its hidden rider with it in the same step.
+   arrival level's object and weapon lists that remembers the mover, in list
+   order (objects, then weapons), so no seat's input and no turn of the next
+   tick sees the two unlinked. The effect list is not asked: nothing in it has
+   a leader or an owner (placed treasure and exit pads, blood stains, opened
+   doors), so nothing in it remembers one. No setter ever stores a pointer to
+   a walker in another level: a foe there is refused, and a leader or owner
+   there is remembered by id.
+4. A possessed host carries its hidden rider with it in the same step. The
+   move takes up for the rider what it takes up for the host (point 3): a
+   hidden rider takes no turn, so a leader it remembers would otherwise stay
+   unlinked for as long as it rides.
 5. Belongings. Before the links are dropped, the things the mover (and its
    rider) owns are asked whether they go along (6.4).
 6. Falls. Each level fallen adds one to the count; the fall settles, and
