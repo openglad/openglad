@@ -200,7 +200,34 @@ protected:
     void tick(int count = 1)
     {
         for (int i = 0; i < count; ++i)
+        {
             step({});
+            diag_maps();
+        }
+    }
+
+    void diag_maps()  // DIAG
+    {
+        og::mission::Mission& m = mission();
+        for (int i = 0; i < m.level_count(); ++i)
+        {
+            const GameWorld& level = *m.level_at(i);
+            for (const auto& [w, cells] : level.myobmap->walker_to_pos)
+            {
+                const auto holds = [w](const GameWorld::EntityList& list) {
+                    return std::any_of(list.begin(), list.end(), [w](const auto& p) { return p.get() == w; });
+                };
+                const bool listed = holds(level.oblist) || holds(level.fxlist) || holds(level.weaplist);
+                if (!listed || w->owning_world() != &level || w->dormant())
+                {
+                    ADD_FAILURE() << "DIAG level " << i << " tick " << root().tick_count_ << " family "
+                                  << int(w->family()) << " order " << int(w->query_order()) << " listed " << listed
+                                  << " owning-other " << (w->owning_world() != &level) << " dormant " << int(w->dormant())
+                                  << " hidden " << int(w->hidden()) << " dead " << int(w->dead());
+                    return;
+                }
+            }
+        }
     }
 
     // The seat presses Special on `slot` (Shift held for the alternate) for
@@ -751,8 +778,8 @@ TEST_F(MissionBelongings, an_arrow_that_kills_after_its_archer_took_a_stair_cred
         h->set_lastx(1.0f);
         h->set_lasty(0.0f);
     }
-    walker* mark = body(root(), FAMILY_SOLDIER, 1, 13, 8, 1);
-    walker* mark2 = body(root(), FAMILY_SOLDIER, 1, 13, 14, 1);
+    walker* mark = body(root(), FAMILY_SOLDIER, 1, 11, 8, 1);
+    walker* mark2 = body(root(), FAMILY_SOLDIER, 1, 11, 14, 1);
     for (walker* m : {mark, mark2})
     {
         m->stats()->set_max_hitpoints(1.0f);
