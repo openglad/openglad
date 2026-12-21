@@ -623,6 +623,11 @@ One server, one mirror, one snapshot stream. Version bump, one commit:
 * A move to a stack neighbour glides; any other move cuts.
 * The label by the counters reads `FLR: k/n` in a stack of n > 1. The tower
   keeps `FLR: N` and `FN: k/n`.
+* The counters' foe row counts the delayed spawns of every level in the `+k`
+  of `FOES: a+k`; the WAVE row counts down only those of awake levels. A
+  delayed spawn waits for its level's own tick count, which starts when the
+  level wakes, so one in a sleeping level gives no countdown. When no awake
+  level holds one and no respawn is queued, the WAVE row is left out.
 * The minimap shows the camera's level.
 * A sound placed in the world is heard only by a pane showing its level.
 * The curses client draws the followed character's level. The text client's

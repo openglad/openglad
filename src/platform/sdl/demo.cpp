@@ -33,6 +33,7 @@
 #include <openglad/resources/gparser.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/team_start.h>
 #include <openglad/gameplay/walker.h>
@@ -280,6 +281,10 @@ static void apply_capture_focus(screen& s, const CaptureSettings& capture)
     // one dies.
     walker* const boss = og::demo::boss(s.world());
     if (boss != nullptr) {
+        // Once per hand-off, so a capture's log says which level it filmed.
+        if (view->control != boss)
+            Log("openglad_demo: boss camera follows a foe in level {}\n",
+                og::mission::level_holding(s.world(), boss).id);
         view->control = boss;
         // §4.5 spectator follow: the watched walker is not user-tagged, so the
         // HUD and radar stay quiet for an AI target.
@@ -496,6 +501,7 @@ struct WorkerSync {
 // ---------------------------------------------------------------------------
 // Scans the level for enemy living entities, then creates a player team
 // with the same size and roughly matching levels but randomized classes.
+// It logs the size of the crew it made, an empty one included.
 static void spawn_random_player_team(screen* s, std::mt19937& rng, int forced_size)
 {
     // Collect enemy levels, from every level of the mission, asleep or awake.
@@ -514,10 +520,9 @@ static void spawn_random_player_team(screen* s, std::mt19937& rng, int forced_si
         enemy_levels.resize(static_cast<std::size_t>(forced_size), strongest);
     }
 
-    if (enemy_levels.empty()) return;
-
     std::uniform_int_distribution<int> fam_dist(0, NUM_PLAYABLE - 1);
 
+    int crew = 0;
     for (int enemy_level : enemy_levels) {
         int fam = PLAYABLE_FAMILIES[static_cast<std::size_t>(fam_dist(rng))];
         guy g(fam);
@@ -539,8 +544,10 @@ static void spawn_random_player_team(screen* s, std::mt19937& rng, int forced_si
             // loop; read it back so the teleport fallback is captured exactly).
             w->set_spawn_point(w->xpos(), w->ypos(),
                                og::team_start::spawn_level_of(*w));
+            ++crew;
         }
     }
+    Log("openglad_demo: scenario {} fields a crew of {}\n", s->world().id, crew);
 }
 
 // ---------------------------------------------------------------------------
