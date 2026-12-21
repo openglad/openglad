@@ -163,10 +163,10 @@ landing_spot(GameWorld& target, walker& mover, std::int16_t x, std::int16_t y,
                                                               : GameWorld::kFallLandingRings;
     const std::int32_t cx = (x + mover.sizex() / 2) / GRID_SIZE;
     const std::int32_t cy = (y + mover.sizey() / 2) / GRID_SIZE;
-    if (!(avoid_air && target.air_cell(0, cx, cy)) &&
-        target.floor_landing_clear(&mover, x, y, 0))
+    if (!(avoid_air && target.air_cell(cx, cy)) &&
+        target.floor_landing_clear(&mover, x, y))
         return std::make_pair(std::int32_t{x}, std::int32_t{y});
-    return target.nearest_landing_cell(mover, 0, cx, cy, rings, avoid_air);
+    return target.nearest_landing_cell(mover, cx, cy, rings, avoid_air);
 }
 
 }  // namespace

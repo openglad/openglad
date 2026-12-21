@@ -711,7 +711,6 @@ TEST_F(MissionTeam, a_hero_who_dies_in_its_home_level_respawns_at_home_there)
     EXPECT_EQ(&inner, og::mission::level_of(*h));
     EXPECT_EQ(128, h->xpos());
     EXPECT_EQ(128, h->ypos());
-    EXPECT_EQ(0, h->floor());
     EXPECT_TRUE(on_map(inner, h));
 }
 

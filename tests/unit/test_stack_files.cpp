@@ -77,6 +77,47 @@ void init_level(StackDraft& d, int tw, int th)
     init_world(d, 1, tw, th);
 }
 
+// The builders asked of one world, or of the one storey of a draft.
+bool decor_at(GameWorld& w, int tx, int ty, unsigned char decor_id)
+{
+    return paint_decor(w, tx, ty, decor_id);
+}
+
+bool decor_at(StackDraft& d, int tx, int ty, unsigned char decor_id)
+{
+    return paint_decor(d, 0, tx, ty, decor_id);
+}
+
+void start_at(GameWorld& w, int tx, int ty)
+{
+    place_start(w, tx, ty);
+}
+
+void start_at(StackDraft& d, int tx, int ty)
+{
+    place_start(d, 0, tx, ty);
+}
+
+walker* generator_at(GameWorld& w, int family, int team, int tx, int ty, int level)
+{
+    return place_generator(w, family, team, tx, ty, level);
+}
+
+walker* generator_at(StackDraft& d, int family, int team, int tx, int ty, int level)
+{
+    return place_generator(d, family, team, 0, tx, ty, level);
+}
+
+void exit_at(GameWorld& w, int tx, int ty, int destination)
+{
+    place_exit(w, tx, ty, destination);
+}
+
+void exit_at(StackDraft& d, int tx, int ty, int destination)
+{
+    place_exit(d, 0, tx, ty, destination);
+}
+
 StackHeader titled(const char* title)
 {
     StackHeader header;
@@ -243,10 +284,10 @@ TEST_F(StackFiles, a_draft_of_one_storey_writes_the_bytes_the_level_editor_saves
         PixieData& g = level_grid(target);
         paint_rect(g, 0, 0, 11, 8, PIX_WALL2);
         paint_rect(g, 1, 1, 10, 7, PIX_COBBLE_1);
-        paint_decor(target, 0, 2, 2, DECOR_BRAZIER);
-        place_start(target, 0, 4, 4);
-        place_generator(target, FAMILY_TENT, 1, 0, 7, 3, 2);
-        place_exit(target, 0, 9, 6, 1);
+        decor_at(target, 2, 2, DECOR_BRAZIER);
+        start_at(target, 4, 4);
+        generator_at(target, FAMILY_TENT, 1, 7, 3, 2);
+        exit_at(target, 9, 6, 1);
         smooth_world(target);
     };
 

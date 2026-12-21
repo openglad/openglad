@@ -295,21 +295,21 @@ TEST(SemRespawn, a_body_probe_answers_no_for_a_family_slot_the_loader_cannot_mak
     const std::size_t weap_before = world.weaplist.size();
     const std::uint32_t rng_before = world.rng_.state_;
     EXPECT_TRUE(og::sim::body_ground_clear(world, Order::Weapon, FAMILY_KNIFE,
-                                           400, 400, 0))
+                                           400, 400))
         << "control: a known family on open grass passes the ground probe";
     EXPECT_TRUE(og::sim::body_spot_clear(world, Order::Weapon, FAMILY_KNIFE,
-                                         400, 400, 0))
+                                         400, 400))
         << "control: a known family on open grass fits";
     EXPECT_FALSE(og::sim::body_ground_clear(world, Order::Weapon, kEmptySlot,
-                                            400, 400, 0))
+                                            400, 400))
         << "arm unknown family: body_ground_clear says no";
     EXPECT_FALSE(og::sim::body_spot_clear(world, Order::Weapon, kEmptySlot,
-                                          400, 400, 0))
+                                          400, 400))
         << "arm unknown family: body_spot_clear says no";
     short ox = -7;
     short oy = -7;
     EXPECT_FALSE(og::sim::body_spot_near(world, Order::Weapon, kEmptySlot,
-                                         400, 400, 0, 16, ox, oy))
+                                         400, 400, 16, ox, oy))
         << "arm unknown family: no spot near either";
     EXPECT_EQ(-7, ox) << "the out spot is left alone";
     EXPECT_EQ(-7, oy);
@@ -384,18 +384,18 @@ TEST(SemRespawn, a_body_probe_answers_no_for_an_id_past_the_family_byte_or_a_liv
         {Order::Generator, FAMILY_TENT, "generator"},
     };
     for (const auto& o : orders) {
-        EXPECT_TRUE(og::sim::body_ground_clear(world, o.order, o.control, 400, 400, 0))
+        EXPECT_TRUE(og::sim::body_ground_clear(world, o.order, o.control, 400, 400))
             << o.name << " control: a real family passes the ground probe";
-        EXPECT_TRUE(og::sim::body_spot_clear(world, o.order, o.control, 400, 400, 0))
+        EXPECT_TRUE(og::sim::body_spot_clear(world, o.order, o.control, 400, 400))
             << o.name << " control: a real family fits";
         for (const std::int32_t id : {-1, 128, 250, 255, 256, 300}) {
-            EXPECT_FALSE(og::sim::body_ground_clear(world, o.order, id, 400, 400, 0))
+            EXPECT_FALSE(og::sim::body_ground_clear(world, o.order, id, 400, 400))
                 << o.name << " " << id << ": body_ground_clear says no";
-            EXPECT_FALSE(og::sim::body_spot_clear(world, o.order, id, 400, 400, 0))
+            EXPECT_FALSE(og::sim::body_spot_clear(world, o.order, id, 400, 400))
                 << o.name << " " << id << ": body_spot_clear says no";
             short ox = -7;
             short oy = -7;
-            EXPECT_FALSE(og::sim::body_spot_near(world, o.order, id, 400, 400, 0, 8, ox, oy))
+            EXPECT_FALSE(og::sim::body_spot_near(world, o.order, id, 400, 400, 8, ox, oy))
                 << o.name << " " << id << ": no spot near either";
             EXPECT_EQ(-7, ox) << o.name << " " << id << ": the out spot is left alone";
             EXPECT_EQ(-7, oy);
@@ -404,12 +404,12 @@ TEST(SemRespawn, a_body_probe_answers_no_for_an_id_past_the_family_byte_or_a_liv
     constexpr std::int32_t kEmptyLiving = 100;
     ASSERT_EQ(nullptr, get_family_descriptor(kEmptyLiving))
         << "precondition: no living family is registered at 100";
-    EXPECT_FALSE(og::sim::body_ground_clear(world, Order::Living, kEmptyLiving, 400, 400, 0))
+    EXPECT_FALSE(og::sim::body_ground_clear(world, Order::Living, kEmptyLiving, 400, 400))
         << "an empty living slot is not a soldier";
-    EXPECT_FALSE(og::sim::body_spot_clear(world, Order::Living, kEmptyLiving, 400, 400, 0));
+    EXPECT_FALSE(og::sim::body_spot_clear(world, Order::Living, kEmptyLiving, 400, 400));
     short lx = -7;
     short ly = -7;
-    EXPECT_FALSE(og::sim::body_spot_near(world, Order::Living, kEmptyLiving, 400, 400, 0, 8,
+    EXPECT_FALSE(og::sim::body_spot_near(world, Order::Living, kEmptyLiving, 400, 400, 8,
                                          lx, ly));
     EXPECT_EQ(-7, lx);
     EXPECT_EQ(-7, ly);
@@ -483,7 +483,7 @@ TEST(SemRespawn, a_positional_scrub_takes_gems_and_stains_of_any_team)
     const std::uint32_t own_team = drop(Order::Treasure, FAMILY_STAIN, true, 320, 320, 1);
     const std::uint32_t other_team = drop(Order::Treasure, FAMILY_STAIN, true, 320, 320, 3);
     ASSERT_TRUE(alive(gem) && alive(far) && alive(own_team) && alive(other_team));
-    og::sim::respawn_scrub_stains_at(world, 320, 320, 0);
+    og::sim::respawn_scrub_stains_at(world, 320, 320);
     EXPECT_FALSE(alive(gem)) << "arm life gem at the corner: dead";
     EXPECT_FALSE(alive(own_team)) << "a stain at the corner: dead";
     EXPECT_FALSE(alive(other_team)) << "a stain of any team at the corner: dead";
@@ -584,7 +584,7 @@ TEST(SemScenarioStrip, a_stripped_troop_leaves_the_collision_table_and_no_corpse
             still_filed = true;
     EXPECT_FALSE(still_filed) << "arm strip: the troop left the collision table";
     bool in_cell = false;
-    for (walker* w : world.myobmap->obmap_get_list(320, 320, 0))
+    for (walker* w : world.myobmap->obmap_get_list(320, 320))
         if (reinterpret_cast<std::uintptr_t>(w) == orc_key)
             in_cell = true;
     EXPECT_FALSE(in_cell) << "arm strip: its cell no longer lists it";

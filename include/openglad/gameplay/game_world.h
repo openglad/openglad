@@ -257,11 +257,6 @@ public:
     std::int32_t pixmaxx = 0;
     std::int32_t pixmaxy = 0;
 
-    // A level is one floor. The stacked-floor storage is gone; these answer
-    // as a level of one floor until their callers are gone too.
-    [[nodiscard]] int floor_count() const noexcept { return 1; }  // floor shim: delete with its last caller
-    [[nodiscard]] bool is_multifloor() const noexcept { return false; }  // floor shim: delete with its last caller
-
     // True when any walker on the level carries the npc_flags bit-2
     // "protected" mark (loaded from v10+ level files). Scopes the
     // SCEN_TYPE_SAVE_ALL death check: with any protected walker present,
@@ -273,21 +268,16 @@ public:
     // The same probe over this level's own lists only.
     [[nodiscard]] bool holds_save_all_protected() const;
 
-    // The level's own planes, asked for by a floor that no longer exists.
-    [[nodiscard]] PixieData& grid_for_floor(int /*floor*/) noexcept { return grid; }  // floor shim: delete with its last caller
-    [[nodiscard]] const PixieData& grid_for_floor(int /*floor*/) const noexcept { return grid; }  // floor shim: delete with its last caller
-    [[nodiscard]] PixieData& decor_for_floor(int /*floor*/) noexcept { return decor; }  // floor shim: delete with its last caller
-    [[nodiscard]] const PixieData& decor_for_floor(int /*floor*/) const noexcept { return decor; }  // floor shim: delete with its last caller
-    // True when the decor plane for `floor` is valid and the cell (grid
+    // True when the level's decor plane is valid and the cell (grid
     // coords) carries a concealing decor id (registry `conceals`; SHRUB only
     // in v1). Shared by the four TYPE_TREES concealment consumers (living
     // forestwalk, weapon lineofsight decay, and the two draw-suppression
     // sites). Gated on plane validity + bounds: zero cost and zero RNG on
     // no-decor levels.
-    [[nodiscard]] bool decor_conceals_at(int floor, std::int32_t grid_x,
+    [[nodiscard]] bool decor_conceals_at(std::int32_t grid_x,
                                          std::int32_t grid_y) const noexcept
     {
-        const PixieData& dec = decor_for_floor(floor);
+        const PixieData& dec = decor;
         // rule: A walker is concealed by decor only on a cell whose decor id is registered as
         //   concealing (shrub); a level without a decor plane, an off-map cell or a non-concealing
         //   decor (bones, boulder) never conceals.
@@ -301,7 +291,6 @@ public:
             dec.data[static_cast<std::size_t>(grid_x + dec.w * grid_y)];
         return d < DECOR_MAX && kDecorRegistry[d].conceals;
     }
-    [[nodiscard]] smoother& smoother_for_floor(int /*floor*/) noexcept { return mysmoother; }  // floor shim: delete with its last caller
     // The grid/smoother sync invariant, in one place (issue #12). The
     // smoother holds a NON-OWNING view of the level's grid buffer, so each
     // site that frees or replaces a grid -- delete_grid, create_new_grid,
@@ -346,9 +335,6 @@ public:
         else
             mysmoother.reset();
     }
-    // A level is one floor: there is no stack of floors to size.
-    void set_floor_count(int /*count*/) noexcept {}  // floor shim: delete with its last caller
-
     walker* add_ob(Order order, std::int32_t family, bool atstart = false);
     walker* add_fx_ob(Order order, std::int32_t family);
     walker* add_weap_ob(Order order, std::int32_t family);
@@ -401,54 +387,50 @@ public:
     bool populate_gameplay_context(GameplayContext& context) const noexcept;
     char damage_tile(short xloc, short yloc);
 
-    bool query_passable(float x, float y, walker* ob);
-    bool query_object_passable(float x, float y, walker* ob);
-    bool query_grid_passable(float x, float y, walker* ob);
-    // Floor-explicit variants. The 3-arg forms above forward with ob->floor();
-    // pathfinding uses these to probe a different target floor for stair edges.
     // quiet = true is a question that changes nothing: the same answer with no
     // draw and no side effect (obmap::query_list's quiet; the grid half skips
     // the arrow slit's shooter-distance roll and treats the slit as passable:
     // the loud answer for a weapon's pad one pixel outside a shooter up to
-    // 38 px a side; a golem's or giant skeleton's can differ). 3-arg forms stay loud.
+    // 38 px a side; a golem's or giant skeleton's can differ). Loud by default.
     // weapons_block (quiet only): an enemy weapon-order body on the box blocks,
     // the weapon-vs-weapon miss taken as lost (obmap::query_list; Gameplay Fixes AV).
-    bool query_passable(float x, float y, walker* ob, int floor, bool quiet = false);
-    bool query_object_passable(float x, float y, walker* ob, int floor, bool quiet = false, bool weapons_block = false);
-    bool query_grid_passable(float x, float y, walker* ob, int floor, bool quiet = false);
+    bool query_passable(float x, float y, walker* ob, bool quiet = false);
+    bool query_object_passable(float x, float y, walker* ob, bool quiet = false, bool weapons_block = false);
+    bool query_grid_passable(float x, float y, walker* ob, bool quiet = false);
     // og::reach: is a door that bars `w` (og::reach::door_bars) and is not w's own foe met by w's
     // box at (x, y)? Asked through obmap::query_list's own loop in its doors-only mode
-    // (obmap::DoorsOnly): nothing eaten, opened, collided or drawn. False with no body map or no
+    // (obmap::query_list's doors_only): nothing eaten, opened, collided or drawn. False with no body map or no
     // walker. Defined in reach.cpp.
     bool door_bars_at(short x, short y, walker* w);
     // The step test of the straight walk (to a foe and to a point) and of the shove: the terrain
-    // refuses w's box at (x, y) (the 3-arg query_grid_passable), or, with the Gameplay
+    // refuses w's box at (x, y) (the loud query_grid_passable), or, with the Gameplay
     // Fixes setting on and w a bot, a door that bars w and is not its foe meets the box
     // (door_bars_at; Gameplay Fixes BI, a door a bot cannot open is a wall to it). Defined in
     // reach.cpp.
     bool step_refused(float x, float y, walker* w);
-    // Side-effect-free landing probe for floor transitions (Z-stairs, air
-    // falls, cross-floor teleports): true when ob's bbox at (x, y) on
-    // target_floor is grid-passable AND overlaps no blocking entity there.
-    // Unlike query_object_passable it never routes through ob_pass_check, so
-    // probing cannot eat treasures or fire collide() side effects ("no-eat").
-    bool floor_landing_clear(walker* ob, float x, float y, int target_floor);
-    // The ring search of every blocked arrival (a stair or a fall to another
-    // floor, a move to another level of a mission): the top-left pixel of the
-    // nearest grid cell around cell (cx, cy) on `target_floor` where ob may
+    // Side-effect-free landing probe for an arrival from another level (a
+    // stair, a fall, an exit pad into the mission): true when ob's bbox at
+    // (x, y) in this level is grid-passable AND overlaps no blocking entity
+    // there. Unlike query_object_passable it never routes through
+    // ob_pass_check, so probing cannot eat treasures or fire collide() side
+    // effects ("no-eat").
+    bool floor_landing_clear(walker* ob, float x, float y);
+    // The ring search of every blocked arrival (a stair, a fall or any other
+    // move to another level of a mission): the top-left pixel of the
+    // nearest grid cell around cell (cx, cy) of this level where ob may
     // land (floor_landing_clear), searched ring by ring out to `rings`, each
     // ring row by row from the north-west, no RNG; `avoid_air` refuses air
     // cells. Nothing when no cell within reach is clear. Defined in walker.cpp.
     [[nodiscard]] std::optional<std::pair<std::int32_t, std::int32_t>>
-    nearest_landing_cell(walker& ob, int target_floor, std::int32_t cx, std::int32_t cy,
+    nearest_landing_cell(walker& ob, std::int32_t cx, std::int32_t cy,
                          std::int32_t rings, bool avoid_air);
     // How many rings the landing search looks out: a stair arrival 2, a fall 4 (and so does any
     // other move to another level of a mission).
     static constexpr std::int32_t kStairLandingRings = 2;
     static constexpr std::int32_t kFallLandingRings = 4;
-    // True when grid cell (cx, cy) of `target_floor` is air; false off the grid. The landing
+    // True when grid cell (cx, cy) of this level is air; false off the grid. The landing
     // search's "never onto air" asks this. Defined in walker.cpp.
-    [[nodiscard]] bool air_cell(int target_floor, std::int32_t cx, std::int32_t cy) const;
+    [[nodiscard]] bool air_cell(std::int32_t cx, std::int32_t cy) const;
     // Delayed spawns are intangible (out of the obmap), so entity probes
     // cannot see them. True when any live dormant walker's footprint overlaps
     // probe's bbox on probe's floor — the check spawn placements use so a new
@@ -874,6 +856,6 @@ private:
 // level outside a stack stay byte-identical). Game modes re-label by editing
 // ONLY this function; every surface (SDL FOES-box row, curses status line)
 // updates automatically. Call sites key on non-empty. The place shown is the
-// level's own place in its stack; walker_floor is not read. Pure display: no
-// RNG, no mutation, never on the tick path.
-std::string floor_hud_label(const GameWorld& world, int walker_floor);
+// level's own place in its stack. Pure display: no RNG, no mutation, never on
+// the tick path.
+std::string floor_hud_label(const GameWorld& world);

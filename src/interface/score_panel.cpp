@@ -1365,7 +1365,7 @@ short new_score_panel(screen* s, short /*do_it*/)
             // re-label inside floor_hud_label).
             // The label is the place of the seat's own level.
             counter_floor_label = floor_hud_label(
-                og::mission::level_holding(s->world_, control), 0);
+                og::mission::level_holding(s->world_, control));
             counter_show_floor = !counter_floor_label.empty();
 
             std::array<std::optional<og::hud_counter_box::Row>,

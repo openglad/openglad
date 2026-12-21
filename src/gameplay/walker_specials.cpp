@@ -322,9 +322,9 @@ bool walker::special(SpecialFailure* why, std::string* reason)
 		return fail(SpecialFailure::ScriptDeclined,
 		            decline_reason.empty() ? "NO SPECIAL AVAILABLE" : decline_reason);
 	// A charged cast: the census the level-play test reads.
-	TRACE("special", "cast id=%u family=%d slot=%d shift=%d team=%d x=%d y=%d floor=%d price=%u",
+	TRACE("special", "cast id=%u family=%d slot=%d shift=%d team=%d x=%d y=%d price=%u",
 	      static_cast<unsigned>(entity_id()), family(), special_index, shifter_down(), team_num(),
-	      static_cast<int>(xpos()), static_cast<int>(ypos()), 0,
+	      static_cast<int>(xpos()), static_cast<int>(ypos()),
 	      static_cast<unsigned>(cast_price));
 	return did_special;
 }

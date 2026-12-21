@@ -999,11 +999,10 @@ bool author_foeless_user_level(int id, bool with_exit, int exit_destination,
     headless_level_data_hooks().wire_world_entity_services(&authored, nullptr);
     authored.create_new_grid();
     authored.title = title;
-    og::mapgen::place_start(authored, 0, kAuthoredStartTileX,
-                            kAuthoredStartTileY);
+    og::mapgen::place_start(authored, kAuthoredStartTileX, kAuthoredStartTileY);
     if (with_exit)
-        og::mapgen::place_exit(authored, 0, kAuthoredExitTileX,
-                               kAuthoredStartTileY, exit_destination);
+        og::mapgen::place_exit(authored, kAuthoredExitTileX, kAuthoredStartTileY,
+                               exit_destination);
     og::data::LevelFileMetadata metadata; // grid defaults to scen{id:04}
     og::data::LevelFileIoError error = og::data::LevelFileIoError::None;
     const bool written =

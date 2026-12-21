@@ -1098,7 +1098,7 @@ TEST_F(ScriptBindingPropsTest, kit_rejoin_obmap_registers_a_live_walker_only)
     EXPECT_EQ(1u, obmap_entries(w, self));
     EXPECT_EQ(0u, obmap_entries(w, corpse)) << "a dead walker stays out";
     bool found = false;
-    for (const walker* ob : w.myobmap->obmap_get_list(64, 64, 0))
+    for (const walker* ob : w.myobmap->obmap_get_list(64, 64))
         found = found || ob == self;
     EXPECT_TRUE(found) << "registered at its own spot";
 }

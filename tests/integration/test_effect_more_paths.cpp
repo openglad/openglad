@@ -360,7 +360,6 @@ TEST(EffectMorePaths, effect_chain_lightning_hits_leader_and_spawns_explosion)
     EXPECT_EQ(caster.get(), blast->owner()) << "the blast belongs to the bolt's owner";
     EXPECT_EQ(caster->team_num(), blast->team_num()) << "the blast keeps the bolt's team";
     EXPECT_EQ(ANI_EXPLODE, static_cast<int>(blast->ani_type())) << "the blast plays ANI_EXPLODE";
-    EXPECT_EQ(chain->floor(), blast->floor()) << "the blast detonates on the bolt's floor";
     EXPECT_EQ(centered_x(blast, chain), blast->xpos()) << "the blast is centred on the bolt";
     EXPECT_EQ(centered_y(blast, chain), blast->ypos()) << "the blast is centred on the bolt";
 
@@ -539,7 +538,6 @@ TEST(EffectMorePaths, effect_batch3_bomb_owner_dead_fallback_path)
     EXPECT_FLOAT_EQ(0.0f, blast->stats()->hitpoints()) << "the blast is spawned at 0 hitpoints";
     EXPECT_EQ(4, blast->stats()->level()) << "the blast inherits the owner's level";
     EXPECT_EQ(ANI_EXPLODE, static_cast<int>(blast->ani_type())) << "the blast plays ANI_EXPLODE";
-    EXPECT_EQ(bomb->floor(), blast->floor()) << "the blast detonates on the bomb's floor";
     EXPECT_EQ(centered_x(blast, bomb), blast->xpos()) << "the blast is centred on the bomb";
     EXPECT_EQ(centered_y(blast, bomb), blast->ypos()) << "the blast is centred on the bomb";
 

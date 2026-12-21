@@ -729,7 +729,7 @@ TEST_F(KitSkeleton, bone_wall_stands_three_segments_blocks_foes_passes_allies_an
         << "a foe walks into the wall";
     EXPECT_TRUE(world().query_passable(115, 94, ally))
         << "an ally walks through it";
-    EXPECT_FALSE(og::sim::respawn_spot_clear(world(), foe, 115, 94, -1))
+    EXPECT_FALSE(og::sim::respawn_spot_clear(world(), foe, 115, 94))
         << "nothing lands on a segment";
 
     const float mp_before = skel->stats()->magicpoints();

@@ -136,13 +136,12 @@ int chase(walker* chaser, walker* target, int max_ticks, int stop_dist,
 // Fix class 1: single-floor A* no-corner-cut.
 // ---------------------------------------------------------------------------
 
-// Twin of ZAxis.multifloor_astar_never_emits_diagonals_past_blocked_flanks
-// with NO extra floors: the rule must hold on plain single-floor levels now.
+// The route finder never emits a diagonal hop past a blocked flank, on a
+// plain level of one floor (the rule once held only on levels of floors).
 TEST(SingleFloorPathing, astar_never_emits_diagonals_past_blocked_flanks)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    ASSERT_EQ(1, w.floor_count());
     all_grass(w);
 
     // X-pinch at (10,10): west and north are trees, so the NW diagonal to
@@ -177,12 +176,12 @@ TEST(SingleFloorPathing, astar_never_emits_diagonals_past_blocked_flanks)
         {
             EXPECT_TRUE(w.query_grid_passable(
                 static_cast<float>(cx * GRID_SIZE),
-                static_cast<float>(prev_cy * GRID_SIZE), orc, 0))
+                static_cast<float>(prev_cy * GRID_SIZE), orc))
                 << "diagonal hop (" << prev_cx << "," << prev_cy << ")->("
                 << cx << "," << cy << ") cuts a blocked x-flank corner";
             EXPECT_TRUE(w.query_grid_passable(
                 static_cast<float>(prev_cx * GRID_SIZE),
-                static_cast<float>(cy * GRID_SIZE), orc, 0))
+                static_cast<float>(cy * GRID_SIZE), orc))
                 << "diagonal hop (" << prev_cx << "," << prev_cy << ")->("
                 << cx << "," << cy << ") cuts a blocked y-flank corner";
         }
@@ -202,15 +201,14 @@ TEST(SingleFloorPathing, astar_never_emits_diagonals_past_blocked_flanks)
 // Fix class 2: single-floor follow-path alignment assist.
 // ---------------------------------------------------------------------------
 
-// Twin of ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner with NO
-// extra floors, walled in trees. Pre-fix: walkstep's fixed fallback bounced
+// A misaligned walker aligns into a one-lane corner, walled in trees, on a
+// plain level of one floor (the rule once held only on levels of floors). Pre-fix: walkstep's fixed fallback bounced
 // the misaligned body out of alignment every other tick — a deterministic
 // oscillation that pinned the chaser at the corner forever.
 TEST(SingleFloorPathing, misaligned_walker_aligns_into_a_one_lane_tree_gap)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    ASSERT_EQ(1, w.floor_count());
     all_grass(w);
 
     // A single-file lane along row 10: rows 9 and 11 are solid tree wall,
@@ -260,7 +258,6 @@ TEST(SingleFloorPathing, orc_behind_tree_wall_reaches_foe_across_the_maze)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    ASSERT_EQ(1, w.floor_count());
     all_grass(w);
 
     // Corridor box rows 7..21, cols 3..21 (tree border), with two vertical

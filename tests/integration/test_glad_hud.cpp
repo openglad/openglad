@@ -2019,7 +2019,7 @@ TEST_F(GladHud, way_clear_notice_fires_once_per_level_and_rearms_on_new_level)
 TEST(FloorHudLabel, empty_on_single_floor)
 {
     GameWorld w(0);
-    EXPECT_EQ("", floor_hud_label(w, 0));
+    EXPECT_EQ("", floor_hud_label(w));
 }
 
 TEST(FloorHudLabel, tower_single_story_shows_absolute_floor)
@@ -2027,7 +2027,7 @@ TEST(FloorHudLabel, tower_single_story_shows_absolute_floor)
     GameWorld w(0);
     w.type = SCEN_TYPE_TOWER;
     w.id = 723; // Tower floor 23 (id = kTowerGateLevel + N)
-    EXPECT_EQ("FLR: 23", floor_hud_label(w, 0));
+    EXPECT_EQ("FLR: 23", floor_hud_label(w));
 }
 
 TEST(FloorHudLabel, tower_gate_is_unlabeled)
@@ -2037,7 +2037,7 @@ TEST(FloorHudLabel, tower_gate_is_unlabeled)
     GameWorld w(0);
     w.type = SCEN_TYPE_TOWER;
     w.id = og::kTowerGateLevel;
-    EXPECT_EQ("", floor_hud_label(w, 0));
+    EXPECT_EQ("", floor_hud_label(w));
 }
 
 // ---------------------------------------------------------------------------
@@ -2113,7 +2113,7 @@ TEST_F(GladHud, score_panel_floor_row_absent_single_floor)
 
     HudObListSwap swap;
     GameWorld& world = s->world();
-    ASSERT_EQ("", floor_hud_label(world, 0)) << "fixture must be a lone level";
+    ASSERT_EQ("", floor_hud_label(world)) << "fixture must be a lone level";
 
     auto control = make_player(0);
     ASSERT_TRUE(control != nullptr);
@@ -2175,7 +2175,7 @@ TEST_F(GladHud, team_row_sits_at_the_pane_top)
 
     HudObListSwap swap;
     GameWorld& world = s->world();
-    ASSERT_EQ("", floor_hud_label(world, 0)) << "no FLR row: the box keeps its 16px height";
+    ASSERT_EQ("", floor_hud_label(world)) << "no FLR row: the box keeps its 16px height";
 
     auto control = make_player(0);
     ASSERT_NE(nullptr, control);
@@ -2285,7 +2285,7 @@ TEST_F(GladHud, ffa_band_team_row_counts_the_fighter_band_not_team_zero)
 
     HudObListSwap swap;
     GameWorld& world = s->world();
-    ASSERT_EQ("", floor_hud_label(world, 0)) << "no FLR row: the box keeps its 16px height";
+    ASSERT_EQ("", floor_hud_label(world)) << "no FLR row: the box keeps its 16px height";
 
     constexpr unsigned char kBandTeam =
         static_cast<unsigned char>(kFfaTeamBase + 1);
@@ -3212,7 +3212,7 @@ TEST_F(GladHud, zz_capture_pending_wave_counter_box)
 
     HudObListSwap swap;
     GameWorld& world = s->world();
-    ASSERT_EQ("", floor_hud_label(world, 0)) << "no FLR row in this scene";
+    ASSERT_EQ("", floor_hud_label(world)) << "no FLR row in this scene";
     LevelTickGuard tick_guard(world);
     HudPrefRestore restore(v);
     ViewModeGuard view_mode(v, static_cast<char>(PREF_VIEW_FULL));
@@ -3301,7 +3301,7 @@ TEST_F(GladHud, counter_box_drops_labels_in_the_108px_pane)
 
     HudObListSwap swap;
     GameWorld& world = s->world();
-    ASSERT_EQ("", floor_hud_label(world, 0)) << "no FLR row in this scene";
+    ASSERT_EQ("", floor_hud_label(world)) << "no FLR row in this scene";
     LevelTickGuard tick_guard(world);
     HudPrefRestore restore(v);
     ViewModeGuard view_mode(v, static_cast<char>(PREF_VIEW_3));

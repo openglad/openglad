@@ -270,9 +270,9 @@ TEST_F(KitSeamsSmall, blocks_placement_weapon_stops_teleport_spawn_and_floor_lan
         ASSERT_NE(nullptr, scenery);
         ASSERT_EQ(1u, world.myobmap->walker_to_pos.count(scenery));
 
-        EXPECT_EQ(!solid, og::sim::respawn_spot_clear(world, hopper, kX, kY, 0))
+        EXPECT_EQ(!solid, og::sim::respawn_spot_clear(world, hopper, kX, kY))
             << "respawn / spawn probe";
-        EXPECT_EQ(!solid, world.floor_landing_clear(hopper, kX, kY, 0))
+        EXPECT_EQ(!solid, world.floor_landing_clear(hopper, kX, kY))
             << "floor landing probe";
         EXPECT_EQ(!solid, hopper->teleport_ranged(1))
             << "teleport_ranged: every candidate overlaps the scenery";

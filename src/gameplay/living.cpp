@@ -335,10 +335,10 @@ bool living::act_round()
 	            // plane validity: a no-decor level takes the tree
 	            // test alone, byte-identically, and no MIGRATED decor conceals,
 	            // so stock behavior is unchanged.
-	            || current_game->world->decor_conceals_at(0, xpos() / GRID_SIZE, ypos() / GRID_SIZE)
-	            || current_game->world->decor_conceals_at(0, (xpos() + sizex()) / GRID_SIZE, ypos() / GRID_SIZE)
-	            || current_game->world->decor_conceals_at(0, (xpos() + sizex()) / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE)
-	            || current_game->world->decor_conceals_at(0, xpos() / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE)
+	            || current_game->world->decor_conceals_at(xpos() / GRID_SIZE, ypos() / GRID_SIZE)
+	            || current_game->world->decor_conceals_at((xpos() + sizex()) / GRID_SIZE, ypos() / GRID_SIZE)
+	            || current_game->world->decor_conceals_at((xpos() + sizex()) / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE)
+	            || current_game->world->decor_conceals_at(xpos() / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE)
 	        )
 	   )
 	{

@@ -192,11 +192,11 @@ TEST(SemWorld, a_decor_id_past_the_registry_never_conceals)
     dp.data[4 + 8 * 3] = 255;
     dp.data[5 + 8 * 3] = DECOR_SHRUB;
 
-    EXPECT_FALSE(world.decor_conceals_at(0, 3, 3))
+    EXPECT_FALSE(world.decor_conceals_at(3, 3))
         << "decor id DECOR_MAX: unknown decor never conceals";
-    EXPECT_FALSE(world.decor_conceals_at(0, 4, 3))
+    EXPECT_FALSE(world.decor_conceals_at(4, 3))
         << "decor id 255: unknown decor never conceals";
-    EXPECT_TRUE(world.decor_conceals_at(0, 5, 3))
+    EXPECT_TRUE(world.decor_conceals_at(5, 3))
         << "control: a shrub on the same plane conceals";
 }
 
@@ -788,7 +788,7 @@ TEST(SemWorld, a_dead_walker_never_collides)
     walker* soldier = add_living(tw, FAMILY_SOLDIER, 0, 100, 100);
     walker* orc = add_living(tw, FAMILY_ORC, 1, 100, 100);
     ASSERT_TRUE(soldier && orc);
-    EXPECT_FALSE(world.query_object_passable(100, 100, soldier, 0, true))
+    EXPECT_FALSE(world.query_object_passable(100, 100, soldier, true))
         << "control: a live walker on the orc's spot is blocked";
 
     soldier->set_dead(1);
@@ -957,7 +957,7 @@ struct NearFoeStage
     bool in_first_pile(const walker* w)
     {
         const std::list<walker*>& pile =
-            tw.world().myobmap->obmap_get_list(352, 320, 0);
+            tw.world().myobmap->obmap_get_list(352, 320);
         return std::find(pile.begin(), pile.end(), w) != pile.end();
     }
 };
@@ -1114,14 +1114,14 @@ TEST(SemWorld, a_foe_search_forgets_an_untracked_walker_in_both_obmap_maps)
             std::count(pile.begin(), pile.end(), stray.get())
             + std::count(pile.begin(), pile.end(), ghost.get()));
     EXPECT_EQ(0u, holding) << "no pile holds the stray or the ghost";
-    EXPECT_EQ(nullptr, om.find_list(352, 320, 0)) << "the first cell has no pile";
-    EXPECT_EQ(nullptr, om.find_list(352, 352, 0)) << "the second cell has no pile";
+    EXPECT_EQ(nullptr, om.find_list(352, 320)) << "the first cell has no pile";
+    EXPECT_EQ(nullptr, om.find_list(352, 352)) << "the second cell has no pile";
 
     // The index keeps no pointer to an erased pile: a body filed at the first
     // cell afterwards lands in a live pile that find_list answers.
     walker* fresh = add_living(st.tw, FAMILY_ORC, 1, 352, 320);
     ASSERT_NE(nullptr, fresh);
-    const std::list<walker*>* pile = om.find_list(352, 320, 0);
+    const std::list<walker*>* pile = om.find_list(352, 320);
     ASSERT_NE(nullptr, pile);
     EXPECT_EQ(std::list<walker*>({fresh}), *pile);
     EXPECT_EQ(pile, &om.pos_to_walker.at(first));

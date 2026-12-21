@@ -223,7 +223,7 @@ SpawnRoomReport probe_every_spawn()
                     ++report.probed;
                     const bool ground = og::sim::body_ground_clear(
                         world, Order::Living, s.family, static_cast<short>(s.x),
-                        static_cast<short>(s.y), 0);
+                        static_cast<short>(s.y));
                     const bool is_listed = listed.count({spec.id, i}) != 0;
                     if (!ground && !is_listed)
                         report.unlisted.push_back(describe(spec, i));

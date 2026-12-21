@@ -663,7 +663,7 @@ bool draw_walker(walker& w, viewscreen* view_buf, unsigned char alpha,
 	          // own level. Gated on plane validity, so no-decor levels take the
 	          // legacy TREES check byte-identically; keeps the draw suppression
 	          // in lockstep with the sim's forestwalk hide (living.cpp).
-	          || drawn_walker_level(w).decor_conceals_at(0, draw_x / GRID_SIZE, draw_y / GRID_SIZE))
+	          || drawn_walker_level(w).decor_conceals_at(draw_x / GRID_SIZE, draw_y / GRID_SIZE))
 	         && !w.stats()->query_bit_flags(BIT_FLYING)
 	         && (w.flight_left() < 1) )
     {
@@ -1033,7 +1033,7 @@ bool draw_walker_tile(walker& w, viewscreen* view_buf)
 	          // own level. Gated on plane validity, so no-decor levels take the
 	          // legacy TREES check byte-identically; keeps the draw suppression
 	          // in lockstep with the sim's forestwalk hide (living.cpp).
-	          || drawn_walker_level(w).decor_conceals_at(0, draw_x / GRID_SIZE, draw_y / GRID_SIZE))
+	          || drawn_walker_level(w).decor_conceals_at(draw_x / GRID_SIZE, draw_y / GRID_SIZE))
 	         && !w.stats()->query_bit_flags(BIT_FLYING)
 	         && (w.flight_left() < 1) )
 		og::runtime::current_session->myscreen_->walkputbuffer( xscreen, yscreen, w.sizex(), w.sizey(),

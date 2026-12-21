@@ -906,7 +906,7 @@ TEST(SemRespawn, a_revived_walker_rejoins_the_collision_map_and_an_absent_one_ne
     ASSERT_EQ(320, runner->xpos()) << "revived in place";
     ASSERT_EQ(1u, world.myobmap->walker_to_pos.count(runner))
         << "revived in place: back in the map";
-    EXPECT_FALSE(og::sim::respawn_spot_clear(world, arena.enemy, 320, 320, 0))
+    EXPECT_FALSE(og::sim::respawn_spot_clear(world, arena.enemy, 320, 320))
         << "revived in place: it blocks the spot";
 
     // Already registered: the map's cells for it are left alone (a moved
@@ -989,7 +989,7 @@ TEST(SemRespawn, trees_boulders_and_declared_blockers_take_a_spot_and_dead_or_hi
 
     const auto clear = [&](const walker* at, int dx) {
         return og::sim::respawn_spot_clear(
-            world, probe, static_cast<short>(at->xpos() + dx), at->ypos(), 0);
+            world, probe, static_cast<short>(at->xpos() + dx), at->ypos());
     };
     EXPECT_FALSE(clear(tree, 0)) << "tree overlapping";
     EXPECT_TRUE(clear(tree, tree->sizex())) << "tree: edge-adjacent is clear";

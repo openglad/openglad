@@ -1635,7 +1635,7 @@ bool place_stock_seat_walker(GameWorld& world, walker* w, short team)
             const short x = world.respawn.anchor_x[team][i];
             const short y = world.respawn.anchor_y[team][i];
             if (level == nullptr ||
-                !og::sim::respawn_spot_clear(*level, w, x, y, /*floor=*/0))
+                !og::sim::respawn_spot_clear(*level, w, x, y))
                 continue;
             put(*level, x, y);
             return true;
@@ -1670,7 +1670,7 @@ bool place_stock_seat_walker(GameWorld& world, walker* w, short team)
                 anchor->xpos() + dir[0] * radius * GRID_SIZE);
             const short y = static_cast<short>(
                 anchor->ypos() + dir[1] * radius * GRID_SIZE);
-            if (!og::sim::respawn_spot_clear(level, w, x, y, /*floor=*/0))
+            if (!og::sim::respawn_spot_clear(level, w, x, y))
                 continue;
             put(level, x, y);
             return true;

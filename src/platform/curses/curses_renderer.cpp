@@ -439,7 +439,7 @@ void CursesRenderer::draw_hud(ITerminal& term, const GameWorld& world,
             // relabeling flows automatically (D5). Placed before the CTF
             // group so an 80-column clip() eats Score/Sp first: the floor is
             // navigation-critical.
-            const std::string flr = floor_hud_label(level, 0);
+            const std::string flr = floor_hud_label(level);
             if (!flr.empty())
                 line1 += "  " + flr;
         }

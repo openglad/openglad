@@ -363,7 +363,6 @@ struct Living
     int team;
     int x;
     int y;
-    int floor;
     int level;
     bool channel; // a channelled special burns (KIT_CHANNEL): IMMOLATE's quench is its next cast
     std::uint32_t head; // the top of its owner chain (itself when it has no living owner)
@@ -379,11 +378,10 @@ struct Cast
     int team = 0;
     int x = 0;
     int y = 0;
-    int floor = 0;
     unsigned price = 0;
     SpecialKey key;
     bool crew = false;
-    int nearest_foe = -1; // -1: no foe on the floor at all
+    int nearest_foe = -1; // -1: no foe in the level at all
     int level = -1;       // the caster's level before the tick; -1: not alive then
     bool channel = false; // the caster's channel burned before the tick
     bool raised = false;  // raised or summoned by the crew: its level runs to the crew's
@@ -473,7 +471,6 @@ std::vector<Living> snapshot_livings(GameWorld& world)
             continue;
         out.push_back({w->entity_id(), static_cast<int>(w->team_num()),
                        static_cast<int>(w->xpos()), static_cast<int>(w->ypos()),
-                       static_cast<int>(w->floor()),
                        w->stats() != nullptr ? static_cast<int>(w->stats()->level()) : -1,
                        (w->kit_state() & KIT_CHANNEL) != 0, owner_head(w)});
     }
@@ -546,13 +543,12 @@ int nearest_foe(const Cast& c, const std::vector<Living>& before,
         const Living& l = before[i];
         if (l.id == c.id || l.team == c.team)
             continue;
-        if (l.floor == c.floor)
-            best = nearer(best, distance(l));
+        best = nearer(best, distance(l));
         if (i >= caster_at)
             continue;
         for (const Living& moved : after)
         {
-            if (moved.id == l.id && moved.floor == c.floor)
+            if (moved.id == l.id)
                 best = nearer(best, distance(moved));
         }
     }
@@ -634,9 +630,9 @@ Play play_level(std::uint32_t seed)
             int consumed = 0;
             if (std::sscanf(line.c_str(),
                             "cast id=%u family=%d slot=%d shift=%d team=%d x=%d y=%d "
-                            "floor=%d price=%u",
+                            "price=%u",
                             &c.id, &c.family, &c.slot, &c.shift, &c.team, &c.x, &c.y,
-                            &c.floor, &c.price) == 9)
+                            &c.price) == 8)
             {
                 c.tick = tick;
                 c.key = {family_name(c.family),
@@ -1191,9 +1187,9 @@ TEST(LevelPlayCensus, a_foe_counts_where_its_act_left_it_only_when_it_acts_befor
     Cast c;
     c.id = 2;
     c.team = 1;
-    const Living caster{2, 1, 0, 0, 0, 1, false, 2};
-    const auto foe = [](std::uint32_t id, int x, int floor = 0) {
-        return Living{id, 2, x, 0, floor, 1, false, id};
+    const Living caster{2, 1, 0, 0, 1, false, 2};
+    const auto foe = [](std::uint32_t id, int x) {
+        return Living{id, 2, x, 0, 1, false, id};
     };
 
     EXPECT_EQ(20, nearest_foe(c, {foe(1, 300), caster}, {foe(1, 20), caster}))
@@ -1206,8 +1202,6 @@ TEST(LevelPlayCensus, a_foe_counts_where_its_act_left_it_only_when_it_acts_befor
         << "a foe before the caster: the nearer of its two places";
     EXPECT_EQ(20, nearest_foe(c, {foe(1, 300)}, {foe(1, 20), caster}))
         << "a caster that appears during the tick acts after every walker before it";
-    EXPECT_EQ(300, nearest_foe(c, {foe(1, 300), caster}, {foe(1, 20, 1), caster}))
-        << "a foe whose act took it to another floor counts where it stood";
     EXPECT_EQ(-1, nearest_foe(c, {caster}, {caster})) << "no foe at all";
 }
 

@@ -100,8 +100,6 @@ class walker : public og::sim::SimEntity
 		bool reset(void);
 			short move(short x, short y);
 			void worldmove(float x, float y);
-			// Z-axis / multi-floor (no-ops / cheap on single-floor levels):
-			void change_floor(short /*new_floor*/) {}  // floor shim: delete with its last caller
 			// A level of a mission with a stack link (og::mission, mission_exits.cpp): the exit
 			// tile under the walker's centre queues its move to the level above or below, and
 			// finish_exit_move finishes a stair's or a fall's move once the mission applied it.

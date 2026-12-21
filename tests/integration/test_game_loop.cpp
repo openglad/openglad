@@ -10546,8 +10546,7 @@ TEST(GameLoop, midgame_seat_gating_networked_and_count_limits)
                 seat0_walker->xpos() + dir[0] * radius * GRID_SIZE);
             const short y = static_cast<short>(
                 seat0_walker->ypos() + dir[1] * radius * GRID_SIZE);
-            if (og::sim::respawn_spot_clear(server_world, seat0_walker, x, y,
-                                            /*floor=*/0))
+            if (og::sim::respawn_spot_clear(server_world, seat0_walker, x, y))
             {
                 anchor_x = x;
                 anchor_y = y;
@@ -10694,7 +10693,7 @@ TEST(GameLoop, midgame_add_player_refused_when_every_ring_tile_is_blocked)
             {
                 const short x = static_cast<short>(cx + dir[0] * radius * GRID_SIZE);
                 const short y = static_cast<short>(cy + dir[1] * radius * GRID_SIZE);
-                if (og::sim::respawn_spot_clear(server_world, anchor, x, y, /*floor=*/0))
+                if (og::sim::respawn_spot_clear(server_world, anchor, x, y))
                     return false;
             }
         }
@@ -11085,7 +11084,7 @@ TEST(GameLoop, a_local_mission_follows_its_hero_to_another_level_and_seats_joine
     // there: the next joiner stands exactly on it, in that level.
     const short anchor_x = static_cast<short>(hero->xpos() + 6 * GRID_SIZE);
     const short anchor_y = static_cast<short>(hero->ypos() + 6 * GRID_SIZE);
-    ASSERT_TRUE(og::sim::respawn_spot_clear(server_level, hero, anchor_x, anchor_y, 0));
+    ASSERT_TRUE(og::sim::respawn_spot_clear(server_level, hero, anchor_x, anchor_y));
     server_world.respawn.anchor_count[lead_team] = 1;
     server_world.respawn.anchor_x[lead_team][0] = anchor_x;
     server_world.respawn.anchor_y[lead_team][0] = anchor_y;

@@ -1389,7 +1389,7 @@ TEST_F(SemAi5, a_wall_or_an_ally_on_the_pad_is_stepped_at_not_swung_at)
         ASSERT_EQ(wall_tx * GRID_SIZE, ox + orc->sizex()) << "the staging: no pixel of room before the wall";
         ASSERT_FALSE(world().query_grid_passable(static_cast<float>(ox + 1), static_cast<float>(oy), orc))
             << "the staging: the one-unit step meets the wall";
-        ASSERT_TRUE(world().query_passable(static_cast<float>(ox), static_cast<float>(oy - step), orc, 0, true))
+        ASSERT_TRUE(world().query_passable(static_cast<float>(ox), static_cast<float>(oy - step), orc, true))
             << "the staging: the sidestep's spot, one stepsize UP, is open";
         hold_attack(orc);
         const std::uint32_t waver = waver_bound_of(orc);

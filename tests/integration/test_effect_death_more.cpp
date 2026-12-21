@@ -164,8 +164,6 @@ TEST(EffectDeathMore, effect_death_bomb_spawns_explosion_with_owner_and_damage)
     EXPECT_EQ(ANI_EXPLODE, static_cast<int>(blast->ani_type()))
         << "the blast plays the explode animation";
     EXPECT_EQ(3, blast->stats()->level()) << "the blast inherits the owner's level";
-    EXPECT_EQ(bomb->floor(), blast->floor())
-        << "the blast detonates on the bomb's floor";
     // center_on lands the blast so the two boxes share a centre (integer
     // halves, so the squared centre distance can be 1 or 2 on odd sizes).
     EXPECT_EQ(bomb->xpos() + bomb->sizex() / 2 - blast->sizex() / 2,

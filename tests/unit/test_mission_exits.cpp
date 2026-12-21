@@ -459,8 +459,8 @@ TEST_F(MissionExits, a_fall_onto_a_wall_lands_on_the_nearest_clear_cell_ring_by_
     EXPECT_EQ(&lower, where(b));
     EXPECT_TRUE(on_cell(b, 18, 18)) << "ring 2, first in row order";
     MissionLevelScope in_lower(lower);
-    EXPECT_TRUE(lower.query_grid_passable(a->xpos(), a->ypos(), a, 0));
-    EXPECT_TRUE(lower.query_grid_passable(b->xpos(), b->ypos(), b, 0));
+    EXPECT_TRUE(lower.query_grid_passable(a->xpos(), a->ypos(), a));
+    EXPECT_TRUE(lower.query_grid_passable(b->xpos(), b->ypos(), b));
 }
 
 TEST_F(MissionExits, a_fall_with_nothing_clear_below_hovers_and_tries_again_after_six_ticks)

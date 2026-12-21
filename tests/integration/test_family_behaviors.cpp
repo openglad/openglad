@@ -448,9 +448,6 @@ TEST(FamilyBehaviors, on_death_slime_splits_into_one_next_size_down)
         ASSERT_EQ(static_cast<int>(parent->team_num()),
                   static_cast<int>(child->team_num()))
             << tc.name << ": offspring inherits the parent's team";
-        ASSERT_EQ(static_cast<int>(parent->floor()),
-                  static_cast<int>(child->floor()))
-            << tc.name << ": offspring stays on the parent's floor";
         ASSERT_EQ(3, static_cast<int>(child->stats()->level()))
             << tc.name << ": offspring inherits the parent's level";
         ASSERT_NEAR(parent->stats()->max_hitpoints(),
