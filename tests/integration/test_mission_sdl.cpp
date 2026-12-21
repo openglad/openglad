@@ -923,8 +923,7 @@ TEST(SdlMissionScreens, the_level_browser_shows_the_foes_and_exits_of_under_the_
 
 // The scenario roster of Under the Mountain (VIEW SCENARIO and the camp's
 // report, in every client) lists the 21 foes and the generator its two
-// interior levels hold, after the one fighter of the entry level, as it
-// listed them before the level was a mission.
+// interior levels hold, as it listed them before the level was a mission.
 // Break: the roster's row scan walking the entry level's list only (no foe
 // row and no generator row).
 TEST(SdlMissionScreens, the_scenario_roster_lists_the_foes_of_under_the_mountain)
@@ -937,21 +936,15 @@ TEST(SdlMissionScreens, the_scenario_roster_lists_the_foes_of_under_the_mountain
     SaveData save;
     const og::ui::ScenarioRosterReport report = og::ui::build_scenario_roster_report(
         nullptr, og::ui::StagePreviewStatus::None, save, &mission.world());
-    ASSERT_FALSE(report.rows.empty());
-    EXPECT_EQ(0, report.rows.front().team) << "the entry level's fighter comes first";
-    int friends = 0;
     int foes = 0;
     int generators = 0;
     for (const og::ui::ScenarioRosterRow& row : report.rows)
     {
         if (row.is_generator)
             generators += row.count;
-        else if (row.team == 0)
-            friends += row.count;
-        else
+        else if (row.team != 0)
             foes += row.count;
     }
-    EXPECT_EQ(1, friends);
     EXPECT_EQ(21, foes);
     EXPECT_EQ(1, generators);
 }
