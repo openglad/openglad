@@ -317,9 +317,11 @@ bool warded(const walker* w)
 // A druid rings a cleric, who spins his MYSTIC MACE; the cleric takes a
 // stair. The ring (a weapon) and the mace (an effect) are carried in the
 // same move, into the same lists of the level above, his again, with their
-// hit points and time. There they still guard him: the ring stands on him
-// and bars a foe (it lets him pass), and the mace strikes a foe beside him,
-// paying for it out of its own hit points. Nothing of them is left below.
+// hit points and time; the collision maps hold each where it now is. There
+// they still guard him: the mace strikes the foe standing just above the
+// stair, paying for it out of its own hit points, and the ring stands on
+// him and bars a foe from the ground beside him that is his alone (it lets
+// him pass). Nothing of them is left below.
 // Break: effect_common.goes_along answering false (both stay below).
 TEST_F(MissionBelongings, a_druids_ring_and_a_magic_shield_go_up_a_stair_with_their_wearer_and_still_protect_there)
 {
@@ -344,7 +346,7 @@ TEST_F(MissionBelongings, a_druids_ring_and_a_magic_shield_go_up_a_stair_with_th
     const std::uint32_t ring_id = ring->entity_id();
     const std::uint32_t mace_id = mace->entity_id();
     const float ring_hp = ring->stats()->hitpoints();
-    walker* beside = body(upper, FAMILY_SOLDIER, 1, 30, 2, 4);
+    walker* beside = body(upper, FAMILY_SOLDIER, 1, 8, 7, 4);  // where the mace swings
     beside->stats()->set_max_hitpoints(1000.0f);
     beside->stats()->set_hitpoints(1000.0f);
     walker* barred = body(upper, FAMILY_SOLDIER, 1, 30, 30, 4);
@@ -371,24 +373,20 @@ TEST_F(MissionBelongings, a_druids_ring_and_a_magic_shield_go_up_a_stair_with_th
     EXPECT_TRUE(live_in(root(), Order::Weapon, FAMILY_CIRCLE_PROTECTION).empty());
     EXPECT_TRUE(live_in(root(), Order::FX, FAMILY_MAGIC_SHIELD).empty());
 
-    tick();
-    EXPECT_EQ(cleric->xpos() + cleric->sizex() / 2, ring->xpos() + ring->sizex() / 2)
-        << "the ring stands on him";
-    EXPECT_EQ(cleric->ypos() + cleric->sizey() / 2, ring->ypos() + ring->sizey() / 2);
-    const float rx = static_cast<float>(ring->xpos());
-    const float ry = static_cast<float>(ring->ypos());
-    EXPECT_FALSE(upper.query_object_passable(rx, ry, barred, true)) << "it bars a foe";
-    EXPECT_TRUE(upper.query_object_passable(rx, ry, cleric, true)) << "never him";
-
-    {
-        MissionLevelScope in_upper(upper);
-        beside->setxy(cleric->xpos(), static_cast<short>(cleric->ypos() - 20));
-    }
-
     const float mace_hp = mace->stats()->hitpoints();
     ASSERT_TRUE(tick_until([&] { return beside->stats()->hitpoints() < 1000.0f; }, 16))
         << "the mace strikes a foe beside him";
     EXPECT_LT(mace->stats()->hitpoints(), mace_hp) << "and pays for it";
+
+    EXPECT_EQ(cleric->xpos() + cleric->sizex() / 2, ring->xpos() + ring->sizex() / 2)
+        << "the ring stands on him";
+    EXPECT_EQ(cleric->ypos() + cleric->sizey() / 2, ring->ypos() + ring->sizey() / 2);
+    // The ground just right of him, inside the ring and clear of his body.
+    const short bx = static_cast<short>(cleric->xpos() + cleric->sizex());
+    const short by = cleric->ypos();
+    ASSERT_GT(ring->xpos() + ring->sizex(), bx) << "the ring reaches past him";
+    EXPECT_FALSE(upper.query_object_passable(bx, by, barred, true)) << "it bars a foe";
+    EXPECT_TRUE(upper.query_object_passable(bx, by, cleric, true)) << "never him";
 }
 
 // An elemental lights IMMOLATE and takes a stair: the fire goes with it. A
@@ -834,16 +832,23 @@ TEST_F(MissionBelongings, a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_whi
     EXPECT_LT(far_foe->stats()->hitpoints(), 1000.0f) << "his reach";
 }
 
-// The same bomb when the thief died below (he stepped into a pit) before it
-// blew: today's rule, the bomb's own reach (19 px).
+// The same bomb when the thief died below before it blew: today's rule, the
+// bomb's own reach (19 px). He drops it standing over a shaft and falls two
+// levels; the second costs him his last hit points, at the end of a tick,
+// so his body is still on the books of the level he died in when the bomb,
+// its fuse cut, blows on the next tick in the level that runs first.
 // Break: owner_left_elsewhere answering a dead owner.
 TEST_F(MissionBelongings, a_thiefs_bomb_left_behind_blows_with_its_own_reach_when_he_is_dead)
 {
-    GameWorld& lower = add_level(2);
-    stack(root(), lower);
+    GameWorld& middle = add_level(2);
+    GameWorld& bottom = add_level(3);
+    stack(root(), middle);
+    stack(middle, bottom);
     hold_open();
-    paint(lower, 9, 8, PIX_AIR);
+    paint(root(), 8, 8, PIX_AIR);
+    paint(middle, 8, 8, PIX_AIR);
     walker* thief = hero(root(), FAMILY_THIEF, 8, 8, 10, 400.0f);
+    thief->stats()->set_hitpoints(3.0f);
     walker* near_foe = body(root(), FAMILY_SOLDIER, 1, 8, 8, 1);
     walker* far_foe = body(root(), FAMILY_SOLDIER, 1, 8, 8, 1);
     near_foe->setxy(static_cast<short>(thief->xpos() + 9), static_cast<short>(thief->ypos() - 5));
@@ -855,25 +860,18 @@ TEST_F(MissionBelongings, a_thiefs_bomb_left_behind_blows_with_its_own_reach_whe
     }
     const Cast dropped = cast(thief, 1, false);
     ASSERT_TRUE(dropped.ok) << dropped.reason;
-    paint(root(), 8, 8, PIX_ZSTAIR_DOWN);
-    tick();
-    ASSERT_EQ(&lower, where(thief));
-    tick(8);  // his stair's cooldown runs out
-    {
-        MissionLevelScope in_lower(lower);
-        thief->setxy(px(9), px(8));
-    }
-    ASSERT_TRUE(tick_until([&] { return thief->dead(); }, 20)) << "he falls into the pit";
-    ASSERT_EQ(1u, live_in(root(), Order::FX, FAMILY_BOMB).size()) << "before the bomb blows";
+    ASSERT_EQ(1u, live_in(root(), Order::FX, FAMILY_BOMB).size());
+    walker* bomb = live_in(root(), Order::FX, FAMILY_BOMB).front();
 
-    walker* blast = nullptr;
-    ASSERT_TRUE(tick_until(
-        [&] {
-            const std::vector<walker*> b = live_in(root(), Order::FX, FAMILY_EXPLOSION);
-            blast = b.empty() ? nullptr : b.front();
-            return blast != nullptr;
-        },
-        80));
+    ASSERT_TRUE(tick_until([&] { return thief->dead(); }, 12)) << "the second level of the fall kills him";
+    ASSERT_EQ(&bottom, where(thief));
+    ASSERT_FALSE(bomb->dead()) << "before the bomb blows";
+    bomb->set_ani_type(ANI_WALK);  // the fuse runs out on the next tick
+
+    tick();
+    const std::vector<walker*> blasts = live_in(root(), Order::FX, FAMILY_EXPLOSION);
+    ASSERT_EQ(1u, blasts.size()) << "the bomb blows";
+    walker* blast = blasts.front();
     EXPECT_EQ(1, blast->stats()->level()) << "the bomb's own level";
     EXPECT_LE(blast->distance_to_ob(near_foe), 19);
     EXPECT_GT(blast->distance_to_ob(far_foe), 19);
