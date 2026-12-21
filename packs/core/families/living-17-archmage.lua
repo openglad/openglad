@@ -474,11 +474,11 @@ local function teleport(self)
   -- plumbing: oblist scan for this caster's live marker; rule row below
   for i = 1, #obs do
     local ob = obs[i]
-    -- rule: An archmage has at most one marker: placing a new one retires its own previous live
-    --   marker (and only its own), costing 8 extra busy ticks.
+    -- rule: An archmage has at most one marker in each level: placing one retires its own live
+    --   marker in its level (only its own; one in another level stays), costing 8 extra busy ticks.
     -- tests: PackLuaArchmage.a_second_teleport_marker_retires_the_first
     -- tests: WalkerSpecials.archmage_marker_needs_75_int_then_chain_and_summon_are_one_each
-    -- tests: SemArchmage.a_new_marker_retires_only_its_own_casters_old_marker
+    -- tests: SemArchmage.a_new_marker_retires_only_its_own_casters_old_marker, MissionExits.a_seated_archmage_keeps_one_marker_in_each_level
     if ob
         and ob:order() == C.ORDER_FX
         and ob:family() == FX_MARKER

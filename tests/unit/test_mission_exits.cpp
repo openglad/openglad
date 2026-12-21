@@ -24,10 +24,14 @@
 #include <openglad/core/pixdefs.h>
 #include <openglad/core/sound_ids.h>
 #include <openglad/gameplay/event.h>
+#include <openglad/gameplay/game_server.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/input_action.h>
+#include <openglad/gameplay/input_state.h>
 #include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/net_transport_inprocess.h>
 #include <openglad/gameplay/pathfinding_grid.h>
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/statistics.h>
@@ -182,6 +186,11 @@ protected:
         return std::any_of(level.oblist.begin(), level.oblist.end(), heart) ||
                std::any_of(level.fxlist.begin(), level.fxlist.end(), heart);
     }
+
+    // A seat's caster of `family` lays a teleport marker in each level of a
+    // stack of two and lays one again on its first tick back in the first
+    // (defined with the tests that use it).
+    void lay_markers_by_seat_up_and_back(int family);
 };
 
 // --- Stairs ------------------------------------------------------------------------
@@ -1130,15 +1139,15 @@ std::vector<walker*> markers_of(const GameWorld& level, const walker* mage)
 // and blinks inside that level; the marker below keeps its uses. Laying a
 // marker there lays a second one, and the first, in another level, is not
 // the mage's to take away. Back down the stair, the first marker takes its
-// owner up again on the next tick, and a teleport lands the mage on it.
+// owner up again in the move, and a teleport lands the mage on it.
 // Each teleport runs as the game runs it: an unshifted TELEPORT starts the
 // fade-out, and the teleport itself is made when the fade-out ends, in the
 // mage's own turn of the mission's tick, which runs it in the mage's level.
 // Break: walker::teleport looking for the caster's marker in the entry
 // level's list by its remembered owner too (in the level above the mage is
 // set on the spot of the marker below, which spends a use).
-// Break: follow_memory not taking a remembered owner up again (back in the
-// entry level the marker has no owner and the teleport blinks instead).
+// Break: Mission::move not taking up the walkers that remember the mover
+// (back in the entry level the marker has no owner yet when the mage lands).
 TEST_F(MissionExits, a_marker_left_in_another_level_stays_there_and_a_fresh_one_is_laid)
 {
     GameWorld& upper = add_level(2);
@@ -1221,9 +1230,7 @@ TEST_F(MissionExits, a_marker_left_in_another_level_stays_there_and_a_fresh_one_
     put(mage, 8, 8);
     tick_until_in(mage, root(), 8);
     ASSERT_EQ(&root(), where(mage)) << "the stair took the mage down";
-    EXPECT_EQ(nullptr, first->owner()) << "taken up on the next tick, not in the move";
-    tick();
-    EXPECT_EQ(mage, first->owner()) << "the first marker takes its owner up again";
+    EXPECT_EQ(mage, first->owner()) << "the first marker takes its owner up again in the move";
     EXPECT_EQ(0u, first->remembered_owner_id());
 
     ASSERT_TRUE(teleport_in_the_tick()) << "the fade-out ended and the teleport was made";
@@ -1233,6 +1240,118 @@ TEST_F(MissionExits, a_marker_left_in_another_level_stays_there_and_a_fresh_one_
     EXPECT_EQ(2, first->lifetime()) << "the trip spends one use";
     EXPECT_EQ(0, second->dead()) << "the marker above stays where it was laid";
     EXPECT_EQ(&upper, where(second));
+}
+
+// A seat drives a caster (a bot of the family: no intelligence to ask). It
+// lays a marker in the entry level, climbs the stair and lays one in the
+// level above: one marker in each level, the first untouched. It comes back
+// down and, on its first tick back, the seat lays a marker again. A seat's
+// input runs before any turn of the tick; the marker left in the entry level
+// took its owner up in the move, so the new marker retires it and the caster
+// keeps one marker in each level, never two in one.
+void MissionExits::lay_markers_by_seat_up_and_back(int family)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+    paint(upper, 8, 8, PIX_ZSTAIR_DOWN);
+    walker* caster = spawn(root(), 0, 24, 24, Order::Living, family);
+    caster->stats()->set_level(8);
+    caster->stats()->set_max_magicpoints(1000.0f);
+    caster->stats()->set_magicpoints(1000.0f);
+    caster->set_current_special(1);
+
+    auto server_transport = og::sim::InProcessTransport::create_server();
+    server_transport->accept_connections();
+    auto client = server_transport->create_client_transport();
+    const og::sim::PeerId peer = client->local_peer_id();
+    og::sim::GameServer server(root(), tw.events, *server_transport);
+    server.connect_client(peer);
+    server.bind_player(peer, 0u, 0, caster);
+    ASSERT_EQ(caster, server.player_control(0));
+
+    // One server step: the seat's input, then the mission's tick. With `lay`
+    // the seat presses Special with Shift held: TELEPORT MARKER.
+    const auto step = [&](bool lay) {
+        InputState input;
+        input.clear();
+        input.players[0].pressed[static_cast<int>(InputAction::Special)] = lay;
+        input.players[0].held[static_cast<int>(InputAction::Special)] = lay;
+        input.players[0].held[static_cast<int>(InputAction::Shift)] = lay;
+        client->send_input(peer, std::make_shared<InputState>(input), root().tick_count_ + 1u);
+        server.step();
+    };
+    // A press of TELEPORT MARKER by a caster whose busy has run out, then a
+    // release.
+    const auto lay = [&]() {
+        caster->set_busy(0.0f);
+        step(true);
+        step(false);
+    };
+    // Steps until the caster stands in `level`, at most `limit` steps.
+    const auto step_until_in = [&](const GameWorld& level, int limit) {
+        for (int i = 0; i < limit && where(caster) != &level; ++i)
+            step(false);
+    };
+    // The ids of the live markers in `level`, whoever owns them.
+    const auto marker_ids = [](const GameWorld& level) {
+        std::vector<std::uint32_t> ids;
+        for (const walker* m : markers_of(level, nullptr))
+            ids.push_back(m->entity_id());
+        return ids;
+    };
+
+    lay();
+    const std::vector<walker*> laid = markers_of(root(), caster);
+    ASSERT_EQ(1u, laid.size()) << "the seat lays a marker in the entry level";
+    walker* const first = laid.front();
+    const std::uint32_t first_id = first->entity_id();
+
+    put(caster, 8, 8);
+    step_until_in(upper, 8);
+    ASSERT_EQ(&upper, where(caster)) << "the stair took the caster up";
+    lay();
+    const std::vector<walker*> above = markers_of(upper, caster);
+    ASSERT_EQ(1u, above.size()) << "the seat lays a marker in the level above";
+    const std::uint32_t second_id = above.front()->entity_id();
+    EXPECT_EQ(0, first->dead()) << "the marker in the entry level is not taken away";
+    EXPECT_EQ(std::vector<std::uint32_t>{first_id}, marker_ids(root()))
+        << "one marker in each level";
+
+    put(caster, 10, 8); // off the stair it arrived on, which rearms it
+    for (int i = 0; i < 8; ++i)
+        step(false);
+    put(caster, 8, 8);
+    step_until_in(root(), 8);
+    ASSERT_EQ(&root(), where(caster)) << "the stair took the caster down";
+    EXPECT_EQ(caster, first->owner()) << "the marker it left there took its owner up in the move";
+
+    // The first tick back: the seat's press runs before any turn of the tick.
+    caster->set_busy(0.0f);
+    step(true);
+    const std::vector<walker*> back = markers_of(root(), nullptr);
+    ASSERT_EQ(1u, back.size()) << "one live marker in the entry level, not two";
+    EXPECT_NE(first_id, back.front()->entity_id()) << "a new one: the one left there is retired";
+    EXPECT_EQ(caster, back.front()->owner());
+    EXPECT_EQ(std::vector<std::uint32_t>{second_id}, marker_ids(upper))
+        << "the marker in the level above stays";
+}
+
+// Break: Mission::move not taking up the walkers that remember the mover (the
+// marker left in the entry level has no owner when the seat's press runs, so
+// a second marker is laid beside it and the mage owns two there).
+TEST_F(MissionExits, a_seated_mage_back_in_a_level_lays_one_marker_there_on_its_first_tick)
+{
+    lay_markers_by_seat_up_and_back(FAMILY_MAGE);
+}
+
+// The archmage's marker scan is the mage's: its own level, its own markers.
+// Break: Mission::move not taking up the walkers that remember the mover (the
+// archmage owns two live markers in the entry level).
+TEST_F(MissionExits, a_seated_archmage_keeps_one_marker_in_each_level)
+{
+    lay_markers_by_seat_up_and_back(FAMILY_ARCHMAGE);
 }
 
 }  // namespace

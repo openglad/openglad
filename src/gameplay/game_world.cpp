@@ -2913,9 +2913,9 @@ bool GameWorld::run_level_turn(bool fold_census)
                     // tests: SemBotBreak.an_enemy_that_appears_takes_every_door_holder_off_its_door, parity:orc_bot_room_opens_scen99, parity:orc_bot_room_opens_fixes_scen99
                     if (ob->stats() != nullptr)
                         (void)ob->stats()->keeps_door(*ob);
-                    // A follower or a summoned creature left behind takes up the leader or
-                    // the owner it remembers once they stand in the same level, before the
-                    // hand-out (og::mission::follow_memory).
+                    // A follower or a summoned creature forgets a leader or an owner it remembers
+                    // once that one is dead or gone (the move that brings them into one level
+                    // takes it up), before the hand-out (og::mission::follow_memory).
                     og::mission::follow_memory(*this, *ob);
                     // Testing .. trying to FORCE foes :)
                     // rule: After acting, every live walker in the object list (any order, any

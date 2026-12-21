@@ -265,12 +265,12 @@ local function teleport(self)
   -- rule: A mage keeps at most one marker in each level: placing a new one first kills its own
   --   live marker in its level (another mage's marker, a dead one, a non-marker FX or its marker
   --   in another level of the mission is untouched) and adds 8 busy for the removal.
-  -- tests: WalkerSpecials.mage_marker_recast_replaces_the_owned_marker
+  -- tests: WalkerSpecials.mage_marker_recast_replaces_the_owned_marker, MissionExits.a_seated_mage_back_in_a_level_lays_one_marker_there_on_its_first_tick
   -- tests: SemMage.laying_a_first_marker_leaves_every_other_mark_alone, MissionExits.a_marker_left_in_another_level_stays_there_and_a_fresh_one_is_laid
   for i = 1, #obs do
     local ob = obs[i]
     -- rule: A mage keeps at most one marker in each level.
-    -- tests: WalkerSpecials.mage_marker_recast_replaces_the_owned_marker
+    -- tests: WalkerSpecials.mage_marker_recast_replaces_the_owned_marker, MissionExits.a_seated_mage_back_in_a_level_lays_one_marker_there_on_its_first_tick
     -- tests: SemMage.laying_a_first_marker_leaves_every_other_mark_alone, MissionExits.a_marker_left_in_another_level_stays_there_and_a_fresh_one_is_laid
     if ob
         and ob:order() == C.ORDER_FX

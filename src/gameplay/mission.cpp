@@ -129,6 +129,32 @@ walker* hidden_rider(GameWorld& level, const walker& host)
     return rider;
 }
 
+// The walkers a move brings into one level take each other up again at once
+// (follow_memory): the mover takes up a leader or an owner it remembers in the
+// level it arrives in, and every walker of that level's object list that
+// remembers the mover as its leader or its owner takes the mover up. The move
+// runs at the end of a tick, so no seat's input and no turn of the next tick
+// sees the two in one level and unlinked: a caster back in the level of its
+// marker owns it again before it can lay another.
+void take_up_on_arrival(GameWorld& level, walker& mover)
+{
+    follow_memory(level, mover);
+    // plumbing: every walker of the level's object list is asked
+    for (const auto& uptr : level.oblist)
+    {
+        // rule: A move takes up at once what it brings into one level: the mover a leader or an
+        //   owner it remembers there, and every walker of the arrival level's object list that
+        //   remembers the mover as its leader or its owner (follow_memory, in the move rather than
+        //   in that walker's next turn).
+        // tests: MissionRoutes.a_leader_back_in_its_followers_level_is_taken_up_by_them_in_the_move
+        // tests: MissionExits.a_seated_mage_back_in_a_level_lays_one_marker_there_on_its_first_tick
+        // tests: MissionExits.a_seated_archmage_keeps_one_marker_in_each_level
+        if (uptr->remembered_leader_id() == mover.entity_id() ||
+            uptr->remembered_owner_id() == mover.entity_id())
+            follow_memory(level, *uptr);
+    }
+}
+
 // The level's collision map learns a walker that arrives at (x, y), unless it
 // is ignored, dormant or hidden.
 void place(GameWorld& level, walker& w, std::int16_t x, std::int16_t y)
@@ -458,7 +484,9 @@ void Mission::move(GameWorld& source, GameWorld& target, walker& mover, std::int
         carry(source, target, *rider);
         MissionLevelScope in_target(target);
         rider->center_on(&mover);
+        take_up_on_arrival(target, *rider);
     }
+    take_up_on_arrival(target, mover);
 }
 
 void Mission::seed_streams()

@@ -292,7 +292,8 @@ void follow_memory(GameWorld& level, walker& w)
 {
     // rule: A walker that remembers a leader takes it up again (set_leader) once they stand in the
     //   same level, and forgets it when it is dead or gone from the mission; the same for a
-    //   remembered owner (set_owner). Asked of every walker the hand-out reaches, before it.
+    //   remembered owner (set_owner). Asked in the move that brings the two into one level, and of
+    //   every walker the hand-out reaches, before it.
     // tests: MissionRoutes.a_follower_left_behind_walks_after_its_leader_and_takes_it_up_again
     // tests: MissionRoutes.the_memory_is_dropped_when_the_leader_dies_or_leaves_the_mission
     if (w.remembered_leader_id() != 0)
