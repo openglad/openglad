@@ -882,7 +882,7 @@ TEST_F(SemLineCheck, a_no_collide_shot_that_is_not_immortal_is_spent_by_its_firs
             const float step = arrow->stepsize();
             ASSERT_TRUE(world().query_grid_passable(static_cast<float>(kX) + step, kY, arrow))
                 << "the staging: no wall under the next step's box";
-            ASSERT_TRUE(world().query_object_passable(static_cast<float>(kX) + step, kY, arrow, arrow->floor(), true))
+            ASSERT_TRUE(world().query_object_passable(static_cast<float>(kX) + step, kY, arrow, 0, true))
                 << "the staging: no body under the next step's box";
             arrow->stats()->set_bit_flags(BIT_NO_COLLIDE, no_collide ? 1 : 0);
             ASSERT_EQ(no_collide, arrow->stats()->query_bit_flags(BIT_NO_COLLIDE) != 0) << "the staging: the flag";
@@ -968,16 +968,16 @@ TEST_F(SemLineCheck, a_fresh_shot_moves_one_step_fewer_than_its_line_of_sight)
 // test counts what it compared and requires both outcomes (the sideways
 // offsets give the misses). One world per shooter and facing serves every gap.
 //
-// The staging is open grass on one floor, and nothing else: no tree or shrub
-// (a shot loses range there and the check does not count it), no arrow slit
-// (the check takes a slit as open and the shot gambles), no air cell (a rock
-// or a knife would drop a floor), and a soldier shooter is handed its knives
-// before each throw (its family can refuse a throw with none left, which the
-// check does not ask). The waver is pinned to the draw that gives 0, for the
-// check and for the shot. A tower's own blow does nothing (its melee damage
-// is 0), so every shooter is given a blow of at least 10, or a body struck on
-// the pad would not show in its hit points; the check never reads it. The
-// soldier target wears no armour, so every strike shows.
+// The staging is open grass, and nothing else: no tree or shrub (a shot
+// loses range there and the check does not count it), no arrow slit (the
+// check takes a slit as open and the shot gambles), and a soldier shooter is
+// handed its knives before each throw (its family can refuse a throw with
+// none left, which the check does not ask). The waver is pinned to the draw
+// that gives 0, for the check and for the shot. A tower's own blow does
+// nothing (its melee damage is 0), so every shooter is given a blow of at
+// least 10, or a body struck on the pad would not show in its hit points; the
+// check never reads it. The soldier target wears no armour, so every strike
+// shows.
 //
 // What this test cannot tell: a check whose test weapon moves by whole pixels
 // (setxy(xpos() + lastx(), ...), #82's form) answers like the shot's own

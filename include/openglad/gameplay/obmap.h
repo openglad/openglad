@@ -58,10 +58,8 @@ class obmap
 		};
 		short query_list(walker  *ob, short x, short y, bool quiet = false, bool weapons_block = false,
 		                 const DoorsOnly* doors_only = nullptr);
-		// The floor a body of floor `floor` is filed under: 0 to 120, a floor outside filed as floor
-		// 0 or floor 120. The one rule for a walker's own registration, a pile lookup by floor, the
-		// doors-only question and og::reach's maps, which close a door's cells on this floor.
-		static int filed_floor(int floor);
+		// The floor a body is filed under: 0, a level being one floor.
+		static int filed_floor(int floor);  // floor shim: delete with its last caller
 		// How many times a door's body was filed in, moved in or taken out of this map (and once
 		// more when an external clear dropped the doors it filed): og::reach's maps compare it at
 		// every question, so a map built before such a change is not read after it.
@@ -79,19 +77,21 @@ class obmap
 		short remove(walker  *ob);  // This goes in walker's destructor
 		short add(walker  *ob, short x, short y);  // This goes in walker's constructor
 		short move(walker  *ob, short x, short y);  // This goes in walker's setxy
+		// The floor argument is not read (floor shim: delete with its last caller).
 		std::list<walker*>& obmap_get_list(short x, short y, int floor = 0); //Returns the list at x,y for fnf
-		// The pile at (x, y) on `floor`, or nullptr when no walker is filed
+		// The pile at (x, y), or nullptr when no walker is filed
 		// there: a read that makes no node (#417). Since #427 every game read
 		// goes through it, GameWorld::find_near_foe's included; obmap_get_list,
 		// which makes the node it answers, stays for the tests that read piles.
+		// The floor argument is not read (floor shim: delete with its last caller).
 		const std::list<walker*>* find_list(short x, short y, int floor = 0);
-		// #427: forget every walker in the pile at (x, y) on `floor` that
+		// #427: forget every walker in the pile at (x, y) that
 		// `world` no longer holds: out of every pile walker_to_pos files it
 		// under and out of walker_to_pos (remove()), or, when
 		// walker_to_pos does not know it, out of this pile alone; the pile,
 		// left empty, goes with its index entry. A forgotten pointer is never
 		// dereferenced (it may be freed).
-		void forget_untracked(short x, short y, int floor, const GameWorld& world);
+		void forget_untracked(short x, short y, const GameWorld& world);
 		short obmapres;
 		size_t size() const;
 

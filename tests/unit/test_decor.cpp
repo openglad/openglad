@@ -32,7 +32,7 @@
 
 namespace {
 
-// Fill the whole floor-0 grid with one tile byte.
+// Fill the whole grid with one tile byte.
 void fill_grid(GameWorld& w, unsigned char tile)
 {
     const std::size_t n =
@@ -40,12 +40,12 @@ void fill_grid(GameWorld& w, unsigned char tile)
     std::fill(w.grid.data.get(), w.grid.data.get() + n, tile);
 }
 
-// Allocate (zero-filled) the decor plane for `floor`, sized to that floor's
-// grid — the same lazy-allocation shape the editor brush uses.
-PixieData& alloc_decor(GameWorld& w, int floor)
+// Allocate (zero-filled) the decor plane, sized to the grid — the same
+// lazy-allocation shape the editor brush uses.
+PixieData& alloc_decor(GameWorld& w)
 {
-    const PixieData& fg = w.grid_for_floor(floor);
-    PixieData& dp = w.decor_for_floor(floor);
+    const PixieData& fg = w.grid;
+    PixieData& dp = w.decor;
     dp.frames = 1;
     dp.w = fg.w;
     dp.h = fg.h;
@@ -184,7 +184,7 @@ TEST(Decor, composition_reproduces_legacy_combined_tiles_for_all_archetypes)
         TestGameWorld composed_tw(2);
         GameWorld& composed_w = composed_tw.world();
         fill_grid(composed_w, row.base);
-        fill_decor(alloc_decor(composed_w, 0), row.decor);
+        fill_decor(alloc_decor(composed_w), row.decor);
         PassProbes composed_probes = make_probes(composed_w);
 
         const std::pair<walker*, walker*> pairs[] = {
@@ -222,7 +222,7 @@ TEST(Decor, blocks_ground_lets_weapons_and_flyers_pass)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    fill_decor(alloc_decor(w, 0), DECOR_TORCH1); // over default grass
+    fill_decor(alloc_decor(w), DECOR_TORCH1); // over default grass
 
     walker* grounder = w.add_ob(Order::Living, FAMILY_SOLDIER);
     walker* proj = w.add_ob(Order::Weapon, FAMILY_KNIFE);
@@ -268,7 +268,7 @@ TEST(Decor, decor_never_grants_passage)
     proj->setxy(100, 100);
 
     fill_grid(w, PIX_WATER1);
-    fill_decor(alloc_decor(w, 0), DECOR_PEBBLES);
+    fill_decor(alloc_decor(w), DECOR_PEBBLES);
     EXPECT_FALSE(w.query_grid_passable(100, 100, grounder))
         << "pebbles on water: the water arm still blocks ground walkers";
     EXPECT_TRUE(w.query_grid_passable(100, 100, proj))
@@ -290,7 +290,7 @@ TEST(Decor, shrub_conceals_for_living_and_weapon_but_bones_does_not)
         TestGameWorld tw;
         GameWorld& w = tw.world();
         EXPECT_FALSE(w.decor_conceals_at(0, 5, 5)) << "no plane -> false";
-        PixieData& dp = alloc_decor(w, 0);
+        PixieData& dp = alloc_decor(w);
         dp.data[static_cast<std::size_t>(5 + dp.w * 5)] = DECOR_SHRUB;
         dp.data[static_cast<std::size_t>(6 + dp.w * 5)] = DECOR_BOULDER_1;
         EXPECT_TRUE(w.decor_conceals_at(0, 5, 5)) << "shrub conceals";
@@ -308,7 +308,7 @@ TEST(Decor, shrub_conceals_for_living_and_weapon_but_bones_does_not)
     {
         TestGameWorld tw;
         GameWorld& w = tw.world();
-        fill_decor(alloc_decor(w, 0),
+        fill_decor(alloc_decor(w),
                    variant == 0 ? DECOR_SHRUB : DECOR_BONES);
 
         walker* elfish = w.add_ob(Order::Living, FAMILY_SOLDIER);
@@ -334,7 +334,7 @@ TEST(Decor, shrub_conceals_for_living_and_weapon_but_bones_does_not)
     {
         TestGameWorld tw;
         GameWorld& w = tw.world();
-        fill_decor(alloc_decor(w, 0),
+        fill_decor(alloc_decor(w),
                    variant == 0 ? DECOR_SHRUB : DECOR_BONES);
 
         walker* proj = w.add_weap_ob(Order::Weapon, FAMILY_KNIFE);
@@ -360,7 +360,7 @@ TEST(Decor, damage_tile_skips_decorated_cells)
     TestGameWorld tw;
     GameWorld& w = tw.world();
     fill_grid(w, PIX_GRASS1);
-    PixieData& dp = alloc_decor(w, 0);
+    PixieData& dp = alloc_decor(w);
     dp.data[static_cast<std::size_t>(6 + dp.w * 6)] = DECOR_BOULDER_1;
 
     // Undecorated grass chars and reports the dirty tile.
@@ -388,7 +388,7 @@ TEST(Decor, grounder_routes_around_decor_boulder_strip_flyer_crosses)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    PixieData& dp = alloc_decor(w, 0);
+    PixieData& dp = alloc_decor(w);
     for (int gy = 0; gy <= 14; gy++)
         dp.data[static_cast<std::size_t>(12 + gy * dp.w)] = DECOR_BOULDER_1;
 
@@ -441,7 +441,7 @@ TEST(Decor, all_zero_decor_plane_is_behavior_identical_to_no_plane)
         TestGameWorld tw;
         GameWorld& w = tw.world();
         if (variant == 1)
-            alloc_decor(w, 0); // valid, all DECOR_NONE
+            alloc_decor(w); // valid, all DECOR_NONE
 
         walker* hero = w.add_ob(Order::Living, FAMILY_SOLDIER);
         walker* foe = w.add_ob(Order::Living, FAMILY_SKELETON);

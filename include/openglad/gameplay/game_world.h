@@ -346,13 +346,6 @@ public:
         else
             mysmoother.reset();
     }
-    // Single floor-keyed obmap (the floor arg is accepted for symmetry but the
-    // one obmap buckets all floors via ob->floor()).
-    [[nodiscard]] obmap* obmap_for_floor(int /*floor*/) noexcept
-    {
-        return myobmap.get();
-    }
-
     // A level is one floor: there is no stack of floors to size.
     void set_floor_count(int /*count*/) noexcept {}  // floor shim: delete with its last caller
 
@@ -465,14 +458,14 @@ public:
     bool dormant_occupies_spot(const walker* probe) const;
     // Entity-only occupancy probe for the delayed-spawn wake decision: true
     // when a live blocking entity (living / generator / solid weapon-order
-    // scenery) overlaps ob's bbox at its current spot and floor. Deliberately
+    // scenery) overlaps ob's bbox at its current spot. Deliberately
     // no grid half: the authored spot's terrain is the author's business
     // (legacy wakes never re-validated it) — a wake relocates only to solve
     // ENTITY overlap, never to second-guess terrain.
     bool wake_spot_blocked(walker* ob);
-    // Deterministic same-floor nudge for a delayed-spawn wake whose authored
+    // Deterministic nudge for a delayed-spawn wake whose authored
     // spot is blocked by a live entity: ring-by-ring, row-major scan (the
-    // land_on_nearest_clear_cell order, no RNG) for the nearest clear cell
+    // nearest_landing_cell order, no RNG) for the nearest clear cell
     // within kWakeNudgeRadius rings. Moves ob and returns true, or leaves it
     // untouched and returns false (caller defers the wake to the next tick).
     bool relocate_to_nearest_wake_spot(walker* ob);
@@ -877,11 +870,10 @@ private:
     GameWorld* mission_root_ = nullptr;
 };
 
-// Floor-awareness HUD label. Empty => call sites draw NOTHING (single-floor
-// frames stay byte-identical). Game modes re-label by editing ONLY this
-// function; every surface (SDL FOES-box row, curses status line) updates
-// automatically. Call sites key on non-empty, never on floor_count.
-// walker_floor is clamped to [0, floor_count-1] (mirror int8 safety —
-// attacker-controllable on a network mirror). Pure display: no RNG, no
-// mutation, never on the tick path.
+// Floor-awareness HUD label. Empty => call sites draw NOTHING (frames of a
+// level outside a stack stay byte-identical). Game modes re-label by editing
+// ONLY this function; every surface (SDL FOES-box row, curses status line)
+// updates automatically. Call sites key on non-empty. The place shown is the
+// level's own place in its stack; walker_floor is not read. Pure display: no
+// RNG, no mutation, never on the tick path.
 std::string floor_hud_label(const GameWorld& world, int walker_floor);

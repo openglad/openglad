@@ -45,31 +45,10 @@ short ob_pass_check(short x, short y, walker* ob, const std::list<walker*>& pile
 //#define YRES GRID_SIZE
 inline constexpr int OBRES = 32; //GRID_SIZE
 
-// Floor-keyed bucketing for multi-floor levels: each floor occupies a distinct
-// numx band [floor*OB_FLOOR_STRIDE, floor*OB_FLOOR_STRIDE+199] so entities on
-// different floors never share a collision pile. Floor 0 maps to [0,199],
-// byte-identical to pre-Z. Clamped to keep the pos_to_walker short key in range.
-inline constexpr int OB_FLOOR_STRIDE = 256;
-// The floor a body is filed under (obmap.h): one rule for a walker's own registration
-// (floor_numx_offset) and a pile lookup by floor (floor_cell).
-int obmap::filed_floor(int f)
+// A level is one floor: every body is filed under floor 0.
+int obmap::filed_floor(int /*f*/)  // floor shim: delete with its last caller
 {
-	// rule: Walkers on different floors never share a collision pile, so they never block, hit or
-	//   eat each other; floors outside 0..120 collide as floor 0 / floor 120.
-	// tests: ZAxis.collision_is_floor_separated
-	if (f < 0) f = 0;
-	if (f > 120) f = 120;
-	return f;
-}
-// The numx band of floor `f`: the band of the floor it is filed under.
-static short floor_band(int f)
-{
-	return static_cast<short>(obmap::filed_floor(f) * OB_FLOOR_STRIDE);
-}
-static short floor_numx_offset(const walker* ob)
-{
-	// plumbing: a missing walker is filed as floor 0
-	return floor_band(ob ? static_cast<int>(ob->floor()) : 0);
+	return 0;
 }
 
 // Injective for every (short, short) pair: 16 bits per coordinate. Hash-derived
@@ -142,9 +121,8 @@ short obmap::query_list(walker  *ob, short x, short y, bool quiet, bool weapons_
 		Log("Bad ob to query_list.\n");
 		return 1;
 	}
-	short fo = floor_numx_offset(ob);
-	startnumx = static_cast<short>(hash(x) + fo);
-	endnumx   = static_cast<short>(hash( static_cast<short>(x+ob->sizex()) ) + fo);
+	startnumx = hash(x);
+	endnumx   = hash( static_cast<short>(x+ob->sizex()) );
 	startnumy = hash(y);
 	endnumy   = hash( static_cast<short>(y+ob->sizey()) );
 
@@ -280,9 +258,8 @@ short obmap::add(walker  *ob, short x, short y)  // This goes in walker's constr
 	if (walker_to_pos.find(ob) != walker_to_pos.end())
 		(void)remove(ob);
 
-	const short fo = floor_numx_offset(ob);
-	startnumx = static_cast<short>(hash(x) + fo);
-	endnumx   = static_cast<short>(hash( static_cast<short>(x + ob->sizex()) ) + fo);
+	startnumx = hash(x);
+	endnumx   = hash( static_cast<short>(x + ob->sizex()) );
 	startnumy = hash(y);
 	endnumy   = hash( static_cast<short>(y + ob->sizey()) );
 
@@ -367,20 +344,16 @@ short obmap::unhash(short y)
     return y*OBRES;
 }
 
-// The pile key of (x, y) on `floor`, the floor clamped as floor_numx_offset
-// clamps a walker's: one rule for obmap_get_list and find_list.
-static std::pair<short, short> floor_cell(short x, short y, int floor)
+// The pile key of (x, y): one rule for obmap_get_list, find_list and
+// forget_untracked.
+static std::pair<short, short> pile_cell(short x, short y)
 {
-	// rule: Pile lookups by (x,y,floor) clamp the floor exactly as a walker's own registration does
-	//   (floor_band, the same rule), so searches on an out-of-range floor see floor 0/120's
-	//   walkers.
-	// tests: ZAxis.find_near_foe_probes_the_searchers_floor
-	return {static_cast<short>(obmap::hash(x) + floor_band(floor)), obmap::hash(y)};
+	return {obmap::hash(x), obmap::hash(y)};
 }
 
-std::list<walker*>& obmap::obmap_get_list(short x, short y, int floor)
+std::list<walker*>& obmap::obmap_get_list(short x, short y, int /*floor*/)
 {
-	const auto [numx, numy] = floor_cell(x, y, floor);
+	const auto [numx, numy] = pile_cell(x, y);
 	sync_cell_index();
 	const std::uint32_t key = pack_cell(numx, numy);
 	auto cached = cell_index_.find(key);
@@ -397,9 +370,9 @@ std::list<walker*>& obmap::obmap_get_list(short x, short y, int floor)
 	return pile;
 }
 
-const std::list<walker*>* obmap::find_list(short x, short y, int floor)
+const std::list<walker*>* obmap::find_list(short x, short y, int /*floor*/)
 {
-	const auto [numx, numy] = floor_cell(x, y, floor);
+	const auto [numx, numy] = pile_cell(x, y);
 	sync_cell_index();
 	auto cached = cell_index_.find(pack_cell(numx, numy));
 	// plumbing: find_list cache hit / miss returns nullptr without creating a pile
@@ -412,9 +385,9 @@ const std::list<walker*>* obmap::find_list(short x, short y, int floor)
 	return &it->second;
 }
 
-void obmap::forget_untracked(short x, short y, int floor, const GameWorld& world)
+void obmap::forget_untracked(short x, short y, const GameWorld& world)
 {
-	const std::pair<short, short> cell = floor_cell(x, y, floor);
+	const std::pair<short, short> cell = pile_cell(x, y);
 	sync_cell_index();
 	auto pile = pos_to_walker.find(cell);
 	// plumbing: no pile at the cell, nothing to forget
@@ -592,25 +565,6 @@ short ob_pass_check(short x, short y, walker* ob, const std::list<walker*>& pile
                 // tests: LivingCombat.obmap_remove_stale_and_collide_axis_reject_paths
                 // tests: QuietProbe.every_blocker_answers_like_the_loud_probe_and_changes_nothing
             {
-                // Cylinder z-overlap: skip pairs whose height ranges don't
-                // overlap. sizez()==0 is the full-height sentinel (legacy
-                // entities), so single-floor collision is unchanged.
-                // rule: Height matters only when both have a height: two things whose vertical
-                //   spans (worldz..worldz+sizez) do not overlap pass each other (a high projectile
-                //   flies over a short walker); either one with sizez 0 is full-height (classic
-                //   single-floor collision).
-                // tests: ZAxis.cylinder_zoverlap_lets_high_projectile_pass
-                if (ob->sizez() > 0 && w->sizez() > 0)
-                {
-                    const float oz1 = ob->worldz();
-                    const float oz2 = oz1 + static_cast<float>(ob->sizez());
-                    const float wz1 = w->worldz();
-                    const float wz2 = wz1 + static_cast<float>(w->sizez());
-                    // rule: Height matters only when both have a height.
-                    // tests: ZAxis.cylinder_zoverlap_lets_high_projectile_pass
-                    if (oz2 <= wz1 || wz2 <= oz1)
-                        continue;
-                }
                 x2 = w->xpos();
                 y2 = w->ypos();
                 xsize2 = w->sizex();

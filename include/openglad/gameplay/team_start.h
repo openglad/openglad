@@ -53,7 +53,7 @@ public:
     // takes nothing.
     walker* make_in(const StartSpot& spot, const std::function<walker*(GameWorld&)>& make);
 
-    // Puts `member` on its spot: on the marker's floor and corner, the marker
+    // Puts `member` on its spot: on the marker's corner, the marker
     // killed; with no marker, a random spot of the entry level (teleport).
     void place(walker& member, const StartSpot& spot);
 
@@ -65,8 +65,8 @@ private:
     std::unordered_set<const walker*> taken_;
 };
 
-// The floor byte a spawn point at `member`'s spot carries: in a mission the
-// index of the level the member stands in, else the floor it stands on.
+// The level byte a spawn point at `member`'s spot carries: the index of the
+// level the member stands in (0 in a lone level).
 [[nodiscard]] std::uint8_t spawn_floor_byte(const walker& member);
 
 }  // namespace og::team_start

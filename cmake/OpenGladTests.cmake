@@ -1109,8 +1109,7 @@ og_add_unit_group(og_unit_sim NO_DEFAULT_TEST FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_sim_event_log.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_sim_world_headless.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_sim_entity.cpp
-    ${CMAKE_SOURCE_DIR}/tests/unit/test_zaxis.cpp
-    ${CMAKE_SOURCE_DIR}/tests/unit/test_zaxis_fx_floor.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_own_team_blast_kills.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_new_tiles.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_new_tiles_legacy_ids.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_decor.cpp

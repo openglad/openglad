@@ -450,24 +450,23 @@ TEST(SemRespawn, a_body_probe_answers_no_for_an_id_past_the_family_byte_or_a_liv
     EXPECT_EQ(0u, guard.count()) << guard.message();
 }
 
-// respawn.cpp:969 respawn_scrub_stains_at: a life gem at the corner is
-// scrubbed, floor -1 scrubs every floor, and an orphan stain 9+ px away or on
-// another named floor survives (no pending respawn holds any of these).
-TEST(SemRespawn, a_positional_scrub_takes_gems_and_every_floor_when_none_is_named)
+// respawn.cpp:969 respawn_scrub_stains_at: a life gem and a stain of any
+// team at the corner are scrubbed, and an orphan stain 9+ px away survives
+// (no pending respawn holds any of these).
+TEST(SemRespawn, a_positional_scrub_takes_gems_and_stains_of_any_team)
 {
     TestGameWorld tw;
     open_field(tw);
     GameWorld& world = tw.world();
 
     const auto drop = [&](Order order, int family, bool fx, short x, short y,
-                          short floor, unsigned char team) -> std::uint32_t {
+                          unsigned char team) -> std::uint32_t {
         walker* w = fx ? world.add_fx_ob(order, family) : world.add_ob(order, family);
         EXPECT_NE(nullptr, w);
         if (w == nullptr)
             return 0;
         w->set_sizex(16);
         w->set_sizey(16);
-        w->set_floor(floor);
         w->set_team_num(team);
         w->setxy(x, y);
         return w->entity_id();
@@ -477,27 +476,18 @@ TEST(SemRespawn, a_positional_scrub_takes_gems_and_every_floor_when_none_is_name
         return w != nullptr && !w->dead();
     };
 
-    // Floor 0 scrub: the gem at the corner dies, the stain 9 px away and
-    // the stain on floor 1 at the same corner survive; a stain of another
-    // team at the corner dies too (no team filter).
-    const std::uint32_t gem = drop(Order::Treasure, FAMILY_LIFE_GEM, false, 320, 320, 0, 1);
-    const std::uint32_t far = drop(Order::Treasure, FAMILY_STAIN, true, 329, 320, 0, 1);
-    const std::uint32_t upstairs = drop(Order::Treasure, FAMILY_STAIN, true, 320, 320, 1, 1);
-    const std::uint32_t other_team = drop(Order::Treasure, FAMILY_STAIN, true, 320, 320, 0, 3);
-    ASSERT_TRUE(alive(gem) && alive(far) && alive(upstairs) && alive(other_team));
+    // The gem at the corner dies, the stain 9 px away survives; a stain of
+    // another team at the corner dies too (no team filter).
+    const std::uint32_t gem = drop(Order::Treasure, FAMILY_LIFE_GEM, false, 320, 320, 1);
+    const std::uint32_t far = drop(Order::Treasure, FAMILY_STAIN, true, 329, 320, 1);
+    const std::uint32_t own_team = drop(Order::Treasure, FAMILY_STAIN, true, 320, 320, 1);
+    const std::uint32_t other_team = drop(Order::Treasure, FAMILY_STAIN, true, 320, 320, 3);
+    ASSERT_TRUE(alive(gem) && alive(far) && alive(own_team) && alive(other_team));
     og::sim::respawn_scrub_stains_at(world, 320, 320, 0);
     EXPECT_FALSE(alive(gem)) << "arm life gem at the corner: dead";
+    EXPECT_FALSE(alive(own_team)) << "a stain at the corner: dead";
     EXPECT_FALSE(alive(other_team)) << "a stain of any team at the corner: dead";
     EXPECT_TRUE(alive(far)) << "arm drop 9 px away: survives";
-    EXPECT_TRUE(alive(upstairs)) << "arm another floor (floor 0 named): survives";
-
-    // Floor -1: the corner's drops on every floor go.
-    const std::uint32_t ground = drop(Order::Treasure, FAMILY_STAIN, true, 320, 320, 0, 1);
-    ASSERT_TRUE(alive(ground));
-    og::sim::respawn_scrub_stains_at(world, 320, 320, -1);
-    EXPECT_FALSE(alive(ground)) << "arm floor -1: the floor-0 stain is scrubbed";
-    EXPECT_FALSE(alive(upstairs)) << "arm floor -1: the floor-1 stain is scrubbed";
-    EXPECT_TRUE(alive(far)) << "the 9 px stain still survives";
 }
 
 // ===========================================================================

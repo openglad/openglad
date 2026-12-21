@@ -66,6 +66,17 @@ PixieData& level_grid(StackDraft& d)
     return d.grid(0);
 }
 
+// A level of tw x th grass: one world, or a draft of one storey.
+void init_level(GameWorld& w, int tw, int th)
+{
+    init_world(w, tw, th);
+}
+
+void init_level(StackDraft& d, int tw, int th)
+{
+    init_world(d, 1, tw, th);
+}
+
 StackHeader titled(const char* title)
 {
     StackHeader header;
@@ -228,7 +239,7 @@ TEST_F(StackFiles, a_draft_of_one_storey_writes_the_bytes_the_level_editor_saves
 {
     TestGameWorld tw(9301);
     const auto build = [](auto& target) {
-        init_world(target, 1, 12, 9);
+        init_level(target, 12, 9);
         PixieData& g = level_grid(target);
         paint_rect(g, 0, 0, 11, 8, PIX_WALL2);
         paint_rect(g, 1, 1, 10, 7, PIX_COBBLE_1);

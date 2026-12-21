@@ -72,16 +72,13 @@ walker* TeamStart::make_in(const StartSpot& spot,
 void TeamStart::place(walker& member, const StartSpot& spot)
 {
     og::mission::LevelScopeInMission in_level(*spot.level);
-    // rule: A member stands on its marker's floor and corner and the marker dies; a member with no
-    //   marker is scattered at random over the entry level (teleport).
+    // rule: A member stands on its marker's corner, in the marker's level, and the marker dies; a
+    //   member with no marker is scattered at random over the entry level (teleport).
     // tests: MissionTeam.start_markers_in_two_levels_place_the_team_in_both
     // tests: MissionTeam.a_member_with_no_marker_left_is_scattered_in_the_entry_level
     // tests: HeadlessServerRuntimeTest.exported_spawn_team_from_save_runs_standalone
     if (spot.marker != nullptr)
     {
-        // set_floor MUST precede setxy (setxy re-buckets the floor-keyed
-        // obmap). Single-floor safe: markers are floor 0.
-        member.set_floor(spot.marker->floor());
         member.setxy(spot.marker->xpos(), spot.marker->ypos());
         spot.marker->set_dead(1);
         return;
@@ -104,14 +101,13 @@ void TeamStart::finish()
 std::uint8_t spawn_floor_byte(const walker& member)
 {
     const GameWorld* const level = og::mission::level_of(member);
-    // rule: A spawn point's floor byte holds, in a mission, the index of the level the member
-    //   stands in (every level has one floor); in a lone world, the floor it stands on.
+    // rule: A spawn point's level byte holds the index of the level the member stands in (0 in a
+    //   lone level, and for a member no level holds).
     // tests: MissionTeam.start_markers_in_two_levels_place_the_team_in_both
     // tests: HeadlessServerRuntimeTest.exported_spawn_team_from_save_runs_standalone
     // tests: HeadlessServerRuntimeTest.spawn_team_from_save_places_members_in_every_level_of_a_mission
-    return (level != nullptr && og::mission::level_count(*level) > 1)
-               ? static_cast<std::uint8_t>(og::mission::index_of(*level))
-               : static_cast<std::uint8_t>(member.floor());
+    return (level != nullptr) ? static_cast<std::uint8_t>(og::mission::index_of(*level))
+                              : std::uint8_t{0};
 }
 
 }  // namespace og::team_start

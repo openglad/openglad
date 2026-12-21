@@ -281,19 +281,6 @@ struct ClassicArena
     GameWorld& world() { return fx.world(); }
 };
 
-// Floor 1 painted with grass (PixieData takes the buffer).
-void fill_floor1_grass(GameWorld& w)
-{
-    const int gw = w.grid.w;
-    const int gh = w.grid.h;
-    auto* buf = new unsigned char[static_cast<std::size_t>(gw) *
-                                  static_cast<std::size_t>(gh)];
-    std::fill(buf, buf + static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh),
-              static_cast<unsigned char>(PIX_GRASS1));
-    w.grid_for_floor(1) = PixieData(1, static_cast<unsigned char>(gw),
-                                    static_cast<unsigned char>(gh), buf);
-}
-
 walker* find_alive_with(GameWorld& world, int family, int team,
                         std::uint32_t excluding_id = 0)
 {
@@ -319,14 +306,13 @@ int count_alive_with(GameWorld& world, int family)
     return n;
 }
 
-// Live stains of `team` on `floor`; identity nullptr = guy-less (AI) stains.
-int live_stains(GameWorld& world, int team, int floor, const guy* identity)
+// Live stains of `team`; identity nullptr = guy-less (AI) stains.
+int live_stains(GameWorld& world, int team, const guy* identity)
 {
     const auto matches = [&](const walker* s) {
         if (s == nullptr || s->dead() || s->query_order() != Order::Treasure ||
             s->family() != FAMILY_STAIN ||
-            s->team_num() != static_cast<unsigned char>(team) ||
-            s->floor() != floor)
+            s->team_num() != static_cast<unsigned char>(team))
             return false;
         if (identity == nullptr)
             return s->myguy == nullptr;
@@ -343,15 +329,13 @@ int live_stains(GameWorld& world, int team, int floor, const guy* identity)
 }
 
 // A stain lying in the world with no body (no corpse can shield it), as a
-// corpse's drop would lie: treasure order, team, floor, a copied guy.
-walker* orphan_stain(GameWorld& world, int team, int floor, int x, int y,
-                     const guy* identity)
+// corpse's drop would lie: treasure order, team, a copied guy.
+walker* orphan_stain(GameWorld& world, int team, int x, int y, const guy* identity)
 {
     walker* s = world.add_fx_ob(Order::Treasure, FAMILY_STAIN);
     if (s == nullptr)
         return nullptr;
     s->set_team_num(static_cast<unsigned char>(team));
-    s->set_floor(static_cast<short>(floor));
     s->setxy(static_cast<short>(x), static_cast<short>(y));
     if (identity != nullptr)
         s->set_owned_myguy(std::make_unique<guy>(*identity));
@@ -500,22 +484,18 @@ TEST(SemPlacement, a_dead_or_dormant_walker_never_swaps_places)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    w.set_floor_count(2);
     walker* self = w.add_ob(Order::Living, FAMILY_SOLDIER);
     walker* other = w.add_ob(Order::Living, FAMILY_ORC);
     ASSERT_NE(nullptr, self);
     ASSERT_NE(nullptr, other);
     self->setxy(64, 64);
-    other->set_floor(1);
     other->setxy(192, 96);
 
     const auto unchanged = [&](const char* arm) {
         EXPECT_EQ(64, self->xpos()) << arm;
         EXPECT_EQ(64, self->ypos()) << arm;
-        EXPECT_EQ(0, self->floor()) << arm;
         EXPECT_EQ(192, other->xpos()) << arm;
         EXPECT_EQ(96, other->ypos()) << arm;
-        EXPECT_EQ(1, other->floor()) << arm;
     };
 
     other->set_dead(1);
@@ -538,7 +518,9 @@ TEST(SemPlacement, a_dead_or_dormant_walker_never_swaps_places)
     // Control: both alive and awake, they trade.
     EXPECT_TRUE(og::sim::swap_places(w, *self, *other)) << "control";
     EXPECT_EQ(192, self->xpos());
-    EXPECT_EQ(1, self->floor());
+    EXPECT_EQ(96, self->ypos());
+    EXPECT_EQ(64, other->xpos());
+    EXPECT_EQ(64, other->ypos());
 }
 
 // ===========================================================================
@@ -673,8 +655,8 @@ TEST(SemPossession, a_release_with_the_rider_gone_only_unlinks_the_host)
 }
 
 // possession.cpp:204-210. A bot rider let go moves no seat tag; and the
-// rider always comes out on the host's floor.
-TEST(SemPossession, a_released_rider_takes_the_hosts_floor_and_a_bot_moves_no_tag)
+// rider always comes out on the host's spot.
+TEST(SemPossession, a_released_rider_takes_the_hosts_spot_and_a_bot_moves_no_tag)
 {
     for (int ns : {0, 1}) {
         SCOPED_TRACE(ns ? "new specials on" : "new specials off");
@@ -692,12 +674,13 @@ TEST(SemPossession, a_released_rider_takes_the_hosts_floor_and_a_bot_moves_no_ta
         }
         {
             PossessionScene s(ns);
-            s.world().set_floor_count(2);
             ASSERT_TRUE(og::sim::possess(s.world(), *s.ghost, *s.orc, 100).ok);
-            ASSERT_EQ(0, s.ghost->floor());
-            s.orc->set_floor(1);
+            s.orc->setxy(static_cast<short>(s.orc->xpos() + 64), static_cast<short>(s.orc->ypos() + 32));
             ASSERT_NE(nullptr, og::sim::release_possession(s.world(), *s.orc));
-            EXPECT_EQ(1, s.ghost->floor()) << "any: the rider is on the host's floor";
+            EXPECT_EQ(s.orc->xpos() + s.orc->sizex() / 2, s.ghost->xpos() + s.ghost->sizex() / 2)
+                << "any: the rider comes out centred on the host (x)";
+            EXPECT_EQ(s.orc->ypos() + s.orc->sizey() / 2, s.ghost->ypos() + s.ghost->sizey() / 2)
+                << "any: the rider comes out centred on the host (y)";
         }
     }
 }
@@ -1004,25 +987,21 @@ TEST(SemRespawn, trees_boulders_and_declared_blockers_take_a_spot_and_dead_or_hi
     ASSERT_EQ(1u, world.myobmap->walker_to_pos.count(corpse));
     ASSERT_EQ(1u, world.myobmap->walker_to_pos.count(hidden));
 
-    for (int floor : {-1, 0}) {
-        SCOPED_TRACE(floor < 0 ? "anchor probe" : "floor-explicit probe");
-        const auto clear = [&](const walker* at, int dx) {
-            return og::sim::respawn_spot_clear(
-                world, probe, static_cast<short>(at->xpos() + dx),
-                at->ypos(), floor);
-        };
-        EXPECT_FALSE(clear(tree, 0)) << "tree overlapping";
-        EXPECT_TRUE(clear(tree, tree->sizex())) << "tree: edge-adjacent is clear";
-        EXPECT_FALSE(clear(boulder, 0)) << "boulder overlapping";
-        EXPECT_TRUE(clear(boulder, boulder->sizex()))
-            << "boulder: edge-adjacent is clear";
-        EXPECT_FALSE(clear(wall, 0)) << "declared placement blocker overlapping";
-        EXPECT_TRUE(clear(wall, wall->sizex()))
-            << "declared blocker: edge-adjacent is clear";
-        EXPECT_TRUE(clear(knife, 0)) << "a plain weapon never blocks";
-        EXPECT_TRUE(clear(corpse, 0)) << "a dead living never blocks";
-        EXPECT_TRUE(clear(hidden, 0)) << "a hidden living never blocks";
-    }
+    const auto clear = [&](const walker* at, int dx) {
+        return og::sim::respawn_spot_clear(
+            world, probe, static_cast<short>(at->xpos() + dx), at->ypos(), 0);
+    };
+    EXPECT_FALSE(clear(tree, 0)) << "tree overlapping";
+    EXPECT_TRUE(clear(tree, tree->sizex())) << "tree: edge-adjacent is clear";
+    EXPECT_FALSE(clear(boulder, 0)) << "boulder overlapping";
+    EXPECT_TRUE(clear(boulder, boulder->sizex()))
+        << "boulder: edge-adjacent is clear";
+    EXPECT_FALSE(clear(wall, 0)) << "declared placement blocker overlapping";
+    EXPECT_TRUE(clear(wall, wall->sizex()))
+        << "declared blocker: edge-adjacent is clear";
+    EXPECT_TRUE(clear(knife, 0)) << "a plain weapon never blocks";
+    EXPECT_TRUE(clear(corpse, 0)) << "a dead living never blocks";
+    EXPECT_TRUE(clear(hidden, 0)) << "a hidden living never blocks";
 }
 
 // respawn.cpp:118-128. A revived hero's stats are bound back to it, and its
@@ -1041,13 +1020,13 @@ TEST(SemRespawn, a_revived_hero_is_its_own_controller_and_can_die_again)
     EXPECT_EQ(runner, runner->stats()->controller())
         << "revived: the controller binding is the walker";
     EXPECT_EQ(0, runner->death_called()) << "revived: death_called reset";
-    EXPECT_EQ(0, live_stains(arena.world(), 0, 0, runner->myguy))
+    EXPECT_EQ(0, live_stains(arena.world(), 0, runner->myguy))
         << "the fire scrubbed the first stain";
 
     runner->stats()->set_hitpoints(-1.0f);
     kill(runner);
     EXPECT_EQ(1, runner->death_called()) << "a second death runs the death path";
-    EXPECT_EQ(1, live_stains(arena.world(), 0, 0, runner->myguy))
+    EXPECT_EQ(1, live_stains(arena.world(), 0, runner->myguy))
         << "a second death drops a second stain";
 }
 
@@ -1088,18 +1067,18 @@ TEST(SemRespawn, a_respawn_fire_scrubs_only_a_stain_of_its_own_identity)
         walker* bot = arena.fx.spawn_living(FAMILY_ARCHER, 0, 224, 224);
         ASSERT_NE(nullptr, bot);
         const std::uint32_t bot_id = bot->entity_id();
-        ASSERT_NE(nullptr, orphan_stain(arena.world(), 0, 0, 224, 224, &g74));
+        ASSERT_NE(nullptr, orphan_stain(arena.world(), 0, 224, 224, &g74));
         kill(bot);
-        ASSERT_EQ(1, live_stains(arena.world(), 0, 0, nullptr));
+        ASSERT_EQ(1, live_stains(arena.world(), 0, nullptr));
         ASSERT_TRUE(arena.schedule(bot, 2));
         arena.fx.tick(2);
         EXPECT_EQ(1, count_alive_with(arena.world(), FAMILY_ARCHER))
             << "the bot's replacement is fielded";
         EXPECT_NE(nullptr, find_alive_with(arena.world(), FAMILY_ARCHER, 0, bot_id))
             << "the bot's replacement is a fresh team-0 archer";
-        EXPECT_EQ(0, live_stains(arena.world(), 0, 0, nullptr))
+        EXPECT_EQ(0, live_stains(arena.world(), 0, nullptr))
             << "AI fire: its own guy-less stain is scrubbed";
-        EXPECT_EQ(1, live_stains(arena.world(), 0, 0, &g74))
+        EXPECT_EQ(1, live_stains(arena.world(), 0, &g74))
             << "AI fire: a player's stain at the spot survives";
     }
     {
@@ -1108,14 +1087,14 @@ TEST(SemRespawn, a_respawn_fire_scrubs_only_a_stain_of_its_own_identity)
         give_guy(runner, 71);
         guy g72(FAMILY_SOLDIER);
         g72.id = 72;
-        ASSERT_NE(nullptr, orphan_stain(arena.world(), 0, 0, 320, 320, &g72));
+        ASSERT_NE(nullptr, orphan_stain(arena.world(), 0, 320, 320, &g72));
         kill(runner);
         ASSERT_TRUE(arena.schedule(runner, 2));
         arena.fx.tick(2);
         ASSERT_FALSE(runner->dead());
-        EXPECT_EQ(0, live_stains(arena.world(), 0, 0, runner->myguy))
+        EXPECT_EQ(0, live_stains(arena.world(), 0, runner->myguy))
             << "player fire: its own stain is scrubbed";
-        EXPECT_EQ(1, live_stains(arena.world(), 0, 0, &g72))
+        EXPECT_EQ(1, live_stains(arena.world(), 0, &g72))
             << "player fire: another character's stain survives";
     }
 }
@@ -1127,15 +1106,15 @@ TEST(SemRespawn, a_respawn_fire_leaves_another_teams_drop)
     RespawnArena arena;
     walker* runner = arena.runner;
     give_guy(runner, 75);
-    ASSERT_NE(nullptr, orphan_stain(arena.world(), 1, 0, 320, 320, runner->myguy));
+    ASSERT_NE(nullptr, orphan_stain(arena.world(), 1, 320, 320, runner->myguy));
     kill(runner);
-    ASSERT_EQ(1, live_stains(arena.world(), 0, 0, runner->myguy));
+    ASSERT_EQ(1, live_stains(arena.world(), 0, runner->myguy));
     ASSERT_TRUE(arena.schedule(runner, 2));
     arena.fx.tick(2);
     ASSERT_FALSE(runner->dead());
-    EXPECT_EQ(0, live_stains(arena.world(), 0, 0, runner->myguy))
+    EXPECT_EQ(0, live_stains(arena.world(), 0, runner->myguy))
         << "own team: scrubbed";
-    EXPECT_EQ(1, live_stains(arena.world(), 1, 0, runner->myguy))
+    EXPECT_EQ(1, live_stains(arena.world(), 1, runner->myguy))
         << "drop on another team: survives";
 }
 
@@ -1148,8 +1127,8 @@ TEST(SemRespawn, a_drop_more_than_eight_pixels_from_the_corpse_is_not_its_drop)
     give_guy(runner, 90);
     const int cx = runner->xpos() + runner->sizex() / 2;
     const int cy = runner->ypos() + runner->sizey() / 2;
-    walker* at8 = orphan_stain(arena.world(), 0, 0, 0, 0, runner->myguy);
-    walker* at9 = orphan_stain(arena.world(), 0, 0, 0, 0, runner->myguy);
+    walker* at8 = orphan_stain(arena.world(), 0, 0, 0, runner->myguy);
+    walker* at9 = orphan_stain(arena.world(), 0, 0, 0, runner->myguy);
     ASSERT_TRUE(at8 && at9);
     const std::uint32_t id8 = at8->entity_id();
     const std::uint32_t id9 = at9->entity_id();
@@ -1157,7 +1136,7 @@ TEST(SemRespawn, a_drop_more_than_eight_pixels_from_the_corpse_is_not_its_drop)
     at8->setxy(static_cast<short>(cx + 8 - at8->sizex() / 2), static_cast<short>(sy));
     at9->setxy(static_cast<short>(cx + 9 - at9->sizex() / 2), static_cast<short>(sy));
     kill(runner);
-    ASSERT_EQ(3, live_stains(arena.world(), 0, 0, runner->myguy));
+    ASSERT_EQ(3, live_stains(arena.world(), 0, runner->myguy));
     ASSERT_TRUE(arena.schedule(runner, 2));
     arena.fx.tick(2);
     ASSERT_FALSE(runner->dead());
@@ -1165,7 +1144,7 @@ TEST(SemRespawn, a_drop_more_than_eight_pixels_from_the_corpse_is_not_its_drop)
     const walker* s9 = arena.world().find_by_id(id9);
     EXPECT_TRUE(s8 == nullptr || s8->dead()) << "centre 8px away: scrubbed";
     EXPECT_TRUE(s9 != nullptr && !s9->dead()) << "centre 9px away: survives";
-    EXPECT_EQ(1, live_stains(arena.world(), 0, 0, runner->myguy))
+    EXPECT_EQ(1, live_stains(arena.world(), 0, runner->myguy))
         << "only the 9px drop is left";
 }
 
@@ -1266,21 +1245,18 @@ TEST(SemRespawn, a_charmed_corpse_is_queued_on_its_true_team)
         << "charmed bot: nothing on the charmer's team";
 }
 
-// respawn.cpp:378-388. A respawn without a spawn point is queued on the
-// floor the corpse fell on; one with a spawn point on its spawn floor.
-TEST(SemRespawn, a_respawn_is_queued_on_the_floor_of_its_spawn_point_or_of_its_fall)
+// respawn.cpp:378-388. A respawn without a spawn point is queued where the
+// corpse fell; one with a spawn point at its spawn point.
+TEST(SemRespawn, a_respawn_is_queued_at_its_spawn_point_or_where_it_fell)
 {
     ClassicWorld fx;
     fx.world().respawn_mode = og::sim::kRespawnModeHeroes;
     fx.world().ctf_requested_respawn_ticks = 12;
-    fx.world().set_floor_count(2);
-    fill_floor1_grass(fx.world());
     ASSERT_NE(nullptr, fx.spawn_living(FAMILY_SOLDIER, 1, 480, 760));
     walker* fell = fx.spawn_hero(FAMILY_SOLDIER, 0, 320, 320, 47);
     walker* homed = fx.spawn_hero(FAMILY_SOLDIER, 0, 400, 320, 48);
     ASSERT_TRUE(fell && homed);
-    fell->change_floor(1);
-    homed->set_spawn_point(128, 128, 1);
+    homed->set_spawn_point(128, 128, 0);
     kill(fell);
     kill(homed);
     fx.tick();
@@ -1294,11 +1270,9 @@ TEST(SemRespawn, a_respawn_is_queued_on_the_floor_of_its_spawn_point_or_of_its_f
     const og::sim::RespawnEntry a = entry_for(fell);
     EXPECT_EQ(320, a.x) << "no spawn point: where it fell";
     EXPECT_EQ(320, a.y);
-    EXPECT_EQ(1, a.level_index) << "no spawn point: the corpse's floor";
     const og::sim::RespawnEntry b = entry_for(homed);
     EXPECT_EQ(128, b.x) << "spawn point: its spot";
     EXPECT_EQ(128, b.y);
-    EXPECT_EQ(1, b.level_index) << "spawn point: its floor";
 }
 
 // respawn.cpp:423-428. A timer fire that revived nothing (a bot's spot is

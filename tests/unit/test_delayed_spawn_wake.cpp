@@ -12,7 +12,7 @@
  *     the first member of a mutual-overlap group always wakes in place;
  *   - a waker whose spot is blocked by a LIVE blocking entity relocates to
  *     the nearest clear cell (ring-by-ring, row-major — the
- *     land_on_nearest_clear_cell order) before entering the obmap;
+ *     nearest_landing_cell order) before entering the obmap;
  *   - if no cell within the nudge radius is clear, the wake defers to the
  *     next tick (the walker stays dormant, keeps counting as alive, and
  *     retries; it is never deleted).

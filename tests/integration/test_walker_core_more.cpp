@@ -250,8 +250,8 @@ TEST(WalkerCoreMore, walker_generator_fire_sets_weapon_lifetime_or_owner_paths)
 
 
 // walker::create_weapon()'s Order::Generator arm: the summon is a LIVING of the
-// generator's default_weapon family, on the generator's team, owned by it, on
-// its floor -- and deliberately NOT difficulty-scaled here (A12b: fire() rolls
+// generator's default_weapon family, on the generator's team, owned by it --
+// and deliberately NOT difficulty-scaled here (A12b: fire() rolls
 // the spawn's real level and applies set_difficulty exactly once).
 TEST(WalkerCoreMore, walker_generator_create_weapon_spawns_owned_living_unscaled)
 {
@@ -272,7 +272,6 @@ TEST(WalkerCoreMore, walker_generator_create_weapon_spawns_owned_living_unscaled
     ASSERT_NE(nullptr, gen) << "generator created";
     gen->set_team_num(1);
     gen->stats()->set_level(3);
-    gen->set_floor(3);  // a summon must land on the summoner's floor, not floor 0
     gen->set_default_weapon(FAMILY_ELF);
     gen->set_current_weapon(gen->default_weapon());
 
@@ -293,8 +292,6 @@ TEST(WalkerCoreMore, walker_generator_create_weapon_spawns_owned_living_unscaled
     ASSERT_EQ(1, static_cast<int>(weapon->team_num()))
         << "the summon joins the generator's team";
     ASSERT_EQ(gen, weapon->owner()) << "the generator owns its summon";
-    ASSERT_EQ(3, static_cast<int>(weapon->floor()))
-        << "the summon spawns on the summoner's floor";
     ASSERT_FLOAT_EQ(unscaled_hp, weapon->stats()->max_hitpoints())
         << "A12b: create_weapon must not difficulty-scale the summon";
 
@@ -1372,7 +1369,6 @@ TEST(WalkerCoreMore, walker_round7b_base_act_guard_random_and_death_paths)
     gen->setxy(96, 96);
     gen->set_team_num(4);
     gen->stats()->set_level(6);
-    gen->set_floor(2);
     gen->set_dead(1);
     gen->set_death_called(0);
     ASSERT_EQ(0, count_obs(Order::FX, FAMILY_EXPLOSION))
@@ -1393,8 +1389,6 @@ TEST(WalkerCoreMore, walker_round7b_base_act_guard_random_and_death_paths)
             << "an explosion runs the explode animation";
         EXPECT_EQ(6, static_cast<int>(uptr->stats()->level()))
             << "an explosion inherits the generator's level";
-        EXPECT_EQ(2, static_cast<int>(uptr->floor()))
-            << "an explosion burns on the generator's floor";
         EXPECT_FLOAT_EQ(12.0f, uptr->damage())
             << "explosion damage is the generator's level doubled";
     }

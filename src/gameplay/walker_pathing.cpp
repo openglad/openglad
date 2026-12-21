@@ -227,7 +227,6 @@ void walker::follow_path_to_foe()
             //   of oscillating forever; if not even one pixel of slide is possible it falls back to
             //   the normal step.
             // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-            // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
             // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
             // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
             // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
@@ -236,7 +235,6 @@ void walker::follow_path_to_foe()
             {
                 // rule: Convex-corner alignment assist.
                 // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
                 // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                 // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                 // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
@@ -251,7 +249,6 @@ void walker::follow_path_to_foe()
                     int budget = static_cast<int>(stepsize());
                     // rule: Convex-corner alignment assist.
                     // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                    // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
                     // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                     // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                     // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
@@ -260,21 +257,18 @@ void walker::follow_path_to_foe()
                     bool slid = false;
                     // rule: Convex-corner alignment assist.
                     // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                    // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
                     // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                     // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                     // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
                     const float sx = (dx != 0) ? 0.0f : -1.0f;
                     // rule: Convex-corner alignment assist.
                     // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                    // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
                     // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                     // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                     // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
                     const float sy = (dx != 0) ? -1.0f : 0.0f;
                     // rule: Convex-corner alignment assist.
                     // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                    // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
                     // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                     // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                     // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
@@ -282,7 +276,6 @@ void walker::follow_path_to_foe()
                     {
                         // rule: Convex-corner alignment assist.
                         // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                        // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
                         // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                         // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                         // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
@@ -294,7 +287,6 @@ void walker::follow_path_to_foe()
                     }
                     // rule: Convex-corner alignment assist.
                     // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                    // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
                     // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                     // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                     // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step

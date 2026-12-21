@@ -8,8 +8,8 @@
 // Exit tiles of a mission (og::mission, mission_exits.cpp; docs/multi-level-
 // design.md 6.1 and 6.2): stairs carry a walker to the level above or below,
 // air drops it onto the level below or is a pit, falls hurt as they always
-// did. The stacked-floor tests (ZAxis.*) state the same rules for floors of
-// one level; each is mirrored here over hand-built missions of stacked levels.
+// did. These are the rules stacked floors of one level used to state, over
+// hand-built missions of stacked levels.
 //
 // The heroes stand still (ACT_CONTROL with no seat), so the only thing that
 // moves them is the exit tile under them. A level holding a foe and joined to
@@ -583,6 +583,56 @@ TEST_F(MissionExits, a_fall_of_five_levels_is_capped_at_half)
     EXPECT_FALSE(a->dead());
 }
 
+// Between two levels and the cap the charge grows by 15% of full health for
+// every level past the first, and a long fall still settles once: one damage
+// number, one clang, in the level it lands in. Two columns of one shaft: the
+// one at (7, 7) is air down to the bottom (four levels fallen), the one at
+// (9, 7) stops on the fourth level (three levels fallen).
+TEST_F(MissionExits, a_fall_of_three_or_four_levels_costs_fifteen_percent_a_level_past_the_first)
+{
+    const auto levels = shaft(5, 7, 7);
+    paint(*levels[0], 9, 7, PIX_AIR);
+    paint(*levels[1], 9, 7, PIX_AIR);
+    paint(*levels[2], 9, 7, PIX_AIR);
+    hold_open();
+    walker* four = hero(root(), 7, 7);
+    walker* three = hero(root(), 9, 7);
+    for (walker* w : {four, three})
+    {
+        w->stats()->set_max_hitpoints(100.0f);
+        w->stats()->set_hitpoints(100.0f);
+    }
+
+    tw.events.clear();
+    tick_until_in(four, *levels[4], 20);
+    tick_until_in(three, *levels[3], 20);
+    ASSERT_EQ(levels[4], where(four));
+    ASSERT_EQ(levels[3], where(three));
+    tick(4); // nothing more happens once both have landed
+
+    EXPECT_FLOAT_EQ(55.0f, four->stats()->hitpoints()) << "four levels: 15% x 3 = 45%";
+    ASSERT_EQ(1u, four->damage_numbers.size()) << "four levels: one settle";
+    EXPECT_FLOAT_EQ(45.0f, four->damage_numbers.back().value);
+    EXPECT_FLOAT_EQ(70.0f, three->stats()->hitpoints()) << "three levels: 15% x 2 = 30%";
+    ASSERT_EQ(1u, three->damage_numbers.size()) << "three levels: one settle";
+    EXPECT_FLOAT_EQ(30.0f, three->damage_numbers.back().value);
+
+    const std::vector<og::sim::Event> events = tw.events.drain();
+    const auto clangs_in = [&events](int level) {
+        return std::count_if(events.begin(), events.end(), [level](const og::sim::Event& e) {
+            return e.kind == og::sim::EventKind::PlaySound &&
+                   e.a == static_cast<std::uint32_t>(SOUND_CLANG) && e.level == level;
+        });
+    };
+    EXPECT_EQ(1, clangs_in(4)) << "four levels: one clang, in the level it lands in";
+    EXPECT_EQ(1, clangs_in(3)) << "three levels: one clang, in the level it lands in";
+    const auto clangs = std::count_if(events.begin(), events.end(), [](const og::sim::Event& e) {
+        return e.kind == og::sim::EventKind::PlaySound &&
+               e.a == static_cast<std::uint32_t>(SOUND_CLANG);
+    });
+    EXPECT_EQ(2, clangs) << "no clang mid-fall";
+}
+
 TEST_F(MissionExits, a_fall_that_would_round_to_nothing_still_costs_one_hitpoint)
 {
     const auto levels = shaft(3, 7, 7);
@@ -756,6 +806,34 @@ TEST_F(MissionExits, any_footing_but_air_ends_a_fall_uncharged)
     tick_until_in(a, *levels[2], 8);
     ASSERT_EQ(levels[2], where(a));
     EXPECT_NEAR(max_hp * 0.85f, a->stats()->hitpoints(), 0.01f);
+}
+
+// A blink in the middle of a fall ends the fall at once, uncharged (walker::teleport): the next
+// fall counts only its own levels.
+TEST_F(MissionExits, a_blink_mid_fall_ends_the_fall_uncharged)
+{
+    const auto levels = shaft(3, 7, 7);
+    hold_open();
+    walker* a = hero(root(), 7, 7);
+    const float max_hp = a->stats()->max_hitpoints();
+
+    tick();
+    ASSERT_EQ(levels[1], where(a));
+    ASSERT_EQ(1, a->fall_stories_for_test()) << "mid-fall: one level so far";
+    {
+        MissionLevelScope in_level(*levels[1]);
+        ASSERT_TRUE(a->teleport()) << "the random blink finds a clear cell";
+    }
+    EXPECT_EQ(levels[1], where(a)) << "a blink stays in its level";
+    EXPECT_EQ(0, a->fall_stories_for_test()) << "the blink ends the fall";
+    EXPECT_EQ(max_hp, a->stats()->hitpoints()) << "and charges nothing";
+
+    // Back over the hole: this fall is one level, and one level is free.
+    put(a, 7, 7);
+    tick_until_in(a, *levels[2], 8);
+    ASSERT_EQ(levels[2], where(a));
+    EXPECT_EQ(max_hp, a->stats()->hitpoints())
+        << "the level fallen before the blink is not added to this fall";
 }
 
 // The two ends of a link disagree here (the loader refuses such a mission; a hand-built one can

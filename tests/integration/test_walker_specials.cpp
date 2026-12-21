@@ -377,7 +377,7 @@ TEST_F(WalkerSpecials, teleport_ignores_a_marker_within_64_px)
 
 
 // Archmage special 2 with the shifter held is chain lightning: ONE bolt,
-// charged from the MP pool and leashed to the nearest same-floor foe.
+// charged from the MP pool and leashed to the nearest foe.
 TEST_F(WalkerSpecials, archmage_chain_lightning_spawns_one_leashed_bolt)
 {
     auto& world = og::runtime::current_session->myscreen_->world();
@@ -413,7 +413,7 @@ TEST_F(WalkerSpecials, archmage_chain_lightning_spawns_one_leashed_bolt)
     walker* bolt = find_any_by_family(FAMILY_CHAIN);
     ASSERT_NE(nullptr, bolt) << "the chain bolt is in the world";
     EXPECT_EQ(near_foe, bolt->leader())
-        << "the bolt is leashed to the NEAREST same-floor foe";
+        << "the bolt is leashed to the NEAREST foe";
     // mp_pool_damage(slot 2) = min((1800 MP - 0 cost) / 2, kMpPoolDamageCap 600)
     // -- the cap binds here -- and the same number is both the bolt's damage
     // and the pool the cast spends.

@@ -44,23 +44,22 @@ inline constexpr std::uint32_t kSaltLitterCell = 2;
 inline constexpr std::uint32_t kSaltDecorCell = 3;
 inline constexpr std::uint32_t kSaltVariant = 16;
 
-// What the builders read and write on one floor of a world, or in the level
-// of one storey of a draft (its floor 0): the grid, the decor plane and the
-// entities standing there.
+// What the builders read and write in one level (a world, or the level of
+// one storey of a draft): the grid, the decor plane and the entities
+// standing there.
 struct Plane
 {
     GameWorld& world;
-    int floor;
-    [[nodiscard]] PixieData& grid() const { return world.grid_for_floor(floor); }
-    [[nodiscard]] PixieData& decor() const { return world.decor_for_floor(floor); }
+    [[nodiscard]] PixieData& grid() const { return world.grid; }
+    [[nodiscard]] PixieData& decor() const { return world.decor; }
 };
 
-// The floors of one world, bottom to top.
-struct FloorStack
+// One world: a stack of one level, with nothing over it.
+struct LoneStack
 {
     GameWorld& world;
-    [[nodiscard]] int count() const { return world.floor_count(); }
-    [[nodiscard]] Plane plane(int f) const { return {world, f}; }
+    [[nodiscard]] int count() const { return 1; }
+    [[nodiscard]] Plane plane(int /*k*/) const { return {world}; }
 };
 
 // The storeys of a draft, bottom to top.
@@ -68,7 +67,7 @@ struct DraftStack
 {
     const StackDraft& draft;
     [[nodiscard]] int count() const { return draft.storey_count(); }
-    [[nodiscard]] Plane plane(int k) const { return {draft.storey(k), 0}; }
+    [[nodiscard]] Plane plane(int k) const { return {draft.storey(k)}; }
 };
 } // namespace
 
@@ -150,9 +149,8 @@ bool paint_decor_on(const Plane& plane, int tx, int ty, unsigned char decor_id)
     PixieData& dec = plane.decor();
     if (!dec.valid())
     {
-        // Lazy plane allocation, zero-filled (same pattern as add_floor's
-        // grid allocation): an untouched floor keeps an invalid plane and
-        // the level saves without it.
+        // Lazy plane allocation, zero-filled: an untouched level keeps an
+        // invalid plane and saves without it.
         auto* buf = new unsigned char[static_cast<std::size_t>(g.w) * g.h];
         std::fill(buf, buf + static_cast<std::size_t>(g.w) * g.h,
                   static_cast<unsigned char>(DECOR_NONE));
@@ -166,32 +164,24 @@ bool paint_decor_on(const Plane& plane, int tx, int ty, unsigned char decor_id)
 template <class Stack>
 void smooth_in(const Stack& stack)
 {
-    for (int f = 0; f < stack.count(); ++f)
-    {
-        const Plane plane = stack.plane(f);
-        plane.world.smoother_for_floor(plane.floor).smooth();
-    }
+    for (int k = 0; k < stack.count(); ++k)
+        stack.plane(k).world.mysmoother.smooth();
 }
 
 } // namespace
 
-void stair_pair(GameWorld& w, int f, int tx, int ty)
-{
-    stair_pair_in(FloorStack{w}, f, tx, ty);
-}
-
-bool paint_decor(GameWorld& w, int floor, int tx, int ty,
+bool paint_decor(GameWorld& w, int /*floor*/, int tx, int ty,
                  unsigned char decor_id)
 {
-    return paint_decor_on(Plane{w, floor}, tx, ty, decor_id);
+    return paint_decor_on(Plane{w}, tx, ty, decor_id);
 }
 
 void smooth_world(GameWorld& w)
 {
-    smooth_in(FloorStack{w});
+    smooth_in(LoneStack{w});
 }
 
-void init_world(GameWorld& world, int floors, int tw, int th)
+void init_world(GameWorld& world, int tw, int th)
 {
     // The tool reached this point through LevelRuntimeData, which guarantees
     // an obmap; a bare scratch GameWorld may not have allocated one yet.
@@ -201,15 +191,6 @@ void init_world(GameWorld& world, int floors, int tw, int th)
     world.pixmaxx = world.grid.w * GRID_SIZE;
     world.pixmaxy = world.grid.h * GRID_SIZE;
     world.mysmoother.set_target(world.grid);
-    if (floors > 1)
-    {
-        world.set_floor_count(floors);
-        for (int f = 1; f < floors; ++f)
-        {
-            world.grid_for_floor(f) = make_grid(tw, th, PIX_GRASS1);
-            world.smoother_for_floor(f).set_target(world.grid_for_floor(f));
-        }
-    }
 }
 
 namespace {
@@ -222,7 +203,6 @@ walker* place_on(const Plane& plane, Order order, int family, int team, int tx,
                     : plane.world.add_ob(order, family);
     if (w == nullptr)
         return nullptr;
-    w->set_floor(static_cast<short>(plane.floor));
     w->setxy(static_cast<short>(tx * GRID_SIZE),
              static_cast<short>(ty * GRID_SIZE));
     w->set_team_num(static_cast<unsigned char>(team));
@@ -230,15 +210,14 @@ walker* place_on(const Plane& plane, Order order, int family, int team, int tx,
     return w;
 }
 
-// Where place_living and its kin put their entity: a floor of one world, or
-// a storey of a draft.
-struct FloorSpot
+// Where place_living and its kin put their entity: one world, or a storey
+// of a draft.
+struct WorldSpot
 {
     GameWorld& world;
-    int floor;
     walker* place(Order order, int family, int team, int tx, int ty) const
     {
-        return og::mapgen::place(world, order, family, team, floor, tx, ty);
+        return og::mapgen::place(world, order, family, team, 0, tx, ty);
     }
 };
 
@@ -308,7 +287,7 @@ void place_exit_at(const Spot& spot, int tx, int ty, int destination)
 bool cell_near_entity_on(const Plane& plane, int tx, int ty, int margin)
 {
     auto overlaps = [&](walker* ob) {
-        if (ob == nullptr || ob->floor() != plane.floor)
+        if (ob == nullptr)
             return false;
         const int x0 = ob->xpos() / GRID_SIZE - margin;
         const int y0 = ob->ypos() / GRID_SIZE - margin;
@@ -327,41 +306,34 @@ bool cell_near_entity_on(const Plane& plane, int tx, int ty, int margin)
 
 } // namespace
 
-walker* place(GameWorld& world, Order order, int family, int team, int floor,
+walker* place(GameWorld& world, Order order, int family, int team, int /*floor*/,
               int tx, int ty)
 {
-    return place_on(Plane{world, floor}, order, family, team, tx, ty);
+    return place_on(Plane{world}, order, family, team, tx, ty);
 }
 
-walker* place_living(GameWorld& w, int family, int team, int floor, int tx,
+walker* place_living(GameWorld& w, int family, int team, int /*floor*/, int tx,
                      int ty, int level, bool guard, bool hold_post,
                      bool specials_disabled, int spawn_delay)
 {
-    return place_living_at(FloorSpot{w, floor}, family, team, tx, ty, level,
+    return place_living_at(WorldSpot{w}, family, team, tx, ty, level,
                            guard, hold_post, specials_disabled, spawn_delay);
 }
 
-walker* place_generator(GameWorld& w, int family, int team, int floor, int tx,
+walker* place_generator(GameWorld& w, int family, int team, int /*floor*/, int tx,
                         int ty, int level)
 {
-    return place_generator_at(FloorSpot{w, floor}, family, team, tx, ty, level);
+    return place_generator_at(WorldSpot{w}, family, team, tx, ty, level);
 }
 
-void place_start(GameWorld& w, int floor, int tx, int ty)
+void place_start(GameWorld& w, int /*floor*/, int tx, int ty)
 {
-    place_start_at(FloorSpot{w, floor}, tx, ty);
+    place_start_at(WorldSpot{w}, tx, ty);
 }
 
-void place_exit(GameWorld& w, int floor, int tx, int ty, int destination)
+void place_exit(GameWorld& w, int /*floor*/, int tx, int ty, int destination)
 {
-    place_exit_at(FloorSpot{w, floor}, tx, ty, destination);
-}
-
-bool cell_near_entity(const GameWorld& w, int floor, int tx, int ty,
-                      int margin)
-{
-    return cell_near_entity_on(Plane{const_cast<GameWorld&>(w), floor}, tx, ty,
-                               margin);
+    place_exit_at(WorldSpot{w}, tx, ty, destination);
 }
 
 // --- Standability / fall-line support (shared with audits.cpp). --------------
@@ -497,17 +469,17 @@ bool cell_standable_on(const Plane& plane, int tx, int ty)
     return true;
 }
 
-// True when (tx, ty) on floor `floor` of the stack is the LANDING cell of
-// some fall line above: scan up through stacked AIR cells; any air floor a
+// True when (tx, ty) in storey `storey` of the stack is the LANDING cell of
+// some fall line above: scan up through stacked AIR cells; any air storey a
 // ground walker can step into (an 8-adjacent standable cell of that same
-// floor) drops its faller here. The scatters must never mine such a landing
+// storey) drops its faller here. The scatters must never mine such a landing
 // with blocking litter or boulders — the same way they never cover a Z-stair.
-// On levels whose upper floors are untouched grass fills this is always
-// false, so single-floor scatters are unaffected.
+// On stacks whose upper storeys are untouched grass fills this is always
+// false, and a lone world has nothing over it.
 template <class Stack>
-bool fall_landing_in(const Stack& stack, int floor, int tx, int ty)
+bool fall_landing_in(const Stack& stack, int storey, int tx, int ty)
 {
-    for (int g = floor + 1; g < stack.count(); ++g)
+    for (int g = storey + 1; g < stack.count(); ++g)
     {
         const Plane above = stack.plane(g);
         const PixieData& gg = above.grid();
@@ -525,14 +497,9 @@ bool fall_landing_in(const Stack& stack, int floor, int tx, int ty)
 
 } // namespace
 
-bool cell_standable(const GameWorld& world, int floor, int tx, int ty)
+bool cell_standable(const GameWorld& world, int /*floor*/, int tx, int ty)
 {
-    return cell_standable_on(Plane{const_cast<GameWorld&>(world), floor}, tx, ty);
-}
-
-bool cell_is_fall_landing(const GameWorld& w, int floor, int tx, int ty)
-{
-    return fall_landing_in(FloorStack{const_cast<GameWorld&>(w)}, floor, tx, ty);
+    return cell_standable_on(Plane{const_cast<GameWorld&>(world)}, tx, ty);
 }
 
 // --- Seeded scatters. ---------------------------------------------------------
@@ -545,14 +512,14 @@ namespace {
 // one spawns wedged in the scenery. A full-tile base replaces the whole
 // cell, decor included — legacy overwrite semantics.
 template <class Stack>
-void scatter_base_tiles(const Stack& stack, std::uint32_t seed, int floor,
+void scatter_base_tiles(const Stack& stack, std::uint32_t seed, int storey,
                         int tx0, int ty0, int tx1, int ty1, int modulus,
                         std::uint32_t salt,
                         const unsigned char (&variants)[4])
 {
     if (modulus <= 0)
         return;
-    const Plane plane = stack.plane(floor);
+    const Plane plane = stack.plane(storey);
     PixieData& g = plane.grid();
     for (int y = ty0; y <= ty1; ++y)
         for (int x = tx0; x <= tx1; ++x)
@@ -565,7 +532,7 @@ void scatter_base_tiles(const Stack& stack, std::uint32_t seed, int floor,
             const unsigned char t = g.data[static_cast<std::size_t>(x + y * g.w)];
             if (t == PIX_ZSTAIR_UP || t == PIX_ZSTAIR_DOWN || t == PIX_VOID1)
                 continue;
-            if (fall_landing_in(stack, floor, x, y))
+            if (fall_landing_in(stack, storey, x, y))
                 continue; // never mine a fall landing
             if (cell_near_entity_on(plane, x, y, 1))
                 continue;
@@ -617,7 +584,7 @@ bool scatter_ground_matches(unsigned char t, ScatterGround g)
 }
 
 template <class Stack>
-void scatter_boulders_in(const Stack& stack, std::uint32_t seed, int floor,
+void scatter_boulders_in(const Stack& stack, std::uint32_t seed, int storey,
                          int tx0, int ty0, int tx1, int ty1, int modulus)
 {
     // The rock is DECOR over the existing biome ground (snow stays snow
@@ -658,7 +625,7 @@ void scatter_boulders_in(const Stack& stack, std::uint32_t seed, int floor,
     };
     if (modulus <= 0)
         return;
-    const Plane plane = stack.plane(floor);
+    const Plane plane = stack.plane(storey);
     PixieData& g = plane.grid();
     for (int y = ty0; y <= ty1; ++y)
         for (int x = tx0; x <= tx1; ++x)
@@ -673,7 +640,7 @@ void scatter_boulders_in(const Stack& stack, std::uint32_t seed, int floor,
                 continue;
             if (blocks_weapons_or_flyers(t))
                 continue;
-            if (fall_landing_in(stack, floor, x, y))
+            if (fall_landing_in(stack, storey, x, y))
                 continue; // never mine a fall landing — and never PLUG an
                           // air hole into one (a base-boulder plug under a
                           // fall entry would be a blocked landing)
@@ -689,13 +656,13 @@ void scatter_boulders_in(const Stack& stack, std::uint32_t seed, int floor,
 }
 
 template <class Stack>
-void scatter_litter_in(const Stack& stack, std::uint32_t seed, int floor,
+void scatter_litter_in(const Stack& stack, std::uint32_t seed, int storey,
                        int tx0, int ty0, int tx1, int ty1, int modulus)
 {
     static constexpr unsigned char litter[4] = {
         PIX_JAGGED_GROUND_1, PIX_JAGGED_GROUND_2, PIX_JAGGED_GROUND_3,
         PIX_JAGGED_GROUND_4};
-    scatter_base_tiles(stack, seed, floor, tx0, ty0, tx1, ty1, modulus,
+    scatter_base_tiles(stack, seed, storey, tx0, ty0, tx1, ty1, modulus,
                        kSaltLitterCell, litter);
 }
 
@@ -748,24 +715,24 @@ bool scatter_decor_on(const Plane& plane, std::uint32_t seed, int tx0,
 
 } // namespace
 
-void scatter_boulders(GameWorld& w, std::uint32_t seed, int floor, int tx0,
+void scatter_boulders(GameWorld& w, std::uint32_t seed, int /*floor*/, int tx0,
                       int ty0, int tx1, int ty1, int modulus)
 {
-    scatter_boulders_in(FloorStack{w}, seed, floor, tx0, ty0, tx1, ty1, modulus);
+    scatter_boulders_in(LoneStack{w}, seed, 0, tx0, ty0, tx1, ty1, modulus);
 }
 
-void scatter_litter(GameWorld& w, std::uint32_t seed, int floor, int tx0,
+void scatter_litter(GameWorld& w, std::uint32_t seed, int /*floor*/, int tx0,
                     int ty0, int tx1, int ty1, int modulus)
 {
-    scatter_litter_in(FloorStack{w}, seed, floor, tx0, ty0, tx1, ty1, modulus);
+    scatter_litter_in(LoneStack{w}, seed, 0, tx0, ty0, tx1, ty1, modulus);
 }
 
-bool scatter_decor(GameWorld& w, std::uint32_t seed, int floor, int tx0,
+bool scatter_decor(GameWorld& w, std::uint32_t seed, int /*floor*/, int tx0,
                    int ty0, int tx1, int ty1, int modulus,
                    unsigned char decor_id,
                    std::initializer_list<ScatterGround> grounds)
 {
-    return scatter_decor_on(Plane{w, floor}, seed, tx0, ty0, tx1, ty1, modulus,
+    return scatter_decor_on(Plane{w}, seed, tx0, ty0, tx1, ty1, modulus,
                             decor_id, grounds);
 }
 
@@ -810,9 +777,9 @@ void init_world(StackDraft& draft, int storeys, int tw, int th)
         level->entity_derived_stats = draft.services_.entity_derived_stats;
         level->scenario_title_provider = draft.services_.scenario_title_provider;
         og::mission::hand_settings(draft.services_, *level);
-        init_world(*level, 1, tw, th);
+        init_world(*level, tw, th);
         // Every storey's smoothing draws the bottom storey's stream, in storey
-        // order, as every floor of one world drew that world's.
+        // order.
         if (k > 0)
             level->mysmoother.set_rng(&draft.storeys_.front()->rng_);
         draft.storeys_.push_back(std::move(level));

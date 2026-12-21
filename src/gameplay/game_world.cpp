@@ -854,17 +854,17 @@ short GameWorld::remove_ob(walker* ob)
 
 bool GameWorld::query_grid_passable(float x, float y, walker* ob)
 {
-    // plumbing: query_grid_passable overload defaults the floor to ob->floor()
-    return query_grid_passable(x, y, ob, ob != nullptr ? ob->floor() : 0);
+    return query_grid_passable(x, y, ob, 0);
 }
 
-bool GameWorld::query_grid_passable(float x, float y, walker* ob, int floor, bool quiet)
+// A level is one floor: the floor argument is not read.
+bool GameWorld::query_grid_passable(float x, float y, walker* ob, int /*floor*/, bool quiet)
 {
     // plumbing: null walker is never passable
     if (ob == nullptr)
         return false;
 
-    const PixieData& fg = grid_for_floor(floor);
+    const PixieData& fg = grid;
 
     std::int32_t xtrax = 1;
     std::int32_t xtray = 1;
@@ -891,11 +891,11 @@ bool GameWorld::query_grid_passable(float x, float y, walker* ob, int floor, boo
         return true;
 
     // Zardus: PORT: Does the grid exist?
-    // rule: A floor with no grid loaded is impassable to everyone except ethereal walkers (ethereal
+    // rule: A level with no grid loaded is impassable to everyone except ethereal walkers (ethereal
     //   is checked first).
     // tests: LevelDataCoverage.level_data_query_grid_passable_edge_cases
     // tests: LevelDataUnit.level_data_r11_query_grid_passable_terrain_branches
-    // tests: SemWorld.an_ethereal_walker_passes_a_floor_with_no_grid
+    // tests: SemWorld.an_ethereal_walker_passes_a_level_with_no_grid
     if (!fg.valid())
         return false;
 
@@ -903,7 +903,7 @@ bool GameWorld::query_grid_passable(float x, float y, walker* ob, int floor, boo
     // dims (the loader drops mismatched planes; the dim check also makes the
     // per-cell index provably in-bounds). No-decor levels pay one valid()
     // check and take identical control flow — parity-byte-identical.
-    const PixieData& dec = decor_for_floor(floor);
+    const PixieData& dec = decor;
     const bool has_decor =
         dec.valid() && dec.w == fg.w && dec.h == fg.h;
 
@@ -1522,52 +1522,44 @@ bool GameWorld::query_grid_passable(float x, float y, walker* ob, int floor, boo
                     if (ob->flies())
                         break;
                     return false;
-                // rule: Multi-floor bytes (air, glass, the four drop blocks, stair up/down) are
-                //   walkable at the grid layer for everyone; falling, drop direction and floor
-                //   change are movement rules (apply_vertical), not passability.
-                // tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-                // tests: SemWorld.the_multi_floor_tiles_are_walkable_at_the_grid_layer
+                // rule: The stack tiles (air, glass, the four drop blocks, stair up/down) are
+                //   walkable at the grid layer for everyone; a fall and a move to another level are
+                //   movement rules (take_exit_tile), not passability.
+                // tests: SemWorld.the_stack_tiles_are_walkable_at_the_grid_layer
                 case PIX_AIR:
-                // rule: Multi-floor bytes (air, glass, the four drop blocks, stair up/down) are
+                // rule: The stack tiles (air, glass, the four drop blocks, stair up/down) are
                 //   walkable at the grid layer for everyone.
-                // tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-                // tests: SemWorld.the_multi_floor_tiles_are_walkable_at_the_grid_layer
+                // tests: SemWorld.the_stack_tiles_are_walkable_at_the_grid_layer
                 case PIX_GLASS:
-                // rule: Multi-floor bytes (air, glass, the four drop blocks, stair up/down) are
+                // rule: The stack tiles (air, glass, the four drop blocks, stair up/down) are
                 //   walkable at the grid layer for everyone.
-                // tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-                // tests: SemWorld.the_multi_floor_tiles_are_walkable_at_the_grid_layer
+                // tests: SemWorld.the_stack_tiles_are_walkable_at_the_grid_layer
                 case PIX_DROPBLOCK_UP:
-                // rule: Multi-floor bytes (air, glass, the four drop blocks, stair up/down) are
+                // rule: The stack tiles (air, glass, the four drop blocks, stair up/down) are
                 //   walkable at the grid layer for everyone.
-                // tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-                // tests: SemWorld.the_multi_floor_tiles_are_walkable_at_the_grid_layer
+                // tests: SemWorld.the_stack_tiles_are_walkable_at_the_grid_layer
                 case PIX_DROPBLOCK_RIGHT:
-                // rule: Multi-floor bytes (air, glass, the four drop blocks, stair up/down) are
+                // rule: The stack tiles (air, glass, the four drop blocks, stair up/down) are
                 //   walkable at the grid layer for everyone.
-                // tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-                // tests: SemWorld.the_multi_floor_tiles_are_walkable_at_the_grid_layer
+                // tests: SemWorld.the_stack_tiles_are_walkable_at_the_grid_layer
                 case PIX_DROPBLOCK_DOWN:
-                // rule: Multi-floor bytes (air, glass, the four drop blocks, stair up/down) are
+                // rule: The stack tiles (air, glass, the four drop blocks, stair up/down) are
                 //   walkable at the grid layer for everyone.
-                // tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-                // tests: SemWorld.the_multi_floor_tiles_are_walkable_at_the_grid_layer
+                // tests: SemWorld.the_stack_tiles_are_walkable_at_the_grid_layer
                 case PIX_DROPBLOCK_LEFT:
-                // rule: Multi-floor bytes (air, glass, the four drop blocks, stair up/down) are
+                // rule: The stack tiles (air, glass, the four drop blocks, stair up/down) are
                 //   walkable at the grid layer for everyone.
-                // tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-                // tests: SemWorld.the_multi_floor_tiles_are_walkable_at_the_grid_layer
+                // tests: SemWorld.the_stack_tiles_are_walkable_at_the_grid_layer
                 case PIX_ZSTAIR_UP:
-                // rule: Multi-floor bytes (air, glass, the four drop blocks, stair up/down) are
+                // rule: The stack tiles (air, glass, the four drop blocks, stair up/down) are
                 //   walkable at the grid layer for everyone.
-                // tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-                // tests: SemWorld.the_multi_floor_tiles_are_walkable_at_the_grid_layer
+                // tests: SemWorld.the_stack_tiles_are_walkable_at_the_grid_layer
                 case PIX_ZSTAIR_DOWN:
-                    // Walkable at the grid layer. Air's fall, drop-block
-                    // direction, and stair floor-change are handled in movement
-                    // (apply_vertical); pathing avoids air for non-flyers
-                    // separately. Single-floor grids never contain these bytes,
-                    // so legacy levels take identical control flow.
+                    // Walkable at the grid layer. Air's fall and a stair's
+                    // move to another level are handled in movement
+                    // (take_exit_tile); pathing avoids air for non-flyers
+                    // separately. Classic levels never contain these bytes,
+                    // so they take identical control flow.
                     break;
                 // rule: Snow, marsh and ash are plain walkable ground.
                 // tests: NewTiles.snow_marsh_ash_are_plain_walkable_ground
@@ -1692,11 +1684,11 @@ bool GameWorld::query_grid_passable(float x, float y, walker* ob, int floor, boo
 
 bool GameWorld::query_object_passable(float x, float y, walker* ob)
 {
-    // plumbing: query_object_passable overload defaults floor
-    return query_object_passable(x, y, ob, ob != nullptr ? ob->floor() : 0);
+    return query_object_passable(x, y, ob, 0);
 }
 
-bool GameWorld::query_object_passable(float x, float y, walker* ob, int floor, bool quiet, bool weapons_block)
+// A level is one floor: the floor argument is not read.
+bool GameWorld::query_object_passable(float x, float y, walker* ob, int /*floor*/, bool quiet, bool weapons_block)
 {
     // plumbing: null walker -> not passable
     if (ob == nullptr)
@@ -1710,32 +1702,25 @@ bool GameWorld::query_object_passable(float x, float y, walker* ob, int floor, b
     if (ob->dead())
         return true;
 
-    obmap* om = obmap_for_floor(floor);
-    // plumbing: no obmap for the floor -> not passable (asserted in
+    obmap* om = myobmap.get();
+    // plumbing: no obmap -> not passable (asserted in
     //   boundary_queries_fail_closed_without_side_effects)
     if (!om)
         return false;
 
-    // NOTE: obmap::query_list keys its floor band off ob->floor(), NOT the
-    // `floor` argument, so this overload only correctly probes ob->floor()'s
-    // occupancy. Every caller passes floor == ob->floor() (the 3-arg delegate,
-    // query_passable, the Lua probes since #465), so the two agree. A genuine
-    // cross-floor probe must NOT use this path — the cross-floor helpers
-    // (floor_landing_clear / teleport_landing_clear / classic_spot_clear) do
-    // their own manual obmap sweep at an explicit floor instead.
     return om->query_list(ob, static_cast<short>(x), static_cast<short>(y), quiet, weapons_block);
 }
 
 bool GameWorld::query_passable(float x, float y, walker* ob)
 {
-    // plumbing: query_passable overload defaults floor
-    return query_passable(x, y, ob, ob != nullptr ? ob->floor() : 0);
+    return query_passable(x, y, ob, 0);
 }
 
-bool GameWorld::query_passable(float x, float y, walker* ob, int floor, bool quiet)
+// A level is one floor: the floor argument is not read.
+bool GameWorld::query_passable(float x, float y, walker* ob, int /*floor*/, bool quiet)
 {
-    return query_grid_passable(x, y, ob, floor, quiet) &&
-           query_object_passable(x, y, ob, floor, quiet);
+    return query_grid_passable(x, y, ob, 0, quiet) &&
+           query_object_passable(x, y, ob, 0, quiet);
 }
 
 namespace {
@@ -1794,20 +1779,17 @@ bool GameWorld::clear_sight_line(const walker* from, const walker* to)
     //   boundary_queries_fail_closed_without_side_effects)
     if (from == nullptr || to == nullptr)
         return false;
-    // rule: Two walkers see each other only on the same floor, along a cell-Bresenham line between
-    //   their centre cells; only the cells strictly between the endpoints are tested (each walker's
-    //   own cell never blocks), an opaque tile (above) or a step off the grid breaks the line, and
-    //   a world with no grid never occludes.
+    // rule: Two walkers see each other along a cell-Bresenham line between their centre cells;
+    //   only the cells strictly between the endpoints are tested (each walker's own cell never
+    //   blocks), an opaque tile (above) or a step off the grid breaks the line, and a world with
+    //   no grid never occludes.
     // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
     // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
     // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
     // tests: SemWorld.walkers_in_the_same_or_adjacent_cells_always_see_each_other
-    if (from->floor() != to->floor())
-        return false;
-
-    const PixieData& fg = grid_for_floor(from->floor());
-    // rule: Two walkers see each other only on the same floor, along a cell-Bresenham line between
-    //   their centre cells. Here: `!fg.valid()`.
+    const PixieData& fg = grid;
+    // rule: Two walkers see each other along a cell-Bresenham line between their centre cells.
+    //   Here: `!fg.valid()`.
     // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
     // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
     // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
@@ -1847,24 +1829,24 @@ bool GameWorld::clear_sight_line(const walker* from, const walker* to)
             err += adx;
             y0 += sy;
         }
-        // rule: Two walkers see each other only on the same floor, along a cell-Bresenham line
-        //   between their centre cells. Here: `endpoint reached`.
+        // rule: Two walkers see each other along a cell-Bresenham line between their centre
+        //   cells. Here: `endpoint reached`.
         // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
         // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
         // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
         // tests: SemWorld.walkers_in_the_same_or_adjacent_cells_always_see_each_other
         if (x0 == x1 && y0 == y1)
             break;
-        // rule: Two walkers see each other only on the same floor, along a cell-Bresenham line
-        //   between their centre cells. Here: `off-grid cell`.
+        // rule: Two walkers see each other along a cell-Bresenham line between their centre
+        //   cells. Here: `off-grid cell`.
         // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
         // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
         // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
         // tests: SemWorld.walkers_in_the_same_or_adjacent_cells_always_see_each_other
         if (x0 < 0 || y0 < 0 || x0 >= w || y0 >= h)
             return false;
-        // rule: Two walkers see each other only on the same floor, along a cell-Bresenham line
-        //   between their centre cells. Here: `sight_opaque_tile(cell)`.
+        // rule: Two walkers see each other along a cell-Bresenham line between their centre
+        //   cells. Here: `sight_opaque_tile(cell)`.
         // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
         // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
         // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
@@ -1947,9 +1929,9 @@ walker* GameWorld::find_near_foe(walker* ob)
             //   never read), then the search reads it with find_list, which
             //   makes no pile at a cell nobody stands on (obmap_get_list made
             //   one at every cell the spiral passed).
-            myobmap->forget_untracked(targx, targy, ob->floor(), *this);
+            myobmap->forget_untracked(targx, targy, *this);
             const std::list<walker*>* ls =
-                myobmap->find_list(targx, targy, ob->floor());
+                myobmap->find_list(targx, targy);
             // plumbing: a spiral cell with no pile holds nobody to acquire
             if (ls == nullptr)
                 continue;
@@ -2795,14 +2777,14 @@ bool GameWorld::run_level_turn(bool fold_census)
         //   otherwise it moves to the nearest clear cell within 4 rings (below); if none is clear
         //   it stays dormant (still counted alive) and retries next tick with a 'delayed spawn
         //   deferred' trace. A BIT_NO_COLLIDE waker always wakes in place. Every wake spawns an
-        //   expanding FAMILY_FLASH on the waker's floor centred on it and traces 'delayed spawn:
-        //   family=.. team=.. delay=.. tick=..'.
+        //   expanding FAMILY_FLASH centred on the waker and traces 'delayed spawn: family=..
+        //   team=.. delay=.. tick=..'.
         // tests: DelayedSpawnWake.packed_formation_equal_delays_all_wake
         // tests: DelayedSpawnWake.an_edge_wake_skips_off_grid_and_still_dormant_cells
         // tests: DelayedSpawnWake.blocked_wake_defers_then_completes
         // tests: NpcScenarioFlags.dormant_walker_hidden_until_spawn_tick_then_enters_world
         // tests: SemWorld.a_no_collide_sleeper_wakes_in_place_on_a_held_spot
-        // tests: SemWorld.a_wake_flashes_once_on_the_wakers_floor
+        // tests: SemWorld.a_wake_flashes_once_centred_on_the_waker
         if (!no_collide && wake_spot_blocked(ob) &&
             !relocate_to_nearest_wake_spot(ob))
         {
@@ -2815,7 +2797,6 @@ bool GameWorld::run_level_turn(bool fold_census)
         if (flash != nullptr)
         {
             flash->set_ani_type(ANI_EXPAND_8);
-            flash->set_floor(ob->floor());  // flash on the waker's floor (A8)
             flash->center_on(ob);
         }
         TRACE("game", "delayed spawn: family=%d team=%d delay=%u tick=%u",
@@ -3514,17 +3495,16 @@ bool GameWorld::run_lineup_stage_step()
     return og::script::hooks::level_lineup_stage(this);
 }
 
-// --- Floor-transition landing probe (Z-axis / multi-floor) ------------------
+// --- Arrival landing probe ----------------------------------------------------
 //
-// Side-effect-free "can ob stand at (x, y) on target_floor?" used by
-// walker::apply_z_motion before every change_floor (and available to any
-// other cross-floor arrival). Mirrors the CTF spawn probe (ctf.cpp
-// spawn_spot_clear / classic_spot_clear): query_passable would route through
+// Side-effect-free "can ob stand at (x, y) in this level?" used by the
+// mission's landing search before every move between levels (and by the wake
+// relocation). Mirrors the spawn probe (og.spawn_spot_clear, which is
+// respawn_spot_clear in respawn.cpp): query_passable would route through
 // ob_pass_check, which EATS treasures on overlap and fires collide() side
 // effects — a probe must never do either. Grid probe plus a manual
-// blocking-entity sweep over the TARGET floor's obmap buckets instead.
-// Only ever called on multi-floor code paths, so single-floor levels stay
-// byte-identical.
+// blocking-entity sweep over the obmap buckets instead. Only ever called
+// on an arrival or a wake, so classic levels stay byte-identical.
 
 namespace
 {
@@ -3532,13 +3512,13 @@ namespace
 [[nodiscard]] bool landing_blocked_by(const walker* other, const walker* ob,
                                       std::int32_t x, std::int32_t y)
 {
-    // rule: A spot is blocked for arrival (floor change, wake, relocation) only by an overlapping
-    //   live, visible Living, Generator, or solid scenery weapon (door, tree, boulder, or a pack
-    //   weapon declaring blocks_placement); missiles, treasures, effects, the dead, the hidden and
-    //   the arriving walker itself never block.
+    // rule: A spot is blocked for arrival (from another level, wake, relocation) only by an
+    //   overlapping live, visible Living, Generator, or solid scenery weapon (door, tree, boulder,
+    //   or a pack weapon declaring blocks_placement); missiles, treasures, effects, the dead, the
+    //   hidden and the arriving walker itself never block.
     // tests: KitSeamsSmall.blocks_placement_weapon_stops_teleport_spawn_and_floor_landing
     // tests: KitSeams.landing_probes_ignore_a_hidden_walker
-    // tests: ZAxis.stair_up_into_occupied_cell_lands_beside_the_blocker
+    // tests: MissionExits.a_blocked_stair_arrival_lands_beside_the_blocker
     // tests: SemWorld.only_bodies_generators_and_solid_scenery_block_an_arrival
     if (other == nullptr || other == ob || other->dead() || other->hidden())
         return false;
@@ -3559,19 +3539,20 @@ namespace
 
 } // namespace
 
+// A level is one floor: the floor argument is not read.
 bool GameWorld::floor_landing_clear(walker* ob, float x, float y,
-                                    int target_floor)
+                                    int /*target_floor*/)
 {
     // plumbing: floor_landing_clear: null walker -> false; no obmap -> grid answer only
     if (ob == nullptr)
         return false;
-    // rule: A walker may arrive at a spot on a floor only if the terrain there admits it (same tile
-    //   rules as walking, above) and no blocking entity (above) on that floor overlaps it; the
-    //   probe never eats treasure or fires collisions.
-    // tests: ZAxis.stair_with_no_clear_arrival_within_radius_denied_until_clear
+    // rule: A walker may arrive at a spot only if the terrain there admits it (same tile rules as
+    //   walking, above) and no blocking entity (above) overlaps it; the probe never eats treasure
+    //   or fires collisions.
+    // tests: MissionExits.a_stair_with_nothing_clear_within_two_rings_is_refused_until_its_arrival_clears
     // tests: KitSeams.landing_probes_ignore_a_hidden_walker
     // tests: SemWorld.the_landing_probe_never_eats_the_treasure_on_the_spot
-    if (!query_grid_passable(x, y, ob, target_floor))
+    if (!query_grid_passable(x, y, ob))
         return false;
     // plumbing: floor_landing_clear: null walker -> false; no obmap -> grid answer only
     if (myobmap == nullptr)
@@ -3580,31 +3561,29 @@ bool GameWorld::floor_landing_clear(walker* ob, float x, float y,
     const std::int32_t xi = static_cast<std::int32_t>(x);
     const std::int32_t yi = static_cast<std::int32_t>(y);
     // Walkers register in every 32px obmap bucket their bbox spans; scan all
-    // buckets the landing bbox touches on the target floor (a boolean check
+    // buckets the landing bbox touches (a boolean check
     // needs no dedup). Dormant walkers are out of the obmap by design and
     // correctly never block a landing.
     constexpr std::int32_t kBucket = 32;
-    // plumbing: bucket sweep over the landing bbox on the target floor; see above
+    // plumbing: bucket sweep over the landing bbox; see above
     for (std::int32_t bx = xi; bx < xi + ob->sizex() + kBucket; bx += kBucket)
     {
-        // plumbing: bucket sweep over the landing bbox on the target floor; see above
+        // plumbing: bucket sweep over the landing bbox; see above
         for (std::int32_t by = yi; by < yi + ob->sizey() + kBucket;
              by += kBucket)
         {
             const std::list<walker*>* pile = myobmap->find_list(
-                static_cast<short>(bx), static_cast<short>(by), target_floor);
-            // plumbing: bucket sweep over the landing bbox on the target floor; see
-            //   above
+                static_cast<short>(bx), static_cast<short>(by));
+            // plumbing: bucket sweep over the landing bbox; see above
             if (pile == nullptr)
                 continue;
-            // plumbing: bucket sweep over the landing bbox on the target floor; see
-            //   above
+            // plumbing: bucket sweep over the landing bbox; see above
             for (const walker* other : *pile)
             {
-                // rule: A walker may arrive at a spot on a floor only if the terrain there admits
-                //   it (same tile rules as walking, above) and no blocking entity (above) on that
-                //   floor overlaps it. Here: `landing_blocked_by(other) -> false`.
-                // tests: ZAxis.stair_with_no_clear_arrival_within_radius_denied_until_clear
+                // rule: A walker may arrive at a spot only if the terrain there admits it (same
+                //   tile rules as walking, above) and no blocking entity (above) overlaps it.
+                //   Here: `landing_blocked_by(other) -> false`.
+                // tests: MissionExits.a_stair_with_nothing_clear_within_two_rings_is_refused_until_its_arrival_clears
                 // tests: KitSeams.landing_probes_ignore_a_hidden_walker
                 // tests: SemWorld.the_landing_probe_never_eats_the_treasure_on_the_spot
                 if (landing_blocked_by(other, ob, xi, yi))
@@ -3624,22 +3603,21 @@ bool GameWorld::floor_landing_clear(walker* ob, float x, float y,
 namespace
 {
 
-// Live dormant walker overlapping self's bbox at (x, y) on `floor`.
+// Live dormant walker overlapping self's bbox at (x, y).
 bool dormant_overlaps_box(const GameWorld& world, const walker* self,
-                          std::int32_t x, std::int32_t y, int floor)
+                          std::int32_t x, std::int32_t y)
 {
     // plumbing: oblist scan; see below
     for (const auto& uptr : world.oblist)
     {
         const walker* other = uptr.get();
-        // rule: A spot is 'reserved' by a still-dormant walker on the same floor whose box overlaps
-        //   it; wake relocation avoids such spots and a generator pad holding one waits
+        // rule: A spot is 'reserved' by a still-dormant walker whose box overlaps it; wake
+        //   relocation avoids such spots and a generator pad holding one waits
         //   (dormant_occupies_spot).
         // tests: DelayedSpawnWake.an_edge_wake_skips_off_grid_and_still_dormant_cells
         // tests: DelayedSpawnWake.generator_pad_dormant_walker_survives
-        // tests: SemWorld.only_a_live_sleeper_on_the_same_floor_reserves_a_spot
-        if (other == nullptr || other == self || other->dead() ||
-            !other->dormant() || static_cast<int>(other->floor()) != floor)
+        // tests: SemWorld.only_a_live_sleeper_reserves_a_spot
+        if (other == nullptr || other == self || other->dead() || !other->dormant())
             continue;
         if (x + self->sizex() > other->xpos() &&
             x < other->xpos() + other->sizex() &&
@@ -3650,16 +3628,15 @@ bool dormant_overlaps_box(const GameWorld& world, const walker* self,
     return false;
 }
 
-// Same nudge reach as the air-fall landing search (kFallNudgeRadius): four
-// 16px rings around the authored cell.
+// Same nudge reach as a fall's landing search: four 16px rings around the
+// authored cell.
 inline constexpr std::int32_t kWakeNudgeRadius = 4;
 
 } // namespace
 
 bool GameWorld::dormant_occupies_spot(const walker* probe) const
 {
-    return dormant_overlaps_box(*this, probe, probe->xpos(), probe->ypos(),
-                                probe->floor());
+    return dormant_overlaps_box(*this, probe, probe->xpos(), probe->ypos());
 }
 
 bool GameWorld::wake_spot_blocked(walker* ob)
@@ -3673,24 +3650,24 @@ bool GameWorld::wake_spot_blocked(walker* ob)
     // its grid half (see game_world.h). The waker itself is dormant — never
     // registered — so it cannot self-block.
     constexpr std::int32_t kBucket = 32;
-    // plumbing: bucket sweep on the waker's floor; see below
+    // plumbing: bucket sweep around the waker; see below
     for (std::int32_t bx = xi; bx < xi + ob->sizex() + kBucket; bx += kBucket)
     {
-        // plumbing: bucket sweep on the waker's floor; see below
+        // plumbing: bucket sweep around the waker; see below
         for (std::int32_t by = yi; by < yi + ob->sizey() + kBucket;
              by += kBucket)
         {
             const std::list<walker*>* pile = myobmap->find_list(
-                static_cast<short>(bx), static_cast<short>(by), ob->floor());
-            // plumbing: bucket sweep on the waker's floor; see below
+                static_cast<short>(bx), static_cast<short>(by));
+            // plumbing: bucket sweep around the waker; see below
             if (pile == nullptr)
                 continue;
-            // plumbing: bucket sweep on the waker's floor; see below
+            // plumbing: bucket sweep around the waker; see below
             for (const walker* other : *pile)
             {
                 // rule: A delayed spawn's own spot counts as blocked by exactly the arrival
-                //   blockers of above (live visible Livings, Generators, solid scenery) on its
-                //   floor; terrain is not consulted (the authored spot is trusted).
+                //   blockers of above (live visible Livings, Generators, solid scenery); terrain
+                //   is not consulted (the authored spot is trusted).
                 // tests: DelayedSpawnWake.an_edge_wake_skips_off_grid_and_still_dormant_cells
                 // tests: DelayedSpawnWake.blocked_wake_defers_then_completes
                 // tests: SemWorld.a_missile_on_a_sleepers_spot_does_not_block_the_wake
@@ -3704,7 +3681,7 @@ bool GameWorld::wake_spot_blocked(walker* ob)
 
 bool GameWorld::relocate_to_nearest_wake_spot(walker* ob)
 {
-    const PixieData& g = grid_for_floor(ob->floor());
+    const PixieData& g = grid;
     // rule: A blocked waker moves to the first clear grid-aligned cell on the nearest ring (0..4
     //   cells out from its centre cell), scanning each ring row by row (top-left first), skipping
     //   cells off the grid, cells whose terrain or occupants refuse it, and cells a still-dormant
@@ -3766,7 +3743,7 @@ bool GameWorld::relocate_to_nearest_wake_spot(walker* ob)
                 // tests: DelayedSpawnWake.an_edge_wake_skips_off_grid_and_still_dormant_cells
                 // tests: SemWorld.a_sleeper_walled_in_beyond_four_rings_stays_put
                 if (!floor_landing_clear(ob, static_cast<float>(px),
-                                         static_cast<float>(py), ob->floor()))
+                                         static_cast<float>(py), 0))
                     continue;
                 // Keep relocations off still-dormant footprints too: the
                 // displaced neighbour would only have to move again on its
@@ -3778,7 +3755,7 @@ bool GameWorld::relocate_to_nearest_wake_spot(walker* ob)
                 // tests: DelayedSpawnWake.packed_formation_equal_delays_all_wake
                 // tests: DelayedSpawnWake.an_edge_wake_skips_off_grid_and_still_dormant_cells
                 // tests: SemWorld.a_sleeper_walled_in_beyond_four_rings_stays_put
-                if (dormant_overlaps_box(*this, ob, px, py, ob->floor()))
+                if (dormant_overlaps_box(*this, ob, px, py))
                     continue;
                 // setxy on a dormant walker performs no obmap bookkeeping
                 // (dormancy is the "never in the obmap" state); the caller's
@@ -3843,16 +3820,16 @@ bool GameWorld::holds_save_all_protected() const
 // Floor-awareness HUD label (contract in game_world.h). D5: game modes
 // re-label by branching HERE and only here — both inputs (world.type,
 // world.id) are GameWorld-visible, so no campaign lookup is ever needed.
-// Formats: "" (single-floor non-tower, and the Gate); "FLR: f/n" (normal
-// multifloor, 1-indexed); "FLR: N" (tower single-story floor N); "F N: f/n"
-// as "F{N}: {f}/{n}" (tower multi-story). Appended at EOF: the parity canary
-// pins in this file (1680/1682/1803) sit far above and must never shift.
-std::string floor_hud_label(const GameWorld& world, int walker_floor)
+// Formats: "" (non-tower outside a stack of levels, and the Gate); "FLR: f/n"
+// (a stack of n levels, 1-indexed from the bottom); "FLR: N" (tower floor N
+// of one storey); "F N: f/n" as "F{N}: {f}/{n}" (tower floor of storeys).
+// Appended at EOF: the parity canary pins in this file sit far above.
+std::string floor_hud_label(const GameWorld& world, int /*walker_floor*/)
 {
     // A level of a mission is the place of a story: its stack's levels are
     // the floors (stack_of only reads the links), and the mission's entry
     // level (its root) names the tower floor.
-    // rule: A level with stacked floors counts its floors and shows the walker's (clamped); a level
+    // rule: A level outside a stack of several levels counts as one floor; a level
     //   of a mission's stack of several levels counts the stack's levels and shows its own place in
     //   it (the bottom level is 1); a tower's floor number is its mission's entry level's.
     // tests: FloorHudLabel.multifloor_is_one_indexed, FloorHudLabel.clamps_out_of_range_walker_floor
@@ -3862,20 +3839,18 @@ std::string floor_hud_label(const GameWorld& world, int walker_floor)
         og::mission::stack_of(const_cast<GameWorld&>(world));
     const GameWorld* const root = world.mission_root();
     const GameWorld& entry = (root != nullptr) ? *root : world;
-    const bool in_stack = world.floor_count() <= 1 && stack.size() > 1;
-    const int floors = in_stack ? static_cast<int>(stack.size()) : world.floor_count();
+    const int floors = static_cast<int>(stack.size());
     const auto here = std::find_if(stack.begin(), stack.end(),
                                    [&world](const og::mission::StackPlane& plane) {
                                        return plane.level == &world;
                                    });
-    const int f = in_stack ? static_cast<int>(here - stack.begin())
-                           : std::clamp(walker_floor, 0, floors - 1);
+    const int f = static_cast<int>(here - stack.begin());
     // The Gate (id == kTowerGateLevel) deliberately falls through to the
     // non-tower branch: it is floor 0 of the climb, not a numbered floor.
     const bool tower = (world.type & GameWorld::TYPE_TOWER) != 0
         && entry.id > og::kTowerGateLevel;
-    // rule: The HUD floor label is empty on single-floor levels and the tower Gate, 'FLR: f/n'
-    //   (1-based, clamped) on multi-floor levels, 'FLR: N' on a single-story tower floor N (id -
+    // rule: The HUD floor label is empty outside a stack of levels and on the tower Gate, 'FLR: f/n'
+    //   (1-based) in a stack of n levels, 'FLR: N' on a single-story tower floor N (id -
     //   gate), and 'FN: f/n' on a multi-story tower floor.
     // tests: FloorHudLabel.empty_on_single_floor, FloorHudLabel.multifloor_is_one_indexed
     // tests: FloorHudLabel.clamps_out_of_range_walker_floor

@@ -185,17 +185,16 @@ int live_stains_for_team(GameWorld& world, int team)
     return count;
 }
 
-int live_stains_for_character(GameWorld& world, int team, int floor,
+int live_stains_for_character(GameWorld& world, int team,
                               const guy* identity,
                               const walker* position = nullptr)
 {
-    const auto matches = [team, floor, identity,
+    const auto matches = [team, identity,
                           position](const walker* stain) {
         if (stain == nullptr || stain->dead() ||
             stain->query_order() != Order::Treasure ||
             stain->family() != FAMILY_STAIN ||
             stain->team_num() != static_cast<unsigned char>(team) ||
-            stain->floor() != floor ||
             (position != nullptr &&
              (stain->xpos() != position->xpos() ||
               stain->ypos() != position->ypos())))
@@ -395,63 +394,25 @@ TEST(RespawnEngine, nearby_player_respawns_scrub_only_their_own_stain)
     arena.kill(second);
     ASSERT_TRUE(arena.schedule(second, 5));
     ASSERT_EQ(1, live_stains_for_character(
-                     arena.world(), 0, 0, first->myguy));
+                     arena.world(), 0, first->myguy));
     ASSERT_EQ(1, live_stains_for_character(
-                     arena.world(), 0, 0, second->myguy));
+                     arena.world(), 0, second->myguy));
 
     arena.fx.tick(2);
 
     EXPECT_FALSE(first->dead());
     EXPECT_EQ(0, live_stains_for_character(
-                     arena.world(), 0, 0, first->myguy));
+                     arena.world(), 0, first->myguy));
     EXPECT_TRUE(second->dead());
     EXPECT_TRUE(og::sim::respawn_pending_for(arena.world(), second));
     EXPECT_EQ(1, live_stains_for_character(
-                     arena.world(), 0, 0, second->myguy))
+                     arena.world(), 0, second->myguy))
         << "the first fire must not consume a nearby teammate's corpse";
 
     arena.fx.tick(3);
     EXPECT_FALSE(second->dead());
     EXPECT_EQ(0, live_stains_for_character(
-                     arena.world(), 0, 0, second->myguy));
-}
-
-TEST(RespawnEngine, respawn_fire_scrubs_only_the_corpses_floor)
-{
-    RespawnArena arena;
-    walker* ground = arena.runner;
-    ground->set_owned_myguy(std::make_unique<guy>(FAMILY_SOLDIER));
-    ground->myguy->id = 73;
-    ground->myguy->owner_player_index = 0;
-    ground->myguy->owner_save_slot = 0;
-
-    arena.kill(ground);
-    ASSERT_TRUE(arena.schedule(ground, 2));
-
-    walker* upper = arena.fx.spawn_living(FAMILY_SOLDIER, 0, 320, 320);
-    upper->change_floor(1);
-    upper->set_owned_myguy(std::make_unique<guy>(*ground->myguy));
-    arena.kill(upper);
-    ASSERT_TRUE(arena.schedule(upper, 5));
-    ASSERT_EQ(1, live_stains_for_character(
-                     arena.world(), 0, 0, ground->myguy));
-    ASSERT_EQ(1, live_stains_for_character(
-                     arena.world(), 0, 1, upper->myguy));
-
-    arena.fx.tick(2);
-
-    EXPECT_FALSE(ground->dead());
-    EXPECT_TRUE(upper->dead());
-    EXPECT_EQ(0, live_stains_for_character(
-                     arena.world(), 0, 0, ground->myguy));
-    EXPECT_EQ(1, live_stains_for_character(
-                     arena.world(), 0, 1, upper->myguy))
-        << "same-position identity on another floor is not this corpse";
-
-    arena.fx.tick(3);
-    EXPECT_TRUE(upper->dead()) << "the live duplicate cancels its revive";
-    EXPECT_EQ(0, live_stains_for_character(
-                     arena.world(), 0, 1, upper->myguy));
+                     arena.world(), 0, second->myguy));
 }
 
 TEST(RespawnEngine, ai_scheduling_leaves_both_nearby_stains)
@@ -465,14 +426,14 @@ TEST(RespawnEngine, ai_scheduling_leaves_both_nearby_stains)
     arena.kill(player);
     ASSERT_TRUE(arena.schedule(player, 5));
     arena.kill(bot);
-    ASSERT_EQ(1, live_stains_for_character(arena.world(), 0, 0, nullptr));
+    ASSERT_EQ(1, live_stains_for_character(arena.world(), 0, nullptr));
 
     ASSERT_TRUE(arena.schedule(bot, 2));
 
-    EXPECT_EQ(1, live_stains_for_character(arena.world(), 0, 0, nullptr))
+    EXPECT_EQ(1, live_stains_for_character(arena.world(), 0, nullptr))
         << "AI scheduling keeps its own stain until the fire";
     EXPECT_EQ(1, live_stains_for_character(
-                     arena.world(), 0, 0, player->myguy))
+                     arena.world(), 0, player->myguy))
         << "an AI corpse must not sweep a nearby player's stain";
 }
 
@@ -539,17 +500,17 @@ TEST(RespawnEngine, ai_fire_does_not_consume_an_adjacent_pending_ai_stain)
     ASSERT_TRUE(arena.schedule(bot, 2));
     arena.kill(bot2);
     ASSERT_TRUE(arena.schedule(bot2, 5));
-    ASSERT_EQ(1, live_stains_for_character(arena.world(), 1, 0, nullptr, bot));
-    ASSERT_EQ(1, live_stains_for_character(arena.world(), 1, 0, nullptr,
+    ASSERT_EQ(1, live_stains_for_character(arena.world(), 1, nullptr, bot));
+    ASSERT_EQ(1, live_stains_for_character(arena.world(), 1, nullptr,
                                            bot2));
 
     arena.fx.tick(2);
 
     EXPECT_EQ(0,
-              live_stains_for_character(arena.world(), 1, 0, nullptr, bot))
+              live_stains_for_character(arena.world(), 1, nullptr, bot))
         << "the firing corpse's own stain is scrubbed";
     EXPECT_EQ(1,
-              live_stains_for_character(arena.world(), 1, 0, nullptr, bot2))
+              live_stains_for_character(arena.world(), 1, nullptr, bot2))
         << "an adjacent PENDING fighter's stain survives the neighbor's fire";
 
     // Clear the pad so the second fire can place its replacement.
@@ -559,7 +520,7 @@ TEST(RespawnEngine, ai_fire_does_not_consume_an_adjacent_pending_ai_stain)
 
     arena.fx.tick(3);
     EXPECT_EQ(0,
-              live_stains_for_character(arena.world(), 1, 0, nullptr, bot2))
+              live_stains_for_character(arena.world(), 1, nullptr, bot2))
         << "the second fire retires its own stain in turn";
     EXPECT_EQ(0, live_stains_for_team(arena.world(), 1));
 }
@@ -577,16 +538,16 @@ TEST(RespawnEngine, ai_fire_leaves_the_stain_of_a_neighbor_that_died_this_tick)
     // and the mode's schedule_dead has not run yet — mode_run_tick fires
     // the engine timers (step 2) BEFORE dispatching on_mode_tick (step 3).
     arena.kill(bot2);
-    ASSERT_EQ(1, live_stains_for_character(arena.world(), 1, 0, nullptr, bot));
-    ASSERT_EQ(1, live_stains_for_character(arena.world(), 1, 0, nullptr,
+    ASSERT_EQ(1, live_stains_for_character(arena.world(), 1, nullptr, bot));
+    ASSERT_EQ(1, live_stains_for_character(arena.world(), 1, nullptr,
                                            bot2));
 
     og::sim::respawn_run_timers(arena.world());
 
-    EXPECT_EQ(0, live_stains_for_character(arena.world(), 1, 0, nullptr, bot))
+    EXPECT_EQ(0, live_stains_for_character(arena.world(), 1, nullptr, bot))
         << "the firing corpse's own stain is scrubbed";
     EXPECT_EQ(1,
-              live_stains_for_character(arena.world(), 1, 0, nullptr, bot2))
+              live_stains_for_character(arena.world(), 1, nullptr, bot2))
         << "a neighbor that died this very tick — not yet queued — keeps "
            "its stain for its own countdown (#221)";
 
@@ -599,12 +560,12 @@ TEST(RespawnEngine, ai_fire_leaves_the_stain_of_a_neighbor_that_died_this_tick)
 
     arena.fx.tick(2);
     EXPECT_EQ(1,
-              live_stains_for_character(arena.world(), 1, 0, nullptr, bot2))
+              live_stains_for_character(arena.world(), 1, nullptr, bot2))
         << "the stain stays raisable through the countdown";
 
     arena.fx.tick();
     EXPECT_EQ(0,
-              live_stains_for_character(arena.world(), 1, 0, nullptr, bot2))
+              live_stains_for_character(arena.world(), 1, nullptr, bot2))
         << "the neighbor's own fire retires its stain in turn";
     EXPECT_EQ(0, live_stains_for_team(arena.world(), 1));
 }
@@ -618,18 +579,18 @@ TEST(RespawnEngine, positional_scrub_preserves_pending_ai_stains)
     arena.kill(pending_bot);
     ASSERT_TRUE(arena.schedule(pending_bot, 5));
     arena.kill(permanent);
-    ASSERT_EQ(1, live_stains_for_character(arena.world(), 1, 0, nullptr,
+    ASSERT_EQ(1, live_stains_for_character(arena.world(), 1, nullptr,
                                            pending_bot));
-    ASSERT_EQ(1, live_stains_for_character(arena.world(), 1, 0, nullptr,
+    ASSERT_EQ(1, live_stains_for_character(arena.world(), 1, nullptr,
                                            permanent));
 
     og::sim::respawn_scrub_stains_at(arena.world(), permanent->xpos(),
-                                     permanent->ypos(), permanent->floor());
+                                     permanent->ypos(), 0);
 
-    EXPECT_EQ(1, live_stains_for_character(arena.world(), 1, 0, nullptr,
+    EXPECT_EQ(1, live_stains_for_character(arena.world(), 1, nullptr,
                                            pending_bot))
         << "a nearby mode scrub must preserve the queued AI corpse";
-    EXPECT_EQ(0, live_stains_for_character(arena.world(), 1, 0, nullptr,
+    EXPECT_EQ(0, live_stains_for_character(arena.world(), 1, nullptr,
                                            permanent))
         << "the unscheduled permanent corpse is still scrubbed";
 }
@@ -680,18 +641,18 @@ TEST(RespawnEngine, positional_scrub_preserves_only_pending_player_stains)
     ASSERT_TRUE(arena.schedule(pending, 5));
     arena.kill(permanent);
     ASSERT_EQ(1, live_stains_for_character(
-                     arena.world(), 0, 0, pending->myguy));
+                     arena.world(), 0, pending->myguy));
     ASSERT_EQ(1, live_stains_for_character(
-                     arena.world(), 0, 0, permanent->myguy));
+                     arena.world(), 0, permanent->myguy));
 
     og::sim::respawn_scrub_stains_at(
-        arena.world(), permanent->xpos(), permanent->ypos(), permanent->floor());
+        arena.world(), permanent->xpos(), permanent->ypos(), 0);
 
     EXPECT_EQ(1, live_stains_for_character(
-                     arena.world(), 0, 0, pending->myguy))
+                     arena.world(), 0, pending->myguy))
         << "a nearby mode scrub must preserve the queued player's corpse";
     EXPECT_EQ(0, live_stains_for_character(
-                     arena.world(), 0, 0, permanent->myguy))
+                     arena.world(), 0, permanent->myguy))
         << "the unscheduled permanent corpse is still scrubbed";
 }
 
@@ -706,41 +667,23 @@ TEST(RespawnEngine, positional_scrub_matches_pending_stain_location)
     arena.kill(pending);
     ASSERT_TRUE(arena.schedule(pending, 5));
 
-    walker* upper = arena.fx.spawn_living(FAMILY_SOLDIER, 0, 320, 320);
-    upper->change_floor(1);
-    upper->set_owned_myguy(std::make_unique<guy>(*pending->myguy));
-    arena.kill(upper);
-
     walker* far = arena.fx.spawn_living(FAMILY_SOLDIER, 0, 480, 320);
     far->set_owned_myguy(std::make_unique<guy>(*pending->myguy));
     arena.kill(far);
 
     ASSERT_EQ(1, live_stains_for_character(
-                     arena.world(), 0, 0, pending->myguy, pending));
+                     arena.world(), 0, pending->myguy, pending));
     ASSERT_EQ(1, live_stains_for_character(
-                     arena.world(), 0, 1, upper->myguy, upper));
-    ASSERT_EQ(1, live_stains_for_character(
-                     arena.world(), 0, 0, far->myguy, far));
+                     arena.world(), 0, far->myguy, far));
 
     og::sim::respawn_scrub_stains_at(
-        arena.world(), upper->xpos(), upper->ypos(), upper->floor());
+        arena.world(), far->xpos(), far->ypos(), 0);
 
     EXPECT_EQ(0, live_stains_for_character(
-                     arena.world(), 0, 1, upper->myguy, upper))
-        << "same identity and position on another floor is permanent";
+                     arena.world(), 0, far->myguy, far))
+        << "same identity at another position is permanent";
     EXPECT_EQ(1, live_stains_for_character(
-                     arena.world(), 0, 0, pending->myguy, pending));
-    EXPECT_EQ(1, live_stains_for_character(
-                     arena.world(), 0, 0, far->myguy, far));
-
-    og::sim::respawn_scrub_stains_at(
-        arena.world(), far->xpos(), far->ypos(), far->floor());
-
-    EXPECT_EQ(0, live_stains_for_character(
-                     arena.world(), 0, 0, far->myguy, far))
-        << "same identity on the same floor but another position is permanent";
-    EXPECT_EQ(1, live_stains_for_character(
-                     arena.world(), 0, 0, pending->myguy, pending))
+                     arena.world(), 0, pending->myguy, pending))
         << "the exact queued corpse stain remains protected";
 }
 
@@ -776,11 +719,7 @@ TEST(RespawnEngine, exported_probes_hold_null_and_impassable_guards)
     EXPECT_FALSE(og::sim::respawn_pending_for(arena.world(), nullptr));
     EXPECT_FALSE(
         og::sim::respawn_spot_clear(arena.world(), nullptr, 128, 128, 0));
-    // An off-grid target is never a clear spot, through both probe shapes
-    // (floor < 0 routes to the legacy same-floor probe, floor >= 0 to the
-    // floor-keyed classic probe).
-    EXPECT_FALSE(
-        og::sim::respawn_spot_clear(arena.world(), arena.runner, -64, -64, -1));
+    // An off-grid target is never a clear spot.
     EXPECT_FALSE(
         og::sim::respawn_spot_clear(arena.world(), arena.runner, -64, -64, 0));
 }

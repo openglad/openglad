@@ -1824,7 +1824,6 @@ void walker::configure_weapon_profile_base(walker* weapon, float heading_x,
 {
 	weapon->set_team_num(team_num());
 	weapon->set_owner(this);
-	weapon->set_floor(floor());
 	weapon->set_difficulty(static_cast<std::uint32_t>(stats_->level()));
 	weapon->set_damage(
 		(weapon->damage() * (static_cast<float>(stats_->level()) + 3.0f)) /
@@ -1930,7 +1929,7 @@ bool footprint_touches_water(GameWorld& world, const walker& mover,
 	const std::int32_t tile_top = y / GRID_SIZE;
 	const std::int32_t tile_right = right / GRID_SIZE;
 	const std::int32_t tile_bottom = bottom / GRID_SIZE;
-	smoother& terrain = world.smoother_for_floor(mover.floor());
+	smoother& terrain = world.mysmoother;
 	// plumbing: footprint_touches_water: tile scan over the mover's footprint (see
 	//   below).
 	for (std::int32_t ty = tile_top; ty <= tile_bottom; ++ty)
@@ -1940,7 +1939,7 @@ bool footprint_touches_water(GameWorld& world, const walker& mover,
 		for (std::int32_t tx = tile_left; tx <= tile_right; ++tx)
 		{
 			// rule: A body touches water if any grid tile under its footprint at that position is
-			//   water (on its own floor).
+			//   water.
 			// tests: ModesWaterRealCampaign.the_shoreline_veto_bends_for_flight_and_refuses_unreachable_objectives
 			// tests: ModesWaterRealCampaign.causeway_recovery_selects_reachable_archer_and_shoots_from_dry_land
 			if (terrain.query_genre_x_y(tx, ty) == TYPE_WATER)
@@ -2017,12 +2016,12 @@ std::int32_t walker::prospective_weapon_reach(short xdelta, short ydelta)
 
 bool walker::can_approach_weapon_range(const walker* objective)
 {
-	// rule: A bot can only plan to shoot an objective that is alive, present (not dormant or
-	//   hidden) and on its own floor.
+	// rule: A bot can only plan to shoot an objective that is alive and present (not dormant or
+	//   hidden).
 	// tests: ModesWaterRealCampaign.the_shoreline_veto_bends_for_flight_and_refuses_unreachable_objectives
 	// tests: SemWalker2.a_bot_plans_no_shot_at_an_absent_dormant_or_hidden_objective
 	if (objective == nullptr || objective->dead() || objective->dormant() || objective->hidden() ||
-	    objective->floor() != floor() || query_order() != Order::Living ||
+	    query_order() != Order::Living ||
 	    current_game == nullptr || current_game->world == nullptr)
 	{
 		return false;
@@ -2139,10 +2138,10 @@ walker  *walker::create_weapon()
 
 	// Special case for generators
 	// rule: What a shooter emits: a generator's 'weapon' is a LIVING troop of its default_weapon
-	//   family, on the generator's team, owned by the generator, on its floor, with no difficulty
-	//   scaling applied here (A12b: fire() applies set_difficulty once at the rolled level); every
-	//   other walker emits an Order::Weapon of its current_weapon family with the finalized weapon
-	//   profile (team, owner, floor, difficulty, damage scaling, myguy STR/DEX range).
+	//   family, on the generator's team, owned by the generator, with no difficulty scaling applied
+	//   here (A12b: fire() applies set_difficulty once at the rolled level); every other walker
+	//   emits an Order::Weapon of its current_weapon family with the finalized weapon profile
+	//   (team, owner, difficulty, damage scaling, myguy STR/DEX range).
 	// tests: WalkerCoreMore.walker_generator_create_weapon_spawns_owned_living_unscaled
 	// tests: DifficultyScaling.generator_spawn_gets_single_difficulty_application
 	// tests: parity:generator_tent_emission_scen99, parity:generator_bones_emission_scen99
@@ -2157,7 +2156,6 @@ walker  *walker::create_weapon()
 		if (!weapon) return nullptr;
 		weapon->set_team_num(team_num());
 		weapon->set_owner(this);
-		weapon->set_floor(floor());  // summons spawn on the summoner's floor
 		// A12b: no set_difficulty here. fire()'s Order::Generator branch rolls
 		// the spawn's real level and applies set_difficulty once; the legacy
 		// 2002 code ALSO applied it here at the generator's own level, so
@@ -2332,8 +2330,8 @@ bool walker::fire_check(short xdelta, short ydelta, FireCheckDenial* denial)
 	// ball), so let the ordinary ray recognize that one hostile bounding box.
 	// The normal range, mana, facing and terrain gates above/below remain the
 	// authority; generic ignored effects remain non-colliding.
-	// rule: Only a live, visible, same-floor, hostile ignored foe (a mode ball) is the fire ray's
-	//   extra target; see the ray's hit test below.
+	// rule: Only a live, visible, hostile ignored foe (a mode ball) is the fire ray's extra target;
+	//   see the ray's hit test below.
 	// tests: ModesSoccer.fire_check_targets_only_live_hostile_ignored_foes
 	// tests: SemWalker2.a_hidden_ignored_foe_is_not_hit_by_the_fire_check_ray
 	const walker* const ignored_foe =
@@ -2363,7 +2361,7 @@ bool walker::fire_check(short xdelta, short ydelta, FireCheckDenial* denial)
 		}
 		// rule: An objective that lives outside the collision table (an ignored entity such as a
 		//   mode ball) still counts as hit by the fire ray when it is the shooter's explicit, live,
-		//   visible, same-floor, hostile foe; any other ignored entity stays non-colliding.
+		//   visible, hostile foe; any other ignored entity stays non-colliding.
 		// tests: ModesSoccer.fire_check_targets_only_live_hostile_ignored_foes
 		// tests: SemWalker2.a_hidden_ignored_foe_is_not_hit_by_the_fire_check_ray
 		if (ignored_foe != nullptr &&
@@ -2474,77 +2472,28 @@ walker::act_generate()
 bool
 walker::act_fire()
 {
-	// Z-axis: arc the projectile's height (visual) and drop it through "air"
-	// holes to a lower floor (multi-floor). Strictly inert for flat weapons
-	// (vz==0, worldz==0) on single-floor levels — worldz never affects the 2D
-	// path and is not part of the parity dump.
-	// plumbing: Null guards: no world / no weapon family descriptor (gravity 0).
-	GameWorld* const zw = (current_game != nullptr) ? current_game->world : nullptr;
+	// The projectile's height arc (visual). Strictly inert for flat weapons
+	// (vz==0, worldz==0) — worldz never affects the 2D path and is not part
+	// of the parity dump.
 	// rule: An arcing projectile (a family with init vz, e.g. ROCK vz 0.7 gravity 0.09) rises and
-	//   falls each tick by its family gravity and comes to rest on the floor plane (worldz clamps
-	//   to 0, vz zeroed); flat weapons never change height. Height affects only the 3D cylinder
-	//   collision overlap and rendering, not the 2D path or the parity dump.
+	//   falls each tick by its family gravity and comes to rest on the ground (worldz clamps to 0,
+	//   vz zeroed); flat weapons never change height. Height affects only rendering, not the 2D
+	//   path or the parity dump.
 	// tests: SemWalker2.a_lobbed_rock_arcs_lands_and_then_stays_on_the_ground
 	if (vz() != 0.0f || worldz() != 0.0f)
 	{
 		set_worldz(worldz() + vz());
 		const WeaponFamilyDescriptor* wfd = get_weapon_family_descriptor(family());
-		// plumbing: Null guards: no world / no weapon family descriptor (gravity 0).
+		// plumbing: Null guard: no weapon family descriptor (gravity 0).
 		set_vz(vz() - (wfd != nullptr ? wfd->gravity : 0.0f));
 		// rule: An arcing projectile (a family with init vz, e.g. ROCK vz 0.7 gravity 0.09) rises
-		//   and falls each tick by its family gravity and comes to rest on the floor plane (worldz
+		//   and falls each tick by its family gravity and comes to rest on the ground (worldz
 		//   clamps to 0, vz zeroed).
 		// tests: SemWalker2.a_lobbed_rock_arcs_lands_and_then_stays_on_the_ground
 		if (worldz() < 0.0f)
 		{
 			set_worldz(0.0f);
 			set_vz(0.0f);
-		}
-	}
-	// rule: On a multi-floor level a projectile whose family can drop floors (ROCK) falls through
-	//   an air tile to the floor below and keeps flying there; over air on floor 0 it is destroyed
-	//   (death()). Families that cannot drop floors fly over air unaffected; single-floor levels
-	//   never do this.
-	// tests: ZAxis.a_projectile_over_air_drops_a_floor_and_dies_on_the_lowest_one
-	// tests: SemWalker2.only_a_droppable_shot_falls_through_air_and_lands_at_height_0
-	// tests: SemWalker2.a_single_floor_level_drops_no_shot_through_an_air_tile
-	if (zw != nullptr && zw->floor_count() > 1 && !dead())
-	{
-		const WeaponFamilyDescriptor* wfd = get_weapon_family_descriptor(family());
-		// rule: On a multi-floor level a projectile whose family can drop floors (ROCK) falls
-		//   through an air tile to the floor below and keeps flying there.
-		// tests: ZAxis.a_projectile_over_air_drops_a_floor_and_dies_on_the_lowest_one
-		// tests: SemWalker2.only_a_droppable_shot_falls_through_air_and_lands_at_height_0
-		// tests: SemWalker2.a_single_floor_level_drops_no_shot_through_an_air_tile
-		if (wfd != nullptr && wfd->can_drop_floors)
-		{
-			smoother& sm = zw->smoother_for_floor(floor());
-			const std::int32_t g = sm.query_genre_x_y(
-				(xpos() + sizex() / 2) / GRID_SIZE,
-				(ypos() + sizey() / 2) / GRID_SIZE);
-			// rule: On a multi-floor level a projectile whose family can drop floors (ROCK) falls
-			//   through an air tile to the floor below and keeps flying there.
-			// tests: ZAxis.a_projectile_over_air_drops_a_floor_and_dies_on_the_lowest_one
-			// tests: SemWalker2.only_a_droppable_shot_falls_through_air_and_lands_at_height_0
-			// tests: SemWalker2.a_single_floor_level_drops_no_shot_through_an_air_tile
-			if (g == TYPE_AIR)
-			{
-				// rule: On a multi-floor level a projectile whose family can drop floors (ROCK)
-				//   falls through an air tile to the floor below and keeps flying there.
-				// tests: ZAxis.a_projectile_over_air_drops_a_floor_and_dies_on_the_lowest_one
-				// tests: SemWalker2.only_a_droppable_shot_falls_through_air_and_lands_at_height_0
-				// tests: SemWalker2.a_single_floor_level_drops_no_shot_through_an_air_tile
-				if (floor() > 0)
-				{
-					change_floor(static_cast<short>(floor() - 1));
-				}
-				else
-				{
-					set_dead(1);
-					death();
-					return 1;
-				}
-			}
 		}
 	}
 
@@ -2955,7 +2904,7 @@ bool walker::death()
 
 	// rule: A saved character (a walker with a character record) drops a life gem (heart) on death
 	//   worth 37.5% of its heart value (75% halved because end-of-level score doubles), on its
-	//   team, on the floor it died on, centred on its body; a non-character drops none.
+	//   team, centred on its body; a non-character drops none.
 	// tests: WalkerDeath.myguy_present, WalkerDeath.soldier_and_kin_drop_heart_and_bloodspot
 	// tests: WalkerSpecials.character_death_drops_one_heart_and_one_stain
 	if (myguy) // were we a real character?  Then make a heart ..
@@ -2980,7 +2929,6 @@ bool walker::death()
 				newob->stats()->set_hitpoints(
 				    newob->stats()->hitpoints() * 0.5f);
 			newob->set_team_num(team_num());
-			newob->set_floor(floor());  // heart drops on the floor we died on (A8)
 			newob->center_on(this);
 			}
 		}
@@ -3049,7 +2997,7 @@ bool walker::death()
 				//   (slime splits, fire elemental explodes, ...); otherwise a family flagged
 				//   leaves_bloodspot=false (ghost, skeleton, ...) leaves nothing; otherwise a blood
 				//   stain (Order::Treasure FAMILY_STAIN, ignored, carrying the dead body's
-				//   stats/order/family, team and floor) is left where it fell. The level-script
+				//   stats/order/family and team) is left where it fell. The level-script
 				//   death hook then runs in every non-mission-failing case.
 				// tests: WalkerDeath.soldier_and_kin_drop_heart_and_bloodspot
 				// tests: WalkerSpecials.character_death_drops_one_heart_and_one_stain
@@ -3073,14 +3021,13 @@ bool walker::death()
 			}  // end of family() dispatch
 			break;  // end of order() livings case
 		// rule: A destroyed generator goes up in flames: four EXPLOSION effects on its team, at its
-		//   level, damage 2 x level, on its floor, scattered inside its box (span clamped at 0 for
+		//   level, damage 2 x level, scattered inside its box (span clamped at 0 for
 		//   sprites under 8px), each with an explosion sound placed at the generator; then the
 		//   level-script death hook runs. The old game played the explosion sound only while the
 		//   generator was on screen; each machine now plays it only where one of its views shows
 		//   it (#445, #468).
 		// tests: SimWorldHeadless.generator_death_scatter_clamps_undersized_sprite_span
 		// tests: SimWorldHeadless.generator_death_scatter_unchanged_for_normal_sprites
-		// tests: ZAxisFxFloor.generator_death_explosions_inherit_generator_floor
 		// tests: WalkerCoreMore.walker_round7b_base_act_guard_random_and_death_paths
 		// tests: LevelScriptsTest.generator_deaths_dispatch_entity_death
 		// tests: SemPresentation.a_dying_generators_explosions_sound_at_the_generator
@@ -3095,7 +3042,6 @@ bool walker::death()
 				newob->set_team_num(team_num());
 				newob->stats()->set_level(stats_->level());
 				newob->set_ani_type(ANI_EXPLODE);
-				newob->set_floor(floor());  // burn on the generator's floor (A8)
 				// setxy's arguments were evaluated right-to-left by the legacy GCC
 				// build. Draw y before x explicitly so the scatter is portable.
 				const std::uint32_t scatter_y = current_game->world->rng_.next(
@@ -3151,7 +3097,6 @@ void walker::generate_bloodspot()
 
 	bloodstain->set_team_num(team_num());
 	bloodstain->set_dead(0);
-	bloodstain->set_floor(floor());  // stain marks the floor we died on (A8)
 	bloodstain->setxy(xpos(), ypos());
 	//data = myscreen->myloader->graphics[PIX(Order::Treasure, FAMILY_STAIN)];
 	// We can't select other 'bloodspot' frames, because set_frame
@@ -3227,28 +3172,23 @@ void walker::set_dormant(bool value)
 }
 
 // Center us on target walker
-// A5/B2: deterministic arrival nudge for cross-floor landings. When the
-// aligned arrival spot on the target floor is blocked (wall top, or an
-// occupant), probe outward from the walker's centre cell in a FIXED
-// ring-by-ring order (row-major within each ring — no RNG, so replays and
-// parity captures stay deterministic) for the nearest clear cell on the
-// target floor, out to `radius` rings (A5 air falls use kFallNudgeRadius;
-// B2 blocked stair arrivals use the tighter kStairNudgeRadius). `avoid_air`
-// (stairs only) additionally skips PIX_AIR cells: air is grid-passable by
+// A5/B2: deterministic arrival nudge for a move to another level of a mission
+// (og::mission's landing spot). When the aligned arrival spot in this, the
+// target level, is blocked (wall top, or an occupant), probe outward from the
+// arrival's centre cell in a FIXED ring-by-ring order (row-major within each
+// ring — no RNG, so replays stay deterministic) for the nearest clear cell,
+// out to `rings` rings (falls kFallLandingRings, stairs kStairLandingRings).
+// `avoid_air` additionally skips PIX_AIR cells: air is grid-passable by
 // design, but a stair arrival nudged onto it would immediately fall back to
-// the source floor — an up-fall loop that defeats the ascent. Falls keep air
-// candidates (cascading further down is their normal behavior). Performs the
-// floor change + nudge (set_floor before setxy: the obmap is floor-keyed)
-// and returns true when a cell is found.
-inline constexpr std::int32_t kFallNudgeRadius = GameWorld::kFallLandingRings;
-inline constexpr std::int32_t kStairNudgeRadius = GameWorld::kStairLandingRings;
+// the level it came from — an up-fall loop that defeats the ascent. Falls
+// keep air candidates (cascading further down is their normal behavior).
+// A level is one floor: the floor argument is not read.
 std::optional<std::pair<std::int32_t, std::int32_t>>
-GameWorld::nearest_landing_cell(walker& ob, int target_floor, std::int32_t cx, std::int32_t cy,
+GameWorld::nearest_landing_cell(walker& ob, int /*target_floor*/, std::int32_t cx, std::int32_t cy,
                                 std::int32_t rings, bool avoid_air)
 {
-	const PixieData& g = grid_for_floor(target_floor);
-	// plumbing: nearest_landing_cell: no grid for the target floor -> no landing; ring cells off
-	//   the grid skipped.
+	const PixieData& g = grid;
+	// plumbing: nearest_landing_cell: no grid -> no landing; ring cells off the grid skipped.
 	if (!g.valid())
 		return std::nullopt;
 	// plumbing: Ring-by-ring, row-major scan of the landing nudge; rule below.
@@ -3260,48 +3200,43 @@ GameWorld::nearest_landing_cell(walker& ob, int target_floor, std::int32_t cx, s
 			// plumbing: Ring-by-ring, row-major scan of the landing nudge; rule below.
 			for (std::int32_t dx = -r; dx <= r; ++dx)
 			{
-				// rule: A blocked cross-floor arrival is nudged to the NEAREST clear cell of the
-				//   target floor, searched deterministically ring by ring outward (ring 0 = own
-				//   cell, then ring 1 row-major from the north-west, ...) up to the radius (falls 4
-				//   rings, stairs 2); a cell counts only if grid-passable and free of blocking
-				//   bodies (no eating); stair arrivals additionally refuse air cells (no
-				//   fall-straight-back loop). No RNG. A move to another level of a mission searches
-				//   the same way (og::mission).
-				// tests: ZAxis.air_fall_nudge_probes_rings_outward_deterministically
-				// tests: ZAxis.stair_nudge_never_lands_on_air
-				// tests: ZAxis.stair_up_into_occupied_cell_lands_beside_the_blocker
-				// tests: ZAxis.air_fall_over_wall_lands_on_nearest_passable_cell
+				// rule: A blocked arrival in another level of a mission is nudged to the NEAREST
+				//   clear cell of the target level, searched deterministically ring by ring outward
+				//   (ring 0 = own cell, then ring 1 row-major from the north-west, ...) up to the
+				//   radius (falls 4 rings, stairs 2); a cell counts only if grid-passable and free
+				//   of blocking bodies (no eating); stair arrivals additionally refuse air cells (no
+				//   fall-straight-back loop). No RNG.
+				// tests: MissionExits.a_fall_onto_a_wall_lands_on_the_nearest_clear_cell_ring_by_ring
+				// tests: MissionExits.a_stair_arrival_is_never_nudged_onto_air
+				// tests: MissionExits.a_blocked_stair_arrival_lands_beside_the_blocker
 				// tests: Mission.a_blocked_arrival_takes_the_nearest_clear_cell_ring_by_ring
 				if (std::max(std::abs(dx), std::abs(dy)) != r)
 					continue; // ring perimeter only
 				const std::int32_t nx = cx + dx;
 				const std::int32_t ny = cy + dy;
-				// plumbing: nearest_landing_cell: no grid for the target floor -> no landing; ring
-				//   cells off the grid skipped.
+				// plumbing: nearest_landing_cell: no grid -> no landing; ring cells off the grid
+				//   skipped.
 				if (nx < 0 || ny < 0 || nx >= g.w || ny >= g.h)
 					continue;
-				// rule: A blocked cross-floor arrival is nudged to the NEAREST clear cell of the
-				//   target floor, searched deterministically ring by ring outward (ring 0 = own
-				//   cell, then ring 1 row-major from the north-west, ...) up to the radius (falls 4
-				//   rings, stairs 2).
-				// tests: ZAxis.air_fall_nudge_probes_rings_outward_deterministically
-				// tests: ZAxis.stair_nudge_never_lands_on_air
-				// tests: ZAxis.stair_up_into_occupied_cell_lands_beside_the_blocker
-				// tests: ZAxis.air_fall_over_wall_lands_on_nearest_passable_cell
-				if (avoid_air && air_cell(target_floor, nx, ny))
+				// rule: A blocked arrival in another level of a mission is nudged to the NEAREST
+				//   clear cell of the target level, searched deterministically ring by ring outward
+				//   (ring 0 = own cell, then ring 1 row-major from the north-west, ...) up to the
+				//   radius (falls 4 rings, stairs 2).
+				// tests: MissionExits.a_fall_onto_a_wall_lands_on_the_nearest_clear_cell_ring_by_ring
+				// tests: MissionExits.a_stair_arrival_is_never_nudged_onto_air
+				// tests: MissionExits.a_blocked_stair_arrival_lands_beside_the_blocker
+				if (avoid_air && air_cell(0, nx, ny))
 					continue;
 				const std::int32_t px = nx * GRID_SIZE;
 				const std::int32_t py = ny * GRID_SIZE;
-				// rule: A blocked cross-floor arrival is nudged to the NEAREST clear cell of the
-				//   target floor, searched deterministically ring by ring outward (ring 0 = own
-				//   cell, then ring 1 row-major from the north-west, ...) up to the radius (falls 4
-				//   rings, stairs 2).
-				// tests: ZAxis.air_fall_nudge_probes_rings_outward_deterministically
-				// tests: ZAxis.stair_nudge_never_lands_on_air
-				// tests: ZAxis.stair_up_into_occupied_cell_lands_beside_the_blocker
-				// tests: ZAxis.air_fall_over_wall_lands_on_nearest_passable_cell
-				if (!floor_landing_clear(&ob, static_cast<float>(px), static_cast<float>(py),
-				                         target_floor))
+				// rule: A blocked arrival in another level of a mission is nudged to the NEAREST
+				//   clear cell of the target level, searched deterministically ring by ring outward
+				//   (ring 0 = own cell, then ring 1 row-major from the north-west, ...) up to the
+				//   radius (falls 4 rings, stairs 2).
+				// tests: MissionExits.a_fall_onto_a_wall_lands_on_the_nearest_clear_cell_ring_by_ring
+				// tests: MissionExits.a_stair_arrival_is_never_nudged_onto_air
+				// tests: MissionExits.a_blocked_stair_arrival_lands_beside_the_blocker
+				if (!floor_landing_clear(&ob, static_cast<float>(px), static_cast<float>(py), 0))
 					continue;
 				return std::make_pair(px, py);
 			}
@@ -3310,54 +3245,38 @@ GameWorld::nearest_landing_cell(walker& ob, int target_floor, std::int32_t cx, s
 	return std::nullopt;
 }
 
-bool GameWorld::air_cell(int target_floor, std::int32_t cx, std::int32_t cy) const
+// A level is one floor: the floor argument is not read.
+bool GameWorld::air_cell(int /*target_floor*/, std::int32_t cx, std::int32_t cy) const
 {
-	const PixieData& g = grid_for_floor(target_floor);
+	const PixieData& g = grid;
 	return g.valid() && cx >= 0 && cy >= 0 && cx < g.w && cy < g.h &&
 	       g.data[static_cast<std::size_t>(cx + cy * g.w)] == PIX_AIR;
 }
 
-static bool land_on_nearest_clear_cell(GameWorld& w, walker& faller,
-                                       short target_floor,
-                                       std::int32_t cx, std::int32_t cy,
-                                       std::int32_t radius, bool avoid_air)
-{
-	const auto cell = w.nearest_landing_cell(faller, target_floor, cx, cy, radius, avoid_air);
-	// rule: A blocked cross-floor arrival is nudged to the NEAREST clear cell of the target floor
-	//   (above): the floor change, then the move onto the cell; with no clear cell in reach the
-	//   walker stays where it is.
-	// tests: ZAxis.air_fall_nudge_probes_rings_outward_deterministically
-	// tests: ZAxis.stair_with_no_clear_arrival_within_radius_denied_until_clear
-	if (!cell)
-		return false;
-	faller.change_floor(target_floor);
-	faller.setxy(static_cast<short>(cell->first), static_cast<short>(cell->second));
-	return true;
-}
-
 // B1: arm the stair re-trigger latch at the walker's CURRENT centre cell —
-// called immediately after a stair transition moves the walker (aligned
-// arrival keeps the departure cell; a B2 nudge lands elsewhere, so the cell is
-// recomputed from the post-move position rather than assumed). See the
-// z_stair_latched_ field comment in walker.h for the persistence contract
-// (server-only transient, the z_cooldown_ precedent).
+// called immediately after a move by stair puts the walker in its new level
+// (an aligned arrival keeps the departure cell; a B2 nudge lands elsewhere, so
+// the cell is recomputed from the post-move position rather than assumed).
+// See the exit_stair_latched_ field comment in walker.h for the persistence
+// contract (server-only transient, the exit_cooldown_ precedent).
 void walker::latch_stair_arrival()
 {
-	z_stair_latched_ = true;
-	z_latch_cx_ = (xpos() + sizex() / 2) / GRID_SIZE;
-	z_latch_cy_ = (ypos() + sizey() / 2) / GRID_SIZE;
+	exit_stair_latched_ = true;
+	exit_stair_latch_cx_ = (xpos() + sizex() / 2) / GRID_SIZE;
+	exit_stair_latch_cy_ = (ypos() + sizey() / 2) / GRID_SIZE;
 }
 
 // Fall-damage settle: called ONCE when an air cascade ends on a non-air cell
-// of the arrival floor. The first story is free (campaign fall routes are
+// of the arrival level. The first story is free (campaign fall routes are
 // designed traversal — the Westlands E5 fall-line rule); deeper falls cost
 // min(15% x (stories-1), 50%) of max HP, clamped up to at least 1 hp, so a
 // full-health unit survives ANY fall (a fall has no attributable attacker —
 // no kill credit is possible — so an instant-kill would be a degenerate MP
 // tactic; knockback-off-ledge stays a finisher, not a one-shot). Damage uses
 // the flight-expiry idiom (living.cpp), NOT do_combat_damage: its FAMILY_HIT
-// FX consumes one rng_.next(3) per landing, which would perturb every
-// multifloor RNG stream for a cosmetic — this path draws ZERO RNG. Armor is
+// FX consumes one rng_.next(3) per landing, which would perturb the RNG
+// stream of every level a walker falls into for a cosmetic — this path draws
+// ZERO RNG. Armor is
 // deliberately NOT applied (percent-of-max already scales with toughness;
 // stacking get_damage_reduction would double-scale). Invulnerability is
 // deliberately RESPECTED — a divergence from the environmental precedents
@@ -3368,9 +3287,10 @@ void walker::resolve_fall_landing()
 {
 	const int extra = fall_stories_ - 1; // first story is free
 	fall_stories_ = 0;                   // reset first, unconditionally
-	// rule: The first story of a fall is free (designed traversal): a one-story cascade settles
-	//   with no damage. The story counter is always reset to 0 at settle.
-	// tests: ZAxis.fall_one_story_free, ZAxis.fall_two_stories_costs_15pct
+	// rule: The first level of a fall is free (designed traversal): a one-level cascade settles
+	//   with no damage. The fall counter is always reset to 0 at settle.
+	// tests: MissionExits.a_fall_of_one_level_is_free
+	// tests: MissionExits.a_fall_of_two_levels_costs_fifteen_percent_in_the_level_it_lands_in
 	if (extra <= 0)
 	{
 		TRACE("zaxis", "fall settle: 1 story, free, hp %.2f",
@@ -3379,7 +3299,8 @@ void walker::resolve_fall_landing()
 	}
 	// rule: Invulnerable walkers (invulnerability potion or innate INVINCIBLE) take no fall damage
 	//   (unlike pit death, which still kills them).
-	// tests: ZAxis.invulnerable_skip, ZAxis.fall_two_stories_costs_15pct
+	// tests: MissionExits.an_invulnerable_walker_takes_no_fall_damage
+	// tests: MissionExits.a_fall_of_two_levels_costs_fifteen_percent_in_the_level_it_lands_in
 	if (stats_->query_bit_flags(BIT_INVINCIBLE) || invulnerable_left() != 0)
 	{
 		TRACE("zaxis", "fall settle: %d stories, invulnerable, no damage",
@@ -3388,12 +3309,13 @@ void walker::resolve_fall_landing()
 	}
 	float dmg = std::min(0.15f * static_cast<float>(extra), 0.50f) *
 	            stats_->max_hitpoints();
-	// rule: Fall damage is min(15% x (stories-1), 50%) of max hp, armour ignored, no RNG, and never
+	// rule: Fall damage is min(15% x (levels-1), 50%) of max hp, armour ignored, no RNG, and never
 	//   rounds away to nothing: at least 1 hp. Damage sets regen_delay 50, shows a red damage
 	//   number and plays SOUND_CLANG.
-	// tests: ZAxis.a_fall_that_would_round_to_nothing_still_costs_one_hitpoint
-	// tests: ZAxis.fall_two_stories_costs_15pct, ZAxis.fall_caps_at_50pct
-	// tests: SemWalker3.a_fall_costs_fifteen_percent_of_max_hp_per_story_past_the_first
+	// tests: MissionExits.a_fall_that_would_round_to_nothing_still_costs_one_hitpoint
+	// tests: MissionExits.a_fall_of_two_levels_costs_fifteen_percent_in_the_level_it_lands_in
+	// tests: MissionExits.a_fall_of_three_or_four_levels_costs_fifteen_percent_a_level_past_the_first
+	// tests: MissionExits.a_fall_of_five_levels_is_capped_at_half
 	if (dmg < 1.0f)
 		dmg = 1.0f; // nonzero fall damage never rounds away to nothing
 	set_last_hitpoints(stats_->hitpoints());
@@ -3419,237 +3341,14 @@ void walker::resolve_fall_landing()
 	      static_cast<double>(dmg), static_cast<double>(stats_->hitpoints()));
 	// rule: A fall can kill only an already-wounded walker (full health always survives, cap 50%);
 	//   the death awards no score and no kill credit.
-	// tests: ZAxis.lethal_when_wounded, ZAxis.knockback_off_ledge_kill, ZAxis.fall_caps_at_50pct
+	// tests: MissionExits.a_wounded_walker_dies_of_a_fall_and_nobody_is_credited
+	// tests: MissionExits.a_fall_of_five_levels_is_capped_at_half
 	// tests: SemWalker3.a_lethal_fall_credits_no_score_and_no_kill
 	if (stats_->hitpoints() <= 0)
 	{
 		TRACE("zaxis", "fall lethal");
 		set_dead(1);
 		death(); // no score, no kill credit; unwinds via living::act's dead() gate
-	}
-}
-
-// Per-tick vertical handling for stacked floors: fall through "air" tiles to the
-// floor below, and take Z-stairs up/down. Strictly a no-op on single-floor
-// levels (floor_count()<=1), so it never affects legacy levels or parity.
-// Every floor change validates its destination with floor_landing_clear —
-// unvalidated arrivals used to bounce climbers off occupied stairs (A2),
-// entangle walkers in unresolvable obmap overlaps (A3), and let running
-// walkers materialize inside walls/torches on the other floor (A4/A5).
-void walker::apply_z_motion()
-{
-	// plumbing: apply_z_motion: world pointer null guard (ternary).
-	GameWorld* w = (current_game != nullptr) ? current_game->world : nullptr;
-	// rule: Single-floor levels have no vertical motion at all (no falls, no stairs) — legacy
-	//   levels and parity are untouched.
-	// tests: ZAxis.walker_falls_through_air, SemWalker3.a_single_floor_level_has_no_vertical_motion
-	if (w == nullptr || w->floor_count() <= 1)
-		return;
-	// rule: Corpses and ignored entities never fall or take stairs.
-	// tests: ZAxis.walker_falls_through_air, SemWalker3.a_corpse_or_an_ignored_walker_never_falls
-	if (dead() || ignore())
-		return;
-
-	// rule: After a floor change (fall 2 ticks, stair 6 ticks, denied stair/hover 6 ticks) the
-	//   walker waits out a cooldown before any further vertical change; this paces cascades one
-	//   story per few ticks.
-	// tests: ZAxis.fall_two_stories_costs_15pct
-	// tests: ZAxis.stair_with_no_clear_arrival_within_radius_denied_until_clear
-	// tests: SemWalker3.a_running_z_cooldown_holds_the_walker_on_its_floor
-	if (z_cooldown_ > 0)
-	{
-		--z_cooldown_;
-		return;
-	}
-
-	const bool flying =
-		flies();
-
-	smoother& sm = w->smoother_for_floor(floor());
-	const std::int32_t cx = (xpos() + sizex() / 2) / GRID_SIZE;
-	const std::int32_t cy = (ypos() + sizey() / 2) / GRID_SIZE;
-
-	// B1: the stair re-trigger latch clears the tick the walker's centre
-	// FULLY leaves the arrival cell — the same centre-cell criterion the
-	// stair trigger below uses, so latch and trigger can never disagree.
-	// rule: A walker that just arrived by stair stands on the paired stair tile but is not bounced
-	//   back: the stair re-arms only once its centre leaves the arrival cell; stepping back on is
-	//   deliberate and triggers normally.
-	// tests: ZAxis.arrival_on_paired_stair_does_not_bounce_back
-	// tests: ZAxis.leaving_the_stair_cell_rearms_the_transition
-	// tests: ZAxis.nudged_arrival_leaves_the_paired_stair_armed
-	if (z_stair_latched_ && (cx != z_latch_cx_ || cy != z_latch_cy_))
-		z_stair_latched_ = false;
-
-	const std::int32_t genre = sm.query_genre_x_y(cx, cy);
-
-	// Fall-damage bookkeeping: any non-air footing (stairs, ordinary ground,
-	// the hover-walk-off stale case) ends a cascade with no settle charge —
-	// forgiving by design. See resolve_fall_landing above.
-	// rule: Any non-air footing (stairs, ground, a hover that walked off) ends a fall cascade with
-	//   no settle charge — forgiving by design.
-	// tests: ZAxis.hover_walkoff_silent_reset
-	// tests: ZAxis.stair_reset_next_fall_charges_only_its_own_stories
-	// tests: ZAxis.cascade_no_partial_damage, ZAxis.fall_two_stories_costs_15pct
-	if (genre != TYPE_AIR)
-		fall_stories_ = 0;
-
-	// Z-stairs: relocate one floor up/down (vertically aligned). Flyers never
-	// change floors (per design).
-	// rule: A non-flying walker whose centre is on a Z-stair is carried one floor up (UP tile, not
-	//   on the top floor) or down (DOWN tile, not on floor 0), vertically aligned. Flyers
-	//   (BIT_FLYING or a flight potion) never change floors. An UP tile on the top floor / DOWN on
-	//   floor 0 does nothing (no cooldown).
-	// tests: ZAxis.zstair_up_moves_to_floor_above
-	// tests: ZAxis.leaving_the_stair_cell_rearms_the_transition
-	// tests: SemWalker3.a_stair_with_no_floor_beyond_it_does_nothing_and_flyers_ignore_stairs
-	if (genre == TYPE_ZSTAIRS && !flying)
-	{
-		// B1: freshly arrived — a stair transition lands you standing on the
-		// vertically-aligned PAIRED stair tile, which used to bounce you
-		// straight back once z_cooldown_ expired (even standing still, and
-		// any tiny in-cell movement re-triggered it). Latched: no re-trigger
-		// until the centre cell leaves the stair cell; stepping back on is a
-		// deliberate act and triggers normally.
-		// rule: A walker that just arrived by stair stands on the paired stair tile but is not
-		//   bounced back.
-		// tests: ZAxis.arrival_on_paired_stair_does_not_bounce_back
-		// tests: ZAxis.leaving_the_stair_cell_rearms_the_transition
-		// tests: ZAxis.nudged_arrival_leaves_the_paired_stair_armed
-		if (z_stair_latched_)
-			return;
-		const std::int32_t tile = sm.query_x_y(cx, cy);
-		short target = floor();
-		// rule: A non-flying walker whose centre is on a Z-stair is carried one floor up (UP tile,
-		//   not on the top floor) or down (DOWN tile, not on floor 0), vertically aligned.
-		// tests: ZAxis.zstair_up_moves_to_floor_above
-		// tests: ZAxis.leaving_the_stair_cell_rearms_the_transition
-		// tests: SemWalker3.a_stair_with_no_floor_beyond_it_does_nothing_and_flyers_ignore_stairs
-		if (tile == PIX_ZSTAIR_UP && (floor() + 1) < w->floor_count())
-			target = static_cast<short>(floor() + 1);
-		else if (tile == PIX_ZSTAIR_DOWN && floor() > 0)
-			target = static_cast<short>(floor() - 1);
-		// rule: A non-flying walker whose centre is on a Z-stair is carried one floor up (UP tile,
-		//   not on the top floor) or down (DOWN tile, not on floor 0), vertically aligned.
-		// tests: ZAxis.zstair_up_moves_to_floor_above
-		// tests: ZAxis.leaving_the_stair_cell_rearms_the_transition
-		// tests: SemWalker3.a_stair_with_no_floor_beyond_it_does_nothing_and_flyers_ignore_stairs
-		if (target != floor())
-		{
-			// A2/A3/A4 + B2: the aligned landing spot on the target floor
-			// must be grid-passable and free of blocking entities. When it
-			// is blocked (e.g. a guard posted ON the paired stair tile), the
-			// walker is nudged to the nearest clear cell of the target floor
-			// within kStairNudgeRadius rings (deterministic spiral, passable
-			// + obmap-clear, no-eat — the same probe as the A5 fall nudge),
-			// so a blocker can no longer permanently seal a staircase. Only
-			// when NO clear cell exists within the radius is the transition
-			// DENIED — the walker stays on its current floor (free to walk
-			// off the stair) and re-probes after the cooldown, taking the
-			// stair as soon as the far side clears.
-			// rule: A stair arrival lands aligned when the spot above/below is clear; when blocked
-			//   (a guard on the paired stair) the climber is nudged to the nearest clear non-air
-			//   cell within 2 rings, so no blocker can seal a staircase; only with nothing clear is
-			//   the climb denied (stay, retry after cooldown 6). Every attempt (landed or denied)
-			//   sets cooldown 6.
-			// tests: ZAxis.stair_up_into_occupied_cell_lands_beside_the_blocker
-			// tests: ZAxis.stair_with_no_clear_arrival_within_radius_denied_until_clear
-			// tests: ZAxis.arrival_on_paired_stair_does_not_bounce_back
-			// tests: ZAxis.nudged_arrival_leaves_the_paired_stair_armed
-			// tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-			// tests: SemWalker3.a_denied_stair_climb_retries_after_six_ticks
-			if (w->floor_landing_clear(this, static_cast<float>(xpos()),
-			                           static_cast<float>(ypos()), target))
-			{
-				change_floor(target);
-				latch_stair_arrival();
-			}
-			else if (land_on_nearest_clear_cell(*w, *this, target, cx, cy,
-			                                    kStairNudgeRadius,
-			                                    /*avoid_air=*/true))
-			{
-				latch_stair_arrival();
-			}
-			z_cooldown_ = 6;
-		}
-		return;
-	}
-
-	// Air: non-flying livings fall to the floor below; falling past floor 0 is a
-	// pit death. Weapons get their own fall via act_fire (vz/gravity).
-	// rule: A non-flying, non-weapon walker over an air tile falls to the floor below; over air on
-	//   floor 0 it falls out of the world — pit death, which even invulnerability does not prevent.
-	//   Weapons fall by act_fire's own rule (above). The !dead() re-check is always true
-	//   here (dead walkers returned above).
-	// tests: ZAxis.walker_falls_through_air, ZAxis.flyer_hovers_over_air, ZAxis.pit_death_unchanged
-	// tests: ZAxis.flyer_exempt_hp
-	if (genre == TYPE_AIR && !flying && order() != Order::Weapon)
-	{
-		// rule: A non-flying, non-weapon walker over an air tile falls to the floor below.
-		// tests: ZAxis.walker_falls_through_air, ZAxis.flyer_hovers_over_air
-		// tests: ZAxis.pit_death_unchanged, ZAxis.flyer_exempt_hp
-		if (floor() > 0)
-		{
-			const short below = static_cast<short>(floor() - 1);
-			bool landed = false;
-			// rule: A faller lands straight down when that spot is clear, otherwise at the nearest
-			//   clear cell within 4 rings of the floor below (never inside a wall top or a body);
-			//   with nothing clear it does not fall at all — it hovers on the air tile and
-			//   re-probes after 6 ticks. A successful fall sets cooldown 2.
-			// tests: ZAxis.walker_falls_through_air
-			// tests: ZAxis.air_fall_over_wall_lands_on_nearest_passable_cell
-			// tests: ZAxis.air_fall_nudge_probes_rings_outward_deterministically
-			// tests: ZAxis.air_fall_with_no_clear_landing_hovers_instead_of_falling
-			// tests: SemWalker3.a_fall_lands_in_place_and_paces_two_ticks_and_a_hover_six
-			if (w->floor_landing_clear(this, static_cast<float>(xpos()),
-			                           static_cast<float>(ypos()), below))
-			{
-				// The spot straight down is clear: land in place.
-				change_floor(below);
-				z_cooldown_ = 2;
-				landed = true;
-			}
-			else if (land_on_nearest_clear_cell(*w, *this, below, cx, cy,
-			                                    kFallNudgeRadius,
-			                                    /*avoid_air=*/false))
-			{
-				// A5: straight down is a wall top / occupied — nudged to
-				// the nearest clear cell of the floor below instead of
-				// materializing inside the blockage.
-				z_cooldown_ = 2;
-				landed = true;
-			}
-			else
-			{
-				// No clear landing within the nudge radius: do not fall
-				// at all (hover on the air tile) and re-probe later.
-				z_cooldown_ = 6;
-			}
-			// rule: Each story fallen adds one to the cascade; the cascade settles (fall damage
-			//   charged once for the whole drop) only on reaching non-air footing, probed at the
-			//   post-nudge centre cell; landing on more air keeps falling without partial charges.
-			// tests: ZAxis.cascade_no_partial_damage, ZAxis.fall_two_stories_costs_15pct
-			if (landed)
-			{
-				// One story fallen. Settle-probe the RECOMPUTED post-move
-				// centre cell (the A5 nudge moves up to 4 cells): non-air
-				// settles the cascade here; air keeps accumulating after
-				// z_cooldown_ (the cascade continues).
-				++fall_stories_;
-				const std::int32_t lcx = (xpos() + sizex() / 2) / GRID_SIZE;
-				const std::int32_t lcy = (ypos() + sizey() / 2) / GRID_SIZE;
-				// rule: Each story fallen adds one to the cascade.
-				// tests: ZAxis.cascade_no_partial_damage, ZAxis.fall_two_stories_costs_15pct
-				if (w->smoother_for_floor(floor()).query_genre_x_y(lcx, lcy) !=
-				    TYPE_AIR)
-					resolve_fall_landing();
-			}
-		}
-		else if (!dead())
-		{
-			set_dead(1);
-			death();
-		}
 	}
 }
 
@@ -3866,7 +3565,7 @@ std::string_view entity_display_name(const walker* w, std::string_view fallback)
 // #160: arm the exit-pad re-trigger latch with the PAD's bbox — called by
 // ob_pass_check on the first movement probe that eats an exit pad. See the
 // exit_latched_ field comment in walker.h for the persistence contract
-// (server-only transient, the z_stair_latched_ precedent).
+// (server-only transient, the exit_stair_latched_ precedent).
 void walker::latch_exit_contact(const walker* pad)
 {
 	exit_latched_ = true;
@@ -4064,9 +3763,9 @@ walker::PadAnswer walker::fire_pad_answer(std::int32_t weapon_family, bool weapo
 	// tests: QuietProbe.fire_pad_clear_leaves_the_world_alone, QuietProbe.a_quiet_probe_meets_an_enemy_door_as_the_loud_one_does_with_the_setting_on
 	// tests: QuietProbe.an_arrow_slit_passes_a_quiet_weapon_probe_and_draws_nothing
 	// tests: GameplayFixesElf.a_volley_at_a_wall_spends_nothing_with_the_setting_on
-	if (!current_game->world->query_grid_passable(px, py, &probe, floor(), /*quiet=*/true))
+	if (!current_game->world->query_grid_passable(px, py, &probe, 0, /*quiet=*/true))
 		return PadAnswer::Terrain;
-	if (!current_game->world->query_object_passable(px, py, &probe, floor(), /*quiet=*/true))
+	if (!current_game->world->query_object_passable(px, py, &probe, 0, /*quiet=*/true))
 		return PadAnswer::Body;
 	// rule: Gameplay Fixes AV (#451): asked with weapons_block, a pad whose box meets an enemy
 	//   weapon in flight or grown tree (setting off, a door too) answers 'weapon': fire() meets it
@@ -4075,7 +3774,7 @@ walker::PadAnswer walker::fire_pad_answer(std::int32_t weapon_family, bool weapo
 	// tests: QuietProbe.a_strict_pad_probe_takes_the_clash_roll_as_lost
 	// tests: QuietProbe.fire_pad_answer_names_what_the_pad_holds
 	if (weapons_block &&
-	    !current_game->world->query_object_passable(px, py, &probe, floor(), /*quiet=*/true,
+	    !current_game->world->query_object_passable(px, py, &probe, 0, /*quiet=*/true,
 	                                                /*weapons_block=*/true))
 		return PadAnswer::Weapon;
 	return PadAnswer::Clear;
@@ -4089,7 +3788,7 @@ bool walker::fire_pad_clear(std::int32_t weapon_family, bool weapons_block)
 
 // The detached weapon of fire_pad_answer (and pad_room): configured as
 // weapon_family (-1 the current weapon) by the loader, owned by this walker,
-// on its team and floor, standing on fire()'s pad. Never in a list or the
+// on its team, standing on fire()'s pad. Never in a list or the
 // obmap, no entity id, no draw. Below every parity canary pin of this file,
 // so none of them shifts.
 bool walker::pad_probe(walker& probe, std::int32_t weapon_family, short& px, short& py)
@@ -4113,7 +3812,6 @@ bool walker::pad_probe(walker& probe, std::int32_t weapon_family, short& px, sho
 	probe.set_data(*data);
 	probe.set_owner(this);          // the chain create_weapon gives it: is_friendly reads it
 	probe.set_team_num(team_num());
-	probe.set_floor(floor());
 	weapon_pad(probe, px, py);
 	probe.set_xpos(px);             // SimEntity's plain setters: never setxy,
 	probe.set_ypos(py);             // which would register the probe in the obmap
@@ -4170,15 +3868,14 @@ bool walker::stationary() const
 
 // A walker flies while it has the FLYING flag or flight ticks left (a flight
 // potion; the one tick a walker stuck in a wall is given). The simulation's
-// one test: the terrain questions, the stairs, the pathing graph, the chase
-// and the foe search ask it (the drawing code and two pack scripts still
+// one test: the terrain questions, the exit tiles, the pathing graph, the
+// chase and the foe search ask it (the drawing code and two pack scripts still
 // write their own, #586). Appended at EOF so the parity canary pins above never shift.
 bool walker::flies() const
 {
-	// rule: A walker flies while it has the FLYING flag or flight ticks left: it takes no stair,
-	//   falls through no air tile, crosses water, tree crowns and low obstacles, and the chase and
-	//   the foe search treat it as a walker that never leaves its floor.
-	// tests: ZAxis.flyer_with_cross_floor_foe_shadows_it_and_never_parks_on_stair
+	// rule: A walker flies while it has the FLYING flag or flight ticks left: a stair carries it
+	//   but it falls through no air tile, and it crosses water, tree crowns and low obstacles.
+	// tests: MissionExits.a_flyer_hovers_over_air, MissionExits.a_flyer_is_carried_by_a_stair
 	// tests: SemWorld.a_walker_flies_with_the_flag_or_with_flight_ticks_left
 	return stats_ != nullptr && (stats_->query_bit_flags(BIT_FLYING) || flight_left() != 0);
 }
@@ -4236,7 +3933,7 @@ bool walker::in_firing_box(short xdelta, short ydelta) const
 bool walker::unhooked_weapon(walker& weapon, float heading_x, float heading_y)
 {
 	// rule: The detached test weapon is the current weapon as the loader makes it, profiled by
-	//   configure_weapon_profile_base alone (team, owner, floor, difficulty, damage, the level's
+	//   configure_weapon_profile_base alone (team, owner, difficulty, damage, the level's
 	//   line of sight, the circular range for a cardinal heading), never by the family's hook; with
 	//   no world, or a weapon the loader cannot make, there is none.
 	// tests: SemWalker2.only_a_living_in_a_world_has_a_predictable_reach
@@ -4256,15 +3953,15 @@ bool walker::unhooked_weapon(walker& weapon, float heading_x, float heading_y)
 	return true;
 }
 
-// The fire ray's extra target: `target` when it is a live, visible, hostile ignored body on the
-// weapon's floor (a mode ball the ray would otherwise not see), else none. fire_check and
+// The fire ray's extra target: `target` when it is a live, visible, hostile ignored body (a mode
+// ball the ray would otherwise not see), else none. fire_check and
 // og::reach's shot term ask it. Appended at EOF so the parity canary pins above never shift.
 const walker* walker::ignored_target(const walker& target, const walker& weapon)
 {
-	// rule: Only a live, visible, same-floor, hostile ignored foe (a mode ball) is the fire ray's
-	//   extra target; see the ray's hit test (fire_check, line_check_flight).
+	// rule: Only a live, visible, hostile ignored foe (a mode ball) is the fire ray's extra target;
+	//   see the ray's hit test (fire_check, line_check_flight).
 	// tests: ModesSoccer.fire_check_targets_only_live_hostile_ignored_foes
 	// tests: SemWalker2.a_hidden_ignored_foe_is_not_hit_by_the_fire_check_ray
 	return target.ignore() && !target.dead() && !target.dormant() && !target.hidden() &&
-	       target.floor() == weapon.floor() && !weapon.is_friendly(&target) ? &target : nullptr;
+	       !weapon.is_friendly(&target) ? &target : nullptr;
 }

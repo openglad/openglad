@@ -105,7 +105,6 @@ void scare_burst_at(GameWorld& world, walker& where)
     fx->set_ani_type(ANI_SCARE);
     fx->set_cycle(0);
     fx->set_team_num(where.team_num());
-    fx->set_floor(where.floor());
     fx->center_on(&where);
 }
 
@@ -202,7 +201,7 @@ void end_ride(walker* host, walker* rider)
         // rule: When a ride ends a seat's tag on the host goes back to the rider, also to a rider
         //   that died without walker::death, as a dying rider's death hands it back.
         // tests: KitPossession.host_tick_counts_down_follows_and_releases_at_zero
-        // tests: SemPossession.a_released_rider_takes_the_hosts_floor_and_a_bot_moves_no_tag
+        // tests: SemPossession.a_released_rider_takes_the_hosts_spot_and_a_bot_moves_no_tag
         // tests: SemPossession.a_host_whose_rider_is_dead_goes_home_and_the_corpse_stays_hidden
         if (rider != nullptr && host->user() != -1)
         {
@@ -291,7 +290,6 @@ PossessResult possess(GameWorld& world, walker& rider, walker& host,
 
     rider.set_hidden(true);
     rider.center_on(&host);
-    rider.set_floor(host.floor());
 
     // The seat's tag MOVES to the host, never copies: two walkers wearing
     // one tag would race every scan that looks a seat's body up by its tag.
@@ -337,16 +335,15 @@ walker* release_possession(GameWorld& world, walker& either_side, int overkill)
     walker* const rider = from_rider ? &either_side : partner;
     walker* const host = from_rider ? partner : &either_side;
 
-    // rule: On release the ghost reappears at the host's centre and floor, and a seat driving the
-    //   host goes back to the ghost.
+    // rule: On release the ghost reappears at the host's centre, and a seat driving the host goes
+    //   back to the ghost.
     // tests: KitPossession.host_tick_counts_down_follows_and_releases_at_zero
-    // tests: SemPossession.a_released_rider_takes_the_hosts_floor_and_a_bot_moves_no_tag
+    // tests: SemPossession.a_released_rider_takes_the_hosts_spot_and_a_bot_moves_no_tag
     if (rider != nullptr && host != nullptr)
     {
         // Still hidden here, so the move leaves the collision table alone;
         // the reveal below registers the rider at the host's spot.
         rider->center_on(host);
-        rider->set_floor(host->floor());
     }
     end_ride(host, rider);
 
@@ -414,10 +411,9 @@ void possession_host_tick(GameWorld& world, living& host)
 
     // Hidden walkers never touch the collision table, so following is free.
     rider->center_on(&host);
-    rider->set_floor(host.floor());
 
     // rule: A timed possession counts down one per host act and releases at zero; a possession of 0
-    //   ticks is permanent. Meanwhile the hidden rider follows the host's position and floor.
+    //   ticks is permanent. Meanwhile the hidden rider follows the host's position.
     // tests: KitPossession.host_tick_counts_down_follows_and_releases_at_zero
     // tests: KitPossession.permanent_possession_never_counts_down
     if (host.possess_ticks() > 0)
