@@ -8299,23 +8299,22 @@ constexpr unsigned char tile(int pix)
 // depth_fx_mist_scene_has_no_blended_in_between_colors: the levels below the
 // camera's show through its air, faded, in every depth treatment. The probe
 // is tile (7, 9): first the camera's level draws cobble there itself, at full
-// strength; then the tile opens to air over the cobble of the level below,
-// which must come through changed.
+// strength, in the cobble's own colours; then the tile opens to air over the
+// cobble of the level below. Drawn at full strength, wherever the parallax
+// puts it, that cobble would show those same colours; faded, and treated,
+// it shows colours of its own.
 TEST_F(RenderEffects, stack_lower_levels_fade_through_air_in_every_depth_mode)
 {
     EffectsCfgGuard guard;
     all_effects_off();
-    // The mean colour of a box, per channel.
-    const auto mean = [](const std::vector<RGB>& box) {
-        std::array<long, 3> sum{};
+    // The pixels of `box` whose colour is one of `colours`.
+    const auto kept = [](const std::vector<RGB>& box, const std::vector<RGB>& colours) {
+        int n = 0;
         for (const RGB& c : box)
-        {
-            sum[0] += c.r;
-            sum[1] += c.g;
-            sum[2] += c.b;
-        }
-        const long n = std::max(1L, static_cast<long>(box.size()));
-        return std::array<long, 3>{sum[0] / n, sum[1] / n, sum[2] / n};
+            if (std::any_of(colours.begin(), colours.end(),
+                            [&c](const RGB& p) { return same(c, p); }))
+                ++n;
+        return n;
     };
     for (const char* mode : {"off", "tint", "haze", "mist", "fog"})
     {
@@ -8358,15 +8357,11 @@ TEST_F(RenderEffects, stack_lower_levels_fade_through_air_in_every_depth_mode)
         EXPECT_EQ(2, stack.back().camera_floor) << "the camera's level is the top of three";
         ASSERT_EQ(static_cast<std::size_t>(GRID_SIZE * GRID_SIZE), unfaded.size());
         ASSERT_EQ(unfaded.size(), through_air.size());
-        const std::array<long, 3> a = mean(unfaded);
-        const std::array<long, 3> b = mean(through_air);
-        const long apart = std::labs(a[0] - b[0]) + std::labs(a[1] - b[1]) +
-            std::labs(a[2] - b[2]);
-        EXPECT_GE(apart, 30L)
+        const int unchanged = kept(through_air, unfaded);
+        EXPECT_LT(unchanged * 4, GRID_SIZE * GRID_SIZE)
             << "the cobble of the level below must come through the air faded, "
-            << "not as the camera's level draws it: unfaded mean (" << a[0] << ","
-            << a[1] << "," << a[2] << "), through the air (" << b[0] << "," << b[1]
-            << "," << b[2] << ")";
+            << "not as the camera's level draws it: " << unchanged << " of "
+            << GRID_SIZE * GRID_SIZE << " pixels keep the unfaded cobble's colours";
     }
 }
 
