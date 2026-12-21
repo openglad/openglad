@@ -17,6 +17,7 @@
 
 #include <openglad/core/constants.h>
 #include <openglad/core/order.h>
+#include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/event.h>
 #include <openglad/gameplay/game_server.h>
 #include <openglad/gameplay/game_world.h>
@@ -201,6 +202,59 @@ protected:
         root().respawn_mode = mode;
         root().ctf_requested_respawn_ticks = 12;
     }
+
+    static void tile(GameWorld& level, int cx, int cy, unsigned char t)
+    {
+        level.grid.data[static_cast<std::size_t>(cx + cy * level.grid.w)] = t;
+    }
+
+    // `upper` lies over `lower`, tile over tile.
+    static void stack(GameWorld& upper, GameWorld& lower)
+    {
+        upper.below_link = GameWorld::StackLink{static_cast<short>(lower.id), 0, 0};
+        lower.above_link = GameWorld::StackLink{static_cast<short>(upper.id), 0, 0};
+    }
+
+    // An archer of team 0 posted at (x, y) of `level` that holds its post: it
+    // shoots every foe of its level and never walks.
+    walker* sentry(GameWorld& level, short x, short y)
+    {
+        walker* g = living(level, 0, x, y, FAMILY_ARCHER);
+        g->set_act_type(ACT_GUARD);
+        g->set_guard_hold_post(true);
+        return g;
+    }
+
+    // A foe of team 1 at its post (x, y) in `level`, as a level file places
+    // one: a bot whose spawn point is where it stands, with the level byte 0
+    // the file gives; it has one hit point left.
+    walker* placed_foe(GameWorld& level, short x, short y)
+    {
+        walker* f = living(level, 1, x, y);
+        f->set_act_type(ACT_RANDOM);
+        f->set_spawn_point(x, y, 0);
+        f->stats()->set_hitpoints(1.0f);
+        return f;
+    }
+
+    // Ticks until `done` holds, at most `limit` ticks; true when it held.
+    template <typename Done>
+    bool tick_until(Done done, int limit)
+    {
+        for (int i = 0; i < limit && !done(); ++i)
+            tick();
+        return done();
+    }
+
+    // A live blood stain of `team` in `level`.
+    static bool live_stain(const GameWorld& level, int team)
+    {
+        return std::any_of(level.fxlist.begin(), level.fxlist.end(), [team](const auto& uptr) {
+            return !uptr->dead() && uptr->query_order() == Order::Treasure &&
+                   uptr->family() == FAMILY_STAIN &&
+                   uptr->team_num() == static_cast<unsigned char>(team);
+        });
+    }
 };
 
 InputState holding(InputAction action)
@@ -335,6 +389,71 @@ TEST_F(MissionTeam, switch_character_with_nobody_in_any_level_keeps_the_hero)
     EXPECT_EQ(0, a->user()) << "the hero is taken back under the seat's keys";
     EXPECT_EQ(nullptr, sim_cycle_next_character_in_mission(
                            root(), a, false, [](const walker* w) { return w->team_num() == 7; }));
+}
+
+// Switch Character walks the whole mission as one ring (design 7.4): from the
+// seat's body on through the rest of its level, then every other level in
+// index order from the next one, wrapping, each in list order, and back to
+// the seat's level last; Shift walks the same ring backwards. Three levels
+// with one body each: the seat reaches all three and comes back. With a
+// second body in the seat's level the others are still reached, either way.
+// Break: sim_cycle_next_character_in_mission searching the seat's level first
+// and then the other levels from the entry level (the seat goes from the
+// entry level's body to the next level's and back, and never reaches the
+// third level; with two bodies in the seat's level it never leaves it).
+TEST_F(MissionTeam, switch_character_walks_the_whole_mission_as_one_ring)
+{
+    GameWorld& second = add_level(2);
+    GameWorld& third = add_level(3);
+    living(root(), 1, 480, 760);
+    walker* a = hero(root(), 0, 320, 320, 41);
+    walker* b = living(second, 0, 400, 400);
+    walker* c = living(third, 0, 400, 400);
+
+    auto server_transport = og::sim::InProcessTransport::create_server();
+    server_transport->accept_connections();
+    auto client = server_transport->create_client_transport();
+    const og::sim::PeerId peer = client->local_peer_id();
+    og::sim::GameServer server(root(), tw.events, *server_transport);
+    server.connect_client(peer);
+    server.bind_player(peer, 0u, 0, a);
+    ASSERT_EQ(a, server.player_control(0));
+
+    // One press of Switch Character (with Shift when `back`), then a release.
+    const auto press = [&](bool back) {
+        InputState input;
+        input.clear();
+        input.players[0] = pressing(InputAction::SwitchChar);
+        input.players[0].held[static_cast<int>(InputAction::Shift)] = back;
+        client->send_input(peer, std::make_shared<InputState>(input), root().tick_count_ + 1u);
+        server.step();
+        InputState none;
+        none.clear();
+        client->send_input(peer, std::make_shared<InputState>(none), root().tick_count_ + 1u);
+        server.step();
+        return server.player_control(0);
+    };
+
+    EXPECT_EQ(b, press(false)) << "from the entry level to the next level";
+    EXPECT_EQ(c, press(false)) << "and on to the third";
+    EXPECT_EQ(a, press(false)) << "and round to the entry level";
+    EXPECT_EQ(c, press(true)) << "Shift: back from the entry level to the last level";
+    EXPECT_EQ(b, press(true));
+    EXPECT_EQ(a, press(true));
+    EXPECT_EQ(0, a->user());
+    EXPECT_EQ(-1, b->user());
+    EXPECT_EQ(-1, c->user());
+
+    walker* a2 = living(root(), 0, 200, 200);
+    a2->set_act_type(ACT_RANDOM);
+    EXPECT_EQ(a2, press(false)) << "the rest of the seat's level comes first";
+    EXPECT_EQ(b, press(false)) << "then the next level, not back round the seat's level";
+    EXPECT_EQ(c, press(false));
+    EXPECT_EQ(a, press(false));
+    EXPECT_EQ(c, press(true)) << "Shift: the seat's level's bodies before the hero, none, then the last level";
+    EXPECT_EQ(b, press(true));
+    EXPECT_EQ(a2, press(true)) << "the seat's level's bodies after the hero come last going back";
+    EXPECT_EQ(a, press(true));
 }
 
 // A seat whose hero lies dead takes a teammate in another level when its own
@@ -770,6 +889,113 @@ TEST_F(MissionTeam, a_bot_respawns_in_its_own_level)
     EXPECT_EQ(nullptr, alive_of_family(root(), FAMILY_ARCHER, 1));
     EXPECT_FALSE(root().game_ended);
     (void)h;
+}
+
+// Endless battle: a bot with no spawn point that dies in an interior level is
+// queued for that level and comes back where it fell there.
+// Break: the entry of a body with no spawn point naming the entry level.
+TEST_F(MissionTeam, a_bot_with_no_spawn_point_respawns_where_it_fell_in_its_level)
+{
+    respawns(og::sim::kRespawnModeEveryone);
+    GameWorld& inner = add_level(2);
+    hero(root(), 0, 320, 320, 41);
+    walker* bot = living(inner, 1, 420, 420, FAMILY_ARCHER);
+    ASSERT_LT(bot->spawn_x(), 0) << "the staging: no spawn point";
+    kill(bot);
+    tick();
+    ASSERT_EQ(1u, root().respawn.respawn_queue.size());
+    EXPECT_EQ(1, root().respawn.respawn_queue[0].level_index) << "the entry names the interior";
+    tick(13);
+
+    walker* back = alive_of_family(inner, FAMILY_ARCHER, 1);
+    ASSERT_NE(nullptr, back) << "the bot is back in the level it fell in";
+    EXPECT_EQ(420, back->xpos());
+    EXPECT_EQ(420, back->ypos());
+    EXPECT_EQ(1, back->spawn_level());
+    EXPECT_EQ(nullptr, alive_of_family(root(), FAMILY_ARCHER, 1));
+}
+
+// Endless battle (design 7.4): a foe placed in the entry level follows the
+// crew down a stair and dies below. Its respawn entry names the level of its
+// spawn point, so its replacement stands at its post in the entry level; the
+// body below loses its stain and is retired there on the tick the respawn
+// fires.
+// Break: schedule_respawn naming the level the body lies in (the replacement
+// stands at the post's spot in the level below); classic_fire_ai_respawn
+// looking for the body in the replacement's level only (the stain below
+// stays and the body is not retired on the fire tick).
+TEST_F(MissionTeam, a_foe_that_follows_the_crew_down_a_stair_respawns_at_its_post_in_the_entry_level)
+{
+    respawns(og::sim::kRespawnModeEveryone);
+    GameWorld& below = add_level(2);
+    stack(root(), below);
+    tile(root(), 20, 10, PIX_ZSTAIR_DOWN);
+    walker* foe = placed_foe(root(), 200, 160);
+    sentry(below, 320, 256);
+    og::mission::note_spawn_levels(root());  // as the mission loader does
+    ASSERT_EQ(0, foe->spawn_level());
+
+    ASSERT_TRUE(tick_until([&] { return og::mission::level_of(*foe) == &below; }, 900))
+        << "the foe walks to the stair after the crew; it is at " << foe->xpos() << ","
+        << foe->ypos();
+    ASSERT_TRUE(tick_until([&] { return foe->dead() != 0; }, 600)) << "the sentry shoots it";
+    tick();
+    ASSERT_EQ(1u, root().respawn.respawn_queue.size());
+    EXPECT_EQ(0, root().respawn.respawn_queue[0].level_index) << "the entry names the post's level";
+    EXPECT_TRUE(live_stain(below, 1)) << "the stain waits for the respawn";
+
+    ASSERT_TRUE(tick_until([&] { return alive_of_family(root(), FAMILY_SOLDIER, 1) != nullptr; }, 30))
+        << "the foe comes back in the entry level";
+    walker* back = alive_of_family(root(), FAMILY_SOLDIER, 1);
+    EXPECT_EQ(200, back->xpos()) << "at its post";
+    EXPECT_EQ(160, back->ypos());
+    EXPECT_EQ(0, back->spawn_level());
+    EXPECT_TRUE(on_map(root(), back));
+    EXPECT_EQ(nullptr, alive_of_family(below, FAMILY_SOLDIER, 1));
+    EXPECT_FALSE(live_stain(below, 1)) << "the body's stain below is scrubbed";
+    EXPECT_TRUE(in_list(below.dead_list, foe)) << "the body below is retired on the fire tick";
+    EXPECT_FALSE(in_list(below.oblist, foe));
+    EXPECT_TRUE(root().respawn.respawn_queue.empty());
+}
+
+// Endless battle (design 7.4): a foe placed in the level below follows the
+// crew up a stair and dies in the entry level: it comes back at its post
+// below, and the body above loses its stain and is retired. The level below
+// is woken by a crewman who stands on its stair up and is carried up.
+// Break: the mission loader's stamp of the spawn level left out (the spawn
+// point names the entry level: the foe comes back above).
+TEST_F(MissionTeam, a_foe_authored_below_that_dies_above_respawns_below)
+{
+    respawns(og::sim::kRespawnModeEveryone);
+    GameWorld& below = add_level(2);
+    stack(root(), below);
+    tile(below, 20, 10, PIX_ZSTAIR_UP);
+    walker* crewman = living(below, 0, 320, 160);
+    walker* foe = placed_foe(below, 200, 160);
+    sentry(root(), 320, 256);
+    og::mission::note_spawn_levels(root());  // as the mission loader does
+    ASSERT_EQ(1, foe->spawn_level()) << "the loader's stamp: the spawn point names the level below";
+
+    ASSERT_TRUE(tick_until([&] { return og::mission::level_of(*crewman) == &root(); }, 10))
+        << "the crewman wakes the level below and its stair carries him up";
+    ASSERT_TRUE(tick_until([&] { return og::mission::level_of(*foe) == &root(); }, 900))
+        << "the foe walks up the stair after the crew; it is at " << foe->xpos() << ","
+        << foe->ypos();
+    ASSERT_TRUE(tick_until([&] { return foe->dead() != 0; }, 600)) << "the sentry shoots it";
+    tick();
+    ASSERT_EQ(1u, root().respawn.respawn_queue.size());
+    EXPECT_EQ(1, root().respawn.respawn_queue[0].level_index) << "the entry names the post's level";
+
+    ASSERT_TRUE(tick_until([&] { return alive_of_family(below, FAMILY_SOLDIER, 1) != nullptr; }, 30))
+        << "the foe comes back in the level below";
+    walker* back = alive_of_family(below, FAMILY_SOLDIER, 1);
+    EXPECT_EQ(200, back->xpos()) << "at its post";
+    EXPECT_EQ(160, back->ypos());
+    EXPECT_EQ(1, back->spawn_level());
+    EXPECT_TRUE(on_map(below, back));
+    EXPECT_EQ(nullptr, alive_of_family(root(), FAMILY_SOLDIER, 1));
+    EXPECT_FALSE(live_stain(root(), 1)) << "the body's stain above is scrubbed";
+    EXPECT_TRUE(in_list(root().dead_list, foe)) << "the body above is retired";
 }
 
 // A bot's entry naming no level of the mission (a crafted or stale queue)

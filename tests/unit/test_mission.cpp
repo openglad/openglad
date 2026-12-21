@@ -23,10 +23,14 @@
 #include <openglad/gameplay/event.h>
 #include <openglad/gameplay/families/family_descriptor.h>
 #include <openglad/gameplay/families/family_registry.h>
+#include <openglad/gameplay/game_server.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
+#include <openglad/gameplay/input_action.h>
+#include <openglad/gameplay/input_state.h>
 #include <openglad/gameplay/living.h>
 #include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/net_transport_inprocess.h>
 #include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/possession.h>
 #include <openglad/gameplay/script/pack_scripts.h>
@@ -500,6 +504,60 @@ TEST_F(Mission, a_foe_moved_into_a_sleeping_level_sleeps_with_it)
     EXPECT_FALSE(og::mission::is_awake(member));
     EXPECT_EQ(x, foe->xpos());
     EXPECT_EQ(0u, member.level_tick_count());
+}
+
+// Two seats of two colours (design 7.1): the second seat's hero, of team 2,
+// walks down a stair into a level nobody of the player's team (0) has
+// entered. The level wakes for it, its on_load runs once, and the hero walks
+// on to that level's stair up and back into the entry level.
+// Break: wake_levels waking only for a walker friendly to my_team (the level
+// below sleeps: its on_load never runs and its stair never carries the hero).
+TEST_F(Mission, a_seat_of_another_colour_wakes_the_level_its_hero_takes_a_stair_into)
+{
+    lua("og.register_level_hooks(2, {\n"
+        "  on_load = function(level) og.log('load', level) end,\n"
+        "})\n");
+    GameWorld& below = add_level(2);
+    root().below_link = GameWorld::StackLink{2, 0, 0};
+    below.above_link = GameWorld::StackLink{1, 0, 0};
+    hold_open(3);
+    wall(root(), 10, 8, PIX_ZSTAIR_DOWN);
+    wall(below, 14, 8, PIX_ZSTAIR_UP);
+    walker* first = spawn(root(), 0, 64, 600);
+    walker* second = spawn(root(), 2, 8 * GRID_SIZE, 8 * GRID_SIZE);
+
+    auto server_transport = og::sim::InProcessTransport::create_server();
+    server_transport->accept_connections();
+    auto client = server_transport->create_client_transport();
+    const og::sim::PeerId peer = client->local_peer_id();
+    og::sim::GameServer server(root(), tw.events, *server_transport);
+    server.connect_client(peer);
+    server.bind_player(peer, 0u, 0, first, 0);
+    server.bind_player(peer, 1u, 2, second, 1);
+    ASSERT_EQ(0, first->user());
+    ASSERT_EQ(1, second->user());
+
+    InputState right;
+    right.clear();
+    right.players[1].held[static_cast<int>(InputAction::MoveRight)] = true;
+    const auto step = [&] {
+        client->send_input(peer, std::make_shared<InputState>(right), root().tick_count_ + 1u);
+        server.step();
+    };
+    for (int i = 0; i < 60 && og::mission::level_of(*second) != &below; ++i)
+        step();
+    ASSERT_EQ(&below, og::mission::level_of(*second))
+        << "the stair down carries the second seat's hero; it is at " << second->xpos() << ","
+        << second->ypos();
+    EXPECT_TRUE(og::mission::is_awake(below)) << "woken at the end of the tick it arrived in";
+
+    for (int i = 0; i < 120 && og::mission::level_of(*second) != &root(); ++i)
+        step();
+    EXPECT_EQ(1, std::count(vm_log().begin(), vm_log().end(), "load\t2")) << "its on_load ran once";
+    EXPECT_EQ(&root(), og::mission::level_of(*second))
+        << "the level's stair up carries the hero back; it is at " << second->xpos() << ","
+        << second->ypos();
+    EXPECT_EQ(&root(), og::mission::level_of(*first)) << "the first seat's hero never moved";
 }
 
 TEST_F(Mission, a_foe_in_a_sleeping_level_holds_the_mission_open)

@@ -961,7 +961,7 @@ void note_spawn_levels(GameWorld& world)
     //   the level it was placed in, by its index; the entry level's walkers keep the 0 their file
     //   gave them, and a lone level's every walker keeps it.
     // tests: MissionImport.an_old_files_foe_on_its_upper_floor_respawns_on_that_level
-    // tests: MissionTeam.a_foe_that_follows_the_crew_down_a_stair_respawns_at_its_post_in_the_entry_level
+    // tests: MissionTeam.a_foe_authored_below_that_dies_above_respawns_below
     for (int index = 1; index < level_count(world); ++index)
     {
         // plumbing: the level's object list, in order

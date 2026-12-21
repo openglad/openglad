@@ -849,6 +849,7 @@ walker* classic_fire_ai_respawn(GameWorld& world, const RespawnEntry& entry)
         // tests: RespawnEngine.ai_corpse_stain_survives_until_the_respawn_fires
         // tests: RespawnEngine.fired_entry_for_a_live_walker_id_does_not_retire_it
         // tests: MissionTeam.a_foe_that_follows_the_crew_down_a_stair_respawns_at_its_post_in_the_entry_level
+        // tests: MissionTeam.a_foe_authored_below_that_dies_above_respawns_below
         if (corpse != nullptr && corpse->dead() &&
             corpse->query_order() == Order::Living)
         {

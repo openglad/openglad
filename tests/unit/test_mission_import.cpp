@@ -34,6 +34,7 @@
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/obmap.h>
+#include <openglad/gameplay/respawn/respawn_state.h>
 #include <openglad/gameplay/script/family_hooks.h>
 #include <openglad/gameplay/script/pack_scripts.h>
 #include <openglad/gameplay/script/script_host.h>
@@ -697,4 +698,63 @@ TEST_F(MissionImport, a_hero_takes_the_stair_of_an_imported_mission_to_the_floor
     EXPECT_EQ(&upper, og::mission::level_of(*hero)) << "the stair up of floor 0 leads to floor 1";
     EXPECT_EQ(4 * GRID_SIZE, hero->xpos());
     EXPECT_EQ(4 * GRID_SIZE, hero->ypos());
+}
+
+// The mission loader names every walker's level in its spawn point once the
+// mission is in (design 7.4): "Upstairs", placed on floor 1 of an old file of
+// two floors, has a spawn point in the level that floor became, and the entry
+// level's walkers keep the entry level. With respawns on Everyone, Upstairs
+// shot dead by a sentry on its floor comes back there, at its post.
+// Break: MissionLoader::run without og::mission::note_spawn_levels (the spawn
+// point names the entry level, and Upstairs comes back on floor 0).
+TEST_F(MissionImport, an_old_files_foe_on_its_upper_floor_respawns_on_that_level)
+{
+    ASSERT_TRUE(stage_two_floors());
+    LoadedMission loaded(9661);
+    ASSERT_TRUE(loaded.loaded);
+    GameWorld& root = loaded.level.world();
+    ASSERT_EQ(2, og::mission::level_count(root));
+    GameWorld& upper = level(root, kImportedInteriorLevelFirst);
+    ASSERT_EQ(1, og::mission::index_of(upper));
+    ASSERT_EQ((std::vector<std::string>{"Upstairs"}), names(upper.oblist));
+    walker* upstairs = upper.oblist.front().get();
+    EXPECT_EQ(1, upstairs->spawn_level());
+    EXPECT_EQ(144, upstairs->spawn_x());
+    EXPECT_EQ(144, upstairs->spawn_y());
+    for (const auto& ob : root.oblist)
+        EXPECT_EQ(0, ob->spawn_level()) << ob->stats()->name;
+
+    root.respawn_mode = og::sim::kRespawnModeEveryone;
+    root.ctf_requested_respawn_ticks = 12;
+    const int family = upstairs->family();
+    upstairs->stats()->set_hitpoints(1.0f);
+    for (GameWorld* posted : {&root, &upper})
+    {
+        og::mission::MissionLevelScope in_level(*posted);
+        walker* sentry = posted->add_ob(Order::Living, FAMILY_ARCHER);
+        ASSERT_NE(nullptr, sentry);
+        sentry->set_team_num(0);
+        sentry->set_act_type(ACT_GUARD);
+        sentry->set_guard_hold_post(true);
+        sentry->stats()->set_hitpoints(5000.0f);
+        sentry->setxy(16, 144);
+    }
+
+    for (int t = 0; t < 600 && !upstairs->dead(); ++t)
+        root.tick();
+    ASSERT_TRUE(upstairs->dead()) << "the sentry on floor 1 shoots Upstairs";
+    walker* back = nullptr;
+    for (int t = 0; t < 40 && back == nullptr; ++t)
+    {
+        root.tick();
+        for (const auto& ob : upper.oblist)
+        {
+            if (ob.get() != upstairs && !ob->dead() && ob->team_num() == 1 && ob->family() == family)
+                back = ob.get();
+        }
+    }
+    ASSERT_NE(nullptr, back) << "Upstairs comes back on its floor";
+    EXPECT_EQ(144, back->xpos());
+    EXPECT_EQ(144, back->ypos());
+    EXPECT_EQ(1, back->spawn_level());
 }
