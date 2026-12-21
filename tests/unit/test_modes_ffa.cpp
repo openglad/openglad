@@ -1005,7 +1005,9 @@ TEST_F(ModesFfa, silent_corpse_backstop_schedules_and_revives)
 // A free-for-all over a mission of two levels: a hero standing in the second
 // level joins the band, and when it lies dead there the per-tick backstop
 // finds it by its slot's id, schedules it, and it comes back and is sent to
-// an anchor of the entry level.
+// an anchor of the entry level. A slot whose id no level holds any more (a
+// bot that came back as a fresh walker) is looked up in every level and
+// found in none.
 // Break: mode_core.with_entity looking the slot's id up in the level being
 // run only (the dead fighter in the second level is never scheduled).
 TEST_F(ModesFfa, a_fighter_in_another_level_of_the_mission_joins_and_comes_back)
@@ -1033,6 +1035,30 @@ TEST_F(ModesFfa, a_fighter_in_another_level_of_the_mission_joins_and_comes_back)
     rig.fx.tick(1);
     EXPECT_EQ(&rig.fx.world(), og::mission::level_of(*joiner))
         << "sent to an anchor of the entry level";
+
+    // A band bot dies and comes back as a fresh walker, so its slot's id
+    // names a walker no level holds: the per-tick look-ups of that id find
+    // nothing in any level and schedule nothing.
+    int bot_slot = -1;
+    for (int c = 0; c < kBandCount && bot_slot < 0; ++c)
+    {
+        const walker* f = rig.fighter_at(c);
+        if (f != nullptr && f->myguy == nullptr && !f->dead())
+            bot_slot = c;
+    }
+    ASSERT_NE(-1, bot_slot);
+    walker* bot = rig.fighter_at(bot_slot);
+    const std::uint32_t bot_id = bot->entity_id();
+    bot->set_dead(1);
+    rig.fx.tick(1);
+    ASSERT_TRUE(queue_holds(rig.fx.world(), bot));
+    rig.fx.tick(11);
+    ASSERT_EQ(nullptr, og::mission::find_by_id(rig.fx.world(), bot_id))
+        << "the bot came back as a fresh walker";
+    EXPECT_EQ(static_cast<std::int32_t>(bot_id), rig.slot_id(bot_slot));
+    rig.fx.tick(kFfaCadence);
+    EXPECT_TRUE(rig.fx.world().respawn.respawn_queue.empty())
+        << "an id no level holds is never scheduled";
     EXPECT_FALSE(has_script_error(rig.fx.world(), ""));
 }
 
