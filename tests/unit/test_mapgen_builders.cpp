@@ -239,15 +239,17 @@ TEST(MapgenBuilders, stair_pair_paints_aligned_up_down)
     EXPECT_EQ(d.grid(1).data[4 + 5 * 10], PIX_ZSTAIR_DOWN);
 }
 
-// Fixed-seed scatter pin: exact bytes of a 12x8 grass field after
-// scatter_litter(seed=0xC0FFEE, modulus=3). Pinned from the first
-// implementation run; any change to position_hash or the scatter rules
+// Fixed-seed scatter pin: exact bytes of a 12x8 grass field (the one storey
+// of a draft) after scatter_litter(seed=0xC0FFEE, modulus=3). Pinned from the
+// first implementation run; any change to position_hash or the scatter rules
 // shows up here as a byte diff.
 TEST(MapgenBuilders, scatter_litter_fixed_seed_byte_pin)
 {
-    GameWorld w(0u);
-    init_world(w, 12, 8);
-    scatter_litter(w, 0xC0FFEEu, 0, 0, 11, 7, 3);
+    GameWorld services(0u);
+    StackDraft d(services);
+    init_world(d, 1, 12, 8);
+    scatter_litter(d, 0xC0FFEEu, 0, 0, 0, 11, 7, 3);
+    const GameWorld& w = d.storey(0);
 
     // OG_MAPGEN_SCATTER_PIN: 1 = grass, 123..126 = the four jagged-litter
     // variants (position-hash cell select + variant pick).
@@ -458,34 +460,71 @@ TEST(MapgenPlacement, hold_post_is_explicit_and_never_inferred_from_team)
 
 TEST(MapgenScatters, invalid_bounds_modulus_zero_and_litter_decor_replacement)
 {
-    GameWorld w(16u);
-    init_world(w, 3, 3);
-    ASSERT_TRUE(paint_decor(w, 0, 0, DECOR_BONES));
-
+    // The scatters run in a storey of a draft, the only form there is.
+    GameWorld services(16u);
+    StackDraft d(services);
+    init_world(d, 1, 3, 3);
+    const GameWorld& w = d.storey(0);
+    ASSERT_TRUE(paint_decor(d, 0, 0, 0, DECOR_BONES));
     const std::vector<unsigned char> original_grid = grid_bytes(w);
-    scatter_boulders(w, 101u, 0, 0, 2, 2, 0);
+
+    scatter_boulders(d, 101u, 0, 0, 0, 2, 2, 0);
     EXPECT_EQ(original_grid, grid_bytes(w))
         << "a disabled boulder scatter must not mutate base terrain";
     EXPECT_EQ(DECOR_BONES, w.decor.data[0]);
 
-    scatter_boulders(w, 101u, -1, -1, -1, -1, 1);
+    scatter_boulders(d, 101u, 0, -1, -1, -1, -1, 1);
     EXPECT_EQ(original_grid, grid_bytes(w))
         << "an entirely out-of-bounds boulder scatter must be inert";
     EXPECT_EQ(DECOR_BONES, w.decor.data[0]);
 
-    ASSERT_TRUE(scatter_decor(w, 101u, -1, -1, -1, -1, 1,
+    ASSERT_TRUE(scatter_decor(d, 101u, 0, -1, -1, -1, -1, 1,
                               DECOR_PEBBLES, {ScatterGround::Grass}));
     EXPECT_EQ(original_grid, grid_bytes(w))
         << "an out-of-bounds decor scatter must not touch base terrain";
     EXPECT_EQ(DECOR_BONES, w.decor.data[0])
         << "an out-of-bounds decor scatter must not touch the decor plane";
 
-    scatter_litter(w, 101u, -1, -1, 0, 0, 1);
+    scatter_litter(d, 101u, 0, -1, -1, 0, 0, 1);
     const unsigned char litter = w.grid.data[0];
     EXPECT_GE(litter, PIX_JAGGED_GROUND_1);
     EXPECT_LE(litter, PIX_JAGGED_GROUND_4);
     EXPECT_EQ(DECOR_NONE, w.decor.data[0])
         << "a full-tile litter replacement clears prior decor";
+}
+
+// A boulder scatter over a rectangle that runs past every edge of the map
+// dresses each cell of the map inside it (modulus 1 picks every cell, and
+// nothing on open grass refuses one) and nothing else: the cells past the
+// edge are skipped, not read through to the cells of another row.
+TEST(MapgenScatters, a_boulder_scatter_past_the_maps_edges_dresses_exactly_the_cells_inside)
+{
+    GameWorld services(16u);
+    StackDraft d(services);
+    init_world(d, 1, 3, 3);
+    const GameWorld& w = d.storey(0);
+    const std::vector<unsigned char> original_grid = grid_bytes(w);
+
+    scatter_boulders(d, 101u, 0, -1, -1, 3, 3, 1);
+    EXPECT_EQ(original_grid, grid_bytes(w)) << "boulders on grass are decor";
+    ASSERT_TRUE(w.decor.valid());
+    ASSERT_EQ(3, w.decor.w);
+    ASSERT_EQ(3, w.decor.h);
+    for (int i = 0; i < 9; ++i)
+    {
+        const unsigned char rock = w.decor.data[static_cast<std::size_t>(i)];
+        EXPECT_TRUE(rock >= DECOR_BOULDER_1 && rock <= DECOR_BOULDER_4)
+            << "cell (" << i % 3 << ", " << i / 3 << ") holds decor " << static_cast<int>(rock);
+    }
+
+    // Each cell's rock is its own position's: the same cells scattered over
+    // the map alone come out the same.
+    StackDraft inside(services);
+    init_world(inside, 1, 3, 3);
+    scatter_boulders(inside, 101u, 0, 0, 0, 2, 2, 1);
+    ASSERT_TRUE(inside.storey(0).decor.valid());
+    EXPECT_TRUE(std::equal(w.decor.data.get(), w.decor.data.get() + 9,
+                           inside.storey(0).decor.data.get()));
 }
 
 // --- paint_decor / scatter_decor rules. ----------------------------------------
@@ -514,19 +553,21 @@ TEST(MapgenDecor, paint_decor_refusals_and_lazy_plane)
 
 TEST(MapgenDecor, scatter_decor_ambience_rules)
 {
-    GameWorld w(5u);
-    init_world(w, 12, 10);
-    wire_entity_services(w);
+    GameWorld services(5u);
+    wire_entity_services(services);
+    StackDraft d(services);
+    init_world(d, 1, 12, 10);
+    GameWorld& w = d.storey(0);
     paint(w.grid, 3, 3, PIX_DIRT_1);
-    walker* soldier = place_living(w, FAMILY_SOLDIER, 2, 6, 6, 1);
+    walker* soldier = place_living(d, FAMILY_SOLDIER, 2, 0, 6, 6, 1);
     ASSERT_NE(soldier, nullptr);
-    ASSERT_TRUE(paint_decor(w, 2, 2, DECOR_BONES)); // hand-placed decor
+    ASSERT_TRUE(paint_decor(d, 0, 2, 2, DECOR_BONES)); // hand-placed decor
 
-    EXPECT_FALSE(scatter_decor(w, 11u, 0, 0, 11, 9, 1, DECOR_TORCH1,
+    EXPECT_FALSE(scatter_decor(d, 11u, 0, 0, 0, 11, 9, 1, DECOR_TORCH1,
                                {ScatterGround::Grass}))
         << "blocking decor id must be refused";
 
-    ASSERT_TRUE(scatter_decor(w, 11u, 0, 0, 11, 9, 1, DECOR_PEBBLES,
+    ASSERT_TRUE(scatter_decor(d, 11u, 0, 0, 0, 11, 9, 1, DECOR_PEBBLES,
                               {ScatterGround::Grass}));
     const PixieData& dec = w.decor;
     ASSERT_TRUE(dec.valid());
@@ -560,14 +601,16 @@ TEST(MapgenDecor, every_scatter_ground_class_accepts_its_interior_tile)
         {ScatterGround::Cobble, PIX_COBBLE_4, "cobble"},
     }};
 
-    GameWorld w(17u);
-    init_world(w, static_cast<int>(cases.size()), 1);
+    GameWorld services(17u);
+    StackDraft d(services);
+    init_world(d, 1, static_cast<int>(cases.size()), 1);
+    GameWorld& w = d.storey(0);
     for (std::size_t x = 0; x < cases.size(); ++x)
         paint(w.grid, static_cast<int>(x), 0, cases[x].tile);
 
     for (std::size_t x = 0; x < cases.size(); ++x)
     {
-        ASSERT_TRUE(scatter_decor(w, 202u, static_cast<int>(x), 0,
+        ASSERT_TRUE(scatter_decor(d, 202u, 0, static_cast<int>(x), 0,
                                   static_cast<int>(x), 0, 1, DECOR_PEBBLES,
                                   {cases[x].ground}))
             << cases[x].label;
@@ -1324,19 +1367,21 @@ TEST(MapgenSpawnExits, neighbouring_generator_body_blocks_the_only_exit)
 // pass literal moduli 19/23/27/29, so a non-positive modulus is a builder
 // contract input, not a product state: the pass is disabled, succeeds, and
 // leaves the decor plane unallocated. Control: modulus 1 dresses every
-// eligible cell of the same world.
+// eligible cell of the same storey.
 TEST(MapgenDecor, scatter_decor_contract_modulus_zero_scatters_nothing)
 {
-    GameWorld w(23u);
-    init_world(w, 12, 10);
+    GameWorld services(23u);
+    StackDraft d(services);
+    init_world(d, 1, 12, 10);
+    const GameWorld& w = d.storey(0);
 
-    EXPECT_TRUE(scatter_decor(w, 11u, 0, 0, 11, 9, 0, DECOR_PEBBLES,
+    EXPECT_TRUE(scatter_decor(d, 11u, 0, 0, 0, 11, 9, 0, DECOR_PEBBLES,
                               {ScatterGround::Grass}))
         << "a disabled scatter still reports success";
     EXPECT_FALSE(w.decor.valid())
         << "modulus 0 must not allocate or dress the decor plane";
 
-    ASSERT_TRUE(scatter_decor(w, 11u, 0, 0, 11, 9, 1, DECOR_PEBBLES,
+    ASSERT_TRUE(scatter_decor(d, 11u, 0, 0, 0, 11, 9, 1, DECOR_PEBBLES,
                               {ScatterGround::Grass}));
     const PixieData& dec = w.decor;
     ASSERT_TRUE(dec.valid());
@@ -1614,6 +1659,98 @@ TEST(MapgenMissionAudits, the_spawn_exits_are_judged_through_an_exit_pad_as_the_
               cut_off.front().find("at tile (2, 2) level 51: every spawn exit is cut off "
                                    "from the lead start marker"))
         << join_errors(cut_off);
+}
+
+// The walk follows a stair only to a level on its side of the stack and only
+// onto ground it can land on: an up stair in the top level leads nowhere, and
+// a down stair over a wall of the level below carries nobody down.
+TEST(MapgenMissionAudits, the_walk_takes_a_stair_only_to_a_level_and_ground_it_can_land_on)
+{
+    HandMission m = hand_mission(0);
+    GameWorld& upper = *m.root;
+    GameWorld& lower = *m.lower;
+    paint(upper.grid, 3, 3, PIX_ZSTAIR_UP);
+    paint(upper.grid, 5, 5, PIX_ZSTAIR_DOWN);
+    paint(lower.grid, 5, 5, PIX_H_WALL1);
+    {
+        CurrentWorld at(upper);
+        place_start(upper, 1, 1);
+    }
+    {
+        CurrentWorld at(lower);
+        place_living(lower, FAMILY_SOLDIER, 2, 9, 8, 1);
+    }
+
+    const std::vector<std::string> walled = audit_reachability(upper);
+    ASSERT_EQ(1u, walled.size()) << join_errors(walled);
+    EXPECT_NE(std::string::npos, walled.front().find("at tile (9, 8) level 51 is unreachable"))
+        << join_errors(walled);
+
+    // Ground under the down stair: the walk goes down it, and the up stair
+    // still leads nowhere.
+    paint(lower.grid, 5, 5, PIX_GRASS1);
+    const std::vector<std::string> landed = audit_reachability(upper);
+    EXPECT_TRUE(landed.empty()) << join_errors(landed);
+}
+
+// A living whose centre stands past the edge of its level's map is on no
+// stair: off the map the ground reads as grass. (The cell one past the end
+// of row 2 is not the first cell of row 3, which here is a stair.)
+TEST(MapgenMissionAudits, a_living_past_the_maps_edge_is_on_no_stair)
+{
+    HandMission m = hand_mission(0);
+    GameWorld& upper = *m.root;
+    GameWorld& lower = *m.lower;
+    ASSERT_EQ(12, lower.grid.w);
+    paint(lower.grid, 0, 3, PIX_ZSTAIR_UP);
+    paint(upper.grid, 0, 3, PIX_ZSTAIR_DOWN);
+    {
+        CurrentWorld at(lower);
+        walker* past = place_living(lower, FAMILY_SOLDIER, 2, 12, 2, 1);
+        ASSERT_NE(nullptr, past);
+        ASSERT_EQ(12, (past->xpos() + past->sizex() / 2) / GRID_SIZE);
+        ASSERT_EQ(2, (past->ypos() + past->sizey() / 2) / GRID_SIZE);
+        ASSERT_NE(nullptr, place_living(lower, FAMILY_SOLDIER, 2, 0, 3, 1));
+    }
+
+    const std::vector<std::string> stairs = audit_stairs(upper, true);
+    EXPECT_TRUE(any_error_contains(stairs, "placed on stair cell (0, 3) level 51 would be carried off it"))
+        << "control, the living on the stair: " << join_errors(stairs);
+    EXPECT_FALSE(any_error_contains(stairs, "stair cell (12, 2)")) << join_errors(stairs);
+}
+
+// The spawns' walk through a pad and back through the pad that leads back
+// seeds each landing once, and ends.
+TEST(MapgenMissionAudits, the_spawn_walk_through_a_pad_and_its_pad_back_ends)
+{
+    HandMission m = hand_mission(0);
+    GameWorld& entry = *m.root;
+    GameWorld& other = *m.lower;
+    {
+        CurrentWorld at(entry);
+        place_start(entry, 1, 1);
+        place_exit(entry, 8, 6, 51);
+    }
+    {
+        CurrentWorld at(other);
+        place_exit(other, 3, 3, 50);
+        ASSERT_NE(nullptr, place_generator(other, FAMILY_TENT, 3, 7, 2, 2));
+    }
+
+    const std::vector<std::string> spawns = audit_generator_spawn_exits(entry);
+    EXPECT_TRUE(spawns.empty()) << "the spawns walk to the pad back and through it: "
+                                << join_errors(spawns);
+
+    // The entry level's pad lands on the pad back: walled in there, the walk
+    // gets no further, and the tent's exits are cut off.
+    paint_rect(other.grid, 2, 2, 4, 4, PIX_H_WALL1);
+    paint(other.grid, 3, 3, PIX_GRASS1);
+    const std::vector<std::string> walled = audit_generator_spawn_exits(entry);
+    ASSERT_EQ(1u, walled.size()) << join_errors(walled);
+    EXPECT_NE(std::string::npos,
+              walled.front().find("at tile (7, 2) level 51: every spawn exit is cut off "
+                                  "from the lead start marker"))
+        << join_errors(walled);
 }
 
 TEST(MapgenMissionAudits, a_probe_that_cannot_be_made_in_a_level_fails_the_walk_and_leaves_the_mission_as_found)

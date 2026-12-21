@@ -1161,6 +1161,18 @@ int level_editor_test_mission_save_flows()
         band.id = kImportedInteriorLevelFirst;
         if (under != nullptr)
             under->above_link.level_id = static_cast<short>(kImportedInteriorLevelFirst);
+        // With every number held, the save is refused before a file of the
+        // campaign changes, and the level keeps its number.
+        {
+            check(data.removed_levels.empty());
+            const std::vector<int> files_before = list_all_level_numbers();
+            for (int number = 1; number < kImportedInteriorLevelFirst; ++number)
+                data.removed_levels.emplace_back(number, og::data::level_grid_name(number));
+            check(!data.saveLevel());
+            check(band.id == kImportedInteriorLevelFirst);
+            check(list_all_level_numbers() == files_before);
+            data.removed_levels.clear();
+        }
         check(data.saveLevel());
         check(band.id == 1012);
         check(under != nullptr && under->above_link.level_id == 1012);
@@ -1276,6 +1288,33 @@ int level_editor_test_mission_save_flows()
         check(added == og::mission::kMaxLevels - 1);
         check(og::mission::level_count(data.level->world()) == og::mission::kMaxLevels);
         check(trace_contains("popup", "A mission holds at most 32 levels."));
+        // A pad of its top level into an interior level of another mission
+        // (level 5's) would make it 33 levels: the editor opens it with that
+        // pad dropped, and names it.
+        const auto top_of_full = [&data] {
+            return og::mission::level_at(data.level->world(), og::mission::kMaxLevels - 1)->id;
+        };
+        check(add_pad(*og::mission::level_at(data.level->world(), og::mission::kMaxLevels - 1),
+                      2, 1051));
+        check(data.saveLevelAs(12));
+        const int full_top = top_of_full();
+        trace_clear();
+        check(data.loadLevel(12));
+        check(og::mission::level_count(data.level->world()) == og::mission::kMaxLevels);
+        check(top_of_full() == full_top);
+        check(trace_contains("popup", std::format(
+            "Level {}: pad to level 1051 dropped (the mission would hold more than 32 levels).",
+            full_top).c_str()));
+        delete_level(12);
+        check(!has_file(12) && !has_file(full_top) && has_file(1051));
+        // Save As gives every interior level a free number: with every
+        // number held it is refused, and nothing is written or renumbered.
+        for (int number = 1; number < kImportedInteriorLevelFirst; ++number)
+            data.removed_levels.emplace_back(number, og::data::level_grid_name(number));
+        check(!data.saveLevelAs(13));
+        check(!has_file(13));
+        check(data.level->world().id == 12 && top_of_full() == full_top);
+        data.removed_levels.clear();
         int removed = 0;
         while (removed < 40 && data.remove_top_level())
             ++removed;

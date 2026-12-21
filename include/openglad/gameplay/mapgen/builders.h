@@ -116,15 +116,14 @@ void place_start(GameWorld& w, int tx, int ty);
 void place_exit(GameWorld& w, int tx, int ty, int destination);
 
 // --- Seeded scatters. ----------------------------------------------------------
+// The scatters run in a storey of a draft (scatter_boulders, scatter_litter
+// and scatter_decor below): every generator that scatters builds its levels
+// in a draft, so there is no form for one world.
 // Boulder / jagged-litter scatter over a rectangle. Runs AFTER army placement
 // and keeps one tile of clearance around every entity (and never covers a
 // Z-stair or mines a fall landing). Boulders are DECOR over the existing
 // biome ground (base-tile boulders only over AIR, sealing upper-storey
 // holes); jagged litter stays a BASE tile.
-void scatter_boulders(GameWorld& w, std::uint32_t seed, int tx0, int ty0,
-                      int tx1, int ty1, int modulus);
-void scatter_litter(GameWorld& w, std::uint32_t seed, int tx0, int ty0,
-                    int tx1, int ty1, int modulus);
 // Ambience-decor scatter: NON-BLOCKING set dressing — pebbles, bones,
 // shrubs — hashed over a rectangle, restricted to the ground classes the art
 // reads on. Returns false (and paints nothing) for a blocking decor id.
@@ -143,10 +142,6 @@ enum class ScatterGround : unsigned char
     Pavement,   // dressed stone floors
     Cobble,     // street cobbles
 };
-bool scatter_decor(GameWorld& w, std::uint32_t seed, int tx0, int ty0,
-                   int tx1, int ty1, int modulus,
-                   unsigned char decor_id,
-                   std::initializer_list<ScatterGround> grounds);
 
 // --- Standability primitives (shared by the scatters and the audits). ---------
 // Single-cell ground passability: the Living arm of query_grid_passable with
@@ -160,7 +155,8 @@ bool scatter_decor(GameWorld& w, std::uint32_t seed, int tx0, int ty0,
 // --- A stack built level by level (docs/multi-level-design.md 3.5). ----------
 // A draft holds one level per storey, bottom (0) to top, all of one size. Each
 // builder below that takes a draft and a storey does in that storey's level
-// what its world form above does in one world;
+// what its world form above does in one world (the scatters have no world
+// form: their rules are in the scatter notes above);
 // og::mapgen::finish_stack (resources/mapgen/stack_files.h) makes the draft a
 // mission and writes its levels.
 class StackDraft

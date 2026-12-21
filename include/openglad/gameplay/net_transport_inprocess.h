@@ -20,7 +20,7 @@ namespace og::sim {
 #ifdef TESTING
 // Exercise the otherwise-unreachable mismatch diagnostics without weakening
 // the lossless serializer invariant that guards the production call sites.
-[[nodiscard]] std::array<std::string, 16>
+[[nodiscard]] std::array<std::string, 17>
 inprocess_transport_validation_diagnostics_for_testing();
 // The same probe for the New Ability Select belt byte (protocol v22): the
 // rendered failure for two frames that differ only in players[2].belt_cast,
