@@ -128,7 +128,7 @@ TEST(EffectDeathMore, effect_death_ghost_scare_forces_walk_commands_on_foes)
 
 // effect_bomb.lua bomb_on_death: the bomb carries no blast of its own; dying
 // spawns the EXPLOSION effect into the oblist, centred on the bomb and
-// inheriting owner, the owner's level, the bomb's damage and floor, at hp 0
+// inheriting owner, the owner's level and the bomb's damage, at hp 0
 // with ANI_EXPLODE.
 TEST(EffectDeathMore, effect_death_bomb_spawns_explosion_with_owner_and_damage)
 {

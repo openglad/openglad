@@ -54,7 +54,7 @@ static GameWorld& test_world()
     return og::runtime::current_session->myscreen_->world();
 }
 
-// Paint one tile of the default floor's grid (world/pixel coordinates in).
+// Paint one tile of the level's grid (world/pixel coordinates in).
 static void set_world_tile(short world_x, short world_y, unsigned char tile)
 {
     auto& level = og::runtime::current_session->myscreen_->level_runtime_data();

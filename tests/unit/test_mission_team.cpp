@@ -695,7 +695,7 @@ TEST_F(MissionTeam, a_hero_who_dies_in_an_interior_level_respawns_at_home_when_t
 
 // A hero whose home is the interior level it dies in comes back at home
 // there: the spawn point's level byte names the level.
-// Break: spawn_home reading the byte as a floor of the level it fell in.
+// Break: spawn_home taking the level the hero fell in instead of the byte.
 TEST_F(MissionTeam, a_hero_who_dies_in_its_home_level_respawns_at_home_there)
 {
     respawns(og::sim::kRespawnModeHeroes);

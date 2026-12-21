@@ -8,8 +8,8 @@
 
 // The two probes the Gameplay Fixes casts and bot gates ask with.
 //
-// 1. The quiet passability probe: GameWorld::query_passable(x, y, ob, floor,
-//    true) asks what the loud call asks and changes nothing. The loud call is
+// 1. The quiet passability probe: GameWorld::query_passable(x, y, ob, true)
+//    asks what the loud call asks and changes nothing. The loud call is
 //    the walker's own step: it eats the treasure it touches, opens a door it
 //    holds the key to, posts "Key N needed!", calls collide() on the body it
 //    meets (a living starts a swing) and rolls the weapon-vs-weapon miss and

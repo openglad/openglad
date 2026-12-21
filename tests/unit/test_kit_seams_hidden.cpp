@@ -164,7 +164,7 @@ TEST(KitSeams, landing_probes_ignore_a_hidden_walker)
     EXPECT_TRUE(og::sim::respawn_spot_clear(world, lander, 96, 96))
         << "a hidden walker does not block a respawn spot";
     EXPECT_TRUE(world.landing_clear(lander, 96.0f, 96.0f))
-        << "nor a floor landing";
+        << "nor a landing between levels";
 
     // The probes do not lean on the obmap alone: a hidden walker that is
     // somehow still filed in it (the invariant broken) blocks nothing.

@@ -314,7 +314,7 @@ TEST(EffectMorePaths, effect_cloud_queues_walk_then_executes_the_drift_step)
 
 
 // A bolt that overlaps its leader detonates: it spawns an FX_EXPLOSION on the
-// bolt's own damage/owner/floor, buys the leader 3 rounds of skip_exit, and
+// bolt's own damage/owner, buys the leader 3 rounds of skip_exit, and
 // dies. The only in-range foe here IS the leader, so no fork bolt is made.
 TEST(EffectMorePaths, effect_chain_lightning_hits_leader_and_spawns_explosion)
 {
@@ -372,7 +372,7 @@ TEST(EffectMorePaths, effect_chain_lightning_hits_leader_and_spawns_explosion)
 }
 
 
-// explosion_on_death shoves every live same-floor walker in range away from
+// explosion_on_death shoves every live walker in range away from
 // the centre with a forced COMMAND_WALK of min(2 + owner level / 15, 8) steps
 // along the sign of each axis delta, then attacks it. A hostile target that is
 // neither the owner nor an ally takes the FULL blast damage.
@@ -507,7 +507,7 @@ TEST(EffectMorePaths, effect_batch3_explosion_owner_fallback_and_skip_exit_range
 
 
 // bomb_on_death: a dead owner is replaced by self, and the bomb hands its own
-// damage, level, floor and centre to the FX_EXPLOSION it leaves behind.
+// damage, level and centre to the FX_EXPLOSION it leaves behind.
 TEST(EffectMorePaths, effect_batch3_bomb_owner_dead_fallback_path)
 {
     GameWorld& world = og::runtime::current_session->myscreen_->world();

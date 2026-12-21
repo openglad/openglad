@@ -248,7 +248,7 @@ TEST(WalkerDeath, small_slime)
 
 
 // medium_slime_on_death -> split_on_death(LIVING_SMALL_SLIME): exactly one
-// small-slime offspring, team/level/floor copied, centred on the corpse, and
+// small-slime offspring, team/level copied, centred on the corpse, and
 // the dying blob's hp restored to max.
 TEST(WalkerDeath, medium_slime)
 {
@@ -325,7 +325,7 @@ TEST(WalkerDeath, ghost)
 }
 
 
-// The heart is the `if (myguy)` arm of walker::death(): value, team, floor and
+// The heart is the `if (myguy)` arm of walker::death(): value, team and
 // position, plus the keep_fallen_heroes halving and the no-myguy control.
 TEST(WalkerDeath, myguy_present)
 {

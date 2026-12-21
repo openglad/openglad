@@ -395,7 +395,7 @@ static int count_stains()
 }
 
 // Slime death: the dying blob is replaced by exactly ONE next-size-down
-// offspring which inherits its team and floor, and the corpse is topped back
+// offspring which inherits its team, and the corpse is topped back
 // up to max hp (packs/core/families/living-08-slime.lua split_on_death,
 // reached from slime_on_death and medium_slime_on_death).
 // The parent must live IN the world: script handles for an entity outside the

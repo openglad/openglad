@@ -950,7 +950,7 @@ TEST_F(MissionExits, a_shot_over_air_flies_on)
     knife->act();
     rock->act();
     EXPECT_FALSE(knife->dead()) << "a shot over air flies on";
-    EXPECT_FALSE(rock->dead()) << "a rock, which dropped a floor of a stacked level, flies on too";
+    EXPECT_FALSE(rock->dead()) << "a rock, which once dropped through air to the floor below, flies on too";
     EXPECT_EQ(&root(), where(knife)) << "a shot never leaves its level";
     EXPECT_EQ(&root(), where(rock));
     EXPECT_TRUE(mission().transfers().empty());
