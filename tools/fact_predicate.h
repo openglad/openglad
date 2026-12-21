@@ -78,11 +78,11 @@ enum class FactKind : std::uint8_t
     // WalkerFamilyCount for FX/treasure entities, which the living-order
     // kinds cannot name.
     //
-    // The branch header carries WalkerOnFloor (a branch-only multi-floor
-    // kind) ahead of this one; the companion has no floor concept and no
-    // table row names it, so the ordinals diverge by one from there on —
-    // harmless because the companion never evaluates a FactKind, it only
-    // has to declare the ones the shared table constructs.
+    // The branch header declares the same kinds in the same order: the
+    // floor kind it once carried ahead of this one went with its stacked
+    // floors. Nothing depends on that, because the companion never
+    // evaluates a FactKind, it only has to declare the ones the shared
+    // table constructs.
     WalkerOfOrderFamilyCount,        // arg0 = family, arg1 = order, arg2 = min, arg3 = max
     // The live-only twin of WalkerOfOrderFamilyCount: counts only the
     // entries that are alive. The companion mirrors the declaration so

@@ -42,7 +42,7 @@ inline constexpr std::uint32_t K_FIRE           = 1u << 8;  // KEY_FIRE
 inline constexpr std::uint32_t K_SPECIAL        = 1u << 9;  // KEY_SPECIAL
 inline constexpr std::uint32_t K_SWITCH         = 1u << 10; // KEY_SWITCH
 inline constexpr std::uint32_t K_SPECIAL_SWITCH = 1u << 11; // KEY_SPECIAL_SWITCH
-inline constexpr std::uint32_t K_SHIFT          = 1u << 13; // InputAction::Shift. Game path: src/gameplay/sim_input_handler.cpp:903 `set_shifter_down(pi.is_held(InputAction::Shift)`; the harness sets shifter_down itself in scenario_runtime.cpp (apply_inputs_at_tick), so that game line is not on the harness path.
+inline constexpr std::uint32_t K_SHIFT          = 1u << 13; // InputAction::Shift. Game path: src/gameplay/sim_input_handler.cpp:1023 `set_shifter_down(pi.is_held(InputAction::Shift)`; the harness sets shifter_down itself in scenario_runtime.cpp (apply_inputs_at_tick), so that game line is not on the harness path.
 // Aliases retained for older scenarios that pre-dated the bit re-layout.
 inline constexpr std::uint32_t K_ATTACK         = K_FIRE;
 
@@ -170,8 +170,8 @@ inline constexpr std::uint8_t kOrderFX        = 4;   // Order::FX
 //
 // Phase 01 (semantic-parity): optional tail fields. `stats_level`
 // raises walker level so cycle/fire gates accept later special slots.
-// Cycling gate: src/gameplay/sim_input_handler.cpp:354 `(control.current_special() - 1) * 3 + 1` must be <= stats()->level().
-// Firing gate: src/gameplay/living.cpp:914 `stats_->magicpoints() < og::sim::cast_cost` denies the cast when the caster is short of MP.
+// Cycling gate: src/gameplay/sim_input_handler.cpp:445 `(control.current_special() - 1) * 3 + 1` must be <= stats()->level().
+// Firing gate: src/gameplay/living.cpp:917 `stats_->magicpoints() < og::sim::cast_cost` denies the cast when the caster is short of MP.
 // Zero defaults preserve byte-mirror layout; scenario_runtime applies
 // them only when non-zero.
 struct SpawnSpec
@@ -186,31 +186,6 @@ struct SpawnSpec
     std::int32_t  stats_level        = 0;
     std::int32_t  magicpoints        = 0;
     std::int32_t  precompleted_level = 0;
-    // Z-axis / multi-floor (branch-internal Invariant scenarios only). The
-    // walker is created on floor 0 and apply_post_load_spawns relocates it via
-    // walker::change_floor when floor != 0. Trailing + defaulted so every
-    // existing row compiles unchanged.
-    std::int32_t  floor              = 0;
-};
-
-// Numeric mirrors of the PIX_* tile ids used by FloorPaint. scenario_table.h
-// deliberately does NOT include <openglad/core/pixdefs.h> (it stays byte-
-// mirrorable to the master companion), so these are spelled numerically and
-// guarded by a static_assert against the real PIX_* macros in
-// scenario_runtime.cpp.
-inline constexpr std::int32_t kPixGrass1   = 1;   // PIX_GRASS1
-inline constexpr std::int32_t kPixAir      = 134; // PIX_AIR
-inline constexpr std::int32_t kPixZStairUp = 140; // PIX_ZSTAIR_UP
-
-// One grid-cell overwrite applied to a floor after the multi-floor arena is
-// built (see apply_floor_setup). `floor` selects the stacked floor (0 ==
-// ground); (tile_x, tile_y) is a grid cell; `pix` is one of the kPix* mirrors.
-struct FloorPaint
-{
-    std::int32_t floor;
-    std::int32_t tile_x;
-    std::int32_t tile_y;
-    std::int32_t pix;
 };
 
 // How far above the pinned line a Mutation's context_before may sit.
@@ -275,16 +250,9 @@ struct ScenarioSpec
     std::size_t          fact_count     = 0;
     Mutation             discriminating_mutation = {};
     std::string_view     coverage_audit = {};
-    // Z-axis / multi-floor arena setup (branch-internal Invariant scenarios).
-    // floor_count > 1 makes apply_floor_setup build the extra floor grids and
-    // apply floor_paints[] before the spawns. All trailing + defaulted so the
-    // single-floor rows above are byte-identical (floor_count == 1 -> no-op).
-    std::int32_t         floor_count       = 1;
-    const FloorPaint*    floor_paints      = nullptr;
-    std::size_t          floor_paint_count = 0;
     // Gameplay Fixes (the setting): 0 = the classic game, 1 = the fixed game.
     // Trailing and defaulted so every row above stays byte-identical. An ON
-    // row spells its whole tail: `kMut_x, {}, 1, nullptr, 0, 1 }`.
+    // row spells its whole tail: `kMut_x, {}, 1 }`.
     std::uint8_t         gameplay_fixes    = 0;
 };
 
@@ -952,7 +920,7 @@ inline constexpr FactPredicate kFacts_family_mage_scen99[] = {
     pred::TickReached(600),
     pred::WalkerFamilyCount(FAMILY_MAGE, 1, 1),
     pred::WalkerOfTeamAlive(/*enemy team=*/1, 1, 1),
-    // Single-floor corner pruning and alignment keep the chaser from
+    // Corner pruning and alignment keep the chaser from
     // corner-dancing; it presses into engagement range of the player soldier
     // at (224,120). The spawn-identity mutation still flips the family count.
     pred::WalkerPositionMoved(FAMILY_MAGE, 200, 110),
@@ -971,7 +939,7 @@ inline constexpr FactPredicate kFacts_family_cleric_scen99[] = {
     pred::TickReached(600),
     pred::WalkerFamilyCount(FAMILY_CLERIC, 1, 1),
     pred::WalkerOfTeamAlive(/*enemy team=*/1, 1, 1),
-    // Single-floor corner pruning and alignment keep the chaser from
+    // Corner pruning and alignment keep the chaser from
     // corner-dancing; it presses into engagement range of the player soldier
     // at (224,120). The spawn-identity mutation still flips the family count.
     pred::WalkerPositionMoved(FAMILY_CLERIC, 200, 110),
@@ -982,7 +950,7 @@ inline constexpr FactPredicate kFacts_family_fireelemental_scen99[] = {
     pred::TickReached(600),
     pred::WalkerFamilyCount(FAMILY_FIREELEMENTAL, 1, 1),
     pred::WalkerOfTeamAlive(/*enemy team=*/1, 1, 1),
-    // Single-floor corner pruning and alignment keep the chaser from
+    // Corner pruning and alignment keep the chaser from
     // corner-dancing; it presses into engagement range of the player soldier
     // at (224,120). The spawn-identity mutation still flips the family count.
     pred::WalkerPositionMoved(FAMILY_FIREELEMENTAL, 220, 80),
@@ -1025,7 +993,7 @@ inline constexpr FactPredicate kFacts_family_thief_scen99[] = {
     pred::TickReached(600),
     pred::WalkerFamilyCount(FAMILY_THIEF, 1, 1),
     pred::WalkerOfTeamAlive(/*enemy team=*/1, 1, 1),
-    // Single-floor corner pruning and alignment keep the chaser from
+    // Corner pruning and alignment keep the chaser from
     // corner-dancing; it presses into engagement range of the player soldier
     // at (224,120). The spawn-identity mutation still flips the family count.
     pred::WalkerPositionMoved(FAMILY_THIEF, 200, 110),
@@ -1047,7 +1015,7 @@ inline constexpr FactPredicate kFacts_family_druid_scen99[] = {
     pred::TickReached(600),
     pred::WalkerFamilyCount(FAMILY_DRUID, 1, 1),
     pred::WalkerOfTeamAlive(/*enemy team=*/1, 1, 1),
-    // Single-floor corner pruning and alignment keep the chaser from
+    // Corner pruning and alignment keep the chaser from
     // corner-dancing; it presses into engagement range of the player soldier
     // at (224,120). The spawn-identity mutation still flips the family count.
     pred::WalkerPositionMoved(FAMILY_DRUID, 200, 110),
@@ -1082,7 +1050,7 @@ inline constexpr FactPredicate kFacts_family_archmage_scen99[] = {
     pred::TickReached(600),
     pred::WalkerFamilyCount(FAMILY_ARCHMAGE, 1, 1),
     pred::WalkerOfTeamAlive(/*enemy team=*/1, 1, 1),
-    // Single-floor corner pruning and alignment keep the chaser from
+    // Corner pruning and alignment keep the chaser from
     // corner-dancing; it presses into engagement range of the player soldier
     // at (224,120). The spawn-identity mutation still flips the family count.
     pred::WalkerPositionMoved(FAMILY_ARCHMAGE, 200, 110),
@@ -1161,21 +1129,21 @@ inline constexpr FactPredicate kFacts_family_tower1_scen99[] = {
 // family-specific behavior and data.
 
 inline constexpr Mutation kMut_combat_damage = {
-    "src/gameplay/walker_combat.cpp", 284,
+    "src/gameplay/walker_combat.cpp", 308,
     "target->stats()->set_hitpoints(target->stats()->hitpoints() - tempdamage);",
     "target->stats()->set_hitpoints(target->stats()->hitpoints() - 0);",
     "Zeroes the per-hit damage applied to combat targets in walker::do_combat_damage; for any scenario that actually exercises melee combat this leaves the target alive and flips WalkerDiedByFinal and team-alive predicates."
 };
 
 inline constexpr Mutation kMut_walker_ai_wander = {
-    "src/gameplay/walker_combat.cpp", 495,
+    "src/gameplay/walker_combat.cpp", 535,
     "do_combat_damage(attacker, target, tempdamage_i);",
     "do_combat_damage(attacker, target, 0);",
     "Forces the walker_combat dispatch site to pass tempdamage=0 into do_combat_damage; in AI-driven combat scenarios the target takes no damage so AI walkers don't lose HP. Distinct from kMut_combat_damage (line 189) which mutates the target HP decrement inside the do_combat_damage body."
 };
 
 inline constexpr Mutation kMut_exit_withdraw_path = {
-    "packs/core/lib/treasure_navigation.lua", 111,
+    "packs/core/lib/treasure_navigation.lua", 130,
     "  if can_withdraw then",
     "  if false then",
     "Skips exit_on_eat's withdraw branch. With a completed destination and enemies remaining, the normal branch emits WithdrawToLevel and RequestExitConfirmation and sets world.withdraw_requested; disabling it suppresses both events and flips their exact-count predicates."
@@ -1189,7 +1157,7 @@ inline constexpr Mutation kMut_smoke_inputs_no_move = {
 };
 
 inline constexpr Mutation kMut_smoke_tick_freeze = {
-    "src/gameplay/game_world.cpp", 2664,
+    "src/gameplay/game_world.cpp", 2631,
     "tick_count_++;",
     "tick_count_ += 0;",
     "Stops the per-tick world counter from advancing, freezing the schema-v1 tick field at 0. smoke_empty_scen99 flips TickReached(1) through --evaluate-facts because its Invariant gtest checks capture determinism; smoke_nonempty_scen99 flips TickReached(60) and its SemanticParity result.",
@@ -1215,7 +1183,7 @@ inline constexpr Mutation kMut_exit_neuter = {
 // keyframe + delta merge, so the canary's per-row `Parity.<scenario_id>`
 // filter sees this break.
 inline constexpr Mutation kMut_snapshot_dirty = {
-    "src/gameplay/world_snapshot.cpp", 2468,
+    "src/gameplay/world_snapshot.cpp", 2667,
     "snapshot.dirty_mask[i] = entity.dirty_mask_word(i);",
     "snapshot.dirty_mask[i] = 0;",
     "Captures an all-zero dirty mask for every entity of a non-keyframe snapshot. A zero mask is apply_delta's REMOVAL sentinel, so merging the delta over the keyframe baseline drops every live entity and the merged snapshot no longer matches a full capture.",
@@ -1228,7 +1196,7 @@ inline constexpr Mutation kMut_snapshot_dirty = {
 // EventKindAtLeast predicates these flip on canary run.
 
 inline constexpr Mutation kMut_special_archmage_do_special = {
-    "packs/core/families/living-17-archmage.lua", 450,
+    "packs/core/families/living-17-archmage.lua", 448,
     "if lc.mid_teleport(self) then",
     "if true then",
     "Makes the archmage's slot-1 TELEPORT believe it is already mid-teleport, so the body returns false without the SOUND_TELEPORT cue and without the ANI_TELE_OUT that hands off to handle_teleport. The caster never leaves its start tile: WalkerPositionMoved(FAMILY_ARCHMAGE, 240, 880) fails."
@@ -1320,7 +1288,7 @@ inline constexpr Mutation kMut_family_archer_init = {
 };
 
 inline constexpr Mutation kMut_family_mage_init = {
-    "packs/core/families/living-03-mage.lua", 549,
+    "packs/core/families/living-03-mage.lua", 543,
     "hp = 90",
     "hp = 9000",
     "Cranks MAGE descriptor HP x100 "
@@ -1344,7 +1312,7 @@ inline constexpr Mutation kMut_family_skeleton_init = {
 };
 
 inline constexpr Mutation kMut_family_cleric_init = {
-    "packs/core/families/living-05-cleric.lua", 674,
+    "packs/core/families/living-05-cleric.lua", 671,
     "hp = 120",
     "hp = 12000",
     "Cranks CLERIC descriptor HP x100 "
@@ -1381,7 +1349,7 @@ inline constexpr Mutation kMut_family_faerie_init = {
 };
 
 inline constexpr Mutation kMut_family_slime_init = {
-    "packs/core/families/living-08-slime.lua", 215,
+    "packs/core/families/living-08-slime.lua", 217,
     "hp = 150",
     "hp = 1",
     "Drops SLIME descriptor HP to 1 "
@@ -1393,7 +1361,7 @@ inline constexpr Mutation kMut_family_slime_init = {
 };
 
 inline constexpr Mutation kMut_family_small_slime_init = {
-    "packs/core/families/living-08-slime.lua", 263,
+    "packs/core/families/living-08-slime.lua", 265,
     "hp = 80",
     "hp = 8000",
     "Cranks SMALL_SLIME descriptor HP x100 "
@@ -1406,7 +1374,7 @@ inline constexpr Mutation kMut_family_small_slime_init = {
 };
 
 inline constexpr Mutation kMut_family_medium_slime_init = {
-    "packs/core/families/living-08-slime.lua", 307,
+    "packs/core/families/living-08-slime.lua", 309,
     "hp = 110",
     "hp = 11000",
     "Cranks MEDIUM_SLIME descriptor HP x100 "
@@ -1419,7 +1387,7 @@ inline constexpr Mutation kMut_family_medium_slime_init = {
 };
 
 inline constexpr Mutation kMut_family_thief_init = {
-    "packs/core/families/living-11-thief.lua", 445,
+    "packs/core/families/living-11-thief.lua", 444,
     "hp = 75",
     "hp = 7500",
     "Cranks THIEF descriptor HP x100 "
@@ -1431,7 +1399,7 @@ inline constexpr Mutation kMut_family_thief_init = {
 };
 
 inline constexpr Mutation kMut_family_druid_init = {
-    "packs/core/families/living-13-druid.lua", 341,
+    "packs/core/families/living-13-druid.lua", 340,
     "hp = 110",
     "hp = 11000",
     "Cranks DRUID descriptor HP x100 "
@@ -1467,7 +1435,7 @@ inline constexpr Mutation kMut_family_big_orc_init = {
 };
 
 inline constexpr Mutation kMut_family_barbarian_init = {
-    "packs/core/families/living-16-barbarian.lua", 222,
+    "packs/core/families/living-16-barbarian.lua", 221,
     "hp = 150",
     "hp = 1",
     "Drops BARBARIAN descriptor HP to 1 "
@@ -1479,7 +1447,7 @@ inline constexpr Mutation kMut_family_barbarian_init = {
 };
 
 inline constexpr Mutation kMut_family_archmage_init = {
-    "packs/core/families/living-17-archmage.lua", 1064,
+    "packs/core/families/living-17-archmage.lua", 1043,
     "hp = 150",
     "hp = 1",
     "Drops ARCHMAGE descriptor HP to 1 "
@@ -2131,7 +2099,7 @@ inline constexpr FactPredicate kFacts_weapon_knife_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_knife_emission = {
-    "src/gameplay/walker.cpp", 1818,
+    "src/gameplay/walker.cpp", 1865,
     "weapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "weapon->set_stepsize((weapon->stepsize() * 512.0f) / 256.0f);",
     "Inflates the cardinal-facing projectile stepsize multiplier (walker.cpp:1190, applied in create_weapon() for FACE_UP/RIGHT/DOWN/LEFT). FAMILY_KNIFE fires FACE_RIGHT at the adjacent target; base stepsize 5 normally scales by 362/256 (~1.414) to ~7 giving a constant dx=7,dy=waver step of hypot(7,1)*100 = 707 centi-px/tick. Changing 362->512 scales to 10, raising the per-tick step to ~1005 centi-px/tick, which exceeds the WeaponSpeed(FAMILY_KNIFE,600,800) upper bound and flips that trajectory predicate. The only travelling weaplist family in this arena is the knife (FAMILY_BLOOD stays stationary), so the speed flip is unambiguous. WeaponNetTravel STRAIGHT stays satisfied because the path is still straight, but WeaponSpeed alone flipping satisfies the >=1-predicate canary requirement."
@@ -2154,7 +2122,7 @@ inline constexpr FactPredicate kFacts_weapon_rock_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_rock_emission = {
-    "src/gameplay/walker.cpp", 1818,
+    "src/gameplay/walker.cpp", 1865,
     "weapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "weapon->set_stepsize((weapon->stepsize() * 181.0f) / 256.0f);",
     "Halves the cardinal-facing weapon stepsize scale. FAMILY_ROCK remains emitted and travels straight, but its per-tick step falls below the exact 800-centipixel speed pin, flipping WeaponSpeed."
@@ -2177,7 +2145,7 @@ inline constexpr FactPredicate kFacts_weapon_arrow_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_arrow_emission = {
-    "src/gameplay/walker.cpp", 1818,
+    "src/gameplay/walker.cpp", 1865,
     "weapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "weapon->set_stepsize((weapon->stepsize() * 256.0f) / 256.0f);",
     "walker::create_weapon scales every fired projectile's stepsize by 362/256 (~1.414) for the cardinal/diagonal facing cases; FAMILY_ARROW is a data-only weapon family (descriptor installed from packs/core/families/weapon-02-arrow.lua, no script movement hook) so its per-tick speed is exactly this scaled stepsize. Dropping the scale (362->256) cuts the arrow's step from ~11.3px/tick to 8px/tick, so weapon_tracks seq=0 max_step_centi falls from 1105 to ~800, below WeaponSpeed(FAMILY_ARROW,1000,1250)'s lower bound, flipping that predicate. The path stays straight so WeaponNetTravel(STRAIGHT) is unaffected, demonstrating the speed teeth are independent of the path-class teeth."
@@ -2207,7 +2175,7 @@ inline constexpr FactPredicate kFacts_weapon_fireball_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_fireball_emission = {
-    "src/gameplay/walker.cpp", 1818,
+    "src/gameplay/walker.cpp", 1865,
     "(weapon->stepsize() * 362.0f)",
     "(weapon->stepsize() * 256.0f)",
     "Removes the sqrt(2)=362/256 cardinal-fire velocity scale applied to the fired FIREBALL's stepsize in walker::create_weapon(); the projectile's per-tick step drops from ~922 to ~600-667 centi-px/tick, so WeaponSpeed(FAMILY_FIREBALL,850,1000) observes a max consecutive step below 850 and flips pass->fail. Path stays straight so WeaponNetTravel(STRAIGHT) is unaffected (>=1 trajectory predicate flips, as required)."
@@ -2264,7 +2232,7 @@ inline constexpr FactPredicate kFacts_weapon_tree_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_tree_emission = {
-    "src/gameplay/weap.cpp", 137,
+    "src/gameplay/weap.cpp", 136,
     "if (!wfd || !wfd->skip_sit_notify)",
     "if (family() == FAMILY_TREE) { setxy(static_cast<short>(xpos() + 2), ypos()); } if (!wfd || !wfd->skip_sit_notify)",
     "ACT_SIT case in weap::act() normally leaves the direct-spawn tree fixed at its spawn xy; this family-gated nudge advances FAMILY_TREE +2px/tick every tick it sits, so its weapon_tracks path becomes a straight x-run (pathlen ~= 29800 centi over 149 steps, max step = 200 centi). WeaponNetTravel(FAMILY_TREE,STATIONARY,200) flips (29800 > 200) and WeaponSpeed(FAMILY_TREE,0,0) flips (200 > 0). Bracing the injected family guard keeps the adjacent original if unambiguous under -Wmisleading-indentation."
@@ -2286,7 +2254,7 @@ inline constexpr FactPredicate kFacts_weapon_meteor_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_meteor_emission = {
-    "src/gameplay/walker.cpp", 1818,
+    "src/gameplay/walker.cpp", 1865,
     "362.0f",
     "181.0f",
     "Halves the cardinal-fire stepsize boost (362/256 ~= 1.414 -> 181/256 ~= 0.707) applied in walker::create_weapon() to projectiles fired UP/RIGHT/DOWN/LEFT. FAMILY_METEOR is fired RIGHT (cardinal), so its per-tick stepsize halves: max_step_centi drops from ~1020 to ~510 centi-px/tick, falling below the 950 floor of WeaponSpeed(FAMILY_METEOR,950,1100), which flips pass->fail."
@@ -2310,7 +2278,7 @@ inline constexpr FactPredicate kFacts_weapon_sprinkle_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_sprinkle_emission = {
-    "src/gameplay/walker.cpp", 1818,
+    "src/gameplay/walker.cpp", 1865,
     "\t\t\tweapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "\t\t\tweapon->set_stepsize((weapon->stepsize() * 181.0f) / 256.0f);",
     "Halves the cardinal-fire stepsize boost. FAMILY_SPRINKLE fires right, so its speed drops below WeaponSpeed's 900 floor and its net displacement drops below WeaponNetTravel's 2500 threshold; both trajectory predicates flip."
@@ -2389,7 +2357,7 @@ inline constexpr FactPredicate kFacts_weapon_blob_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_blob_emission = {
-    "src/gameplay/walker.cpp", 1818,
+    "src/gameplay/walker.cpp", 1865,
     "weapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "weapon->set_stepsize((weapon->stepsize() * 256.0f) / 256.0f);",
     "Neutralizes the cardinal-facing 1.414x stepsize boost (362/256) applied to weapons fired straight (FACE_UP/RIGHT/DOWN/LEFT) in create_weapon(). The FAMILY_BLOB the slime fires FACE_RIGHT now keeps its base stepsize (~2.12 px/tick instead of ~3 px/tick), so its max consecutive-tick step drops from 316 to ~224 centi-px/tick, below the WeaponSpeed(FAMILY_BLOB, 280, 360) floor of 280 -> WeaponSpeed flips pass->fail. BLOB is still emitted and still tracked with consecutive samples (no Indeterminate), and the path stays straight so WeaponNetTravel still holds. The from/to omit the line's leading TABs and match as the unique substring of walker.cpp:1190 (the canary's _apply_mutation does a substring str.replace, and the lint parser transports the from-text through a tab-delimited line, so embedded tabs would corrupt the canary's IFS parse — identical convention to the sibling kMut_weapon_knife_emission/_rock/_arrow which target the same line)."
@@ -2550,7 +2518,7 @@ inline constexpr FactPredicate kFacts_weapon_wave_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_wave_emission = {
-    "packs/core/families/living-03-mage.lua", 477,
+    "packs/core/families/living-03-mage.lua", 475,
     "  wave:set_lastx(bolt:lastx())",
     "  wave:set_lastx(og.fdiv(bolt:lastx(), 2))",
     "Halves the MAGE ENERGY WAVE projectile's horizontal velocity (lastx 8->4) at the cast site; the FAMILY_WAVE entity still enters world.weaplist (WeaponFamilyEmitted stays true) but its seq-0 consecutive-tick step drops from 806 to 412 centi-px/tick and net travel from 1612 to 825 centi, so WeaponSpeed(FAMILY_WAVE,700,900) flips pass->fail and WeaponNetTravel(FAMILY_WAVE,STRAIGHT,1000) also flips (net 825 < 1000)."
@@ -2601,7 +2569,7 @@ inline constexpr FactPredicate kFacts_weapon_wave2_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_wave2_emission = {
-    "src/gameplay/weap.cpp", 193,
+    "src/gameplay/weap.cpp", 192,
     "\t\t\t\treturn 1;",
     "\t\t\t\tif (family() == FAMILY_WAVE2) { setxy(xpos() + 5, ypos() + 0); } return 1;",
     "Injects a per-tick +5px x-step into FAMILY_WAVE2's ACT_RANDOM act() path; the previously-stationary wave moves, so max_step_centi jumps to 500 and pathlen_centi grows ~74500, flipping WeaponSpeed([0,0]) and WeaponNetTravel(STATIONARY,50). The braces + ypos()+0 keep both setxy args int (unambiguous int32_t overload) and suppress -Wmisleading-indentation.",
@@ -2758,7 +2726,7 @@ inline constexpr FactPredicate kFacts_weapon_hammer_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_hammer_emission = {
-    "src/gameplay/walker.cpp", 1818,
+    "src/gameplay/walker.cpp", 1865,
     "\t\t\tweapon->set_stepsize((weapon->stepsize() * 362.0f) / 256.0f);",
     "\t\t\tweapon->set_stepsize((weapon->stepsize() * 181.0f) / 256.0f);",
     "Halves the cardinal-facing weapon stepsize multiplier. HAMMER fires right, so its per-tick step falls from about 922 to 460 centipixels, below WeaponSpeed's 850 floor; emission and straight-path predicates remain satisfied."
@@ -2813,7 +2781,7 @@ inline constexpr FactPredicate kFacts_weapon_door_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_door_emission = {
-    "src/gameplay/weap.cpp", 137,
+    "src/gameplay/weap.cpp", 136,
     "if (!wfd || !wfd->skip_sit_notify)",
     "if (wfd && (worldmove(1, 0), false))",
     "Rewrites the guard in weap::act()'s ACT_SIT case (weap.cpp:85-91) so the case, instead of being a stationary no-op, worldmoves the sitting weapon 1px east every tick. The original guard `if (!wfd || !wfd->skip_sit_notify)` gates a 'Weapon sitting' notification; the mutated `if (wfd && (worldmove(1, 0), false))` keeps wfd referenced (no unused-variable warning), unconditionally evaluates worldmove(1,0) -- advancing xpos by 1px/tick -- then yields false so the notification is still suppressed (DOOR has skip_sit_notify=true). The direct-spawned FAMILY_DOOR weapon, which hits this ACT_SIT case every tick, is no longer stationary: its weapon_tracks walk from (120,120) at tick0 to (270,120) at tick150 (150 distinct positions). max_step_centi jumps from 0 to 100 (WeaponSpeed(FAMILY_DOOR,0,0) fails its [0,0] bracket) and pathlen_centi reaches ~15000 (WeaponNetTravel STATIONARY,100 fails). Both trajectory predicates flip from pass to fail; the mutation lives in src/gameplay/weap.cpp, outside the forbidden tests/parity and openglad-master prefixes, and the canary restores via git checkout."
@@ -2907,7 +2875,7 @@ inline constexpr FactPredicate kFacts_effect_ghost_scare_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_ghost_scare_emission = {
-    "packs/core/families/effect-01-ghost_scare.lua", 22,
+    "packs/core/families/effect-01-ghost_scare.lua", 23,
     "  on_death = ghost_scare.on_death,",
     "  on_death = function() return false end,",
     "Neuters core:ghost_scare's on_death hook (returning false = \"not handled\", the no-registered-hook path), so the scare never force_commands the frightened foe away from the ghost; the soldier walks LEFT to melee instead of being shoved RIGHT and the whole trajectory diverges from the golden."
@@ -3078,7 +3046,7 @@ inline constexpr FactPredicate kFacts_effect_magic_shield_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_magic_shield_emission = {
-    "packs/core/families/effect-05-magic_shield.lua", 21,
+    "packs/core/families/effect-05-magic_shield.lua", 22,
     "  on_act = shield.magic_shield_on_act,",
     "  on_act = function() return false end,",
     "Neuters core:magic_shield's on_act hook (false = \"not handled\", the no-registered-hook path), so the shield stops orbiting and re-centring on its owner and falls to the default animate path, flipping the shield-emission predicates."
@@ -3166,7 +3134,7 @@ inline constexpr FactPredicate kFacts_effect_boomerang_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_boomerang_emission = {
-    "packs/core/families/effect-07-boomerang.lua", 21,
+    "packs/core/families/effect-07-boomerang.lua", 22,
     "  on_act = shield.boomerang_on_act,",
     "  on_act = function() return false end,",
     "Neuters core:boomerang's on_act hook (false = \"not handled\", the no-registered-hook path), so the boomerang stops flying its arc and returning to the soldier, flipping the boomerang-emission predicates."
@@ -3341,7 +3309,7 @@ inline constexpr FactPredicate kFacts_effect_hit_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_hit_emission = {
-    "src/gameplay/walker_combat.cpp", 185,
+    "src/gameplay/walker_combat.cpp", 212,
     "            walker* newob = current_game->world->add_ob(Order::FX, FAMILY_HIT);",
     "            walker* newob = current_game->world->add_fx_ob(Order::FX, FAMILY_HIT);",
     "do_hit_effects() emits the combat HIT animation via add_ob(Order::FX, FAMILY_HIT), which routes the object into world.oblist (game_world.cpp:564) where it is dumped as a team-0 walker. Repointing add_ob -> add_fx_ob (game_world.cpp:567, public, identical 2-arg signature) routes the HIT into world.fxlist instead, so it reaches the dump's effects[] and EffectFamilyCount(FAMILY_HIT, 0, 0) flips. (This rationale used to say the HIT would no longer be counted by WalkerOfTeamAlive(team 0); the golden's team 0 is empty and that count never moved, and since #448 it counts livings only.) This is a genuine break of HIT-effect emission routing."
@@ -3454,7 +3422,7 @@ inline constexpr FactPredicate kFacts_event_notification_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_event_notification_emission = {
-    "src/gameplay/walker_combat.cpp", 109,
+    "src/gameplay/walker_combat.cpp", 136,
     "og::sim::EventKind::ScoreChange,",
     "og::sim::EventKind::None,",
     "Replaces the ScoreChange event kind emitted on combat damage with EventKind::None at walker_combat.cpp:89; the resulting score_change drop cascades into the downstream notification chain (death messages, level-end notifications) flipping the notification count."
@@ -3470,7 +3438,7 @@ inline constexpr FactPredicate kFacts_event_set_palette_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_event_set_palette_emission = {
-    "src/gameplay/walker_combat.cpp", 109,
+    "src/gameplay/walker_combat.cpp", 136,
     "og::sim::EventKind::ScoreChange,",
     "og::sim::EventKind::None,",
     "Same line as kMut_event_notification_emission; the score_change drop indirectly suppresses the downstream palette-set event triggered on certain combat / score milestones."
@@ -3486,7 +3454,7 @@ inline constexpr FactPredicate kFacts_event_request_redraw_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_event_request_redraw_emission = {
-    "src/gameplay/walker_combat.cpp", 109,
+    "src/gameplay/walker_combat.cpp", 136,
     "og::sim::EventKind::ScoreChange,",
     "og::sim::EventKind::None,",
     "Same line as kMut_event_notification_emission; score_change ultimately drives HUD request_redraw counts which fall when the line is neutered."
@@ -3501,7 +3469,7 @@ inline constexpr FactPredicate kFacts_event_end_game_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_event_end_game_emission = {
-    "src/gameplay/walker_combat.cpp", 284,
+    "src/gameplay/walker_combat.cpp", 308,
     "target->stats()->set_hitpoints(target->stats()->hitpoints() - tempdamage);",
     "target->stats()->set_hitpoints(target->stats()->hitpoints() - 0);",
     "Zeroes per-hit damage in walker::do_combat_damage; the lone-player-vs-three-enemies arena no longer kills the player so end_game (which fires when the last team-0 walker dies) is never reached."
@@ -3516,7 +3484,7 @@ inline constexpr FactPredicate kFacts_event_set_end_emission_scen99[] = {
 };
 
 inline constexpr Mutation kMut_event_set_end_emission = {
-    "src/gameplay/game_world.cpp", 2882,
+    "src/gameplay/game_world.cpp", 2919,
     "level_done = 0; // an awake foe",
     "level_done = 2; // an awake foe",
     "Neuters the enemy-alive guard in GameWorld::tick's normal living-act loop (the branch that runs for awake enemies; the sibling guards cover dormant, frozen, and weapon walkers): instead of resetting level_done to 0 when a live non-friendly Living enemy acts, it forces level_done to stay 2. With enemies still alive the level_done==2 completion check latches game_ended and the server layer pushes EventKind::SetEnd, so the arena's set_end suppression is broken and the event sneaks through. (`level_done = 0;` has textual twins in this function -- the dormant guard above and the frozen guard below, byte-identical including indentation -- so the pin names the awake one by its trailing comment, which only that line carries.)"
@@ -3766,7 +3734,7 @@ inline constexpr FactPredicate kFacts_special_mage_2_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_mage_2_scen99 = {
-    "packs/core/families/living-03-mage.lua", 367,
+    "packs/core/families/living-03-mage.lua", 366,
     "if i ~= 0 or j ~= 0 then",
     "if false then",
     "Empties STARBURST's 3x3 direction sweep so not one of the eight fireballs is fired, while the MP refund and the aim save/restore still run. EventKindAtLeast(play_sound, 22) and WalkerHpRangeAtFinalTick(FAMILY_MAGE, 3100, 3100) both fail."
@@ -3796,7 +3764,7 @@ inline constexpr FactPredicate kFacts_special_mage_3_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_mage_3_scen99 = {
-    "packs/core/families/living-03-mage.lua", 419,
+    "packs/core/families/living-03-mage.lua", 418,
     "if fixed_stop or classic_stop then",
     "if false and (fixed_stop or classic_stop) then",
     "Reroutes FREEZE TIME's player-team branch into the foreign-team branch: no world enemy_freeze bank and no palette tint, but a 'TIME IS FROZEN' notification instead. EventKindExactly(notification, 0) flips to one notification and WalkerHpRangeAtFinalTick(FAMILY_MAGE, 7600, 7800) fails."
@@ -3816,7 +3784,7 @@ inline constexpr FactPredicate kFacts_special_mage_4_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_mage_4_scen99 = {
-    "packs/core/families/living-03-mage.lua", 458,
+    "packs/core/families/living-03-mage.lua", 457,
     "local bolt = self:fire()",
     "local bolt = nil",
     "Suppresses the seed bolt ENERGY WAVE rides on, so energy_wave takes its 'if not bolt' exit and no FAMILY_WAVE weapon is ever placed. WalkerHpRangeAtFinalTick(FAMILY_MAGE, 3400, 3400) flips.",
@@ -3837,7 +3805,7 @@ inline constexpr FactPredicate kFacts_special_mage_5_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_mage_5_scen99 = {
-    "packs/core/families/living-03-mage.lua", 493,
+    "packs/core/families/living-03-mage.lua", 491,
     "if foe_count == 0 then",
     "if true then",
     "Makes HEARTBURST report 'no foes in range' unconditionally, so mage slot 5 returns false before draining the MP pool or summoning one explosion per foe. EventKindAtLeast(score_change, 1) and WalkerHpRangeAtFinalTick(FAMILY_MAGE, 8600, 8700) both fail."
@@ -3889,7 +3857,7 @@ inline constexpr FactPredicate kFacts_special_cleric_2_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_cleric_2_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 674,
+    "packs/core/families/living-05-cleric.lua", 671,
     "hp = 120",
     "hp = 12000",
     "Cranks the FAMILY_CLERIC init HP; the caster no longer dies during the per-slot cycle/fire dance, flipping any predicate that depends on the caster's post-special HP / position / death state."
@@ -3908,7 +3876,7 @@ inline constexpr FactPredicate kFacts_special_cleric_3_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_cleric_3_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 674,
+    "packs/core/families/living-05-cleric.lua", 671,
     "hp = 120",
     "hp = 12000",
     "Cranks the FAMILY_CLERIC init HP; the caster no longer dies during the per-slot cycle/fire dance, flipping any predicate that depends on the caster's post-special HP / position / death state."
@@ -3927,7 +3895,7 @@ inline constexpr FactPredicate kFacts_special_cleric_4_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_cleric_4_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 674,
+    "packs/core/families/living-05-cleric.lua", 671,
     "hp = 120",
     "hp = 12000",
     "Cranks the FAMILY_CLERIC init HP; the caster no longer dies during the per-slot cycle/fire dance, flipping any predicate that depends on the caster's post-special HP / position / death state."
@@ -3990,7 +3958,7 @@ inline constexpr FactPredicate kFacts_special_small_slime_1_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_small_slime_1_scen99 = {
-    "packs/core/families/living-08-slime.lua", 181,
+    "packs/core/families/living-08-slime.lua", 183,
     "  if self:spaces_clear() > 7 then",
     "  if false then",
     "Blocks small_slime_do_special's grow gate so the caster never transforms into FAMILY_MEDIUM_SLIME. The small slime survives and no medium exists, flipping both family-count predicates and WalkerDiedByFinal(SMALL_SLIME)."
@@ -4011,7 +3979,7 @@ inline constexpr FactPredicate kFacts_special_medium_slime_1_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_medium_slime_1_scen99 = {
-    "packs/core/families/living-08-slime.lua", 181,
+    "packs/core/families/living-08-slime.lua", 183,
     "  if self:spaces_clear() > 7 then",
     "  if false then",
     "Blocks medium_slime_do_special's grow gate so the caster never transforms into FAMILY_SLIME. The medium slime survives, flipping its zero-count assertion and dropping grow/act sounds below the play_sound floor."
@@ -4030,7 +3998,7 @@ inline constexpr FactPredicate kFacts_special_thief_2_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_thief_2_scen99 = {
-    "packs/core/families/living-11-thief.lua", 237,
+    "packs/core/families/living-11-thief.lua", 236,
     "self:set_invisibility_left(og.combat.cloak_total(cur, gain))",
     "self:set_invisibility_left(0)",
     "Discards CLOAK's invisibility grant at the cast site (the cloak roll is still drawn, only the total is thrown away), so the level-4 thief never gains cover and the team-1 soldier keeps engaging it. WalkerHpRangeAtFinalTick(FAMILY_THIEF, 2800, 2800) flips: the uncovered thief ends at 700."
@@ -4052,7 +4020,7 @@ inline constexpr FactPredicate kFacts_special_thief_3_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_thief_3_scen99 = {
-    "packs/core/families/living-11-thief.lua", 253,
+    "packs/core/families/living-11-thief.lua", 252,
     "if lc.is_busy(self) then",
     "if true then",
     "Closes the busy gate on the TAUNT branch of taunt_or_charm, so thief slot 3 returns false before rolling any foe and before the 'Nyah Nyah!' line. EventKindAtLeast(notification, 1) and WalkerHpRangeAtFinalTick(FAMILY_THIEF, 3800, 3800) both fail.",
@@ -4075,7 +4043,7 @@ inline constexpr FactPredicate kFacts_special_thief_4_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_thief_4_scen99 = {
-    "packs/core/families/living-11-thief.lua", 418,
+    "packs/core/families/living-11-thief.lua", 417,
     "if lc.is_busy(self) then",
     "if true then",
     "Closes POISON CLOUD's busy gate permanently, so thief slot 4 returns false before FX_CLOUD is summoned and no cloud is ever placed. WalkerHpRangeAtFinalTick(FAMILY_THIEF, 1600, 1600) flips.",
@@ -4160,7 +4128,7 @@ inline constexpr FactPredicate kFacts_special_druid_3_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_druid_3_scen99 = {
-    "packs/core/families/living-13-druid.lua", 341,
+    "packs/core/families/living-13-druid.lua", 340,
     "hp = 110",
     "hp = 11000",
     "Cranks the FAMILY_DRUID init HP; the caster no longer dies during the per-slot cycle/fire dance, flipping any predicate that depends on the caster's post-special HP / position / death state."
@@ -4179,7 +4147,7 @@ inline constexpr FactPredicate kFacts_special_druid_4_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_druid_4_scen99 = {
-    "packs/core/families/living-13-druid.lua", 341,
+    "packs/core/families/living-13-druid.lua", 340,
     "hp = 110",
     "hp = 11000",
     "Cranks the FAMILY_DRUID init HP; the caster no longer dies during the per-slot cycle/fire dance, flipping any predicate that depends on the caster's post-special HP / position / death state."
@@ -4276,7 +4244,7 @@ inline constexpr FactPredicate kFacts_special_barbarian_2_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_barbarian_2_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 98,
+    "packs/core/families/living-16-barbarian.lua", 97,
     "if self:current_special() == 2 then",
     "if false then",
     "Drops the slot-2 sentinel that marks the thrown boulder as EXPLODING (skip_exit 5000 -> 0), so slot 2 throws a plain boulder. The boulder's flight and impact diverge from the master golden and the exact weapon_tracks comparison fails; this row's HP band (5000, 12000) is too wide to see the difference, so the trajectory check carries the teeth."
@@ -4297,7 +4265,7 @@ inline constexpr FactPredicate kFacts_special_archmage_2_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_archmage_2_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 573,
+    "packs/core/families/living-17-archmage.lua", 570,
     "if foe_count == 0 then",
     "if true then",
     "Makes burst_or_chain report 'no foes in range' unconditionally, so HEARTBURST returns false before the MP pool is drained and before a single FX_EXPLOSION is summoned. The caster keeps the HP and MP the burst would have spent and leaves the (10000, 15000) cent band of WalkerHpRangeAtFinalTick(FAMILY_ARCHMAGE)."
@@ -4316,7 +4284,7 @@ inline constexpr FactPredicate kFacts_special_archmage_3_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_archmage_3_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 875,
+    "packs/core/families/living-17-archmage.lua", 855,
     "local phantom = og.add_ob(\"living\", person)",
     "local phantom = nil",
     "Suppresses the illusion body SUMMON IMAGE conjures after its tier roll, so archmage slot 3 takes its 'if not phantom' exit and no Phantom joins the caster's team. WalkerHpRangeAtFinalTick(FAMILY_ARCHMAGE, 9200, 9200) flips."
@@ -4343,7 +4311,7 @@ inline constexpr FactPredicate kFacts_special_archmage_4_scen99[] = {
 };
 
 inline constexpr Mutation kMut_special_archmage_4_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 956,
+    "packs/core/families/living-17-archmage.lua", 935,
     "if foe_count < 1 then",
     "if true then",
     "Makes MIND CONTROL report 'no foes in range' unconditionally, so archmage slot 4 returns false before any foe is charmed and before the 'has controlled N men' notice. EventKindAtLeast(notification, 1) and WalkerHpRangeAtFinalTick(FAMILY_ARCHMAGE, 10000, 15000) both fail."
@@ -4391,7 +4359,7 @@ inline constexpr FactPredicate kFacts_enemy_freeze_mage_scen99[] = {
 };
 
 inline constexpr Mutation kMut_enemy_freeze_mage_scen99 = {
-    "packs/core/families/living-03-mage.lua", 596,
+    "packs/core/families/living-03-mage.lua", 590,
     "freeze_per_level = 11",
     "freeze_per_level = 0",
     "Cuts the freeze grant from 20+11*level to a flat 20 ticks in the mage's tuning block, which the mage declaration reads through og.tuning(self).freeze_per_level each cast. At mage level 5 the banked enemy_freeze drops 75 -> 20, enemies act normally for most of the 150-tick window, the level-5 archer steps west toward the mage and its xpos drops below 200, flipping WalkerPositionMoved(FAMILY_ARCHER, 200, 120) on the x floor."
@@ -4414,7 +4382,7 @@ inline constexpr FactPredicate kFacts_invisibility_thief_scen99[] = {
 };
 
 inline constexpr Mutation kMut_invisibility_thief_scen99 = {
-    "packs/core/families/living-11-thief.lua", 237,
+    "packs/core/families/living-11-thief.lua", 236,
     "  self:set_invisibility_left(og.combat.cloak_total(cur, gain))",
     "  self:set_invisibility_left(0)",
     "Forces invisibility_left to 0 so the slot-2 CLOAK cast never grants cover (zeroing the whole cloak_total gain; the runaway-specials 350-tick accumulator cap never binds at L4, where the max single cast is 96); the team-1 soldier keeps engaging the level-4 thief for the full 150-tick window, killing the thief and dropping its HP outside the (1300, 2500) cent band — flipping WalkerHpRangeAtFinalTick."
@@ -4498,7 +4466,7 @@ inline constexpr FactPredicate kFacts_summon_lifetime_faerie_scen99[] = {
 };
 
 inline constexpr Mutation kMut_summon_lifetime_faerie_scen99 = {
-    "packs/core/families/living-13-druid.lua", 110,
+    "packs/core/families/living-13-druid.lua", 109,
     "  faerie.lifetime = og.combat.druid_faerie_lifetime(self.level)",
     "  faerie.lifetime = 99999",
     "Replaces the spawn-time lifetime initialisation (druid_faerie_lifetime — legacy 50+40*L bit-exact below the 570-tick knee, so 210 at this L4 caster) with an effectively-infinite value; the faerie is still alive at tick 650 so WalkerDiedByFinal(FAMILY_FAERIE) fails because an alive FAMILY_FAERIE remains."
@@ -4521,7 +4489,7 @@ inline constexpr FactPredicate kFacts_summon_lifetime_decrement_faerie_scen99[] 
 };
 
 inline constexpr Mutation kMut_summon_lifetime_decrement_faerie_scen99 = {
-    "src/gameplay/living.cpp", 169,
+    "src/gameplay/living.cpp", 173,
     "const auto remaining_lifetime = lifetime() - 1;",
     "const auto remaining_lifetime = lifetime();",
     "Removes the `- 1` so remaining_lifetime == lifetime() every tick; `if (remaining_lifetime < 1)` at line 106 is permanently false and the lifetime-expiry kill at 108-109 never fires. With the druid kept alive (off-map enemy), owner-death cascades at 87/98 also never fire, so the faerie is still alive at tick 650 and WalkerDiedByFinal(FAMILY_FAERIE) fails because an alive FAMILY_FAERIE remains. Exercises the decrement path rather than initialisation."
@@ -4531,7 +4499,8 @@ inline constexpr Mutation kMut_summon_lifetime_decrement_faerie_scen99 = {
 // Generator-saturation scenario ---------------------------------------------
 // A FAMILY_TOWER generator (default_weapon: core:mage per
 // packs/core/families/generator-01-tower.lua) runs act_generate (walker.cpp:1338-1367)
-// every tick, gated on `living_count < MAXOBS`. Over a 2500-tick budget it
+// every tick, gated on its crowd (the mission's head-count; a lone level's
+// living_count) `< MAXOBS`. Over a 2500-tick budget it
 // emits FAMILY_MAGE walkers, driving living_count upward toward MAXOBS. A lone
 // FAMILY_SOLDIER observer sits far off-map (240,240) so it never interferes
 // with emission. The level-5 generator fires at an elevated rate so the
@@ -4568,9 +4537,9 @@ inline constexpr FactPredicate kFacts_generator_saturation_scen99[] = {
 };
 
 inline constexpr Mutation kMut_generator_saturation_scen99 = {
-    "src/gameplay/walker.cpp", 2384,
-    "if (current_game->world->living_count < MAXOBS)",
-    "if (false && current_game->world->living_count < MAXOBS)",
+    "src/gameplay/walker.cpp", 2438,
+    "if (crowd < MAXOBS)",
+    "if (false && crowd < MAXOBS)",
     "Disables the act_generate emission-roll block; the generator never fires, zero FAMILY_MAGE spawn, and WalkerFamilyCount(FAMILY_MAGE, 27, 27) fails."
 };
 
@@ -4697,7 +4666,7 @@ inline constexpr FactPredicate kFacts_weapon_exploding_boulder_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_exploding_boulder_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 64,
+    "packs/core/families/living-16-barbarian.lua", 63,
     "    boulder:set_stepsize(self.level * 2)",
     "    boulder:set_stepsize(self.level * 0.5)",
     "Quarters the EXPLODING BOULDER's per-tick stepsize for AI casters (level*2 -> level*0.5 = 2.5 px/tick), dropping the boulder's per-tick displacement from 1000-1414 centi-px/tick to 250-354 centi-px/tick. WeaponSpeed(FAMILY_BOULDER,900,1500) fails because max consecutive-tick step falls below 900."
@@ -4758,7 +4727,7 @@ inline constexpr FactPredicate kFacts_effect_heartburst_multitarget_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_heartburst_multitarget_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 598,
+    "packs/core/families/living-17-archmage.lua", 595,
     "      local burst = og.summon(self, \"fx\", FX_EXPLOSION)",
     "      do return false, 'MUTATION REFUSAL' end",
     "Replaces the HEARTBURST per-foe explosion summon with `do return false, 'MUTATION REFUSAL' end`, so burst_or_chain declines on its first loop iteration before any FAMILY_EXPLOSION is created: no explosion lands on any in-range soldier (all stay at full 12000-cent HP) and no SOUND_EXPLODE is emitted, so the soldier-HP window and EventKindAtLeast(play_sound, 4) both fail. The `do ... end` wrapper is load-bearing — Lua only allows `return` as the last statement of a block, so a bare mid-block `return false` here is a SYNTAX ERROR that fails the whole archmage.lua load and takes every archmage special down with it; the row would then flip on collateral damage rather than on the heartburst. With the wrapper, chain lightning (slot 1 teleport, slot 3 summon image, slot 4 mind control) still load and run: only the burst branch is neutered."
@@ -4782,7 +4751,7 @@ inline constexpr FactPredicate kFacts_effect_poison_cloud_emit_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_poison_cloud_emit_scen99 = {
-    "packs/core/families/living-11-thief.lua", 422,
+    "packs/core/families/living-11-thief.lua", 421,
     "  local cloud = og.summon(self, \"fx\", FX_CLOUD)",
     "  do return false, 'MUTATION REFUSAL' end",
     "Replaces the POISON CLOUD FX summon with `do return false, 'MUTATION REFUSAL' end`, so poison_cloud declines before the FAMILY_CLOUD walker is created; the cloud never enters oblist, so WalkerOfOrderFamilyAlive(FAMILY_CLOUD, kOrderFX, 1, 1) reads 0 and fails its lower bound. The `do ... end` wrapper is load-bearing — Lua only allows `return` as the last statement of a block, so a bare mid-block `return false` here is a SYNTAX ERROR that fails the whole thief.lua load; the row would then flip because every thief special died, not because the cloud did. With the wrapper, drop bomb / cloak / taunt-charm keep working and only the cloud branch is neutered."
@@ -4816,7 +4785,7 @@ inline constexpr FactPredicate kFacts_effect_protection_emit_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_protection_emit_scen99 = {
-    "packs/core/families/living-13-druid.lua", 195,
+    "packs/core/families/living-13-druid.lua", 194,
     "      local circle = gf.rides(og.summon(friend, \"weapon\", WEAP_CIRCLE_PROTECTION))",
     "        do return false, 'MUTATION REFUSAL' end",
     "Replaces the PROTECTION circle summon with `do return false, 'MUTATION REFUSAL' end`, so protection_circle declines on the first uncircled friend before the FAMILY_CIRCLE_PROTECTION weapon is created; weaplist never holds the circle so WeaponFamilyEmitted(FAMILY_CIRCLE_PROTECTION) fails — the emit never fires. The `do ... end` wrapper is load-bearing — Lua only allows `return` as the last statement of a block, so a bare mid-block `return false` here is a SYNTAX ERROR that fails the whole druid.lua load and takes plant-tree, the bolt, and summon faerie down with it; the row would then flip on collateral damage rather than on the circle. With the wrapper this is the only row in the corpus that moves."
@@ -4936,7 +4905,7 @@ inline constexpr FactPredicate kFacts_input_hold_fire_search_scen99[] = {
 };
 
 inline constexpr Mutation kMut_input_hold_fire_search_scen99 = {
-    "src/gameplay/walker.cpp", 597,
+    "src/gameplay/walker.cpp", 645,
     "set_busy(busy() + fire_frequency());",
     "set_busy(busy() + fire_frequency() * 100.0f);",
     "Inflates walker::init_fire's post-throw busy pause by 100x. The first throw blocks later held-fire re-arms, collapsing the sustained knife stream and dropping play_sound below five."
@@ -5033,7 +5002,7 @@ inline constexpr FactPredicate kFacts_input_special_switch_wrap_scen99[] = {
 };
 
 inline constexpr Mutation kMut_input_special_switch_wrap_scen99 = {
-    "packs/core/families/living-03-mage.lua", 419,
+    "packs/core/families/living-03-mage.lua", 418,
     "  if fixed_stop or classic_stop then",
     "  if false and (fixed_stop or classic_stop) then",
     "Reroutes the player-team FREEZE TIME cast into the foreign-team branch. The cast still fires, but emits notifications and RequestRedraw instead of tinting the palette, so EventKindAtLeast(set_palette,1) flips."
@@ -5094,7 +5063,7 @@ inline constexpr FactPredicate kFacts_multiplayer_two_teams_scen99[] = {
 };
 
 inline constexpr Mutation kMut_multiplayer_two_teams_scen99 = {
-    "src/gameplay/walker.cpp", 3773,
+    "src/gameplay/walker.cpp", 3517,
     "return headus->team_num() == headtarget->team_num();",
     "return headus == headtarget || headus->team_num() != headtarget->team_num();",
     "Keeps identical owner-chain heads friendly while inverting the team-number comparison for distinct heads, continuing to consume both locals. Because the three scenario walkers have distinct teams and no owners, every relationship becomes friendly: the melee never starts, every walker keeps full HP, and play_sound collapses to one event, below the floor of four."
@@ -5119,7 +5088,7 @@ inline constexpr FactPredicate kFacts_level_withdraw_scen99[] = {
 };
 
 inline constexpr Mutation kMut_level_withdraw_scen99 = {
-    "packs/core/lib/treasure_navigation.lua", 111,
+    "packs/core/lib/treasure_navigation.lua", 130,
     "  if can_withdraw then",
     "  if false then",
     "Skips exit_on_eat's can_withdraw branch. RequestExitConfirmation and WithdrawToLevel are not emitted and withdraw completion is not reached, flipping both event floors and LevelDoneEquals(2)."
@@ -5156,7 +5125,7 @@ inline constexpr FactPredicate kFacts_midcombat_partial_hp_scen99[] = {
     pred::EventKindAtLeast(/*play_sound*/1, 4),
 };
 inline constexpr Mutation kMut_midcombat_partial_hp_scen99 = {
-    "src/gameplay/walker_combat.cpp", 284,
+    "src/gameplay/walker_combat.cpp", 308,
     "    target->stats()->set_hitpoints(target->stats()->hitpoints() - tempdamage);",
     "    target->stats()->set_hitpoints(target->stats()->hitpoints() - 0);",
     "Zeroes the central per-hit combat-damage write in walker::do_combat_damage; neither soldier takes damage and both finish at full HP (12000), leaving no FAMILY_SOLDIER in the WalkerHpRangeAtFinalTick band -- flipping it."
@@ -5245,7 +5214,7 @@ inline constexpr FactPredicate kFacts_special_cleric_heal_ally_scen99[] = {
         "consequence: the successful heal adds one SOUND_HEAL on top of the 13 combat sounds; a refused heal emits nothing and the floor collapses to 13"),
 };
 inline constexpr Mutation kMut_special_cleric_heal_ally_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 716,
+    "packs/core/families/living-05-cleric.lua", 713,
     "heal_range = 60",
     "heal_range = 1",
     "Collapses the cleric HEAL friend-acquisition radius so find_friends_in_range yields friend_count==0 and heal_or_mace returns false before charging or healing. The team-0 big orc keeps its wounded 172 HP (17200 cents), below WalkerHpRangeAtFinalTick's 25000 floor, and the SOUND_HEAL that lifted play_sound to 14 disappears."
@@ -5285,7 +5254,7 @@ inline constexpr FactPredicate kFacts_cleric_raise_skeleton_scen99[] = {
         "invariant: the caster is never engaged (the ally does the killing), so it finishes at 117/120 (11700 cents) -- proof the skeleton came from the raise and not from a melee-driven code path"),
 };
 inline constexpr Mutation kMut_cleric_raise_skeleton_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 724,
+    "packs/core/families/living-05-cleric.lua", 721,
     "raise_skeleton_range = 60",
     "raise_skeleton_range = 1",
     "Collapses the RAISE UNDEAD corpse reach so nearby_corpse's `distance < range` test fails on the Manhattan-23 bloodstain and raise_skeleton returns false. No LIVING_SKELETON is summoned: WalkerFamilyCount(FAMILY_SKELETON, 1, 1) sees 0, WalkerAliveAtFinal fails, and team-0 alive drops from 3 to 2."
@@ -5321,7 +5290,7 @@ inline constexpr FactPredicate kFacts_cleric_raise_ghost_scen99[] = {
         "invariant: the caster never fights, so it finishes at 117/120 (11700 cents) at the dump"),
 };
 inline constexpr Mutation kMut_cleric_raise_ghost_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 725,
+    "packs/core/families/living-05-cleric.lua", 722,
     "raise_ghost_range = 30",
     "raise_ghost_range = 1",
     "Collapses the RAISE GHOST corpse reach below the Manhattan-23 bloodstain, so nearby_corpse returns nil and raise_ghost returns false before do_summon. No LIVING_GHOST enters oblist: WalkerFamilyCount(FAMILY_GHOST, 1, 1) sees 0, WalkerAliveAtFinal fails, and team-0 alive drops from 3 to 2."
@@ -5404,7 +5373,7 @@ inline constexpr FactPredicate kFacts_cleric_resurrect_friendly_scen99[] = {
         "invariant: the executioner stalls 12 px clear of the caster, so the cleric finishes at 84/120 (8400 cents) -- proof the cast landed while the caster was un-shoved. The 200-cent window is the one-regen-tick spread between the branch dump (8400) and a companion recapture (8300)."),
 };
 inline constexpr Mutation kMut_cleric_resurrect_friendly_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 405,
+    "packs/core/families/living-05-cleric.lua", 403,
     "    alive.hp = og.fdiv(alive.max_hp, 2.0)",
     "    alive.hp = og.fdiv(alive.max_hp, 4.0)",
     "Quarters the friendly-RESURRECT revival health instead of halving it. The rebuilt soldier returns at 31 of 120 HP (3100 cents) rather than 61 (6100), dropping out of WalkerHpRangeAtFinalTick's [5000, 6500] window while every other predicate still holds -- an isolated hit on the branch-specific half-health rule."
@@ -5446,55 +5415,6 @@ inline constexpr Mutation kMut_undead_no_corpse_raise_scen99 = {
     "leaves_bloodspot = false",
     "leaves_bloodspot = true",
     "Makes the undead victim drop a FAMILY_STAIN at its (135,120) death spot -- 15 px from the caster, inside both find_nearest_blood's squared-800 ceiling and raise_skeleton_range 60. The slot-2 cast now succeeds and a live team-0 FAMILY_SKELETON is summoned: WalkerDiedByFinal fails, WalkerOfTeamAlive(0,2,2) sees 3, and WalkerFamilyCount(FAMILY_SKELETON,1,1) sees 2."
-};
-
-// --- Z-axis / multi-floor arenas (branch-internal Invariant) ---------------
-//
-// GRID_SIZE is 16, so pixel 112 == tile 7. A FAMILY_SOLDIER sprite is well
-// under 32px, so its centre cell ((xpos+sizex/2)/16) is (7,7) — exactly the
-// cell apply_floor_setup paints the Z tile into. apply_z_motion (run at the top
-// of living::act every tick, gated floor_count>1) reads the genre under the
-// walker's centre cell and performs the floor transition.
-
-// Z-stair: soldier stands on a PIX_ZSTAIR_UP on floor 0 and climbs to floor 1.
-inline constexpr SpawnSpec kZStairSpawns[] = {
-    { FAMILY_SOLDIER, 0, kOrderLiving, 112, 112, 0, 0, 0, 0, 0, /*floor=*/0 },
-};
-inline constexpr FloorPaint kZStairPaints[] = {
-    { /*floor=*/0, 7, 7, kPixZStairUp }, // stair under the soldier's centre cell
-    { /*floor=*/0, 8, 7, kPixGrass1 },   // grass footprint around the stair
-    { /*floor=*/0, 7, 8, kPixGrass1 },
-    { /*floor=*/0, 8, 8, kPixGrass1 },
-};
-
-// Fall-through-air: soldier spawns on floor 1 over a PIX_AIR hole and falls to
-// the solid grass floor 0 below.
-inline constexpr SpawnSpec kZFallSpawns[] = {
-    { FAMILY_SOLDIER, 0, kOrderLiving, 112, 112, 0, 0, 0, 0, 0, /*floor=*/1 },
-};
-inline constexpr FloorPaint kZFallPaints[] = {
-    { /*floor=*/0, 7, 7, kPixGrass1 },   // solid landing pad on floor 0
-    { /*floor=*/0, 8, 7, kPixGrass1 },
-    { /*floor=*/0, 7, 8, kPixGrass1 },
-    { /*floor=*/0, 8, 8, kPixGrass1 },
-    { /*floor=*/1, 7, 7, kPixAir },      // air hole under the soldier on floor 1
-};
-
-// Two-story fall (fall DAMAGE teeth): soldier spawns on floor 2 over a stacked
-// PIX_AIR shaft (air at (7,7) on floors 2 AND 1) and cascades down to the
-// solid grass pad on floor 0. Two stories fallen -> the first is free, the
-// second costs 15% of max HP (walker::resolve_fall_landing), pinned by
-// WalkerHpRangeAtFinalTick in Parity.z_multifloor_walker_floor_transitions.
-inline constexpr SpawnSpec kZFall2Spawns[] = {
-    { FAMILY_SOLDIER, 0, kOrderLiving, 112, 112, 0, 0, 0, 0, 0, /*floor=*/2 },
-};
-inline constexpr FloorPaint kZFall2Paints[] = {
-    { /*floor=*/0, 7, 7, kPixGrass1 },   // solid landing pad on floor 0
-    { /*floor=*/0, 8, 7, kPixGrass1 },
-    { /*floor=*/0, 7, 8, kPixGrass1 },
-    { /*floor=*/0, 8, 8, kPixGrass1 },
-    { /*floor=*/1, 7, 7, kPixAir },      // shaft continues through floor 1
-    { /*floor=*/2, 7, 7, kPixAir },      // air hole under the soldier on floor 2
 };
 
 // --- Treasure guard-arm and consequence scenarios --------------------------
@@ -5797,7 +5717,7 @@ inline constexpr FactPredicate kFacts_treasure_key_team1_silent_scen99[] = {
 };
 
 inline constexpr Mutation kMut_treasure_key_team1_silent = {
-    "packs/core/lib/treasure_valuables.lua", 96,
+    "packs/core/lib/treasure_valuables.lua", 95,
     "if eater.team == 0 then",
     "if true then",
     "Forces key_on_eat's player-only announcement gate open. Unmutated, the team-1 orc that walks onto the key sets its key bit silently -- no notification, no SOUND_MONEY -- and the parked player never touches a treasure, so the event stream contains zero notifications and zero play_sounds. Mutated, the orc's pickup announces itself: EventKindExactly(notification,0) flips 0 -> 1 and EventKindExactly(play_sound,0) flips 0 -> 1. The key itself is never consumed on either arm (the hook has no set_dead), so the key's live count stays a passing anchor."
@@ -5831,7 +5751,7 @@ inline constexpr FactPredicate kFacts_treasure_exit_open_prompt_scen99[] = {
 };
 
 inline constexpr Mutation kMut_treasure_exit_open_prompt = {
-    "packs/core/lib/treasure_navigation.lua", 97,
+    "packs/core/lib/treasure_navigation.lua", 116,
     "if can_exit_now then",
     "if false then",
     "Disables exit_on_eat's clear-level exit arm. Unmutated, the lone soldier's arena auto-completes (level_done 2, foes_left 0), so can_exit_now is true and the pad emits the plain 'Exit to <title>?' RequestExitConfirmation with b=0 and returns. Mutated, control falls through to the withdraw check, which is false (no precompleted_level), and lands on the else branch: the RequestExitConfirmation count flips >=1 -> 0 and a 'Foes remain!' notification appears, flipping EventKindExactly(notification,0) 0 -> 1."
@@ -5897,7 +5817,7 @@ inline constexpr FactPredicate kFacts_thief_charm_opponent_scen99[] = {
 };
 
 inline constexpr Mutation kMut_thief_charm_opponent_scen99 = {
-    "packs/core/families/living-11-thief.lua", 371,
+    "packs/core/families/living-11-thief.lua", 370,
     "        target.team = self.team",
     "        target.team = target.team",
     "Keeps the charm bookkeeping (real_team_num latch, charm_left, the notification, busy += 10) but never moves the victim onto the caster's team, so both WalkerOfTeamAlive predicates flip (team-0 alive 2 -> 1, team-1 alive 0 -> 1)."
@@ -5933,7 +5853,7 @@ inline constexpr FactPredicate kFacts_archmage_summon_elemental_scen99[] = {
 };
 
 inline constexpr Mutation kMut_archmage_summon_elemental_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 705,
+    "packs/core/families/living-17-archmage.lua", 688,
     "    local elemental = og.add_ob(\"living\", LIVING_ELEMENTAL)",
     "    local elemental = nil",
     "Makes the TRUE SUMMON branch's add_ob yield nothing, so the `if not elemental then return false end` failsafe aborts the cast: no FAMILY_FIREELEMENTAL ever enters oblist, WalkerFamilyCount(FAMILY_FIREELEMENTAL,1,1) collapses to 0, WalkerAliveAtFinal fails, and team-0 alive drops below 2."
@@ -5981,7 +5901,7 @@ inline constexpr FactPredicate kFacts_mage_teleport_marker_scen99[] = {
 };
 
 inline constexpr Mutation kMut_mage_teleport_marker_scen99 = {
-    "packs/core/families/living-03-mage.lua", 311,
+    "packs/core/families/living-03-mage.lua", 310,
     "    marker.lifetime = self.level // 4 + 1",
     "    marker.lifetime = 1",
     "Gives the placed marker a single use instead of level//4+1 = 3. walker::teleport decrements the use counter on a successful jump and calls death() when it reaches 0, so the marker is reaped and WalkerOfOrderFamilyAlive(FAMILY_MARKER, kOrderFX, 1, 1) falls to 0 -- proving both that the marker persisted and that the return teleport actually consumed it."
@@ -6021,8 +5941,8 @@ inline constexpr FactPredicate kFacts_archmage_teleport_marker_scen99[] = {
     // "(3 Uses)" -- archmage.lua does NOT gate either on user() != -1, which is
     // the divergence from mage.lua this row exists to pin. Everything upstream
     // of the notifications (the hardcoded Int 75 gate, add_ob, set_owner,
-    // set_floor, center_on and the level//4+1 use count that fills the "(3
-    // Uses)" text) has to run for the floor of 4 to hold.
+    // center_on and the level//4+1 use count that fills the "(3 Uses)"
+    // text) has to run for the floor of 4 to hold.
     pred::EventKindAtLeast(/*notification*/2, 4,
         "consequence: each Shift cast of archmage slot 1 emits Teleport Marker Placed + (N Uses), ungated by user(); nulling the marker add_ob takes the `if not marker then return false end` exit before either notification and the count drops to 0"),
     // The caster's own eastward walk (stepsize 3, ticks 10..69), unperturbed:
@@ -6038,7 +5958,7 @@ inline constexpr FactPredicate kFacts_archmage_teleport_marker_scen99[] = {
 };
 
 inline constexpr Mutation kMut_archmage_teleport_marker_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 505,
+    "packs/core/families/living-17-archmage.lua", 503,
     "  local marker = og.add_ob(\"fx\", FX_MARKER)",
     "  local marker = nil",
     "Makes the marker arm's add_ob yield nothing, so the body takes its own `if not marker then return false end` exit before set_owner / center_on / the use count and before either notification. Both casts go silent: EventKindAtLeast(notification, 4) collapses to 0. mage.lua carries the identical text at line 114, but that is a different file, so the pin stays unambiguous."
@@ -6073,7 +5993,7 @@ inline constexpr FactPredicate kFacts_archmage_mind_control_team_flip_scen99[] =
 };
 
 inline constexpr Mutation kMut_archmage_mind_control_team_flip_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 1022,
+    "packs/core/families/living-17-archmage.lua", 1001,
     "        foe.team = self.team",
     "        foe.team = foe.team",
     "Keeps the real_team_num latch, charm_left and the 'has controlled N men' notification but never moves the victim onto the caster's team: WalkerOfTeamAlive(0,2,2) falls to 1, WalkerOfTeamAlive(1,0,0) rises to 1, and the still-hostile soldier melees the archmage."
@@ -6106,7 +6026,7 @@ inline constexpr FactPredicate kFacts_archmage_summon_image_phantom_scen99[] = {
 };
 
 inline constexpr Mutation kMut_archmage_summon_image_phantom_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 912,
+    "packs/core/families/living-17-archmage.lua", 891,
     "          phantom.team = self.team",
     "          phantom.team = 3",
     "Conjures the illusion onto an unrelated team instead of the caster's, so the phantom stops counting as an allied oblist entry and WalkerOfTeamAlive(0,2,2) falls to 1 while the family and HP-signature predicates still hold -- isolating the team binding."
@@ -6154,7 +6074,7 @@ inline constexpr FactPredicate kFacts_mage_starburst_ring_scen99[] = {
 };
 
 inline constexpr Mutation kMut_mage_starburst_ring_scen99 = {
-    "packs/core/families/living-03-mage.lua", 367,
+    "packs/core/families/living-03-mage.lua", 366,
     "      if i ~= 0 or j ~= 0 then",
     "      if false then",
     "Suppresses every bolt of the WARP SPACE fan while leaving the aim save/restore, the damage-bonus MP spend and the 8*weapon_cost refund intact. No FIREBALL is emitted and all three foes end at their full spawn HP, failing WeaponFamilyEmitted and all three per-heading HP windows."
@@ -6555,7 +6475,7 @@ inline constexpr FactPredicate kFacts_barbarian_boulder_impact_scen99[] = {
 };
 
 inline constexpr Mutation kMut_barbarian_boulder_impact_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 101,
+    "packs/core/families/living-16-barbarian.lua", 100,
     "    boulder:set_skip_exit(0)",
     "    boulder:set_skip_exit(5000)",
     "Gives the slot-1 boulder the legacy 5000 explode-on-death sentinel, i.e. makes HURL BOULDER behave as EXPLODING BOULDER. weap::death then spawns a FAMILY_EXPLOSION with damage*2 = 60 at the boulder's death point, killing the already-plowed elf standing there: the elf alive-count drops below 3 and the blast's damage pushes score_per_team[0] past the ScoreDelta ceiling."
@@ -6614,7 +6534,7 @@ inline constexpr FactPredicate kFacts_magic_damage_slime_scen99[] = {
 };
 
 inline constexpr Mutation kMut_magic_damage_slime_scen99 = {
-    "packs/core/families/living-08-slime.lua", 229,
+    "packs/core/families/living-08-slime.lua", 231,
     "magic_damage_modifier = 2",
     "magic_damage_modifier = 1",
     "Removes the slime's magic susceptibility at its live source. walker_combat.cpp:291 then multiplies the MAGICAL meteor damage by 1.0 instead of 2.0, so the slime keeps roughly twice the hitpoints and falls outside WalkerHpRangeAtFinalTick(FAMILY_SLIME, ...) while the FAMILY_SOLDIER control band is unchanged.",
@@ -6651,7 +6571,7 @@ inline constexpr FactPredicate kFacts_slime_death_split_scen99[] = {
 };
 
 inline constexpr Mutation kMut_slime_death_split_scen99 = {
-    "packs/core/families/living-08-slime.lua", 98,
+    "packs/core/families/living-08-slime.lua", 101,
     "  return split_on_death(self, LIVING_MEDIUM_SLIME)",
     "  return split_on_death(self, LIVING_SMALL_SLIME)",
     "Repoints core:#8's on_death offspring one size too far down. The dying big slime yields a SMALL_SLIME instead of a MEDIUM_SLIME, so WalkerFamilyCount(FAMILY_MEDIUM_SLIME,1,1) collapses to 0 and the FAMILY_SMALL_SLIME negative assertion rises to 1."
@@ -6727,7 +6647,7 @@ inline constexpr FactPredicate kFacts_ai_slime_split_scen99[] = {
 };
 
 inline constexpr Mutation kMut_ai_slime_split_scen99 = {
-    "packs/core/families/living-08-slime.lua", 52,
+    "packs/core/families/living-08-slime.lua", 56,
     "  return og.living_count() < C.MAXOBS",
     "  return false",
     "Makes core:#8's check_special_ai always deny. living::check_special returns false, ACT_RANDOM never reaches special(), the parent FAMILY_SLIME survives intact and no SMALL_SLIME offspring exists — flipping WalkerFamilyCount(FAMILY_SLIME,0,0), WalkerFamilyCount(FAMILY_SMALL_SLIME,2,2) and WalkerOfTeamAlive(1,2,2) together."
@@ -6759,7 +6679,7 @@ inline constexpr FactPredicate kFacts_slime_grow_blocked_scen99[] = {
 };
 
 inline constexpr Mutation kMut_slime_grow_blocked_scen99 = {
-    "packs/core/families/living-08-slime.lua", 181,
+    "packs/core/families/living-08-slime.lua", 183,
     "  if self:spaces_clear() > 7 then",
     "  if true then",
     "Removes grow_into's room-to-grow gate. The cornered caster transforms anyway: FAMILY_SMALL_SLIME drops to 0, the FAMILY_MEDIUM_SLIME negative assertion rises to 1, and the forced random walk (and its two og.rand(3) draws) never happens so the position predicate loses its walker too."
@@ -6963,7 +6883,7 @@ inline constexpr FactPredicate kFacts_effect_bomb_bystander_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_bomb_bystander_scen99 = {
-    "packs/core/lib/effect_bomb.lua", 60,
+    "packs/core/lib/effect_bomb.lua", 131,
     "  blast.damage = self:damage()",
     "  blast.damage = 0",
     "Severs the bomb -> explosion damage inheritance. The FAMILY_EXPLOSION still spawns, still emits SOUND_EXPLODE and still shoves, but carries no damage, so get_base_damage(0) leaves the bystander at its full 13000 cents and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 0, ...) fails."
@@ -7468,7 +7388,7 @@ inline constexpr FactPredicate kFacts_weapon_boulder_explode_damage_scen99[] = {
 };
 
 inline constexpr Mutation kMut_weapon_boulder_explode_damage_scen99 = {
-    "packs/core/lib/weapon_projectiles.lua", 37,
+    "packs/core/lib/weapon_projectiles.lua", 44,
     "  explosion.damage = og.fmul(self:damage(), 2.0)",
     "  explosion.damage = og.fmul(self:damage(), 0.0)",
     "Zeroes the doubled blast damage explode_on_death hands the FAMILY_EXPLOSION (openglad-master/src/weap.cpp:206, `newob->damage = damage*2`). The explosion still spawns, still plays SOUND_EXPLODE and still shoves, so WeaponFamilyEmitted and the play_sound floor stay green; the laterally offset ORC's only damage source vanishes and it finishes at a full 14000 cents, outside WalkerHpRangeAtFinalTick's ceiling -- that predicate alone flips."
@@ -7680,7 +7600,7 @@ inline constexpr FactPredicate kFacts_weapon_fire_arrow_explode_damage_scen99[] 
 };
 
 inline constexpr Mutation kMut_weapon_fire_arrow_explode_damage_scen99 = {
-    "packs/core/lib/weapon_projectiles.lua", 12,
+    "packs/core/lib/weapon_projectiles.lua", 13,
     "  if self:skip_exit() == 0 then",
     "  if self:skip_exit() ~= 0 then",
     "Inverts the legacy sentinel gate (openglad-master/src/weap.cpp:192, `if (!skip_exit) break;  // skip_exit means we're supposed to explode :)`): the ARMED bolt now takes the early return and an ORDINARY arrow would explode instead. No FAMILY_EXPLOSION is spawned, so the offset ORC stays at a full 14000 cents and the SOUND_EXPLODE contribution to the play_sound floor disappears. Deliberately a DIFFERENT (line, text) anchor from kMut_weapon_boulder_explode_damage_scen99's damage-multiplier flip in the same file."
@@ -7832,7 +7752,7 @@ inline constexpr Mutation kMut_archer_hit_response_backpedal_scen99 = {
 // Spawns prepend, so oblist order is the reverse of this array: the player orc is the
 // head (ACT_CONTROL), then the FAMILY_TOWER generator, then the skeleton. Harness-spawned
 // generators have hitpoints == 0, so trunc(hp/30) == 0 and og.rand0(0 * mult) must answer
-// 0 WITHOUT advancing the stream (src/gameplay/script/bindings_entity.cpp:2769 `if (n <= 0) {` == master screen.cpp:66). The
+// 0 WITHOUT advancing the stream (src/gameplay/script/bindings_entity.cpp:2826 `if (n <= 0) {` == master screen.cpp:66). The
 // skeleton is iterated second with con == 2, so any spurious draw at the tower shifts its
 // stun roll and every downstream draw for the rest of the run.
 inline constexpr SpawnSpec kFamilySpawns_orc_yell_zero_constitution_scen99[] = {
@@ -7895,7 +7815,7 @@ inline constexpr FactPredicate kFacts_mage_freeze_time_offteam_scen99[] = {
 };
 
 inline constexpr Mutation kMut_mage_freeze_time_offteam_scen99 = {
-    "packs/core/families/living-03-mage.lua", 599,
+    "packs/core/families/living-03-mage.lua", 593,
     "bonus_rounds_per_level = 2",
     "bonus_rounds_per_level = 0",
     "Collapses the off-team freeze grant from min(5 + 2*15, 50) = 35 rounds to the base 5. The allies get seven times fewer extra act() passes, so neither orc reaches the WalkerPositionMoved bound (the orcs stop at (493,427) and (521,533) instead of one reaching (623,362))."
@@ -7972,7 +7892,7 @@ inline constexpr FactPredicate kFacts_thief_taunt_matched_levels_scen99[] = {
 };
 
 inline constexpr Mutation kMut_thief_taunt_matched_levels_scen99 = {
-    "packs/core/families/living-11-thief.lua", 280,
+    "packs/core/families/living-11-thief.lua", 279,
     "      if my_roll >= foe_roll then",
     "      if foe_roll >= my_roll then",
     "Inverts the taunt adjudication. With matched levels both draws share the bound rand(7), so this is exactly the observable of the RIGHT-first draw order the parity port rejected: the same two draws are consumed but the opposite foe is taunted, which moves the FOLLOW-duration draw within the stream and shifts every later combat roll (medium slime 72 -> 61 hp, orc 140 -> 131 hp at (192,177), team-0 score 22 -> 70)."
@@ -8071,7 +7991,7 @@ inline constexpr FactPredicate kFacts_mage_heartburst_multitarget_scen99[] = {
 };
 
 inline constexpr Mutation kMut_mage_heartburst_multitarget_scen99 = {
-    "packs/core/families/living-03-mage.lua", 602,
+    "packs/core/families/living-03-mage.lua", 596,
     "heartburst_range_base = 80",
     "heartburst_range_base = 0",
     "Drops the mage's heartburst acquisition radius from 80 + 2*13 = 106px to 26px, short of every orc at cast time. Only the one foe that walks inside 26px is ever detonated: FAMILY_EXPLOSION tracks fall 9 -> 3, play_sound 6 -> 5, and the surviving orc finishes on 14000 cents instead of 6100."
@@ -8170,7 +8090,7 @@ inline constexpr FactPredicate kFacts_thief_ai_bomb_flee_scen99[] = {
 };
 
 inline constexpr Mutation kMut_thief_ai_bomb_flee_scen99 = {
-    "packs/core/families/living-11-thief.lua", 221,
+    "packs/core/families/living-11-thief.lua", 220,
     "    local flee_dy = og.rand(3) - 1",
     "    local flee_dy = flee_dx; flee_dx = og.rand(3) - 1",
     "Transposes the two flee draws so the FIRST value lands on dy and the SECOND on dx - exactly the RIGHT-first adjudication the parity port rejected. Stream consumption is unchanged (both bounds are 3), so the only effect is the flee vector: the bomber survives to the dump tick, the level never completes and no soldier reaches (146,166)."
@@ -8237,7 +8157,7 @@ inline constexpr FactPredicate kFacts_effect_explosion_ally_tier_scen99[] = {
 };
 
 inline constexpr Mutation kMut_effect_explosion_ally_tier_scen99 = {
-    "packs/core/lib/effect_bomb.lua", 142,
+    "packs/core/lib/effect_bomb.lua", 223,
     "        self.damage = og.fdiv(full_damage, 2.0)",
     "        self.damage = og.fdiv(full_damage, 8.0)",
     "Widens the ally divisor from the half tier to an eighth. The blast still fires, still emits SOUND_EXPLODE, still shoves and still lands the quarter tier on its owner (the caster stays on 5200 cents), so only the allied victim moves: the team-0 TOWER1 finishes on 12000 cents instead of 8500 and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 8500, 8500) has no walker left in its window."
@@ -8318,7 +8238,7 @@ inline constexpr FactPredicate kFacts_druid_protection_refresh_scen99[] = {
 };
 
 inline constexpr Mutation kMut_druid_protection_refresh_scen99 = {
-    "packs/core/families/living-13-druid.lua", 172,
+    "packs/core/families/living-13-druid.lua", 171,
     "    local circles = og.find_in_range(\"weap\", 100, friend)",
     "    local circles = og.find_in_range(\"ob\", 100, friend)",
     "Points the existing-circle scan back at oblist, resurrecting the bug this row exists to pin. oblist holds livings, generators and FX; a summoned circle lives in weaplist, so the scan finds nothing, `existing` stays nil and the recast takes the mint arm instead of the top-up arm. The friendly ends the run wearing TWO rings and WeaponFamilyCount(FAMILY_CIRCLE_PROTECTION, 1, 1) reads 2. Everything else holds: both casts still succeed, both still charge 200 magicpoints and emit SOUND_HEAL, so the play_sound floor and WeaponFamilyEmitted stay green and the flip is isolated to the stacking."
@@ -8382,7 +8302,7 @@ inline constexpr FactPredicate kFacts_walk_to_foe_adopts_near_foe_scen99[] = {
 };
 
 inline constexpr Mutation kMut_walk_to_foe_adopts_near_foe_scen99 = {
-    "src/gameplay/stats.cpp", 2065,
+    "src/gameplay/stats.cpp", 1944,
     "controller_->set_foe(near_foe);",
     "(void)near_foe;",
     "Drops the adoption and keeps the this-tick re-aim (the recomputed xdelta/ydelta still steer the turn), which the recon measured byte-identical to the pre-#320 golden on every switch row: the archer keeps the soldier as its foe, its arrows never land on the thief, WalkerHpRangeAtFinalTick(FAMILY_THIEF, 5600, 5600) reads 6700 and the soldier fact reads 7200. The archer control and the tick budget hold."
@@ -8452,7 +8372,7 @@ inline constexpr FactPredicate kFacts_thief_charm_expires_on_timer_scen99[] = {
 };
 
 inline constexpr Mutation kMut_thief_charm_expires_on_timer_scen99 = {
-    "src/gameplay/living.cpp", 313,
+    "src/gameplay/living.cpp", 317,
     "set_team_num(real_team_num());",
     "set_team_num(team_num());",
     "The decay still zeroes charm_left and clears real_team_num but never moves the soldier back: team-1 alive 1 -> 0 and team-0 alive 1 -> 2 at tick 160. This is the only pin on the one remaining un-charm."
@@ -8860,7 +8780,7 @@ inline constexpr FactPredicate kFacts_mage_bot_freeze_no_foe_fixes_scen99[] = {
         "consequence: with the setting on WARP SPACE and ENERGY WAVE want a foe within 110 px and FREEZE TIME waits for allies at blows, so the alone mage casts nothing"),
 };
 inline constexpr Mutation kMut_mage_bot_freeze_no_foe_fixes_scen99 = {
-    "packs/core/lib/gates.lua", 457,
+    "packs/core/lib/gates.lua", 448,
     "in_ring >= 2",
     "in_ring >= 0",
     "Lets WARP SPACE's ring cast with nobody inside it, so the alone mage casts at nobody: the pinned sound count reads higher."
@@ -9022,7 +8942,7 @@ inline constexpr FactPredicate kFacts_mage_bot_heartburst_fixes_scen99[] = {
     // rng_drift: each explosion is compute_base_damage's roll on 83, 78.44 + rng(9) against no armour, so the rule allows exactly 78 to 86 a tower and the band is 130 less those values; commit d758bcb17
 };
 inline constexpr Mutation kMut_mage_bot_heartburst_fixes_scen99 = {
-    "src/gameplay/living.cpp", 576,
+    "src/gameplay/living.cpp", 580,
     "(current_special() > 4 && og::sim::session_gameplay_fixes() == 0)",
     "(current_special() > 4)",
     "Folds every roll of 5 back to slot 1 again even with the setting on, so the HEARTBURST never comes (slot 1 refuses with three foes in reach): no explosion strikes, a tower is whole or killed by a fireball (each strikes for hundreds), and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 4400, 5200) fails."
@@ -9050,7 +8970,7 @@ inline constexpr FactPredicate kFacts_cleric_turn_undead_reach_scen99[] = {
         "consequence: the classic reach is 4*5 = 20 px and both skeletons are 50 px away at tick 3, so the cast finds no foe (NO FOE IN RANGE) and both skeletons live"),
 };
 inline constexpr Mutation kMut_cleric_turn_undead_reach_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 718,
+    "packs/core/families/living-05-cleric.lua", 715,
     "turn_undead_range_per_level = 4",
     "turn_undead_range_per_level = 20",
     "Widens the classic reach to 20 px per level (100 px at level 5), so the tick-3 cast reaches both skeletons and destroys them: WalkerAliveAtFinal(FAMILY_SKELETON, 2) fails."
@@ -9064,7 +8984,7 @@ inline constexpr FactPredicate kFacts_cleric_turn_undead_reach_fixes_scen99[] = 
     pred::LevelDoneEquals(2),
 };
 inline constexpr Mutation kMut_cleric_turn_undead_reach_fixes_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 730,
+    "packs/core/families/living-05-cleric.lua", 727,
     "turn_undead_range_min = 60",
     "turn_undead_range_min = 0",
     "Drops the 60 px floor, so the reach is the classic 4*5 = 20 px: the cast finds no foe and both skeletons live. WalkerDiedByFinal(FAMILY_SKELETON) and WalkerOfTeamAlive(1, 0, 0) fail."
@@ -9086,7 +9006,7 @@ inline constexpr FactPredicate kFacts_cleric_turn_no_undead_scen99[] = {
         "consequence: the classic cast with only a living soldier in reach turns nothing yet plays SOUND_HEAL at tick 20 on top of the five combat sounds"),
 };
 inline constexpr Mutation kMut_cleric_turn_no_undead_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 718,
+    "packs/core/families/living-05-cleric.lua", 715,
     "turn_undead_range_per_level = 4",
     "turn_undead_range_per_level = 1",
     "Shrinks the classic reach to 1 px per level (10 px), so the soldier 28 px away is out of reach: the cast is refused NO FOE IN RANGE and plays nothing. EventKindExactly(play_sound, 6) reads 5."
@@ -9099,7 +9019,7 @@ inline constexpr FactPredicate kFacts_cleric_turn_no_undead_fixes_scen99[] = {
         "consequence: with the setting on a ring with foes but nothing undead is refused (NO UNDEAD IN RANGE) before any roll: no SOUND_HEAL, five combat sounds (the soldier bot, with no heading at tick 0, is refused the CHARGE that would rush nowhere and takes its ordinary act instead, fix W)"),
 };
 inline constexpr Mutation kMut_cleric_turn_no_undead_fixes_scen99 = {
-    "src/gameplay/walker_specials.cpp", 594,
+    "src/gameplay/walker_specials.cpp", 550,
     "if (!any_undead)",
     "if (!any_undead && false)",
     "Disables the refusal (the ring's undead check never refuses), so the cast goes on with only a living soldier in reach, turns nothing and plays SOUND_HEAL: EventKindExactly(play_sound, 5) reads 6."
@@ -9140,7 +9060,7 @@ inline constexpr FactPredicate kFacts_cleric_bot_raise_or_turn_fixes_scen99[] = 
     // rng_drift: each arrow is compute_base_damage's roll on the arrow's 5, 3.88 + rng(2) against no armour, so the rule allows exactly 4 or 5 an arrow; with the three sprinkles of 1 and the one regenerated point the band is 180 - 3 - 15 + 1 to 180 - 3 - 12 + 1; commit d758bcb17
 };
 inline constexpr Mutation kMut_cleric_bot_raise_or_turn_fixes_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 620,
+    "packs/core/families/living-05-cleric.lua", 617,
     "if corpses.raise_spot(self, range, body) == nil then",
     "if false then",
     "Drops the gate's raise_spot test, so a slot-2 roll with no corpse in reach gets a yes that reaches a raise refused for free (NO CORPSE NEARBY). On the act path both answers take the ordinary act (fix W), so what parts the streams is the hit path: a struck bot draws rng(3) after a yes and not after a no (stats.cpp, check_special() && !rng(3)). On the parted stream the big orc takes more blows after tick 40 and the cleric bot's HEAL at tick 127 puts it back at its full 180 hp, so WalkerHpRangeAtFinalTick(FAMILY_BIG_ORC, 16300, 16600) fails (until the line check the fact read the tower's hit points: 34 unmutated and 5 mutated)."
@@ -9246,7 +9166,7 @@ inline constexpr FactPredicate kFacts_thief_taunt_no_foe_fixes_scen99[] = {
         "consequence: with the setting on a taunt with nobody in reach is refused (NO FOE IN RANGE) for free: no shout"),
 };
 inline constexpr Mutation kMut_thief_taunt_no_foe_fixes_scen99 = {
-    "packs/core/families/living-11-thief.lua", 263,
+    "packs/core/families/living-11-thief.lua", 262,
     "if gf.on() and #foes == 0 then",
     "if false then",
     "Removes the refusal, so the taunt shouts at nobody again and EventKindExactly(notification, 0) reads 1."
@@ -9298,7 +9218,7 @@ inline constexpr FactPredicate kFacts_thief_bot_charm_or_taunt_scen99[] = {
     // negative_assertion: nobody of the thief's team is alive at tick 20; the mutation flips it by dropping the free hit, so the orc lives (0 -> 1).
 };
 inline constexpr Mutation kMut_thief_bot_charm_or_taunt_scen99 = {
-    "packs/core/families/living-11-thief.lua", 367,
+    "packs/core/families/living-11-thief.lua", 366,
     "        target:attack(self)",
     "        target:set_foe(self)",
     "Drops the free hit a resisted charm gives the foe, so the classic fight changes and the thief's orc is still alive at tick 20: WalkerOfTeamAlive(1, 0, 0) fails."
@@ -9447,7 +9367,7 @@ inline constexpr FactPredicate kFacts_archmage_summon_no_room_scen99[] = {
         "consequence: the classic refused summon still took its half-MP surcharge, so the tick-40 HEARTBURST pool is smaller and the surviving hostile tower ends at 39 hp (the allied towers sit at 101 and above)"),
 };
 inline constexpr Mutation kMut_archmage_summon_no_room_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 701,
+    "packs/core/families/living-17-archmage.lua", 684,
     "if not gf.on() then",
     "if false then",
     "Skips the classic surcharge before the placement, so the refused summon costs nothing and the HEARTBURST at tick 40 spends the larger pool: the surviving hostile tower ends at 23 hp and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 3900, 3900) fails.",
@@ -9499,7 +9419,7 @@ inline constexpr FactPredicate kFacts_archmage_summon_no_room_fixes_scen99[] = {
     pred::LevelDoneEquals(2),
 };
 inline constexpr Mutation kMut_archmage_summon_no_room_fixes_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 701,
+    "packs/core/families/living-17-archmage.lua", 684,
     "if not gf.on() then",
     "if true then",
     "Takes the surcharge before the placement again, so the refused summon keeps half the spare, (900 - 500) / 2 = 200 (700 MP left), and the HEARTBURST pool shrinks to (700 - 80) / 2 = 310, 38 an explosion: each blow is 34.92 + rng(6), 35 to 40, three take at most 120 of a tower's 130, all eight stand and the level goes on, so WalkerOfTeamAlive(1, 0, 0) and LevelDoneEquals(2) fail.",
@@ -9539,7 +9459,7 @@ inline constexpr FactPredicate kFacts_archmage_mind_control_berserk_scen99[] = {
     pred::LevelDoneEquals(2),
 };
 inline constexpr Mutation kMut_archmage_mind_control_berserk_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 1006,
+    "packs/core/families/living-17-archmage.lua", 985,
     "local colour = og.rand(8)",
     "local colour = og.rand(8) + 1",
     "Shifts the berserk colour roll up by one, so the failed control sends the orc to team 1, its own: it stays a foe and WalkerOfTeamAlive(0, 2, 2) and LevelDoneEquals(2) fail."
@@ -9553,7 +9473,7 @@ inline constexpr FactPredicate kFacts_archmage_mind_control_berserk_fixes_scen99
     pred::LevelDoneEquals(0),
 };
 inline constexpr Mutation kMut_archmage_mind_control_berserk_fixes_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 1016,
+    "packs/core/families/living-17-archmage.lua", 995,
     "colour = og.mod(colour + 1, 8)",
     "colour = colour",
     "Keeps the rolled colour, so the berserk roll of 0 puts the orc on the caster's team and the level ends: WalkerOfTeamAlive(1, 1, 1) and LevelDoneEquals(0) fail."
@@ -9607,7 +9527,7 @@ inline constexpr FactPredicate kFacts_archmage_bot_summon_no_foe_fixes_scen99[] 
     pred::EventKindExactly(/*play_sound*/1, 0),
 };
 inline constexpr Mutation kMut_archmage_bot_summon_no_foe_fixes_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 413,
+    "packs/core/families/living-17-archmage.lua", 411,
     "#G.hunters(self, SUMMON_GATE_RANGE) >= 2",
     "#G.hunters(self, SUMMON_GATE_RANGE) >= 0",
     "Lets SUMMON IMAGE's decoy rule pass with nobody hunting the archmage, so the alone bot summons a phantom (a soldier, on this seed) beside it on its tick-1 slot-3 roll; the twin stands the archmage where the phantom has room, which the classic twin's walled corner does not give: WalkerOfTeamAlive(1, 1, 1), WalkerOfTeamAlive(0, 1, 1) and EventKindExactly(play_sound, 0) fail."
@@ -9976,7 +9896,7 @@ inline constexpr FactPredicate kFacts_archer_bot_ring_one_foe_fixes_scen99[] = {
     // negative_assertion: no ring with the setting on; the mutation flips it by letting one faced foe pay for the ring (0 -> 7).
 };
 inline constexpr Mutation kMut_archer_bot_ring_one_foe_fixes_scen99 = {
-    "packs/core/lib/gates.lua", 457,
+    "packs/core/lib/gates.lua", 448,
     "in_ring >= 2",
     "in_ring >= 1",
     "Lets one foe in the ring's flight pay for it, faced or not, so the archer casts the ring at the tower: WeaponFamilyCount(FAMILY_FIRE_ARROW, 0, 0) fails."
@@ -10102,7 +10022,7 @@ inline constexpr FactPredicate kFacts_mage_bot_warp_two_at_blows_fixes_scen99[] 
     // negative_assertion: one tower is dead with the setting on; the mutation flips it by refusing the ring (1 -> 2).
 };
 inline constexpr Mutation kMut_mage_bot_warp_two_at_blows_fixes_scen99 = {
-    "packs/core/lib/gates.lua", 457,
+    "packs/core/lib/gates.lua", 448,
     "in_ring >= 2",
     "in_ring >= 20",
     "Asks for twenty foes in the ring where two stand (both unfaced, so the one-foe arm does not answer either), so WARP SPACE is refused: WeaponFamilyCount(FAMILY_FIREBALL, 3, 3) and WalkerFamilyCount(FAMILY_TOWER1, 1, 1) fail."
@@ -10125,7 +10045,7 @@ inline constexpr FactPredicate kFacts_archmage_bot_image_one_foe_scen99[] = {
         "consequence: the classic bot casts SUMMON IMAGE on its slot-3 roll with one foe 150 px off; its pool buys an elf phantom"),
 };
 inline constexpr Mutation kMut_archmage_bot_image_one_foe_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 385,
+    "packs/core/families/living-17-archmage.lua", 383,
     "return true",
     "return false",
     "Makes the setting-off summon gate answer no, so the classic bot summons nothing: WalkerFamilyCount(FAMILY_ELF, 1, 1) fails.",
@@ -10138,7 +10058,7 @@ inline constexpr FactPredicate kFacts_archmage_bot_image_one_foe_fixes_scen99[] 
     // negative_assertion: no phantom with the setting on; the mutation flips it by letting the decoy rule pass with no hunter (0 -> 1).
 };
 inline constexpr Mutation kMut_archmage_bot_image_one_foe_fixes_scen99 = {
-    "packs/core/families/living-17-archmage.lua", 413,
+    "packs/core/families/living-17-archmage.lua", 411,
     "#G.hunters(self, SUMMON_GATE_RANGE) >= 2",
     "#G.hunters(self, SUMMON_GATE_RANGE) >= 0",
     "Lets SUMMON IMAGE's decoy rule pass with nobody hunting the archmage, so the bot summons a phantom: WalkerFamilyCount(FAMILY_ELF, 0, 0) fails."
@@ -10160,7 +10080,7 @@ inline constexpr FactPredicate kFacts_cleric_bot_mace_alone_scen99[] = {
         "consequence: the classic gate summons the mystic mace with no foe near the cleric"),
 };
 inline constexpr Mutation kMut_cleric_bot_mace_alone_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 543,
+    "packs/core/families/living-05-cleric.lua", 540,
     "self:set_shifter_down(1) -- do mace",
     "self:set_shifter_down(0) -- do mace",
     "Turns the classic mace choice into a HEAL, which is refused with no ally hurt, so no mace appears: WalkerOfOrderFamilyCount(FAMILY_MAGIC_SHIELD, kOrderFX, 1, 1) fails."
@@ -10172,9 +10092,9 @@ inline constexpr FactPredicate kFacts_cleric_bot_mace_alone_fixes_scen99[] = {
     // negative_assertion: no mace with the setting on; the mutation flips it by letting the mace through with no foe in reach (0 -> 1).
 };
 inline constexpr Mutation kMut_cleric_bot_mace_alone_fixes_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 507,
-    "G.foes_within(self, 1, 48, true)",
-    "G.foes_within(self, 0, 48, true)",
+    "packs/core/families/living-05-cleric.lua", 504,
+    "G.foes_within(self, 1, 48)",
+    "G.foes_within(self, 0, 48)",
     "Lets the mace through with no foe within 48 px, so the alone cleric summons it: WalkerOfOrderFamilyCount(FAMILY_MAGIC_SHIELD, kOrderFX, 0, 0) fails."
 };
 
@@ -10216,7 +10136,7 @@ inline constexpr FactPredicate kFacts_cleric_bot_resurrect_foe_stain_scen99[] = 
         "consequence: the classic gate casts RESURRECT on the faerie's stain, and a foe's stain rises as a ghost of the cleric's team"),
 };
 inline constexpr Mutation kMut_cleric_bot_resurrect_foe_stain_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 454,
+    "packs/core/families/living-05-cleric.lua", 452,
     "alive = self:do_summon(LIVING_GHOST, t.resurrect_ghost_lifetime)",
     "alive = nil",
     "Makes the cast's raise of a foe's stain fail (COULD NOT CREATE GHOST), so no ghost rises: WalkerFamilyCount(FAMILY_GHOST, 1, 1) fails."
@@ -10228,7 +10148,7 @@ inline constexpr FactPredicate kFacts_cleric_bot_resurrect_foe_stain_fixes_scen9
     // negative_assertion: no ghost with the setting on; the mutation flips it by letting RESURRECT take a foe's stain (0 -> 1).
 };
 inline constexpr Mutation kMut_cleric_bot_resurrect_foe_stain_fixes_scen99 = {
-    "packs/core/families/living-05-cleric.lua", 638,
+    "packs/core/families/living-05-cleric.lua", 635,
     "return b ~= nil and self:is_friendly(b)",
     "return b ~= nil and not self:is_friendly(b)",
     "Turns the friendly test around, so RESURRECT takes the faerie's stain and raises a ghost: WalkerFamilyCount(FAMILY_GHOST, 0, 0) fails."
@@ -10264,8 +10184,8 @@ inline constexpr FactPredicate kFacts_thief_bot_bomb_far_fixes_scen99[] = {
 };
 inline constexpr Mutation kMut_thief_bot_bomb_far_fixes_scen99 = {
     "packs/core/families/living-11-thief.lua", 66,
-    "G.foes_within(self, 1, reach, true)",
-    "G.foes_within(self, 0, reach, true)",
+    "return G.foes_within(self, 1, reach) and clear",
+    "return G.foes_within(self, 0, reach) and clear",
     "Lets the bomb go with no foe inside the blast, so the thief drops it: WalkerOfOrderFamilyCount(FAMILY_BOMB, kOrderFX, 0, 0) fails."
 };
 
@@ -10309,8 +10229,8 @@ inline constexpr FactPredicate kFacts_thief_bot_bomb_ally_fixes_scen99[] = {
 };
 inline constexpr Mutation kMut_thief_bot_bomb_ally_fixes_scen99 = {
     "packs/core/families/living-11-thief.lua", 66,
-    "return G.foes_within(self, 1, reach, true) and clear",
-    "return G.foes_within(self, 1, reach, true) and true",
+    "return G.foes_within(self, 1, reach) and clear",
+    "return G.foes_within(self, 1, reach) and true",
     "Drops the ally test, so the thief bombs the tower with the orc in the blast, at ticks 3 and 8: the two bombs go off at ticks 53 and 58, and the first one's blast, the only one that strikes inside the run, hurts the orc (103 hp), so WalkerOfOrderFamilyCount(FAMILY_BOMB, kOrderFX, 1, 1) reads 0 and WalkerHpRangeAtFinalTick(FAMILY_ORC, 14000, 14000) fails."
 };
 
@@ -10364,7 +10284,7 @@ inline constexpr FactPredicate kFacts_druid_bot_tree_behind_scen99[] = {
         "consequence: the classic druid has no gate and grows a tree along its heading, away from the tower behind it"),
 };
 inline constexpr Mutation kMut_druid_bot_tree_behind_scen99 = {
-    "packs/core/families/living-13-druid.lua", 255,
+    "packs/core/families/living-13-druid.lua", 254,
     "return true -- the classic druid casts every roll",
     "return false -- the classic druid casts every roll",
     "Makes the setting-off druid gate answer no, so no tree grows: WeaponFamilyCount(FAMILY_TREE, 1, 1) fails."
@@ -10376,7 +10296,7 @@ inline constexpr FactPredicate kFacts_druid_bot_tree_behind_fixes_scen99[] = {
     // negative_assertion: no tree with the setting on; the mutation flips it by dropping the facing test (0 -> 1).
 };
 inline constexpr Mutation kMut_druid_bot_tree_behind_fixes_scen99 = {
-    "packs/core/families/living-13-druid.lua", 285,
+    "packs/core/families/living-13-druid.lua", 284,
     "G.faces(self, f)",
     "true",
     "Drops the facing test, so the druid grows a tree with the tower behind it: WeaponFamilyCount(FAMILY_TREE, 0, 0) fails."
@@ -10398,7 +10318,7 @@ inline constexpr FactPredicate kFacts_druid_bot_faerie_alone_scen99[] = {
         "consequence: the classic druid summons a faerie with no foe near"),
 };
 inline constexpr Mutation kMut_druid_bot_faerie_alone_scen99 = {
-    "packs/core/families/living-13-druid.lua", 255,
+    "packs/core/families/living-13-druid.lua", 254,
     "return true -- the classic druid casts every roll",
     "return false -- the classic druid casts every roll",
     "Makes the setting-off druid gate answer no, so no faerie is summoned: WalkerFamilyCount(FAMILY_FAERIE, 1, 1) fails."
@@ -10410,9 +10330,9 @@ inline constexpr FactPredicate kFacts_druid_bot_faerie_alone_fixes_scen99[] = {
     // negative_assertion: no faerie with the setting on; the mutation flips it by letting the summon through with no foe near (0 -> 1).
 };
 inline constexpr Mutation kMut_druid_bot_faerie_alone_fixes_scen99 = {
-    "packs/core/families/living-13-druid.lua", 305,
-    "G.foes_within(self, 1, 130, false)",
-    "G.foes_within(self, 0, 130, false)",
+    "packs/core/families/living-13-druid.lua", 304,
+    "G.foes_within(self, 1, 130)",
+    "G.foes_within(self, 0, 130)",
     "Lets the summon through with no foe within 130 px, so the alone druid summons a faerie: WalkerFamilyCount(FAMILY_FAERIE, 0, 0) fails."
 };
 
@@ -10433,7 +10353,7 @@ inline constexpr FactPredicate kFacts_druid_bot_protection_idle_scen99[] = {
         "consequence: the classic druid casts PROTECTION on an ally nobody is fighting"),
 };
 inline constexpr Mutation kMut_druid_bot_protection_idle_scen99 = {
-    "packs/core/families/living-13-druid.lua", 255,
+    "packs/core/families/living-13-druid.lua", 254,
     "return true -- the classic druid casts every roll",
     "return false -- the classic druid casts every roll",
     "Makes the setting-off druid gate answer no, so no circle is cast: WeaponFamilyCount(FAMILY_CIRCLE_PROTECTION, 1, 1) fails."
@@ -10445,7 +10365,7 @@ inline constexpr FactPredicate kFacts_druid_bot_protection_idle_fixes_scen99[] =
     // negative_assertion: no circle with the setting on; the mutation flips it by letting any ally in reach qualify (0 -> 1).
 };
 inline constexpr Mutation kMut_druid_bot_protection_idle_fixes_scen99 = {
-    "packs/core/families/living-13-druid.lua", 314,
+    "packs/core/families/living-13-druid.lua", 313,
     "G.ally_at_blows(self, 60)",
     "G.allies(self, 60)[1]",
     "Lets any ally within 60 px qualify, at blows or not, so the idle orc gets a circle: WeaponFamilyCount(FAMILY_CIRCLE_PROTECTION, 0, 0) fails."
@@ -10468,7 +10388,7 @@ inline constexpr FactPredicate kFacts_barbarian_bot_boulder_far_scen99[] = {
         "consequence: the classic barbarian has no gate and hurls a boulder on tick 0 at a foe it cannot reach"),
 };
 inline constexpr Mutation kMut_barbarian_bot_boulder_far_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 158,
+    "packs/core/families/living-16-barbarian.lua", 157,
     "    return true",
     "    return false",
     "Makes the setting-off barbarian gate answer no, so no boulder is hurled: WeaponFamilyCount(FAMILY_BOULDER, 1, 1) fails.",
@@ -10481,7 +10401,7 @@ inline constexpr FactPredicate kFacts_barbarian_bot_boulder_far_fixes_scen99[] =
     // negative_assertion: no boulder with the setting on; the mutation flips it by stretching the flight the gate measures (0 -> 1).
 };
 inline constexpr Mutation kMut_barbarian_bot_boulder_far_fixes_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 123,
+    "packs/core/families/living-16-barbarian.lua", 122,
     "(BOULDER_LOS - 1) * og.clamp(step, 1, 15)",
     "(BOULDER_LOS - 1) * og.clamp(step, 1, 15) * 10",
     "Stretches the flight the gate measures ten times, so the tower counts and the barbarian hurls: WeaponFamilyCount(FAMILY_BOULDER, 0, 0) fails."
@@ -10505,7 +10425,7 @@ inline constexpr FactPredicate kFacts_barbarian_bot_explode_lone_scen99[] = {
         "consequence: the classic barbarian hurls an exploding boulder at a lone foe; it goes off at tick 9"),
 };
 inline constexpr Mutation kMut_barbarian_bot_explode_lone_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 158,
+    "packs/core/families/living-16-barbarian.lua", 157,
     "    return true",
     "    return false",
     "Makes the setting-off barbarian gate answer no, so nothing is hurled and nothing goes off: WalkerOfOrderFamilyCount(FAMILY_EXPLOSION, kOrderFX, 1, 1) fails.",
@@ -10518,7 +10438,7 @@ inline constexpr FactPredicate kFacts_barbarian_bot_explode_lone_fixes_scen99[] 
     // negative_assertion: no explosion with the setting on; the mutation flips it by letting one foe make a cluster (0 -> 1).
 };
 inline constexpr Mutation kMut_barbarian_bot_explode_lone_fixes_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 206,
+    "packs/core/families/living-16-barbarian.lua", 205,
     "return near >= 2 and",
     "return near >= 1 and",
     "Lets one foe make a cluster, so the barbarian hurls the exploding boulder at the lone tower: WalkerOfOrderFamilyCount(FAMILY_EXPLOSION, kOrderFX, 0, 0) fails."
@@ -10554,7 +10474,7 @@ inline constexpr FactPredicate kFacts_elemental_bot_starburst_one_foe_fixes_scen
     // negative_assertion: no starburst with the setting on; the mutation flips it by letting one faced foe pay for the ring (0 -> 8).
 };
 inline constexpr Mutation kMut_elemental_bot_starburst_one_foe_fixes_scen99 = {
-    "packs/core/lib/gates.lua", 457,
+    "packs/core/lib/gates.lua", 448,
     "in_ring >= 2",
     "in_ring >= 1",
     "Lets one foe in the ring's flight pay for it, faced or not, so the elemental casts STARBURST at the tower: WeaponFamilyCount(FAMILY_METEOR, 0, 0) fails."
@@ -10650,9 +10570,9 @@ inline constexpr FactPredicate kFacts_soldier_charge_front_foe_scen99[] = {
         "consequence: the classic probe's swing takes the tower down to 93 hp"),
 };
 inline constexpr Mutation kMut_soldier_charge_front_foe_scen99 = {
-    "src/gameplay/stats.cpp", 1465,
-    "return !current_game->world->query_passable(controlx + xdelta, controly + ydelta, controller_, controller_->floor(), quiet);",
-    "return true || !current_game->world->query_passable(controlx + xdelta, controly + ydelta, controller_, controller_->floor(), quiet);",
+    "src/gameplay/stats.cpp", 1470,
+    "return !current_game->world->query_passable(controlx + xdelta, controly + ydelta, controller_, quiet);",
+    "return true || !current_game->world->query_passable(controlx + xdelta, controly + ydelta, controller_, quiet);",
     "Answers blocked without probing, so CHARGE still refuses PATH BLOCKED but no probe bumps the tower, which ends at 112 hp: WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 9300, 9300) fails (the sound count stays 8: the tower's own shots fall differently)."
 };
 inline constexpr FactPredicate kFacts_soldier_charge_front_foe_fixes_scen99[] = {
@@ -10665,7 +10585,7 @@ inline constexpr FactPredicate kFacts_soldier_charge_front_foe_fixes_scen99[] = 
     // rng_drift: the bump is compute_base_damage's roll on the soldier's 20, 17.76 + rng(4) against no armour, so the rule allows exactly 18 to 21 and the band is those values; commit 2b36b5d09
 };
 inline constexpr Mutation kMut_soldier_charge_front_foe_fixes_scen99 = {
-    "src/gameplay/script/bindings_entity.cpp", 965,
+    "src/gameplay/script/bindings_entity.cpp", 964,
     "forward_blocked(!lua_isnoneornil(L, 2) && lua_toboolean(L, 2) != 0)",
     "forward_blocked(false)",
     "Makes s_forward_blocked ignore its quiet flag, so CHARGE's probe is the loud one again and swings at the tower: EventKindExactly(play_sound, 7) reads 8 and the tower ends at 90 hp, so WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 10900, 11200) fails too."
@@ -10733,7 +10653,7 @@ inline constexpr FactPredicate kFacts_soldier_bot_charge_door_fixes_scen99[] = {
         "consequence: with the setting on the gate walks the rush's path, meets the door before the tower and refuses the charge: no charge sound in the budget, only the tower's two shots and the soldier's knife"),
 };
 inline constexpr Mutation kMut_soldier_bot_charge_door_fixes_scen99 = {
-    "packs/core/lib/gates.lua", 680,
+    "packs/core/lib/gates.lua", 641,
     "if not og.quiet_passable(ax - 1, ay - 1, self) then",
     "if false then",
     "Drops the path test, so the rush's steps run past the door's top row to the tower and the bot charges at tick 4, when its coin falls on CHARGE: EventKindExactly(play_sound, 3) reads 4."
@@ -10862,7 +10782,7 @@ inline constexpr FactPredicate kFacts_soldier_bot_refused_roll_acts_scen99[] = {
         "consequence: the classic bot walks toward the player between rolls and idles on each refused roll"),
 };
 inline constexpr Mutation kMut_soldier_bot_refused_roll_acts_scen99 = {
-    "src/gameplay/living.cpp", 557,
+    "src/gameplay/living.cpp", 561,
     "rng_.next(5) ) //1 in 5 to do our special",
     "rng_.next(1) ) //1 in 5 to do our special",
     "The special coin always comes up, so every act is a refused roll and the classic bot never moves from (120,120): WalkerPositionMoved(FAMILY_SOLDIER, 152, 152) fails."
@@ -10873,7 +10793,7 @@ inline constexpr FactPredicate kFacts_soldier_bot_refused_roll_acts_fixes_scen99
         "consequence: with the setting on a refused roll takes the bot's ordinary act, so it walks further than the classic one"),
 };
 inline constexpr Mutation kMut_soldier_bot_refused_roll_acts_fixes_scen99 = {
-    "src/gameplay/living.cpp", 608,
+    "src/gameplay/living.cpp", 612,
     "if (og::sim::session_gameplay_fixes() == 0)",
     "if (true)",
     "Ends the act on every refused roll as the classic game does, so the bot idles like the classic one and stops short of (160,160): WalkerPositionMoved(FAMILY_SOLDIER, 160, 160) fails."
@@ -10909,7 +10829,7 @@ inline constexpr FactPredicate kFacts_orc_stale_shove_scen99[] = {
         "consequence: the classic stale shove draws one more rng(3) each act; on this seed the parted stream gives the orc a HOWL (one sound)"),
 };
 inline constexpr Mutation kMut_orc_stale_shove_scen99 = {
-    "src/gameplay/living.cpp", 809,
+    "src/gameplay/living.cpp", 813,
     "shove(collide_ob(), x, y);",
     "(void)0;",
     "Drops every walk shove, real and stale, so the orc never draws the shove rolls and its stream never reaches the HOWL: EventKindExactly(play_sound, 1) reads 0.",
@@ -10924,7 +10844,7 @@ inline constexpr FactPredicate kFacts_orc_stale_shove_fixes_scen99[] = {
         "consequence: the orc stays pressed against the tower at x 248; the classic orc drifts west to x 227"),
 };
 inline constexpr Mutation kMut_orc_stale_shove_fixes_scen99 = {
-    "src/gameplay/living.cpp", 800,
+    "src/gameplay/living.cpp", 804,
     "|| og::sim::step_meets(*this, x, y, *collide_ob())))",
     "|| true))",
     "Shoves collide_ob whatever the step met, as the classic walk does, so the stale shove of the tree-stopped fallback returns with its rng(3): on the parted stream the orc drifts to (212, 140), so WalkerPositionMoved(FAMILY_ORC, 248, 128) fails (no HOWL comes on that stream either: its four sounds are the tower's arrows)."
@@ -10963,7 +10883,7 @@ inline constexpr FactPredicate kFacts_orc_right_walk_potion_scen99[] = {
         "consequence: the classic run ends with the orc at (105, 118); with the setting on it ends at (97, 108)"),
 };
 inline constexpr Mutation kMut_orc_right_walk_potion_scen99 = {
-    "src/gameplay/stats.cpp", 1479,
+    "src/gameplay/stats.cpp", 1484,
     "const bool quiet = og::sim::session_gameplay_fixes() != 0;",
     "const bool quiet = true;",
     "right_walk's probes ask quietly with the setting off too, so the probe beside the orc never eats the potion: WalkerOfOrderFamilyCount(FAMILY_MAGIC_POTION, kOrderTreasure, 0, 0) reads 1.",
@@ -10977,7 +10897,7 @@ inline constexpr FactPredicate kFacts_orc_right_walk_potion_fixes_scen99[] = {
     // negative_assertion: the potion stands to the end with the setting on; the pin makes the probe loud again and it is eaten (1 -> 0).
 };
 inline constexpr Mutation kMut_orc_right_walk_potion_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 1479,
+    "src/gameplay/stats.cpp", 1484,
     "const bool quiet = og::sim::session_gameplay_fixes() != 0;",
     "const bool quiet = false;",
     "right_walk's probes are loud again with the setting on, so right_blocked's probe at tick 6 eats the potion: WalkerOfOrderFamilyAlive(FAMILY_MAGIC_POTION, kOrderTreasure, 1, 1) reads 0.",
@@ -11015,7 +10935,7 @@ inline constexpr FactPredicate kFacts_player_slide_potion_scen99[] = {
         "the slide's end, the same on both values: 8 px right along the tower, never up"),
 };
 inline constexpr Mutation kMut_player_slide_potion_scen99 = {
-    "src/gameplay/stats.cpp", 2507,
+    "src/gameplay/stats.cpp", 2361,
     "if (og::sim::session_gameplay_fixes() != 0",
     "if (true",
     "The slide asks each half quietly first with the setting off too, so the half up stops at the tower without eating: WalkerOfOrderFamilyCount(FAMILY_MAGIC_POTION, kOrderTreasure, 0, 0) reads 1.",
@@ -11030,7 +10950,7 @@ inline constexpr FactPredicate kFacts_player_slide_potion_fixes_scen99[] = {
         "the slide's end, the same on both values: 8 px right along the tower, never up"),
 };
 inline constexpr Mutation kMut_player_slide_potion_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 2507,
+    "src/gameplay/stats.cpp", 2361,
     "if (og::sim::session_gameplay_fixes() != 0",
     "if (false",
     "The slide's halves are loud again with the setting on, so the first round's half up eats the potion: WalkerOfOrderFamilyCount(FAMILY_MAGIC_POTION, kOrderTreasure, 1, 1) reads 0.",
@@ -11158,9 +11078,9 @@ inline constexpr FactPredicate kFacts_druid_bot_faerie_pad_body_fixes_scen99[] =
     // negative_assertion: no weapon flies on either value: the pad is the tower.
 };
 inline constexpr Mutation kMut_druid_bot_faerie_pad_body_fixes_scen99 = {
-    "packs/core/families/living-13-druid.lua", 305,
-    "return G.foes_within(self, 1, 130, false) and G.summon_pad_clear(self, \"living\", LIVING_FAERIE)",
-    "return G.foes_within(self, 1, 130, false)",
+    "packs/core/families/living-13-druid.lua", 304,
+    "return G.foes_within(self, 1, 130) and G.summon_pad_clear(self, \"living\", LIVING_FAERIE)",
+    "return G.foes_within(self, 1, 130)",
     "Drops the pad test and the faerie's room with it, so the gate says yes to the touching tower and the cast's fire() lands a blow on it before refusing COULD NOT FIRE: EventKindExactly(play_sound, 0) reads 1 and the tower ends at 122 hp."
 };
 
@@ -11195,7 +11115,7 @@ inline constexpr FactPredicate kFacts_druid_bot_faerie_room_scen99[] = {
     // negative_assertion: no bolt is left in the air on either value: the cast kills it when it stands the faerie.
 };
 inline constexpr Mutation kMut_druid_bot_faerie_room_scen99 = {
-    "packs/core/families/living-13-druid.lua", 116,
+    "packs/core/families/living-13-druid.lua", 115,
     "if not og.query_passable(faerie:xpos(), faerie:ypos(), faerie) then",
     "if false then",
     "The cast stops asking whether the faerie has room, so the faerie stands on the tower's spot: WalkerFamilyCount(FAMILY_FAERIE, 0, 0) reads 1."
@@ -11211,7 +11131,7 @@ inline constexpr FactPredicate kFacts_druid_bot_faerie_room_fixes_scen99[] = {
     // negative_assertion: no bolt on either value.
 };
 inline constexpr Mutation kMut_druid_bot_faerie_room_fixes_scen99 = {
-    "packs/core/families/living-13-druid.lua", 305,
+    "packs/core/families/living-13-druid.lua", 304,
     "G.summon_pad_clear(self, \"living\", LIVING_FAERIE)",
     "G.pad_clear(self)",
     "The rule asks the bolt's pad alone (the bolt passes the druid's own tower), so it says yes and the cast fires its bolt before refusing NO ROOM TO SUMMON: EventKindExactly(play_sound, 0) reads 1."
@@ -11305,7 +11225,7 @@ inline constexpr FactPredicate kFacts_barbarian_bot_boulder_pad_body_fixes_scen9
     // negative_assertion: no weapon flies on either value: the pad is the tower.
 };
 inline constexpr Mutation kMut_barbarian_bot_boulder_pad_body_fixes_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 166,
+    "packs/core/families/living-16-barbarian.lua", 165,
     "if lc.is_busy(self) or not G.pad_clear_of_weapons(self) then",
     "if lc.is_busy(self) then",
     "Drops the pad test, so the gate says yes to the touching tower and the throw's fire() lands a blow on it before refusing COULD NOT FIRE: EventKindExactly(play_sound, 0) reads 1 and the tower ends at 104 hp."
@@ -11340,7 +11260,7 @@ inline constexpr FactPredicate kFacts_mage_bot_wave_pad_body_scen99[] = {
     // negative_assertion: no weapon flies on either value: the pad is the tower.
 };
 inline constexpr Mutation kMut_mage_bot_wave_pad_body_scen99 = {
-    "packs/core/families/living-03-mage.lua", 458,
+    "packs/core/families/living-03-mage.lua", 457,
     "local bolt = self:fire()",
     "local bolt = nil",
     "ENERGY WAVE never fires its fireball, so no blow lands on the tower: EventKindExactly(play_sound, 1) reads 0 and the tower stays at 130 hp.",
@@ -11406,7 +11326,7 @@ inline constexpr FactPredicate kFacts_druid_bot_tree_pad_body_fixes_scen99[] = {
     // negative_assertion: no weapon flies on either value: the pad is the tower.
 };
 inline constexpr Mutation kMut_druid_bot_tree_pad_body_fixes_scen99 = {
-    "packs/core/families/living-13-druid.lua", 278,
+    "packs/core/families/living-13-druid.lua", 277,
     "if f == nil or not G.pad_clear_of_weapons(self) then",
     "if f == nil then",
     "Drops the pad test, so the gate says yes to the tower 6 px above and the cast's fire() lands a blow on it before refusing COULD NOT FIRE: EventKindExactly(play_sound, 0) reads 1 and the tower ends at 122 hp."
@@ -11436,7 +11356,7 @@ inline constexpr FactPredicate kFacts_elemental_struck_short_pool_scen99[] = {
         "consequence: on the classic stream the struck orc ends at 82 hp"),
 };
 inline constexpr Mutation kMut_elemental_struck_short_pool_scen99 = {
-    "src/gameplay/stats.cpp", 1122,
+    "src/gameplay/stats.cpp", 1127,
     "&& !rng(3) )",
     "&& false )",
     "A struck bot never casts, so the rng(3) and the refused casts are gone and the stream parts: the orc's 82 hp (WalkerHpRangeAtFinalTick) fails.",
@@ -11451,7 +11371,7 @@ inline constexpr FactPredicate kFacts_elemental_struck_short_pool_fixes_scen99[]
         "consequence: with the setting on the hit responses draw nothing, and on the fixed stream the orc below the elemental takes its two blows, at ticks 39 and 40 (25.35 + rng(5) on its 28: 28 and 28), and nothing else: 84 of its 140 at the end"),
 };
 inline constexpr Mutation kMut_elemental_struck_short_pool_fixes_scen99 = {
-    "src/gameplay/living.cpp", 942,
+    "src/gameplay/living.cpp", 945,
     "stats_->magicpoints() < og::sim::cast_cost(*this, static_cast<int>(current_special()), shifter_down() != 0))",
     "false)",
     "The price test never refuses, so the hit response draws rng(3) for the unpaid STARBURST again at the orcs' blows: on the parted stream that orc ends at 85 hp, so WalkerHpRangeAtFinalTick(FAMILY_ORC, 8400, 8400) fails.",
@@ -11570,7 +11490,7 @@ inline constexpr FactPredicate kFacts_thief_charm_tent_troop_scen99[] = {
     pred::LevelDoneEquals(0),
 };
 inline constexpr Mutation kMut_thief_charm_tent_troop_scen99 = {
-    "packs/core/families/living-11-thief.lua", 371,
+    "packs/core/families/living-11-thief.lua", 370,
     "        target.team = self.team",
     "        target.team = target.team",
     "The charm never moves the skeleton onto the thief's team, so no team-0 skeleton stands at the end: WalkerOfTeamAlive(0, 1, 1) fails."
@@ -11587,7 +11507,7 @@ inline constexpr FactPredicate kFacts_thief_charm_tent_troop_fixes_scen99[] = {
         "consequence: the charmed skeleton brings the tent down and the level is won"),
 };
 inline constexpr Mutation kMut_thief_charm_tent_troop_fixes_scen99 = {
-    "packs/core/families/living-11-thief.lua", 371,
+    "packs/core/families/living-11-thief.lua", 370,
     "        target.team = self.team",
     "        target.team = target.team",
     "The charm never moves the skeleton onto the thief's team, so it keeps fighting the thief, which dies, and the tent stands: WalkerHpRangeAtFinalTick(FAMILY_THIEF, 7500, 7500) and LevelDoneEquals(2) fail."
@@ -11623,7 +11543,7 @@ inline constexpr FactPredicate kFacts_elf_forest_haste_scen99[] = {
     pred::EventKindExactly(/*notification*/2, 1),
 };
 inline constexpr Mutation kMut_elf_forest_haste_scen99 = {
-    "src/gameplay/living.cpp", 368,
+    "src/gameplay/living.cpp", 372,
     "(og::sim::session_gameplay_fixes() != 0 ? normal_stepsize() : stepsize())",
     "(og::sim::session_gameplay_fixes() == 0 ? normal_stepsize() : stepsize())",
     "With the setting off the forest step is taken off the normal step, as fix AG does, so the haste never compounds: the elf walks 39 px to (517, 39) and WalkerPositionMoved(FAMILY_ELF, 487, 69) fails on y."
@@ -11637,7 +11557,7 @@ inline constexpr FactPredicate kFacts_elf_forest_haste_fixes_scen99[] = {
     pred::EventKindExactly(/*notification*/2, 1),
 };
 inline constexpr Mutation kMut_elf_forest_haste_fixes_scen99 = {
-    "src/gameplay/living.cpp", 368,
+    "src/gameplay/living.cpp", 372,
     "(og::sim::session_gameplay_fixes() != 0 ? normal_stepsize() : stepsize())",
     "(og::sim::session_gameplay_fixes() == 0 ? normal_stepsize() : stepsize())",
     "With the setting on the forest step is taken off the carried step again, as the classic game does, so the haste compounds: the elf walks 69 px to (487, 69) and WalkerPositionMoved(FAMILY_ELF, 517, 39) fails on x."
@@ -11889,7 +11809,7 @@ inline constexpr FactPredicate kFacts_mage_wave_edge_pad_fixes_scen99[] = {
     // rng_drift: each strike is compute_base_damage's roll on 12, 11, 10 and 9 against no armour, so the rule allows exactly 35 to 43 in all and the band is those values; commit 2b36b5d09
 };
 inline constexpr Mutation kMut_mage_wave_edge_pad_fixes_scen99 = {
-    "packs/core/families/living-03-mage.lua", 455,
+    "packs/core/families/living-03-mage.lua", 454,
     "if gf.pad_blocked_by_terrain(self) then",
     "if false and gf.pad_blocked_by_terrain(self) then",
     "The press at the map's edge goes to fire() again, which charges its 5 MP shot, so the second press cannot pay the 70 and no wave flies: WeaponFamilyEmitted(FAMILY_WAVE) and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 8700, 9500) fail (the tower ends whole; the tower's arrows on the parted stream leave the mage at 44 hp, where the run leaves it at 46)."
@@ -11995,7 +11915,7 @@ inline constexpr FactPredicate kFacts_thief_bomb_colour_score_scen99[] = {
         "the classic thief's own team is paid nothing for its bomb"),
 };
 inline constexpr Mutation kMut_thief_bomb_colour_score_scen99 = {
-    "src/gameplay/walker_combat.cpp", 510,
+    "src/gameplay/walker_combat.cpp", 550,
     "gameplay_fixes != 0 ? playerteam : team_num()",
     "gameplay_fixes != 0 ? playerteam : headguy->team_num()",
     "The classic payments pay the chain head's team, so the blast's blow on the tower pays team 1: ScoreDelta(0, 91, 93) reads 0 and ScoreDelta(1, 0, 0) reads 91 to 93."
@@ -12021,7 +11941,7 @@ inline constexpr FactPredicate kFacts_thief_bomb_colour_score_fixes_scen99[] = {
         "consequence: with the setting on the blow's score goes to the colour the blast wears, the thief's, which the bomb took when it was dropped: the 85 to 93 hp the tower lost plus its level 1"),
 };
 inline constexpr Mutation kMut_thief_bomb_colour_score_fixes_scen99 = {
-    "packs/core/lib/effect_bomb.lua", 54,
+    "packs/core/lib/effect_bomb.lua", 120,
     "gf.made_by(blast, self:owner(), self)",
     "gf.made_by(blast, self:owner(), blast)",
     "The blast keeps the team it was made with, red: it is not the player's team (1) and the thief has no record, so it pays nobody: ScoreDelta(1, 86, 94) reads 0."
@@ -12102,7 +12022,7 @@ inline constexpr FactPredicate kFacts_mage_bot_far_foe_fixes_scen99[] = {
     // negative_assertion: no fireball flies by tick 11 with the setting on; the pin makes the near branch's line check answer yes, so the mage throws one at the air on tick 10 (0 -> 1).
 };
 inline constexpr Mutation kMut_mage_bot_far_foe_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 2576,
+    "src/gameplay/stats.cpp", 2430,
     ": controller_->fire_check(xdelta, ydelta);",
     ": (static_cast<void>(xdelta), static_cast<void>(ydelta), true);",
     "The near branch's line check answers yes, so the mage facing the soldier 90 px off swings at the re-plan on tick 8 and throws a fireball at the air on tick 10, as the setting-on game did before fix BB: WeaponFamilyCount(FAMILY_FIREBALL, 0, 0) reads 1."
@@ -12157,7 +12077,7 @@ inline constexpr FactPredicate kFacts_archer_charmed_arrow_in_flight_scen99[] = 
         "consequence: classic, the fire arrow in the air when the charm lands fights for the charmed archer's side and passes the thief, who ends whole"),
 };
 inline constexpr Mutation kMut_archer_charmed_arrow_in_flight_scen99 = {
-    "packs/core/families/living-11-thief.lua", 371,
+    "packs/core/families/living-11-thief.lua", 370,
     "        target.team = self.team",
     "        target.team = target.team",
     "The charm never moves the archer onto the thief's team, so its fire arrow and its later arrows strike the thief: WalkerOfTeamAlive(0, 2, 2) and WalkerHpRangeAtFinalTick(FAMILY_THIEF, 7500, 7500) fail."
@@ -12175,7 +12095,7 @@ inline constexpr FactPredicate kFacts_archer_charmed_arrow_in_flight_fixes_scen9
     // rng_drift: the blow is compute_base_damage's roll on the fire arrow's 7, 5.68 + rng(2) against no armour, so the rule allows exactly 6 or 7 hp and the band is those two values; commit 497a97652
 };
 inline constexpr Mutation kMut_archer_charmed_arrow_in_flight_fixes_scen99 = {
-    "src/gameplay/walker_specials.cpp", 860,
+    "src/gameplay/walker_specials.cpp", 816,
     "return this;",
     "return chain_head();",
     "Friendliness climbs the owner chain again for everything that does not ride a walker, so the fire arrow in the air follows the charmed archer onto the thief's side and passes him: WalkerHpRangeAtFinalTick(FAMILY_THIEF, 6800, 6900) reads 7500."
@@ -12234,7 +12154,7 @@ inline constexpr FactPredicate kFacts_thief_bomb_charmed_thrower_scen99[] = {
     // rng_drift: the blow is compute_base_damage's roll on half the bomb's 60, 27.26 + rng(5) against no armour, so the rule allows exactly 27 to 31 hp and the band is those values; commit 497a97652
 };
 inline constexpr Mutation kMut_thief_bomb_charmed_thrower_scen99 = {
-    "packs/core/families/living-11-thief.lua", 371,
+    "packs/core/families/living-11-thief.lua", 370,
     "        target.team = self.team",
     "        target.team = target.team",
     "The charm never moves the bot onto the player's team, so its blast strikes the player in full and its knives follow: WalkerOfTeamAlive(0, 2, 2) and WalkerHpRangeAtFinalTick(FAMILY_THIEF, 4400, 4800) fail."
@@ -12250,7 +12170,7 @@ inline constexpr FactPredicate kFacts_thief_bomb_charmed_thrower_fixes_scen99[] 
     // rng_drift: the blow is compute_base_damage's roll on the bomb's 60, 56.13 + rng(7) against no armour, so the rule allows exactly 56 to 62 hp and the band is those values; commit 497a97652
 };
 inline constexpr Mutation kMut_thief_bomb_charmed_thrower_fixes_scen99 = {
-    "packs/core/families/living-11-thief.lua", 213,
+    "packs/core/families/living-11-thief.lua", 212,
     "gf.made_by(bomb, self)",
     "bomb:set_owner(self)",
     "The bomb keeps the team it was made with, red, and so does its blast: the player wears the blast's colour and takes the half tier, so WalkerHpRangeAtFinalTick(FAMILY_THIEF, 1300, 1900) reads 44 to 48 hp."
@@ -12339,7 +12259,7 @@ inline constexpr FactPredicate kFacts_thief_bomb_dead_thrower_fixes_scen99[] = {
     // rng_drift: the blast's blow is compute_base_damage's roll on the bomb's 30, 27.26 + rng(5) against no armour, so the rule allows exactly 27 to 31 hp lost and the tower's band is 99 to 103; commit ed456f217
 };
 inline constexpr Mutation kMut_thief_bomb_dead_thrower_fixes_scen99 = {
-    "packs/core/families/living-11-thief.lua", 213,
+    "packs/core/families/living-11-thief.lua", 212,
     "gf.made_by(bomb, self)",
     "bomb:set_owner(self)",
     "The bomb keeps the team it was made with, red, and so does its blast: the dead thrower's blast pays the player's team its blow on the tower again, so EventKindExactly(score_change, 1) reads 2 and ScoreDelta(0, 177, 193) reads 205 to 225."
@@ -12414,7 +12334,7 @@ inline constexpr FactPredicate kFacts_tower_foe_between_spots_scen99[] = {
         "consequence: the classic check steps over the soldier between its spots at y 120 and 97, so the tower never fires"),
 };
 inline constexpr Mutation kMut_tower_foe_between_spots_scen99 = {
-    "src/gameplay/walker.cpp", 2306,
+    "src/gameplay/walker.cpp", 2352,
     "weapon->ypos() + static_cast<float>(i) * weapon->lasty());",
     "weapon->ypos() + weapon->lasty());",
     "The classic loop steps one step a spot instead of 0, 1, 3, 6 ... steps out, so its second spot (y 108) meets the soldier on tick 4: direct_walk starts the ATTACK order, the arrow leaves on tick 6 and lands on tick 8, and WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 115 or 116."
@@ -12478,7 +12398,7 @@ inline constexpr FactPredicate kFacts_orc_attack_order_blows_scen99[] = {
         "consequence: the classic ATTACK order only faces its foe, and it holds until tick 40 at the earliest"),
 };
 inline constexpr Mutation kMut_orc_attack_order_blows_scen99 = {
-    "src/gameplay/stats.cpp", 2675,
+    "src/gameplay/stats.cpp", 2516,
     "const bool fights = og::sim::session_gameplay_fixes() != 0 &&",
     "const bool fights = og::sim::session_gameplay_fixes() == 0 &&",
     "The classic ATTACK order fights: on tick 11 it finds the orc facing the soldier with its body on the pad and swings, one blow per weapon pause from tick 13, so WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) fails."
@@ -12493,7 +12413,7 @@ inline constexpr FactPredicate kFacts_orc_attack_order_blows_fixes_scen99[] = {
     // rng_drift: each blow is compute_base_damage's roll on the orc's 23, 20.60 + rng(4) against no armor, so the rule allows exactly 21 to 24 hp a blow and the band is four such blows; commit 618370c5d
 };
 inline constexpr Mutation kMut_orc_attack_order_blows_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 2675,
+    "src/gameplay/stats.cpp", 2516,
     "const bool fights = og::sim::session_gameplay_fixes() != 0 &&",
     "const bool fights = og::sim::session_gameplay_fixes() == 0 &&",
     "The setting-on ATTACK order only faces its foe, so only the near branch's blow of tick 11 lands: WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 2400, 3600) reads 96 to 99."
@@ -12546,7 +12466,7 @@ inline constexpr FactPredicate kFacts_orc_refused_shot_turn_scen99[] = {
         "consequence: classic, the refused shot's notch is turned back, the hunt's walk turns the orc three notches, and it takes four diagonal steps of 3 px, ticks 6 to 9"),
 };
 inline constexpr Mutation kMut_orc_refused_shot_turn_scen99 = {
-    "src/gameplay/stats.cpp", 2528,
+    "src/gameplay/stats.cpp", 2382,
     "if (og::sim::session_gameplay_fixes() != 0 && !faced)",
     "if (og::sim::session_gameplay_fixes() == 0 && !faced)",
     "The classic row keeps the refused shot's turn: the orc faces UP_RIGHT after ticks 2 and 3 and steps from tick 4, six steps to (138, 182), so WalkerPositionMoved(FAMILY_ORC, 132, 188) fails on y."
@@ -12558,7 +12478,7 @@ inline constexpr FactPredicate kFacts_orc_refused_shot_turn_fixes_scen99[] = {
         "consequence: with the setting on the refused shot's turn is kept and finished on ticks 2 and 3, and the orc takes six diagonal steps of 3 px, ticks 4 to 9"),
 };
 inline constexpr Mutation kMut_orc_refused_shot_turn_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 2528,
+    "src/gameplay/stats.cpp", 2382,
     "if (og::sim::session_gameplay_fixes() != 0 && !faced)",
     "if (og::sim::session_gameplay_fixes() == 0 && !faced)",
     "The setting-on row loses the kept turn: tick 2 turns the orc back, its walk turns it from tick 3 and it steps from tick 6, four steps to (132, 188), so WalkerPositionMoved(FAMILY_ORC, 138, 182) fails on x."
@@ -12692,7 +12612,7 @@ inline constexpr FactPredicate kFacts_orc_bot_bumps_door_scen99[] = {
         "consequence: the classic bump swings at the door the orc walks into, and on this seed the swing's blow lands on it and clangs on tick 2; nothing else sounds by tick 10"),
 };
 inline constexpr Mutation kMut_orc_bot_bumps_door_scen99 = {
-    "src/gameplay/living.cpp", 1193,
+    "src/gameplay/living.cpp", 1197,
     "return og::sim::session_gameplay_fixes() != 0 && is_bot() && body->is_door() &&",
     "return og::sim::session_gameplay_fixes() == 0 && is_bot() && body->is_door() &&",
     "A bot leaves a door alone with the setting off too, as Gameplay Fixes BF has it with the setting on: the classic orc's bump starts no swing at the door and nothing clangs, so EventKindExactly(play_sound, 1) reads 0."
@@ -12707,7 +12627,7 @@ inline constexpr FactPredicate kFacts_orc_bot_bumps_door_fixes_scen99[] = {
         "consequence: with the setting on a bot that walks into an enemy door starts no swing at it: no blow lands on the door and nothing clangs"),
 };
 inline constexpr Mutation kMut_orc_bot_bumps_door_fixes_scen99 = {
-    "src/gameplay/living.cpp", 868,
+    "src/gameplay/living.cpp", 872,
     "&& !ob->dead() && !dead() && !leaves_a_door_alone(ob))",
     "&& !ob->dead() && !dead())",
     "The bump swings at a door again, as before Gameplay Fixes BF: the orc's swing at the door it walks into lands on tick 2 and clangs, so EventKindExactly(play_sound, 0) reads 1."
@@ -12765,7 +12685,7 @@ inline constexpr FactPredicate kFacts_tower_blow_names_door_scen99[] = {
         "consequence: the classic blow makes the door the tower's foe, so once a bot the tower shoots at the door: the seat's arrow on tick 1 and, on this seed, the bot's arrows on ticks 15 and 20"),
 };
 inline constexpr Mutation kMut_tower_blow_names_door_scen99 = {
-    "src/gameplay/walker_combat.cpp", 534,
+    "src/gameplay/walker_combat.cpp", 574,
     "if (current_game->world->gameplay_fixes == 0 || !target->is_door())",
     "if (current_game->world->gameplay_fixes != 0 || !target->is_door())",
     "A blow on a door names no foe with the setting off too, as Gameplay Fixes BF has it with the setting on: the classic tower, a bot from tick 6, holds no foe its arrows reach and shoots nothing more, so EventKindAtLeast(play_sound, 2) reads 1."
@@ -12779,7 +12699,7 @@ inline constexpr FactPredicate kFacts_tower_blow_names_door_fixes_scen99[] = {
         "consequence: with the setting on the blow that lands on the door names no foe, so once a bot the tower holds no foe its arrows reach and shoots nothing more: the seat's arrow is the one sound"),
 };
 inline constexpr Mutation kMut_tower_blow_names_door_fixes_scen99 = {
-    "src/gameplay/walker_combat.cpp", 534,
+    "src/gameplay/walker_combat.cpp", 574,
     "if (current_game->world->gameplay_fixes == 0 || !target->is_door())",
     "if (true)",
     "A blow names whatever it lands on again, as before Gameplay Fixes BF: the seat's arrow makes the door the tower's foe, and the bot shoots at it on ticks 8, 13, 18 and 23, its check passing on its foe, so EventKindExactly(play_sound, 1) reads 5."
@@ -12930,7 +12850,7 @@ inline constexpr FactPredicate kFacts_druid_bot_grow_tree_tree_pad_scen99[] = {
     // negative_assertion: no bolt is left on either value: the classic cast kills its bolt when the tree grows, and with the setting on none is fired.
 };
 inline constexpr Mutation kMut_druid_bot_grow_tree_tree_pad_scen99 = {
-    "packs/core/families/living-13-druid.lua", 254,
+    "packs/core/families/living-13-druid.lua", 253,
     "if not gf.on() then",
     "if false then",
     "The druid's fixed rule answers with the setting off too, as Gameplay Fixes BH has it with the setting on: its strict pad question finds the enemy tree and holds GROW TREE, so EventKindExactly(play_sound, 1) reads 0 and WeaponFamilyCount(FAMILY_TREE, 2, 2) reads 1."
@@ -12947,7 +12867,7 @@ inline constexpr FactPredicate kFacts_druid_bot_grow_tree_tree_pad_fixes_scen99[
     // negative_assertion: no bolt on either value.
 };
 inline constexpr Mutation kMut_druid_bot_grow_tree_tree_pad_fixes_scen99 = {
-    "packs/core/families/living-13-druid.lua", 278,
+    "packs/core/families/living-13-druid.lua", 277,
     "G.pad_clear_of_weapons(self)",
     "G.pad_clear(self)",
     "The rule asks the plain pad question again, as before Gameplay Fixes BH, and it passes the enemy tree: the rule says yes and the druid casts as the classic one does, its bolt sounding as it leaves and a second tree growing, so EventKindExactly(play_sound, 0) reads 1 and WeaponFamilyCount(FAMILY_TREE, 1, 1) reads 2."
@@ -12992,7 +12912,7 @@ inline constexpr FactPredicate kFacts_barbarian_bot_boulder_tree_pad_scen99[] = 
     // negative_assertion: no hammer is left on either value: the classic throw kills its hammer once the boulder is made, and with the setting on none is fired.
 };
 inline constexpr Mutation kMut_barbarian_bot_boulder_tree_pad_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 157,
+    "packs/core/families/living-16-barbarian.lua", 156,
     "if not gf.on() then",
     "if false then",
     "The barbarian's fixed rule answers with the setting off too, as Gameplay Fixes BH has it with the setting on: its strict pad question finds the enemy tree and holds the throw, so EventKindExactly(play_sound, 1) reads 0 and WeaponFamilyCount(FAMILY_BOULDER, 1, 1) reads 0."
@@ -13009,7 +12929,7 @@ inline constexpr FactPredicate kFacts_barbarian_bot_boulder_tree_pad_fixes_scen9
     // negative_assertion: no hammer on either value.
 };
 inline constexpr Mutation kMut_barbarian_bot_boulder_tree_pad_fixes_scen99 = {
-    "packs/core/families/living-16-barbarian.lua", 166,
+    "packs/core/families/living-16-barbarian.lua", 165,
     "G.pad_clear_of_weapons(self)",
     "G.pad_clear(self)",
     "The rule asks the plain pad question again, as before Gameplay Fixes BH, and it passes the enemy tree: the rule says yes and the barbarian throws as the classic one does, its hammer leaving through the tree, so EventKindExactly(play_sound, 0) reads 1 (the boulder made on it strikes the tree on tick 2 and is gone by the last tick)."
@@ -13132,7 +13052,7 @@ inline constexpr FactPredicate kFacts_archer_bot_bolt_door_pad_scen99[] = {
     // negative_assertion: no fire arrow flies on either value: the classic one never leaves the pad, and with the setting on none is fired.
 };
 inline constexpr Mutation kMut_archer_bot_bolt_door_pad_scen99 = {
-    "packs/core/lib/gates.lua", 786,
+    "packs/core/lib/gates.lua", 747,
     "    if not gf.on() then",
     "    if false then",
     "Every fixed rule behind a classic gate answers with the setting off too: the archer's, as Gameplay Fixes BH has it with the setting on, finds the enemy door with its strict pad question and holds EXPLODING BOLT, so EventKindExactly(play_sound, 1) reads 0."
@@ -13267,7 +13187,7 @@ inline constexpr FactPredicate kFacts_orc_bots_shove_at_door_fence_fixes_scen99[
         "consequence: with the setting on the shove of a bot ally at the fence is refused (a door it cannot open meets its step), so each bot keeps its own ATTACK order at the fence and neither reaches the soldier by tick 150"),
 };
 inline constexpr Mutation kMut_orc_bots_shove_at_door_fence_fixes_scen99 = {
-    "src/gameplay/living.cpp", 707,
+    "src/gameplay/living.cpp", 711,
     "if (current_game->world->step_refused(",
     "if (!current_game->world->query_grid_passable(",
     "The shove asks the terrain alone again, as before Gameplay Fixes BI: the captain at the fence is shoved along it with its orders replaced, gets round the fence's end and strikes the soldier, so WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 94 hp."
@@ -13327,7 +13247,7 @@ inline constexpr FactPredicate kFacts_orc_bot_foe_in_door_ring_fixes_scen99[] = 
     // intended_diff: the rule decides that a blow lands by the budget, not how many land or what each takes, so the band runs from alive to one hit point short of full; commit f97bc3ec7
 };
 inline constexpr Mutation kMut_orc_bot_foe_in_door_ring_fixes_scen99 = {
-    "src/gameplay/reach.cpp", 1260,
+    "src/gameplay/reach.cpp", 1120,
     "return door_shut_exit(b) == Exit::DoorShut;",
     "return door_shut_exit(b) == Exit::DoorShut && false;",
     "The door question answers no (no foe is door-shut) for every site that asks it: the searches keep the ringed orc for the orc, which never goes to the soldier, so WalkerPositionMoved(FAMILY_ORC, 280, 0) fails and WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 100, 11999) reads 120 hp."
@@ -13393,7 +13313,7 @@ inline constexpr FactPredicate kFacts_orc_bot_handed_foe_let_go_fixes_scen99[] =
     // intended_diff: the rule decides that a blow lands by the budget, not how many land or what each takes, so the band runs from alive to one hit point short of full; commit f97bc3ec7
 };
 inline constexpr Mutation kMut_orc_bot_handed_foe_let_go_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 2746,
+    "src/gameplay/stats.cpp", 2586,
     "if (why == og::reach::Exit::DoorShut)",
     "if (false)",
     "The keep keeps a foe only a locked door keeps the bot from: the orc holds the soldier the knife handed it and stays at the ring, so WalkerPositionMoved(FAMILY_ORC, 300, 0) fails and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 100, 12999) reads 130 hp."
@@ -13656,7 +13576,7 @@ inline constexpr FactPredicate kFacts_orc_bot_near_ring_crowded_fixes_scen99[] =
         "consequence: with the setting on the ringed slime counts for nothing in the near branch, which ends the order at each re-plan: the straight walk refuses the fence and the right-hand walk circles it, so the soldier is not struck by tick 100"),
 };
 inline constexpr Mutation kMut_orc_bot_near_ring_crowded_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 2044,
+    "src/gameplay/stats.cpp", 1923,
     "if (foes_not_door_shut(foelist) > 0)",
     "if (howmany > 0)",
     "The near branch counts every foe it finds again, the ringed slime among them: each re-plan opens an ATTACK order at the soldier, whose steps get past the fence, and the orc strikes the soldier, so WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 12000, 12000) reads 78 hp."
@@ -13720,7 +13640,7 @@ inline constexpr FactPredicate kFacts_archer_bot_shot_past_door_fence_fixes_scen
     // intended_diff: the rule decides that a blow lands by the budget, not how many land or what each takes, so the band runs from alive to one hit point short of full; commit f97bc3ec7
 };
 inline constexpr Mutation kMut_archer_bot_shot_past_door_fence_fixes_scen99 = {
-    "src/gameplay/reach.cpp", 1253,
+    "src/gameplay/reach.cpp", 1113,
     "if (shoots_at(*w_, b))",
     "if (false)",
     "The shot term is dropped: the soldier is door-shut for the archer, which is handed its pen's top door at (203, 192) on tick 0 and shoots at it, so WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 100, 11999) reads 120 hp."
@@ -13776,7 +13696,7 @@ inline constexpr FactPredicate kFacts_soldier_bot_outside_ring_fixes_scen99[] = 
         "consequence: with the setting on the soldier's shot, its reach read without the family's hook, does not land through the ring, so the ringed orc is passed over and the soldier walks to the orc in the open"),
 };
 inline constexpr Mutation kMut_soldier_bot_outside_ring_fixes_scen99 = {
-    "src/gameplay/reach.cpp", 1485,
+    "src/gameplay/reach.cpp", 1337,
     "if (!w.unhooked_weapon(test_weapon, xd, yd))",
     "if (w.prospective_weapon_reach(xdist, ydist) == 0 || !w.unhooked_weapon(test_weapon, xd, yd))",
     "The shot term asks the hook mask first, which answers no reach for a soldier, and a weapon not judged counts as landing: the ringed orc is kept by the shot and the soldier stands facing it at (200, 200), so WalkerPositionMoved(FAMILY_SOLDIER, 300, 0) fails."
@@ -13837,7 +13757,7 @@ inline constexpr FactPredicate kFacts_archer_bot_ring_no_cast_fixes_scen99[] = {
     // negative_assertion: no fire arrow with the setting on; the pin lets the ringed orc count for the ring rule and the ring is cast (0 -> 7).
 };
 inline constexpr Mutation kMut_archer_bot_ring_no_cast_fixes_scen99 = {
-    "src/gameplay/game_world.cpp", 3946,
+    "src/gameplay/game_world.cpp", 4030,
     "return asker->door_shut(w);",
     "return asker->door_shut(w) && false;",
     "The cast rules' door filter is dropped: the ringed orc, behind the archer, counts as a foe it does not face, and the ring is cast, so WeaponFamilyCount(FAMILY_FIRE_ARROW, 0, 0) reads 7."
@@ -13892,7 +13812,7 @@ inline constexpr FactPredicate kFacts_orc_bot_keyed_at_wall_fixes_scen99[] = {
     // intended_diff: the rule decides that a blow lands by the budget, not how many land or what each takes, so the band runs from alive to one hit point short of full; commit 0b5647c36
 };
 inline constexpr Mutation kMut_orc_bot_keyed_at_wall_fixes_scen99 = {
-    "src/gameplay/reach.cpp", 1644,
+    "src/gameplay/reach.cpp", 1487,
     "return !Asker(w, 0).walks_to(b, Mode::Shut);",
     "return false;",
     "The key question answers no: the near branch steps the orc at the top doors, which its key does not open, so WeaponFamilyCount(FAMILY_DOOR, 7, 7) reads 8 and the soldier keeps its 120 hp."
@@ -13948,9 +13868,9 @@ inline constexpr FactPredicate kFacts_orc_bot_breaks_ring_door_fixes_scen99[] = 
         "consequence: its bump swings at the door it holds, and on this seed its blows land and clang on ticks 17, 26 and 34"),
 };
 inline constexpr Mutation kMut_orc_bot_breaks_ring_door_fixes_scen99 = {
-    "src/gameplay/reach.cpp", 1854,
-    "if (door.floor != floor || !edge || c >= kNever)",
-    "if (door.floor != floor || !edge || c >= kNever || true)",
+    "src/gameplay/reach.cpp", 1655,
+    "if (!edge || c >= kNever)",
+    "if (!edge || c >= kNever || true)",
     "The door walk hands no door: the orc, shut out, waits where it stands (200, 120), so WalkerPositionMoved(FAMILY_ORC, 0, 155) fails and EventKindAtLeast(play_sound, 2) reads 0."
 };
 
@@ -14018,7 +13938,7 @@ inline constexpr FactPredicate kFacts_orc_bot_lets_door_go_fixes_scen99[] = {
     // intended_diff: the rule decides that a blow lands by the budget, not how many land or what each takes, so the band runs from alive to one hit point short of full; commit cfe528040
 };
 inline constexpr Mutation kMut_orc_bot_lets_door_go_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 2896,
+    "src/gameplay/stats.cpp", 2741,
     "walker* const kept = og::reach::keeps_door(bot, *door);",
     "walker* const kept = door;",
     "The keep keeps the held door whatever the bot gets at: it stays at the ring, so WalkerPositionMoved(FAMILY_ORC, 330, 0) fails and the soldier keeps its 120 hp."
@@ -14096,7 +14016,7 @@ inline constexpr FactPredicate kFacts_orc_bot_two_rings_fixes_scen99[] = {
         "consequence: with the setting on the bot is handed the door through which an enemy is reached through the fewest doors, the single ring's, and ends against its left side (x 289)"),
 };
 inline constexpr Mutation kMut_orc_bot_two_rings_fixes_scen99 = {
-    "src/gameplay/reach.cpp", 1833,
+    "src/gameplay/reach.cpp", 1635,
     "relax(regions + e, cu + 1, false);",
     "relax(regions + e, cu, false);",
     "A step from door to door counts nothing: the double ring counts one as the single ring does, and the nearer door, the outer ring's, is handed, so WalkerPositionMoved(FAMILY_ORC, 280, 0) fails (175, 240)."
@@ -14134,7 +14054,7 @@ inline constexpr FactPredicate kFacts_orc_bot_keyed_door_scen99[] = {
     // rng_drift: the rule decides that the key opens a door the orc's step meets, not how many its steps meet by the budget, so the band runs from every door gone to one gone; commit 3d9dcdcd8
 };
 inline constexpr Mutation kMut_orc_bot_keyed_door_scen99 = {
-    "src/gameplay/obmap.cpp", 872,
+    "src/gameplay/obmap.cpp", 809,
     "return !holds_key_of_level(keys, door->stats()->level());",
     "return !holds_key_of_level(keys & 0u, door->stats()->level());",
     "The door test forgets the keys the walker holds: no door opens, so WeaponFamilyCount(FAMILY_DOOR, 0, 7) reads 8."
@@ -14150,7 +14070,7 @@ inline constexpr FactPredicate kFacts_orc_bot_keyed_door_fixes_scen99[] = {
     // intended_diff: the rule decides that a blow lands by the budget, not how many land or what each takes, so the band runs from alive to one hit point short of full; commit 3d9dcdcd8
 };
 inline constexpr Mutation kMut_orc_bot_keyed_door_fixes_scen99 = {
-    "src/gameplay/obmap.cpp", 872,
+    "src/gameplay/obmap.cpp", 809,
     "return !holds_key_of_level(keys, door->stats()->level());",
     "return !holds_key_of_level(keys & 0u, door->stats()->level());",
     "The door test forgets the keys the walker holds: no door opens and the orc stays outside, so WeaponFamilyCount(FAMILY_DOOR, 0, 7) reads 8 and the soldier keeps its 120 hp."
@@ -14207,7 +14127,7 @@ inline constexpr FactPredicate kFacts_orc_bot_routes_to_held_door_fixes_scen99[]
         "consequence: with the setting on the melee orc holding the ring's top door plans its route round the fence and rests on the door (y 257)"),
 };
 inline constexpr Mutation kMut_orc_bot_routes_to_held_door_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 2034,
+    "src/gameplay/stats.cpp", 1913,
     "&& !og::reach::opens_way(*controller_, *foe) && !walks_into_door(*controller_, foe))",
     "&& !og::reach::opens_way(*controller_, *foe))",
     "The near test loses its door-holder term: the orc within 100 px of its door takes the near branch, which ends its order, and the right-hand walk leads it along the fence (242, 243), so WalkerPositionMoved(FAMILY_ORC, 0, 250) fails."
@@ -14272,7 +14192,7 @@ inline constexpr FactPredicate kFacts_orc_bot_handed_door_replans_fixes_scen99[]
         "consequence: with the setting on the orc handed the pen's door re-plans at once and walks its route round the fence to the pen: it stands at the pen by tick 40 (y 225)"),
 };
 inline constexpr Mutation kMut_orc_bot_handed_door_replans_fixes_scen99 = {
-    "src/gameplay/stats.cpp", 3003,
+    "src/gameplay/stats.cpp", 2848,
     "bot.set_path_check_counter(0);",
     "(void)0;",
     "The hand-over leaves the re-plan counter as it was: the orc walks without a route until its next re-plan and stands 15 px short of the pen at tick 40 (225, 210), so WalkerPositionMoved(FAMILY_ORC, 0, 220) fails."
@@ -14327,7 +14247,7 @@ inline constexpr FactPredicate kFacts_orc_bot_held_door_start_cell_fixes_scen99[
         "consequence: with the setting on the orc right of its door takes the hop from its start cell into the door from its first chase, and every swing lands (Gameplay Fixes BM): on this seed its blows clang on ticks 4, 12, 21, 30, 38 and 46, six; the pin's orc walks back to its start cell first and lands four"),
 };
 inline constexpr Mutation kMut_orc_bot_held_door_start_cell_fixes_scen99 = {
-    "src/gameplay/walker_pathing.cpp", 159,
+    "src/gameplay/walker_pathing.cpp", 154,
     "if ((dx != 0 || dy != 0) && on_from)",
     "if (false && on_from)",
     "A node on the start cell is no longer reached from a corner in the door's cell: the orc first walks back to its start cell and its blows clang from tick 15, on ticks 15, 24, 39 and 48, so EventKindAtLeast(play_sound, 5) reads 4."
@@ -14368,7 +14288,7 @@ inline constexpr FactPredicate kFacts_orc_bot_hops_into_held_door_fixes_scen99[]
         "consequence: with the setting on the orc takes the hop from its start cell into the door it holds at each swing, its bump swings at it, and every swing lands (Gameplay Fixes BM): on this seed its blows clang on ticks 4, 12 and 21, three; the pin's orc walks off and lands one"),
 };
 inline constexpr Mutation kMut_orc_bot_hops_into_held_door_fixes_scen99 = {
-    "src/gameplay/walker_pathing.cpp", 168,
+    "src/gameplay/walker_pathing.cpp", 163,
     "if (dx == 0 && dy == 0 && std::next(node) == path_to_foe.end() &&",
     "if (false && dx == 0 && dy == 0 && std::next(node) == path_to_foe.end() &&",
     "The door's node counts as reached when the orc's corner stands in it: no node is left and no step meets its door: the orc walks down beside the ring, its one blow lands on the ring's bottom-right door on tick 8, so EventKindAtLeast(play_sound, 2) reads 1."
@@ -14456,7 +14376,7 @@ inline constexpr FactPredicate kFacts_orc_bot_room_opens_fixes_scen99[] = {
     // intended_diff: the rule decides that a blow lands by the budget, not how many land or what each takes, so the band runs from alive to one hit point short of full; commit f97bc3ec7
 };
 inline constexpr Mutation kMut_orc_bot_room_opens_fixes_scen99 = {
-    "src/gameplay/reach.cpp", 1260,
+    "src/gameplay/reach.cpp", 1120,
     "return door_shut_exit(b) == Exit::DoorShut;",
     "return door_shut_exit(b) == Exit::DoorShut && false;",
     "The door question answers no (no foe is door-shut) for every site that asks it, the pin of orc_bot_foe_in_door_ring_fixes_scen99: the orc holds the seat from tick 0 and stands on its spawn spot until the door dies, so its first blow lands on tick 34 and WalkerHpRangeAtFinalTick(FAMILY_SOLDIER, 100, 11999) reads 120 hp."
@@ -14544,7 +14464,7 @@ inline constexpr FactPredicate kFacts_archer_bot_random_act_keeps_door_fixes_sce
         "consequence: with the setting on the archer keeps the door it holds through its random act's one-in-80 on tick 41: the act goes on with the door as its foe, and its arrow leaves on tick 45 and is the one arrow in flight"),
 };
 inline constexpr Mutation kMut_archer_bot_random_act_keeps_door_fixes_scen99 = {
-    "src/gameplay/living.cpp", 1069,
+    "src/gameplay/living.cpp", 1072,
     "if ((!current_game->world->rng_.next(80) && !stats_->keep_asked_of(*this)) || (!foe()))",
     "if ((!current_game->world->rng_.next(80)) || (!foe()))",
     "The random act no longer keeps a held door: on tick 41 its one-in-80 searches afresh (the cloaked seat's rolls) and finds no foe it gets at; no arrow leaves by the end of tick 45, so WeaponFamilyCount(FAMILY_ARROW, 1, 1) reads 0."
@@ -14598,7 +14518,7 @@ inline constexpr FactPredicate kFacts_archer_arrows_at_door_scen99[] = {
     // rng_drift: the rule decides that an arrow flies through by the budget, not how many do or what each takes, so the band runs from alive to one hit point short of full; commit d51a995e1
 };
 inline constexpr Mutation kMut_archer_arrows_at_door_scen99 = {
-    "src/gameplay/obmap.cpp", 486,
+    "src/gameplay/obmap.cpp", 444,
     "if (w->is_door() && og::sim::session_gameplay_fixes() != 0)",
     "if (w->is_door() && og::sim::session_gameplay_fixes() == 0)",
     "Gameplay Fixes BM plays with the setting off: the door draws no roll and stops both of the classic row's arrows, so the tower keeps its 130 hp and WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 100, 12999) fails."
@@ -14613,7 +14533,7 @@ inline constexpr FactPredicate kFacts_archer_arrows_at_door_fixes_scen99[] = {
         "consequence: with the setting on every arrow that meets the door strikes it: nothing flies through, and the tower behind the door keeps its 130 hp"),
 };
 inline constexpr Mutation kMut_archer_arrows_at_door_fixes_scen99 = {
-    "src/gameplay/obmap.cpp", 486,
+    "src/gameplay/obmap.cpp", 444,
     "if (w->is_door() && og::sim::session_gameplay_fixes() != 0)",
     "if (w->is_door() && og::sim::session_gameplay_fixes() != 0 && false)",
     "The door takes the clash roll again with the setting on (the line check's test weapon with it): on this seed the first arrow wins it and strikes the tower on tick 8 and the second on tick 15, so WalkerHpRangeAtFinalTick(FAMILY_TOWER1, 13000, 13000) reads 120 hp."
@@ -14657,7 +14577,7 @@ inline constexpr FactPredicate kFacts_orc_swings_at_door_scen99[] = {
         "consequence: classic, each swing at the door takes the clash roll; on this seed the swings of ticks 5 and 14 land and clang, and the swing of tick 23 passes the door and is thrown away: two clangs"),
 };
 inline constexpr Mutation kMut_orc_swings_at_door_scen99 = {
-    "src/gameplay/obmap.cpp", 486,
+    "src/gameplay/obmap.cpp", 444,
     "if (w->is_door() && og::sim::session_gameplay_fixes() != 0)",
     "if (w->is_door() && og::sim::session_gameplay_fixes() == 0)",
     "Gameplay Fixes BM plays with the setting off: the door draws no roll and all three of the classic row's swings land and clang, so EventKindExactly(play_sound, 2) reads 3."
@@ -14671,7 +14591,7 @@ inline constexpr FactPredicate kFacts_orc_swings_at_door_fixes_scen99[] = {
         "consequence: with the setting on every swing at the door lands: the swings of ticks 5, 14 and 23 each strike the door and clang"),
 };
 inline constexpr Mutation kMut_orc_swings_at_door_fixes_scen99 = {
-    "src/gameplay/obmap.cpp", 486,
+    "src/gameplay/obmap.cpp", 444,
     "if (w->is_door() && og::sim::session_gameplay_fixes() != 0)",
     "if (w->is_door() && og::sim::session_gameplay_fixes() != 0 && false)",
     "The door takes the clash roll again with the setting on, as before Gameplay Fixes BM: on this seed the swing of tick 23 wins it and passes the door, so EventKindExactly(play_sound, 3) reads 2."
@@ -14885,32 +14805,6 @@ inline constexpr ScenarioSpec kScenarios[] = {
       Exercises::None,
       kFacts_snapshot_dirty_bits, std::size(kFacts_snapshot_dirty_bits),
       kMut_snapshot_dirty },
-
-    // Z-axis / multi-floor (branch-internal Invariant; no master companion can
-    // model stacked floors). fresh_arena drops scen9301's (empty) population;
-    // apply_floor_setup builds the 2-floor grass arena and paints the Z tiles
-    // before the soldier spawns. The teethed WalkerOnFloor predicate is checked
-    // in Parity.z_multifloor_walker_floor_transitions; the Invariant rows
-    // themselves rely on the dual-capture determinism check. Lint exempts
-    // Invariant rows from fact/mutation requirements (expected_facts nullptr,
-    // discriminating_mutation {}).
-    { "z_stair_up_scen9301", "scen/scen9301.fss", 0x00000055u,
-      nullptr, 0, 50, CompareMode::Invariant, true,
-      kZStairSpawns, std::size(kZStairSpawns), 0, false, true, Exercises::None,
-      nullptr, 0, {}, {},
-      2, kZStairPaints, std::size(kZStairPaints) },
-
-    { "z_fall_through_air_scen9301", "scen/scen9301.fss", 0x00000055u,
-      nullptr, 0, 50, CompareMode::Invariant, true,
-      kZFallSpawns, std::size(kZFallSpawns), 0, false, true, Exercises::None,
-      nullptr, 0, {}, {},
-      2, kZFallPaints, std::size(kZFallPaints) },
-
-    { "z_fall_two_story_scen9301", "scen/scen9301.fss", 0x00000055u,
-      nullptr, 0, 50, CompareMode::Invariant, true,
-      kZFall2Spawns, std::size(kZFall2Spawns), 0, false, true, Exercises::None,
-      nullptr, 0, {}, {},
-      3, kZFall2Paints, std::size(kZFall2Paints) },
 
     // Phase 02 smoke scenarios. fresh_arena drops any walkers the loaded
     // scen file may have produced and replaces them with kSmokeArenaSpawns,
@@ -16683,7 +16577,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_whirlwind_no_foe_fixes_scen99, std::size(kFamilySpawns_soldier_whirlwind_no_foe_fixes_scen99),
       0, false, true, Exercises::Special_Soldier_3,
       kFacts_soldier_whirlwind_no_foe_fixes_scen99, std::size(kFacts_soldier_whirlwind_no_foe_fixes_scen99),
-      kMut_soldier_whirlwind_no_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_whirlwind_no_foe_fixes_scen99, {}, 1 },
 
     { "soldier_disarm_higher_foe_scen99", "scen/scen1.fss", 0x00000001u,
       kInputsSpecialSlot4, std::size(kInputsSpecialSlot4), 60,
@@ -16699,7 +16593,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_disarm_higher_foe_scen99, std::size(kFamilySpawns_soldier_disarm_higher_foe_scen99),
       0, false, true, Exercises::Special_Soldier_4,
       kFacts_soldier_disarm_higher_foe_fixes_scen99, std::size(kFacts_soldier_disarm_higher_foe_fixes_scen99),
-      kMut_soldier_disarm_higher_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_disarm_higher_foe_fixes_scen99, {}, 1 },
 
     { "soldier_disarm_resisted_price_scen99", "scen/scen1.fss", 0x00000001u,
       kInputs_soldier_disarm_resisted_price, std::size(kInputs_soldier_disarm_resisted_price), 60,
@@ -16715,7 +16609,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_disarm_resisted_price_scen99, std::size(kFamilySpawns_soldier_disarm_resisted_price_scen99),
       0, false, true, Exercises::Special_Soldier_4 | Exercises::Special_Soldier_2,
       kFacts_soldier_disarm_resisted_price_fixes_scen99, std::size(kFacts_soldier_disarm_resisted_price_fixes_scen99),
-      kMut_soldier_disarm_resisted_price_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_disarm_resisted_price_fixes_scen99, {}, 1 },
 
     { "soldier_disarm_resisted_busy_scen99", "scen/scen1.fss", 0x00000001u,
       kInputs_soldier_disarm_resisted_busy, std::size(kInputs_soldier_disarm_resisted_busy), 58,
@@ -16731,7 +16625,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_disarm_higher_foe_scen99, std::size(kFamilySpawns_soldier_disarm_higher_foe_scen99),
       0, false, true, Exercises::Special_Soldier_4,
       kFacts_soldier_disarm_resisted_busy_fixes_scen99, std::size(kFacts_soldier_disarm_resisted_busy_fixes_scen99),
-      kMut_soldier_disarm_resisted_busy_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_disarm_resisted_busy_fixes_scen99, {}, 1 },
 
     { "elf_volley_refund_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_elf_volley_refund, std::size(kInputs_elf_volley_refund), 72,
@@ -16747,7 +16641,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elf_volley_refund_fixes_scen99, std::size(kFamilySpawns_elf_volley_refund_fixes_scen99),
       0, false, true, Exercises::Special_Elf_2,
       kFacts_elf_volley_refund_fixes_scen99, std::size(kFacts_elf_volley_refund_fixes_scen99),
-      kMut_elf_volley_refund_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elf_volley_refund_fixes_scen99, {}, 1 },
 
     { "elf_rocks_blocked_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_elf_rocks_blocked, std::size(kInputs_elf_rocks_blocked), 160,
@@ -16763,7 +16657,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elf_rocks_blocked_scen99, std::size(kFamilySpawns_elf_rocks_blocked_scen99),
       0, false, true, Exercises::Special_Elf_1,
       kFacts_elf_rocks_blocked_fixes_scen99, std::size(kFacts_elf_rocks_blocked_fixes_scen99),
-      kMut_elf_rocks_blocked_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elf_rocks_blocked_fixes_scen99, {}, 1 },
 
     { "druid_tree_blocked_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_druid_tree_blocked, std::size(kInputs_druid_tree_blocked), 160,
@@ -16779,7 +16673,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_druid_tree_blocked_scen99, std::size(kFamilySpawns_druid_tree_blocked_scen99),
       0, false, true, Exercises::Special_Druid_1,
       kFacts_druid_tree_blocked_fixes_scen99, std::size(kFacts_druid_tree_blocked_fixes_scen99),
-      kMut_druid_tree_blocked_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_druid_tree_blocked_fixes_scen99, {}, 1 },
 
     { "mage_bot_freeze_no_foe_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 200,
@@ -16795,7 +16689,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_freeze_no_foe_fixes_scen99, std::size(kFamilySpawns_mage_bot_freeze_no_foe_fixes_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_freeze_no_foe_fixes_scen99, std::size(kFacts_mage_bot_freeze_no_foe_fixes_scen99),
-      kMut_mage_bot_freeze_no_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_freeze_no_foe_fixes_scen99, {}, 1 },
 
     { "mage_bot_freeze_alone_scen99", "scen/scen1.fss", 0x00000050u,
       kInputsEmpty, std::size(kInputsEmpty), 200,
@@ -16811,7 +16705,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_freeze_alone_fixes_scen99, std::size(kFamilySpawns_mage_bot_freeze_alone_fixes_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_freeze_alone_fixes_scen99, std::size(kFacts_mage_bot_freeze_alone_fixes_scen99),
-      kMut_mage_bot_freeze_alone_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_freeze_alone_fixes_scen99, {}, 1 },
 
     { "mage_bot_freeze_engaged_scen99", "scen/scen1.fss", 0x0000004Du,
       kInputsEmpty, std::size(kInputsEmpty), 40,
@@ -16827,7 +16721,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_freeze_engaged_scen99, std::size(kFamilySpawns_mage_bot_freeze_engaged_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_freeze_engaged_fixes_scen99, std::size(kFacts_mage_bot_freeze_engaged_fixes_scen99),
-      kMut_mage_bot_freeze_engaged_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_freeze_engaged_fixes_scen99, {}, 1 },
 
     { "mage_bot_heartburst_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 150,
@@ -16843,7 +16737,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_heartburst_scen99, std::size(kFamilySpawns_mage_bot_heartburst_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_heartburst_fixes_scen99, std::size(kFacts_mage_bot_heartburst_fixes_scen99),
-      kMut_mage_bot_heartburst_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_heartburst_fixes_scen99, {}, 1 },
 
     { "cleric_turn_undead_reach_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_cleric_turn_undead_early, std::size(kInputs_cleric_turn_undead_early), 40,
@@ -16859,7 +16753,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_cleric_turn_undead_reach_scen99, std::size(kFamilySpawns_cleric_turn_undead_reach_scen99),
       0, false, true, Exercises::Special_Cleric_2,
       kFacts_cleric_turn_undead_reach_fixes_scen99, std::size(kFacts_cleric_turn_undead_reach_fixes_scen99),
-      kMut_cleric_turn_undead_reach_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_cleric_turn_undead_reach_fixes_scen99, {}, 1 },
 
     { "cleric_turn_no_undead_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_cleric_turn_undead, std::size(kInputs_cleric_turn_undead), 40,
@@ -16875,7 +16769,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_cleric_turn_no_undead_scen99, std::size(kFamilySpawns_cleric_turn_no_undead_scen99),
       0, false, true, Exercises::Special_Cleric_2,
       kFacts_cleric_turn_no_undead_fixes_scen99, std::size(kFacts_cleric_turn_no_undead_fixes_scen99),
-      kMut_cleric_turn_no_undead_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_cleric_turn_no_undead_fixes_scen99, {}, 1 },
 
     { "cleric_bot_raise_or_turn_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 130,
@@ -16891,7 +16785,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_cleric_bot_raise_or_turn_scen99, std::size(kFamilySpawns_cleric_bot_raise_or_turn_scen99),
       0, false, true, Exercises::None,
       kFacts_cleric_bot_raise_or_turn_fixes_scen99, std::size(kFacts_cleric_bot_raise_or_turn_fixes_scen99),
-      kMut_cleric_bot_raise_or_turn_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_cleric_bot_raise_or_turn_fixes_scen99, {}, 1 },
 
     { "special_cleric_heal_ally_fixes_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_special_cleric_heal_ally, std::size(kInputs_special_cleric_heal_ally), 90,
@@ -16899,7 +16793,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_special_cleric_heal_ally_scen99, std::size(kFamilySpawns_special_cleric_heal_ally_scen99),
       0, false, true, Exercises::Special_Cleric_1,
       kFacts_special_cleric_heal_ally_fixes_scen99, std::size(kFacts_special_cleric_heal_ally_fixes_scen99),
-      kMut_special_cleric_heal_ally_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_special_cleric_heal_ally_fixes_scen99, {}, 1 },
 
     { "thief_charm_nearest_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsSpecialSlot3Shift, std::size(kInputsSpecialSlot3Shift), 60,
@@ -16915,7 +16809,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_charm_nearest_fixes_scen99, std::size(kFamilySpawns_thief_charm_nearest_fixes_scen99),
       0, false, true, Exercises::Special_Thief_3,
       kFacts_thief_charm_nearest_fixes_scen99, std::size(kFacts_thief_charm_nearest_fixes_scen99),
-      kMut_thief_charm_nearest_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_charm_nearest_fixes_scen99, {}, 1 },
 
     { "thief_taunt_no_foe_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsSpecialSlot3, std::size(kInputsSpecialSlot3), 40,
@@ -16931,7 +16825,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_taunt_no_foe_scen99, std::size(kFamilySpawns_thief_taunt_no_foe_scen99),
       0, false, true, Exercises::Special_Thief_3,
       kFacts_thief_taunt_no_foe_fixes_scen99, std::size(kFacts_thief_taunt_no_foe_fixes_scen99),
-      kMut_thief_taunt_no_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_taunt_no_foe_fixes_scen99, {}, 1 },
 
     { "thief_bot_charm_or_taunt_scen99", "scen/scen1.fss", 0x0000001Bu,
       kInputsEmpty, std::size(kInputsEmpty), 20,
@@ -16947,7 +16841,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_bot_charm_or_taunt_scen99, std::size(kFamilySpawns_thief_bot_charm_or_taunt_scen99),
       0, false, true, Exercises::None,
       kFacts_thief_bot_charm_or_taunt_fixes_scen99, std::size(kFacts_thief_bot_charm_or_taunt_fixes_scen99),
-      kMut_thief_bot_charm_or_taunt_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_bot_charm_or_taunt_fixes_scen99, {}, 1 },
 
     { "thief_bot_charm_hero_scen99", "scen/scen1.fss", 0x00000009u,
       kInputsEmpty, std::size(kInputsEmpty), 90,
@@ -16963,7 +16857,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_bot_charm_hero_scen99, std::size(kFamilySpawns_thief_bot_charm_hero_scen99),
       0, false, true, Exercises::None,
       kFacts_thief_bot_charm_hero_fixes_scen99, std::size(kFacts_thief_bot_charm_hero_fixes_scen99),
-      kMut_thief_bot_charm_hero_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_bot_charm_hero_fixes_scen99, {}, 1 },
 
     { "ghost_scare_no_foe_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsSpecialSlot1, std::size(kInputsSpecialSlot1), 22,
@@ -16979,7 +16873,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_ghost_scare_no_foe_scen99, std::size(kFamilySpawns_ghost_scare_no_foe_scen99),
       0, false, true, Exercises::Special_Ghost_1,
       kFacts_ghost_scare_no_foe_fixes_scen99, std::size(kFacts_ghost_scare_no_foe_fixes_scen99),
-      kMut_ghost_scare_no_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_ghost_scare_no_foe_fixes_scen99, {}, 1 },
 
     { "orc_howl_no_foe_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsSpecialSlot1, std::size(kInputsSpecialSlot1), 40,
@@ -16995,7 +16889,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_howl_no_foe_scen99, std::size(kFamilySpawns_orc_howl_no_foe_scen99),
       0, false, true, Exercises::Special_Orc_1,
       kFacts_orc_howl_no_foe_fixes_scen99, std::size(kFacts_orc_howl_no_foe_fixes_scen99),
-      kMut_orc_howl_no_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_howl_no_foe_fixes_scen99, {}, 1 },
 
     { "archmage_summon_no_room_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_archmage_summon_no_room, std::size(kInputs_archmage_summon_no_room), 60,
@@ -17011,7 +16905,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archmage_summon_no_room_fixes_scen99, std::size(kFamilySpawns_archmage_summon_no_room_fixes_scen99),
       0, false, true, Exercises::Special_Archmage_3 | Exercises::Special_Archmage_2,
       kFacts_archmage_summon_no_room_fixes_scen99, std::size(kFacts_archmage_summon_no_room_fixes_scen99),
-      kMut_archmage_summon_no_room_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archmage_summon_no_room_fixes_scen99, {}, 1 },
 
     { "archmage_mind_control_berserk_scen99", "scen/scen1.fss", 0x000000C6u,
       kInputsSpecialSlot4, std::size(kInputsSpecialSlot4), 40,
@@ -17027,7 +16921,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archmage_mind_control_berserk_scen99, std::size(kFamilySpawns_archmage_mind_control_berserk_scen99),
       0, false, true, Exercises::Special_Archmage_4,
       kFacts_archmage_mind_control_berserk_fixes_scen99, std::size(kFacts_archmage_mind_control_berserk_fixes_scen99),
-      kMut_archmage_mind_control_berserk_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archmage_mind_control_berserk_fixes_scen99, {}, 1 },
 
     { "archmage_bot_summon_no_foe_scen99", "scen/scen1.fss", 0x0000002Du,
       kInputsEmpty, std::size(kInputsEmpty), 150,
@@ -17043,7 +16937,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archmage_bot_summon_no_foe_fixes_scen99, std::size(kFamilySpawns_archmage_bot_summon_no_foe_fixes_scen99),
       0, false, true, Exercises::None,
       kFacts_archmage_bot_summon_no_foe_fixes_scen99, std::size(kFacts_archmage_bot_summon_no_foe_fixes_scen99),
-      kMut_archmage_bot_summon_no_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archmage_bot_summon_no_foe_fixes_scen99, {}, 1 },
 
     { "archmage_bot_mind_control_hero_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17059,7 +16953,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archmage_bot_mind_control_hero_scen99, std::size(kFamilySpawns_archmage_bot_mind_control_hero_scen99),
       0, false, true, Exercises::None,
       kFacts_archmage_bot_mind_control_hero_fixes_scen99, std::size(kFacts_archmage_bot_mind_control_hero_fixes_scen99),
-      kMut_archmage_bot_mind_control_hero_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archmage_bot_mind_control_hero_fixes_scen99, {}, 1 },
 
     { "archmage_hit_stale_shift_scen99", "scen/scen1.fss", 0x0000000Cu,
       kInputs_archmage_hit_stale_shift, std::size(kInputs_archmage_hit_stale_shift), 60,
@@ -17075,7 +16969,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archmage_hit_stale_shift_scen99, std::size(kFamilySpawns_archmage_hit_stale_shift_scen99),
       0, false, true, Exercises::None,
       kFacts_archmage_hit_stale_shift_fixes_scen99, std::size(kFacts_archmage_hit_stale_shift_fixes_scen99),
-      kMut_archmage_hit_stale_shift_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archmage_hit_stale_shift_fixes_scen99, {}, 1 },
 
     { "archmage_bot_struck_scen99", "scen/scen1.fss", 0x0000001Cu,
       kInputsEmpty, std::size(kInputsEmpty), 9,
@@ -17091,7 +16985,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archmage_bot_struck_scen99, std::size(kFamilySpawns_archmage_bot_struck_scen99),
       0, false, true, Exercises::None,
       kFacts_archmage_bot_struck_fixes_scen99, std::size(kFacts_archmage_bot_struck_fixes_scen99),
-      kMut_archmage_bot_struck_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archmage_bot_struck_fixes_scen99, {}, 1 },
 
     { "soldier_bot_charge_unaimed_scen99", "scen/scen1.fss", 0x0000000Au,
       kInputsEmpty, std::size(kInputsEmpty), 5,
@@ -17107,7 +17001,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_bot_charge_unaimed_scen99, std::size(kFamilySpawns_soldier_bot_charge_unaimed_scen99),
       0, false, true, Exercises::None,
       kFacts_soldier_bot_charge_unaimed_fixes_scen99, std::size(kFacts_soldier_bot_charge_unaimed_fixes_scen99),
-      kMut_soldier_bot_charge_unaimed_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_bot_charge_unaimed_fixes_scen99, {}, 1 },
 
     { "soldier_bot_boomerang_far_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17123,7 +17017,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_bot_boomerang_far_scen99, std::size(kFamilySpawns_soldier_bot_boomerang_far_scen99),
       0, false, true, Exercises::None,
       kFacts_soldier_bot_boomerang_far_fixes_scen99, std::size(kFacts_soldier_bot_boomerang_far_fixes_scen99),
-      kMut_soldier_bot_boomerang_far_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_bot_boomerang_far_fixes_scen99, {}, 1 },
 
     { "soldier_bot_whirlwind_one_foe_scen99", "scen/scen1.fss", 0x00000005u,
       kInputsEmpty, std::size(kInputsEmpty), 30,
@@ -17139,7 +17033,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_bot_whirlwind_one_foe_scen99, std::size(kFamilySpawns_soldier_bot_whirlwind_one_foe_scen99),
       0, false, true, Exercises::None,
       kFacts_soldier_bot_whirlwind_one_foe_fixes_scen99, std::size(kFacts_soldier_bot_whirlwind_one_foe_fixes_scen99),
-      kMut_soldier_bot_whirlwind_one_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_bot_whirlwind_one_foe_fixes_scen99, {}, 1 },
 
     { "soldier_bot_disarm_front_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 5,
@@ -17155,7 +17049,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_bot_disarm_front_scen99, std::size(kFamilySpawns_soldier_bot_disarm_front_scen99),
       0, false, true, Exercises::None,
       kFacts_soldier_bot_disarm_front_fixes_scen99, std::size(kFacts_soldier_bot_disarm_front_fixes_scen99),
-      kMut_soldier_bot_disarm_front_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_bot_disarm_front_fixes_scen99, {}, 1 },
 
     { "elf_bot_rocks_far_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 4,
@@ -17171,7 +17065,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elf_bot_rocks_far_scen99, std::size(kFamilySpawns_elf_bot_rocks_far_scen99),
       0, false, true, Exercises::None,
       kFacts_elf_bot_rocks_far_fixes_scen99, std::size(kFacts_elf_bot_rocks_far_fixes_scen99),
-      kMut_elf_bot_rocks_far_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elf_bot_rocks_far_fixes_scen99, {}, 1 },
 
     { "archer_bot_ring_one_foe_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 20,
@@ -17187,7 +17081,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_bot_ring_one_foe_scen99, std::size(kFamilySpawns_archer_bot_ring_one_foe_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_bot_ring_one_foe_fixes_scen99, std::size(kFacts_archer_bot_ring_one_foe_fixes_scen99),
-      kMut_archer_bot_ring_one_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_bot_ring_one_foe_fixes_scen99, {}, 1 },
 
     { "archer_bot_bolt_at_blows_scen99", "scen/scen1.fss", 0x00000005u,
       kInputsEmpty, std::size(kInputsEmpty), 30,
@@ -17203,7 +17097,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_bot_bolt_at_blows_scen99, std::size(kFamilySpawns_archer_bot_bolt_at_blows_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_bot_bolt_at_blows_fixes_scen99, std::size(kFacts_archer_bot_bolt_at_blows_fixes_scen99),
-      kMut_archer_bot_bolt_at_blows_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_bot_bolt_at_blows_fixes_scen99, {}, 1 },
 
     { "mage_bot_marker_home_scen99", "scen/scen1.fss", 0x0000001Du,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17219,7 +17113,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_marker_home_scen99, std::size(kFamilySpawns_mage_bot_marker_home_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_marker_home_fixes_scen99, std::size(kFacts_mage_bot_marker_home_fixes_scen99),
-      kMut_mage_bot_marker_home_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_marker_home_fixes_scen99, {}, 1 },
 
     { "mage_bot_warp_two_at_blows_scen99", "scen/scen1.fss", 0x00000011u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17235,7 +17129,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_warp_two_at_blows_scen99, std::size(kFamilySpawns_mage_bot_warp_two_at_blows_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_warp_two_at_blows_fixes_scen99, std::size(kFacts_mage_bot_warp_two_at_blows_fixes_scen99),
-      kMut_mage_bot_warp_two_at_blows_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_warp_two_at_blows_fixes_scen99, {}, 1 },
 
     { "archmage_bot_image_one_foe_scen99", "scen/scen1.fss", 0x00000005u,
       kInputsEmpty, std::size(kInputsEmpty), 40,
@@ -17251,7 +17145,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archmage_bot_image_one_foe_scen99, std::size(kFamilySpawns_archmage_bot_image_one_foe_scen99),
       0, false, true, Exercises::None,
       kFacts_archmage_bot_image_one_foe_fixes_scen99, std::size(kFacts_archmage_bot_image_one_foe_fixes_scen99),
-      kMut_archmage_bot_image_one_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archmage_bot_image_one_foe_fixes_scen99, {}, 1 },
 
     { "cleric_bot_mace_alone_scen99", "scen/scen1.fss", 0x00000009u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17267,7 +17161,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_cleric_bot_mace_alone_scen99, std::size(kFamilySpawns_cleric_bot_mace_alone_scen99),
       0, false, true, Exercises::None,
       kFacts_cleric_bot_mace_alone_fixes_scen99, std::size(kFacts_cleric_bot_mace_alone_fixes_scen99),
-      kMut_cleric_bot_mace_alone_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_cleric_bot_mace_alone_fixes_scen99, {}, 1 },
 
     { "cleric_bot_resurrect_foe_stain_scen99", "scen/scen1.fss", 0x0000014Au,
       kInputsEmpty, std::size(kInputsEmpty), 250,
@@ -17283,7 +17177,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_cleric_bot_resurrect_foe_stain_scen99, std::size(kFamilySpawns_cleric_bot_resurrect_foe_stain_scen99),
       0, false, true, Exercises::None,
       kFacts_cleric_bot_resurrect_foe_stain_fixes_scen99, std::size(kFacts_cleric_bot_resurrect_foe_stain_fixes_scen99),
-      kMut_cleric_bot_resurrect_foe_stain_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_cleric_bot_resurrect_foe_stain_fixes_scen99, {}, 1 },
 
     { "thief_bot_bomb_far_scen99", "scen/scen1.fss", 0x00000009u,
       kInputsEmpty, std::size(kInputsEmpty), 12,
@@ -17299,7 +17193,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_bot_bomb_far_scen99, std::size(kFamilySpawns_thief_bot_bomb_far_scen99),
       0, false, true, Exercises::None,
       kFacts_thief_bot_bomb_far_fixes_scen99, std::size(kFacts_thief_bot_bomb_far_fixes_scen99),
-      kMut_thief_bot_bomb_far_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_bot_bomb_far_fixes_scen99, {}, 1 },
 
     { "thief_bot_bomb_ally_scen99", "scen/scen1.fss", 0x00000023u,
       kInputsEmpty, std::size(kInputsEmpty), 60,
@@ -17315,7 +17209,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_bot_bomb_ally_scen99, std::size(kFamilySpawns_thief_bot_bomb_ally_scen99),
       0, false, true, Exercises::None,
       kFacts_thief_bot_bomb_ally_fixes_scen99, std::size(kFacts_thief_bot_bomb_ally_fixes_scen99),
-      kMut_thief_bot_bomb_ally_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_bot_bomb_ally_fixes_scen99, {}, 1 },
 
     { "thief_bot_cloud_alone_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17331,7 +17225,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_bot_cloud_alone_scen99, std::size(kFamilySpawns_thief_bot_cloud_alone_scen99),
       0, false, true, Exercises::None,
       kFacts_thief_bot_cloud_alone_fixes_scen99, std::size(kFacts_thief_bot_cloud_alone_fixes_scen99),
-      kMut_thief_bot_cloud_alone_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_bot_cloud_alone_fixes_scen99, {}, 1 },
 
     { "druid_bot_tree_behind_scen99", "scen/scen1.fss", 0x00000005u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17347,7 +17241,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_druid_bot_tree_behind_scen99, std::size(kFamilySpawns_druid_bot_tree_behind_scen99),
       0, false, true, Exercises::None,
       kFacts_druid_bot_tree_behind_fixes_scen99, std::size(kFacts_druid_bot_tree_behind_fixes_scen99),
-      kMut_druid_bot_tree_behind_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_druid_bot_tree_behind_fixes_scen99, {}, 1 },
 
     { "druid_bot_faerie_alone_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 40,
@@ -17363,7 +17257,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_druid_bot_faerie_alone_scen99, std::size(kFamilySpawns_druid_bot_faerie_alone_scen99),
       0, false, true, Exercises::None,
       kFacts_druid_bot_faerie_alone_fixes_scen99, std::size(kFacts_druid_bot_faerie_alone_fixes_scen99),
-      kMut_druid_bot_faerie_alone_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_druid_bot_faerie_alone_fixes_scen99, {}, 1 },
 
     { "druid_bot_protection_idle_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 40,
@@ -17379,7 +17273,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_druid_bot_protection_idle_scen99, std::size(kFamilySpawns_druid_bot_protection_idle_scen99),
       0, false, true, Exercises::None,
       kFacts_druid_bot_protection_idle_fixes_scen99, std::size(kFacts_druid_bot_protection_idle_fixes_scen99),
-      kMut_druid_bot_protection_idle_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_druid_bot_protection_idle_fixes_scen99, {}, 1 },
 
     { "barbarian_bot_boulder_far_scen99", "scen/scen1.fss", 0x00000005u,
       kInputsEmpty, std::size(kInputsEmpty), 6,
@@ -17395,7 +17289,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_barbarian_bot_boulder_far_scen99, std::size(kFamilySpawns_barbarian_bot_boulder_far_scen99),
       0, false, true, Exercises::None,
       kFacts_barbarian_bot_boulder_far_fixes_scen99, std::size(kFacts_barbarian_bot_boulder_far_fixes_scen99),
-      kMut_barbarian_bot_boulder_far_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_barbarian_bot_boulder_far_fixes_scen99, {}, 1 },
 
     { "barbarian_bot_explode_lone_scen99", "scen/scen1.fss", 0x00000011u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17411,7 +17305,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_barbarian_bot_explode_lone_scen99, std::size(kFamilySpawns_barbarian_bot_explode_lone_scen99),
       0, false, true, Exercises::None,
       kFacts_barbarian_bot_explode_lone_fixes_scen99, std::size(kFacts_barbarian_bot_explode_lone_fixes_scen99),
-      kMut_barbarian_bot_explode_lone_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_barbarian_bot_explode_lone_fixes_scen99, {}, 1 },
 
     { "elemental_bot_starburst_one_foe_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 4,
@@ -17427,7 +17321,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elemental_bot_starburst_one_foe_scen99, std::size(kFamilySpawns_elemental_bot_starburst_one_foe_scen99),
       0, false, true, Exercises::None,
       kFacts_elemental_bot_starburst_one_foe_fixes_scen99, std::size(kFacts_elemental_bot_starburst_one_foe_fixes_scen99),
-      kMut_elemental_bot_starburst_one_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elemental_bot_starburst_one_foe_fixes_scen99, {}, 1 },
 
     { "cleric_raise_blocked_corpse_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_cleric_raise_late_slot2, std::size(kInputs_cleric_raise_late_slot2), 130,
@@ -17443,7 +17337,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_cleric_raise_blocked_corpse_scen99, std::size(kFamilySpawns_cleric_raise_blocked_corpse_scen99),
       0, false, true, Exercises::Special_Cleric_2,
       kFacts_cleric_raise_blocked_corpse_fixes_scen99, std::size(kFacts_cleric_raise_blocked_corpse_fixes_scen99),
-      kMut_cleric_raise_blocked_corpse_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_cleric_raise_blocked_corpse_fixes_scen99, {}, 1 },
 
     { "soldier_charge_front_foe_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_soldier_charge_front_foe, std::size(kInputs_soldier_charge_front_foe), 40,
@@ -17459,7 +17353,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_charge_front_foe_scen99, std::size(kFamilySpawns_soldier_charge_front_foe_scen99),
       0, false, true, Exercises::Special_Soldier_1,
       kFacts_soldier_charge_front_foe_fixes_scen99, std::size(kFacts_soldier_charge_front_foe_fixes_scen99),
-      kMut_soldier_charge_front_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_charge_front_foe_fixes_scen99, {}, 1 },
 
     { "soldier_bot_charge_door_scen99", "scen/scen1.fss", 0x00000007u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
@@ -17475,7 +17369,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_bot_charge_door_fixes_scen99, std::size(kFamilySpawns_soldier_bot_charge_door_fixes_scen99),
       0, false, true, Exercises::None,
       kFacts_soldier_bot_charge_door_fixes_scen99, std::size(kFacts_soldier_bot_charge_door_fixes_scen99),
-      kMut_soldier_bot_charge_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_bot_charge_door_fixes_scen99, {}, 1 },
 
     { "elf_bot_rocks_blocked_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
@@ -17491,7 +17385,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elf_bot_rocks_blocked_scen99, std::size(kFamilySpawns_elf_bot_rocks_blocked_scen99),
       0, false, true, Exercises::None,
       kFacts_elf_bot_rocks_blocked_fixes_scen99, std::size(kFacts_elf_bot_rocks_blocked_fixes_scen99),
-      kMut_elf_bot_rocks_blocked_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elf_bot_rocks_blocked_fixes_scen99, {}, 1 },
 
     { "elf_bot_rocks_tree_pad_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
@@ -17506,7 +17400,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elf_bot_rocks_tree_pad_scen99, std::size(kFamilySpawns_elf_bot_rocks_tree_pad_scen99),
       0, false, true, Exercises::None,
       kFacts_elf_bot_rocks_tree_pad_fixes_scen99, std::size(kFacts_elf_bot_rocks_tree_pad_fixes_scen99),
-      kMut_elf_bot_rocks_tree_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elf_bot_rocks_tree_pad_fixes_scen99, {}, 1 },
     { "soldier_bot_refused_roll_acts_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 12,
       CompareMode::SemanticParity, false,
@@ -17521,7 +17415,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_bot_refused_roll_acts_scen99, std::size(kFamilySpawns_soldier_bot_refused_roll_acts_scen99),
       0, false, true, Exercises::None,
       kFacts_soldier_bot_refused_roll_acts_fixes_scen99, std::size(kFacts_soldier_bot_refused_roll_acts_fixes_scen99),
-      kMut_soldier_bot_refused_roll_acts_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_bot_refused_roll_acts_fixes_scen99, {}, 1 },
     { "orc_stale_shove_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 90,
       CompareMode::SemanticParity, false,
@@ -17535,7 +17429,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_stale_shove_scen99, std::size(kFamilySpawns_orc_stale_shove_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_stale_shove_fixes_scen99, std::size(kFacts_orc_stale_shove_fixes_scen99),
-      kMut_orc_stale_shove_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_stale_shove_fixes_scen99, {}, 1 },
     { "orc_right_walk_potion_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 150,
       CompareMode::SemanticParity, false,
@@ -17549,7 +17443,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_right_walk_potion_scen99, std::size(kFamilySpawns_orc_right_walk_potion_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_right_walk_potion_fixes_scen99, std::size(kFacts_orc_right_walk_potion_fixes_scen99),
-      kMut_orc_right_walk_potion_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_right_walk_potion_fixes_scen99, {}, 1 },
     { "player_slide_potion_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_player_slide_potion, std::size(kInputs_player_slide_potion), 10,
       CompareMode::SemanticParity, false,
@@ -17563,7 +17457,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_player_slide_potion_scen99, std::size(kFamilySpawns_player_slide_potion_scen99),
       0, false, true, Exercises::None,
       kFacts_player_slide_potion_fixes_scen99, std::size(kFacts_player_slide_potion_fixes_scen99),
-      kMut_player_slide_potion_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_player_slide_potion_fixes_scen99, {}, 1 },
     { "soldier_charge_ally_scen99", "scen/scen1.fss", 0x00000018u,
       kInputs_soldier_charge_ally, std::size(kInputs_soldier_charge_ally), 30,
       CompareMode::SemanticParity, false,
@@ -17577,7 +17471,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_charge_ally_fixes_scen99, std::size(kFamilySpawns_soldier_charge_ally_fixes_scen99),
       255, false, true, Exercises::None,
       kFacts_soldier_charge_ally_fixes_scen99, std::size(kFacts_soldier_charge_ally_fixes_scen99),
-      kMut_soldier_charge_ally_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_charge_ally_fixes_scen99, {}, 1 },
     { "druid_bot_faerie_pad_body_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -17591,7 +17485,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_druid_bot_faerie_pad_body_scen99, std::size(kFamilySpawns_druid_bot_faerie_pad_body_scen99),
       0, false, true, Exercises::None,
       kFacts_druid_bot_faerie_pad_body_fixes_scen99, std::size(kFacts_druid_bot_faerie_pad_body_fixes_scen99),
-      kMut_druid_bot_faerie_pad_body_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_druid_bot_faerie_pad_body_fixes_scen99, {}, 1 },
     { "druid_bot_faerie_room_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -17605,7 +17499,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_druid_bot_faerie_room_scen99, std::size(kFamilySpawns_druid_bot_faerie_room_scen99),
       0, false, true, Exercises::None,
       kFacts_druid_bot_faerie_room_fixes_scen99, std::size(kFacts_druid_bot_faerie_room_fixes_scen99),
-      kMut_druid_bot_faerie_room_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_druid_bot_faerie_room_fixes_scen99, {}, 1 },
     { "archer_bot_barrage_pad_body_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -17619,7 +17513,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_bot_barrage_pad_body_scen99, std::size(kFamilySpawns_archer_bot_barrage_pad_body_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_bot_barrage_pad_body_fixes_scen99, std::size(kFacts_archer_bot_barrage_pad_body_fixes_scen99),
-      kMut_archer_bot_barrage_pad_body_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_bot_barrage_pad_body_fixes_scen99, {}, 1 },
     { "barbarian_bot_boulder_pad_body_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -17633,7 +17527,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_barbarian_bot_boulder_pad_body_scen99, std::size(kFamilySpawns_barbarian_bot_boulder_pad_body_scen99),
       0, false, true, Exercises::None,
       kFacts_barbarian_bot_boulder_pad_body_fixes_scen99, std::size(kFacts_barbarian_bot_boulder_pad_body_fixes_scen99),
-      kMut_barbarian_bot_boulder_pad_body_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_barbarian_bot_boulder_pad_body_fixes_scen99, {}, 1 },
     { "mage_bot_wave_pad_body_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -17647,7 +17541,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_wave_pad_body_scen99, std::size(kFamilySpawns_mage_bot_wave_pad_body_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_wave_pad_body_fixes_scen99, std::size(kFacts_mage_bot_wave_pad_body_fixes_scen99),
-      kMut_mage_bot_wave_pad_body_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_wave_pad_body_fixes_scen99, {}, 1 },
     { "druid_bot_tree_pad_body_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -17661,7 +17555,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_druid_bot_tree_pad_body_scen99, std::size(kFamilySpawns_druid_bot_tree_pad_body_scen99),
       0, false, true, Exercises::None,
       kFacts_druid_bot_tree_pad_body_fixes_scen99, std::size(kFacts_druid_bot_tree_pad_body_fixes_scen99),
-      kMut_druid_bot_tree_pad_body_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_druid_bot_tree_pad_body_fixes_scen99, {}, 1 },
     { "elemental_struck_short_pool_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 60,
       CompareMode::SemanticParity, false,
@@ -17675,7 +17569,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elemental_struck_short_pool_scen99, std::size(kFamilySpawns_elemental_struck_short_pool_scen99),
       0, false, true, Exercises::None,
       kFacts_elemental_struck_short_pool_fixes_scen99, std::size(kFacts_elemental_struck_short_pool_fixes_scen99),
-      kMut_elemental_struck_short_pool_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elemental_struck_short_pool_fixes_scen99, {}, 1 },
     { "elf_rocks_edge_pad_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_elf_rocks_edge_pad, std::size(kInputs_elf_rocks_edge_pad), 40,
       CompareMode::SemanticParity, false,
@@ -17689,7 +17583,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elf_rocks_edge_pad_fixes_scen99, std::size(kFamilySpawns_elf_rocks_edge_pad_fixes_scen99),
       0, false, true, Exercises::None,
       kFacts_elf_rocks_edge_pad_fixes_scen99, std::size(kFacts_elf_rocks_edge_pad_fixes_scen99),
-      kMut_elf_rocks_edge_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elf_rocks_edge_pad_fixes_scen99, {}, 1 },
     { "thief_charm_tent_troop_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_thief_charm_tent_troop, std::size(kInputs_thief_charm_tent_troop), 440,
       CompareMode::SemanticParity, false,
@@ -17703,7 +17597,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_charm_tent_troop_fixes_scen99, std::size(kFamilySpawns_thief_charm_tent_troop_fixes_scen99),
       0, false, true, Exercises::None,
       kFacts_thief_charm_tent_troop_fixes_scen99, std::size(kFacts_thief_charm_tent_troop_fixes_scen99),
-      kMut_thief_charm_tent_troop_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_charm_tent_troop_fixes_scen99, {}, 1 },
     { "elf_forest_haste_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_elf_forest_haste, std::size(kInputs_elf_forest_haste), 20,
       CompareMode::SemanticParity, false,
@@ -17717,7 +17611,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_elf_forest_haste_scen99, std::size(kFamilySpawns_elf_forest_haste_scen99),
       0, false, true, Exercises::None,
       kFacts_elf_forest_haste_fixes_scen99, std::size(kFacts_elf_forest_haste_fixes_scen99),
-      kMut_elf_forest_haste_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_elf_forest_haste_fixes_scen99, {}, 1 },
     { "archer_bolt_edge_pad_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_archer_bolt_edge_pad, std::size(kInputs_archer_bolt_edge_pad), 60,
       CompareMode::SemanticParity, false,
@@ -17731,7 +17625,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_bolt_edge_pad_fixes_scen99, std::size(kFamilySpawns_archer_bolt_edge_pad_fixes_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_bolt_edge_pad_fixes_scen99, std::size(kFacts_archer_bolt_edge_pad_fixes_scen99),
-      kMut_archer_bolt_edge_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_bolt_edge_pad_fixes_scen99, {}, 1 },
     { "archer_barrage_edge_pad_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_archer_barrage_edge_pad, std::size(kInputs_archer_barrage_edge_pad), 60,
       CompareMode::SemanticParity, false,
@@ -17745,7 +17639,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_barrage_edge_pad_scen99, std::size(kFamilySpawns_archer_barrage_edge_pad_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_barrage_edge_pad_fixes_scen99, std::size(kFacts_archer_barrage_edge_pad_fixes_scen99),
-      kMut_archer_barrage_edge_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_barrage_edge_pad_fixes_scen99, {}, 1 },
     { "archer_barrage_pad_body_scen99", "scen/scen1.fss", 0x00000002u,
       kInputs_archer_barrage_pad_body, std::size(kInputs_archer_barrage_pad_body), 14,
       CompareMode::SemanticParity, false,
@@ -17759,7 +17653,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_barrage_pad_body_scen99, std::size(kFamilySpawns_archer_barrage_pad_body_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_barrage_pad_body_fixes_scen99, std::size(kFacts_archer_barrage_pad_body_fixes_scen99),
-      kMut_archer_barrage_pad_body_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_barrage_pad_body_fixes_scen99, {}, 1 },
     { "barbarian_boulder_edge_pad_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_barbarian_boulder_edge_pad, std::size(kInputs_barbarian_boulder_edge_pad), 50,
       CompareMode::SemanticParity, false,
@@ -17773,7 +17667,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_barbarian_boulder_edge_pad_scen99, std::size(kFamilySpawns_barbarian_boulder_edge_pad_scen99),
       0, false, true, Exercises::None,
       kFacts_barbarian_boulder_edge_pad_fixes_scen99, std::size(kFacts_barbarian_boulder_edge_pad_fixes_scen99),
-      kMut_barbarian_boulder_edge_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_barbarian_boulder_edge_pad_fixes_scen99, {}, 1 },
     { "mage_wave_edge_pad_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_mage_wave_edge_pad, std::size(kInputs_mage_wave_edge_pad), 60,
       CompareMode::SemanticParity, false,
@@ -17787,7 +17681,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_wave_edge_pad_scen99, std::size(kFamilySpawns_mage_wave_edge_pad_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_wave_edge_pad_fixes_scen99, std::size(kFacts_mage_wave_edge_pad_fixes_scen99),
-      kMut_mage_wave_edge_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_wave_edge_pad_fixes_scen99, {}, 1 },
     { "orc_bot_faces_foe_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 11,
       CompareMode::SemanticParity, false,
@@ -17801,7 +17695,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_faces_foe_scen99, std::size(kFamilySpawns_orc_bot_faces_foe_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_faces_foe_fixes_scen99, std::size(kFacts_orc_bot_faces_foe_fixes_scen99),
-      kMut_orc_bot_faces_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_faces_foe_fixes_scen99, {}, 1 },
     { "thief_bomb_colour_score_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsSpecialSlot1, std::size(kInputsSpecialSlot1), 100,
       CompareMode::SemanticParity, false,
@@ -17815,7 +17709,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_bomb_colour_score_scen99, std::size(kFamilySpawns_thief_bomb_colour_score_scen99),
       1, false, true, Exercises::None,
       kFacts_thief_bomb_colour_score_fixes_scen99, std::size(kFacts_thief_bomb_colour_score_fixes_scen99),
-      kMut_thief_bomb_colour_score_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_bomb_colour_score_fixes_scen99, {}, 1 },
     { "mage_bot_far_foe_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 11,
       CompareMode::SemanticParity, false,
@@ -17829,7 +17723,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_far_foe_scen99, std::size(kFamilySpawns_mage_bot_far_foe_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_far_foe_fixes_scen99, std::size(kFacts_mage_bot_far_foe_fixes_scen99),
-      kMut_mage_bot_far_foe_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_far_foe_fixes_scen99, {}, 1 },
     { "archer_charmed_arrow_in_flight_scen99", "scen/scen1.fss", 0x00000042u,
       kInputs_archer_charmed_arrow_in_flight, std::size(kInputs_archer_charmed_arrow_in_flight), 40,
       CompareMode::SemanticParity, false,
@@ -17843,7 +17737,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_charmed_arrow_in_flight_scen99, std::size(kFamilySpawns_archer_charmed_arrow_in_flight_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_charmed_arrow_in_flight_fixes_scen99, std::size(kFacts_archer_charmed_arrow_in_flight_fixes_scen99),
-      kMut_archer_charmed_arrow_in_flight_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_charmed_arrow_in_flight_fixes_scen99, {}, 1 },
     { "thief_bomb_charmed_thrower_scen99", "scen/scen1.fss", 0x0000000Cu,
       kInputs_thief_bomb_charmed_thrower, std::size(kInputs_thief_bomb_charmed_thrower), 80,
       CompareMode::SemanticParity, false,
@@ -17857,7 +17751,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_bomb_charmed_thrower_scen99, std::size(kFamilySpawns_thief_bomb_charmed_thrower_scen99),
       0, false, true, Exercises::None,
       kFacts_thief_bomb_charmed_thrower_fixes_scen99, std::size(kFacts_thief_bomb_charmed_thrower_fixes_scen99),
-      kMut_thief_bomb_charmed_thrower_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_bomb_charmed_thrower_fixes_scen99, {}, 1 },
     { "thief_bomb_dead_thrower_scen99", "scen/scen1.fss", 0x0000000Cu,
       kInputs_thief_bomb_dead_thrower, std::size(kInputs_thief_bomb_dead_thrower), 60,
       CompareMode::SemanticParity, false,
@@ -17871,7 +17765,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_thief_bomb_dead_thrower_scen99, std::size(kFamilySpawns_thief_bomb_dead_thrower_scen99),
       0, false, true, Exercises::None,
       kFacts_thief_bomb_dead_thrower_fixes_scen99, std::size(kFacts_thief_bomb_dead_thrower_fixes_scen99),
-      kMut_thief_bomb_dead_thrower_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_thief_bomb_dead_thrower_fixes_scen99, {}, 1 },
     { "tower_foe_between_spots_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 9,
       CompareMode::SemanticParity, false,
@@ -17885,7 +17779,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_tower_foe_between_spots_scen99, std::size(kFamilySpawns_tower_foe_between_spots_scen99),
       0, false, true, Exercises::None,
       kFacts_tower_foe_between_spots_fixes_scen99, std::size(kFacts_tower_foe_between_spots_fixes_scen99),
-      kMut_tower_foe_between_spots_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_tower_foe_between_spots_fixes_scen99, {}, 1 },
     { "orc_attack_order_blows_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 38,
       CompareMode::SemanticParity, false,
@@ -17899,7 +17793,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_attack_order_blows_scen99, std::size(kFamilySpawns_orc_attack_order_blows_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_attack_order_blows_fixes_scen99, std::size(kFacts_orc_attack_order_blows_fixes_scen99),
-      kMut_orc_attack_order_blows_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_attack_order_blows_fixes_scen99, {}, 1 },
     { "orc_refused_shot_turn_scen99", "scen/scen1.fss", 0x00000042u,
       kInputsEmpty, std::size(kInputsEmpty), 9,
       CompareMode::SemanticParity, false,
@@ -17913,7 +17807,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_refused_shot_turn_scen99, std::size(kFamilySpawns_orc_refused_shot_turn_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_refused_shot_turn_fixes_scen99, std::size(kFacts_orc_refused_shot_turn_fixes_scen99),
-      kMut_orc_refused_shot_turn_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_refused_shot_turn_fixes_scen99, {}, 1 },
     { "tower_foe_behind_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 8,
       CompareMode::SemanticParity, false,
@@ -17927,7 +17821,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_tower_foe_behind_door_scen99, std::size(kFamilySpawns_tower_foe_behind_door_scen99),
       0, false, true, Exercises::None,
       kFacts_tower_foe_behind_door_fixes_scen99, std::size(kFacts_tower_foe_behind_door_fixes_scen99),
-      kMut_tower_foe_behind_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_tower_foe_behind_door_fixes_scen99, {}, 1 },
     { "orc_bot_bumps_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 10,
       CompareMode::SemanticParity, false,
@@ -17941,7 +17835,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_bumps_door_scen99, std::size(kFamilySpawns_orc_bot_bumps_door_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_bumps_door_fixes_scen99, std::size(kFacts_orc_bot_bumps_door_fixes_scen99),
-      kMut_orc_bot_bumps_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_bumps_door_fixes_scen99, {}, 1 },
     { "tower_blow_names_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_tower_blow_names_door, std::size(kInputs_tower_blow_names_door), 24,
       CompareMode::SemanticParity, false,
@@ -17955,7 +17849,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_tower_blow_names_door_scen99, std::size(kFamilySpawns_tower_blow_names_door_scen99),
       255, false, true, Exercises::None,
       kFacts_tower_blow_names_door_fixes_scen99, std::size(kFacts_tower_blow_names_door_fixes_scen99),
-      kMut_tower_blow_names_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_tower_blow_names_door_fixes_scen99, {}, 1 },
     { "cleric_shield_door_tree_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsShieldProjectileAbsorb, std::size(kInputsShieldProjectileAbsorb), 2,
       CompareMode::SemanticParity, false,
@@ -17969,7 +17863,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_cleric_shield_door_tree_scen99, std::size(kFamilySpawns_cleric_shield_door_tree_scen99),
       0, false, true, Exercises::None,
       kFacts_cleric_shield_door_tree_fixes_scen99, std::size(kFacts_cleric_shield_door_tree_fixes_scen99),
-      kMut_cleric_shield_door_tree_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_cleric_shield_door_tree_fixes_scen99, {}, 1 },
     { "soldier_boomerang_door_tree_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsBoomerangProjectileAbsorb, std::size(kInputsBoomerangProjectileAbsorb), 2,
       CompareMode::SemanticParity, false,
@@ -17983,7 +17877,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_boomerang_door_tree_scen99, std::size(kFamilySpawns_soldier_boomerang_door_tree_scen99),
       0, false, true, Exercises::None,
       kFacts_soldier_boomerang_door_tree_fixes_scen99, std::size(kFacts_soldier_boomerang_door_tree_fixes_scen99),
-      kMut_soldier_boomerang_door_tree_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_boomerang_door_tree_fixes_scen99, {}, 1 },
     { "druid_bot_grow_tree_tree_pad_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -17997,7 +17891,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_druid_bot_grow_tree_tree_pad_scen99, std::size(kFamilySpawns_druid_bot_grow_tree_tree_pad_scen99),
       0, false, true, Exercises::None,
       kFacts_druid_bot_grow_tree_tree_pad_fixes_scen99, std::size(kFacts_druid_bot_grow_tree_tree_pad_fixes_scen99),
-      kMut_druid_bot_grow_tree_tree_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_druid_bot_grow_tree_tree_pad_fixes_scen99, {}, 1 },
     { "barbarian_bot_boulder_tree_pad_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -18011,7 +17905,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_barbarian_bot_boulder_tree_pad_scen99, std::size(kFamilySpawns_barbarian_bot_boulder_tree_pad_scen99),
       0, false, true, Exercises::None,
       kFacts_barbarian_bot_boulder_tree_pad_fixes_scen99, std::size(kFacts_barbarian_bot_boulder_tree_pad_fixes_scen99),
-      kMut_barbarian_bot_boulder_tree_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_barbarian_bot_boulder_tree_pad_fixes_scen99, {}, 1 },
     { "mage_bot_wave_door_pad_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -18025,7 +17919,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_mage_bot_wave_door_pad_scen99, std::size(kFamilySpawns_mage_bot_wave_door_pad_scen99),
       0, false, true, Exercises::None,
       kFacts_mage_bot_wave_door_pad_fixes_scen99, std::size(kFacts_mage_bot_wave_door_pad_fixes_scen99),
-      kMut_mage_bot_wave_door_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_mage_bot_wave_door_pad_fixes_scen99, {}, 1 },
     { "archer_bot_bolt_door_pad_scen99", "scen/scen1.fss", 0x00000005u,
       kInputsEmpty, std::size(kInputsEmpty), 3,
       CompareMode::SemanticParity, false,
@@ -18039,7 +17933,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_bot_bolt_door_pad_scen99, std::size(kFamilySpawns_archer_bot_bolt_door_pad_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_bot_bolt_door_pad_fixes_scen99, std::size(kFacts_archer_bot_bolt_door_pad_fixes_scen99),
-      kMut_archer_bot_bolt_door_pad_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_bot_bolt_door_pad_fixes_scen99, {}, 1 },
     { "orc_bot_route_door_fence_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 90,
       CompareMode::SemanticParity, false,
@@ -18053,7 +17947,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_route_door_fence_scen99, std::size(kFamilySpawns_orc_bot_route_door_fence_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_route_door_fence_fixes_scen99, std::size(kFacts_orc_bot_route_door_fence_fixes_scen99),
-      kMut_orc_bot_route_door_fence_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_route_door_fence_fixes_scen99, {}, 1 },
     { "orc_bots_shove_at_door_fence_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 150,
       CompareMode::SemanticParity, false,
@@ -18067,7 +17961,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bots_shove_at_door_fence_scen99, std::size(kFamilySpawns_orc_bots_shove_at_door_fence_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bots_shove_at_door_fence_fixes_scen99, std::size(kFacts_orc_bots_shove_at_door_fence_fixes_scen99),
-      kMut_orc_bots_shove_at_door_fence_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bots_shove_at_door_fence_fixes_scen99, {}, 1 },
     { "orc_bot_foe_in_door_ring_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 80,
       CompareMode::SemanticParity, false,
@@ -18081,7 +17975,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_foe_in_door_ring_scen99, std::size(kFamilySpawns_orc_bot_foe_in_door_ring_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_foe_in_door_ring_fixes_scen99, std::size(kFacts_orc_bot_foe_in_door_ring_fixes_scen99),
-      kMut_orc_bot_foe_in_door_ring_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_foe_in_door_ring_fixes_scen99, {}, 1 },
     { "orc_bot_handed_foe_let_go_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_orc_bot_handed_foe_let_go, std::size(kInputs_orc_bot_handed_foe_let_go), 100,
       CompareMode::SemanticParity, false,
@@ -18095,7 +17989,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_handed_foe_let_go_scen99, std::size(kFamilySpawns_orc_bot_handed_foe_let_go_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_handed_foe_let_go_fixes_scen99, std::size(kFacts_orc_bot_handed_foe_let_go_fixes_scen99),
-      kMut_orc_bot_handed_foe_let_go_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_handed_foe_let_go_fixes_scen99, {}, 1 },
     { "orc_bot_near_ring_crowded_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 100,
       CompareMode::SemanticParity, false,
@@ -18109,7 +18003,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_near_ring_crowded_scen99, std::size(kFamilySpawns_orc_bot_near_ring_crowded_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_near_ring_crowded_fixes_scen99, std::size(kFacts_orc_bot_near_ring_crowded_fixes_scen99),
-      kMut_orc_bot_near_ring_crowded_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_near_ring_crowded_fixes_scen99, {}, 1 },
     { "archer_bot_shot_past_door_fence_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 60,
       CompareMode::SemanticParity, false,
@@ -18123,7 +18017,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_bot_shot_past_door_fence_scen99, std::size(kFamilySpawns_archer_bot_shot_past_door_fence_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_bot_shot_past_door_fence_fixes_scen99, std::size(kFacts_archer_bot_shot_past_door_fence_fixes_scen99),
-      kMut_archer_bot_shot_past_door_fence_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_bot_shot_past_door_fence_fixes_scen99, {}, 1 },
     { "soldier_bot_outside_ring_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 40,
       CompareMode::SemanticParity, false,
@@ -18137,7 +18031,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_soldier_bot_outside_ring_scen99, std::size(kFamilySpawns_soldier_bot_outside_ring_scen99),
       0, false, true, Exercises::None,
       kFacts_soldier_bot_outside_ring_fixes_scen99, std::size(kFacts_soldier_bot_outside_ring_fixes_scen99),
-      kMut_soldier_bot_outside_ring_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_soldier_bot_outside_ring_fixes_scen99, {}, 1 },
     { "archer_bot_ring_no_cast_scen99", "scen/scen1.fss", 0x00000002u,
       kInputsEmpty, std::size(kInputsEmpty), 16,
       CompareMode::SemanticParity, false,
@@ -18151,7 +18045,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_bot_ring_no_cast_scen99, std::size(kFamilySpawns_archer_bot_ring_no_cast_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_bot_ring_no_cast_fixes_scen99, std::size(kFacts_archer_bot_ring_no_cast_fixes_scen99),
-      kMut_archer_bot_ring_no_cast_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_bot_ring_no_cast_fixes_scen99, {}, 1 },
     { "orc_bot_keyed_at_wall_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 120,
       CompareMode::SemanticParity, false,
@@ -18165,7 +18059,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_keyed_at_wall_scen99, std::size(kFamilySpawns_orc_bot_keyed_at_wall_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_keyed_at_wall_fixes_scen99, std::size(kFacts_orc_bot_keyed_at_wall_fixes_scen99),
-      kMut_orc_bot_keyed_at_wall_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_keyed_at_wall_fixes_scen99, {}, 1 },
     { "orc_bot_breaks_ring_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 40,
       CompareMode::SemanticParity, false,
@@ -18179,7 +18073,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_breaks_ring_door_scen99, std::size(kFamilySpawns_orc_bot_breaks_ring_door_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_breaks_ring_door_fixes_scen99, std::size(kFacts_orc_bot_breaks_ring_door_fixes_scen99),
-      kMut_orc_bot_breaks_ring_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_breaks_ring_door_fixes_scen99, {}, 1 },
     { "orc_bot_lets_door_go_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_orc_bot_lets_door_go, std::size(kInputs_orc_bot_lets_door_go), 120,
       CompareMode::SemanticParity, false,
@@ -18193,7 +18087,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_lets_door_go_scen99, std::size(kFamilySpawns_orc_bot_lets_door_go_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_lets_door_go_fixes_scen99, std::size(kFacts_orc_bot_lets_door_go_fixes_scen99),
-      kMut_orc_bot_lets_door_go_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_lets_door_go_fixes_scen99, {}, 1 },
     { "orc_bot_two_rings_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 100,
       CompareMode::SemanticParity, false,
@@ -18207,7 +18101,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_two_rings_scen99, std::size(kFamilySpawns_orc_bot_two_rings_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_two_rings_fixes_scen99, std::size(kFacts_orc_bot_two_rings_fixes_scen99),
-      kMut_orc_bot_two_rings_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_two_rings_fixes_scen99, {}, 1 },
     { "orc_bot_keyed_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 80,
       CompareMode::SemanticParity, false,
@@ -18221,7 +18115,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_keyed_door_scen99, std::size(kFamilySpawns_orc_bot_keyed_door_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_keyed_door_fixes_scen99, std::size(kFacts_orc_bot_keyed_door_fixes_scen99),
-      kMut_orc_bot_keyed_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_keyed_door_fixes_scen99, {}, 1 },
     { "orc_bot_routes_to_held_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 100,
       CompareMode::SemanticParity, false,
@@ -18235,7 +18129,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_routes_to_held_door_scen99, std::size(kFamilySpawns_orc_bot_routes_to_held_door_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_routes_to_held_door_fixes_scen99, std::size(kFacts_orc_bot_routes_to_held_door_fixes_scen99),
-      kMut_orc_bot_routes_to_held_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_routes_to_held_door_fixes_scen99, {}, 1 },
     { "orc_bot_handed_door_replans_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_orc_bot_handed_door_replans, std::size(kInputs_orc_bot_handed_door_replans), 40,
       CompareMode::SemanticParity, false,
@@ -18249,7 +18143,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_handed_door_replans_scen99, std::size(kFamilySpawns_orc_bot_handed_door_replans_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_handed_door_replans_fixes_scen99, std::size(kFacts_orc_bot_handed_door_replans_fixes_scen99),
-      kMut_orc_bot_handed_door_replans_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_handed_door_replans_fixes_scen99, {}, 1 },
     { "orc_bot_held_door_start_cell_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 50,
       CompareMode::SemanticParity, false,
@@ -18263,7 +18157,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_held_door_start_cell_scen99, std::size(kFamilySpawns_orc_bot_held_door_start_cell_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_held_door_start_cell_fixes_scen99, std::size(kFacts_orc_bot_held_door_start_cell_fixes_scen99),
-      kMut_orc_bot_held_door_start_cell_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_held_door_start_cell_fixes_scen99, {}, 1 },
     { "orc_bot_hops_into_held_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputsEmpty, std::size(kInputsEmpty), 30,
       CompareMode::SemanticParity, false,
@@ -18277,7 +18171,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_held_door_start_cell_scen99, std::size(kFamilySpawns_orc_bot_held_door_start_cell_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_hops_into_held_door_fixes_scen99, std::size(kFacts_orc_bot_hops_into_held_door_fixes_scen99),
-      kMut_orc_bot_hops_into_held_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_hops_into_held_door_fixes_scen99, {}, 1 },
     { "orc_bot_room_opens_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_orc_bot_room_opens, std::size(kInputs_orc_bot_room_opens), 23,
       CompareMode::SemanticParity, false,
@@ -18291,7 +18185,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_bot_room_opens_scen99, std::size(kFamilySpawns_orc_bot_room_opens_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_bot_room_opens_fixes_scen99, std::size(kFacts_orc_bot_room_opens_fixes_scen99),
-      kMut_orc_bot_room_opens_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_bot_room_opens_fixes_scen99, {}, 1 },
     { "archer_bot_random_act_keeps_door_scen99", "scen/scen1.fss", 0x00000110u,
       kInputs_archer_bot_random_act_keeps_door, std::size(kInputs_archer_bot_random_act_keeps_door), 46,
       CompareMode::SemanticParity, false,
@@ -18305,7 +18199,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_bot_random_act_keeps_door_scen99, std::size(kFamilySpawns_archer_bot_random_act_keeps_door_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_bot_random_act_keeps_door_fixes_scen99, std::size(kFacts_archer_bot_random_act_keeps_door_fixes_scen99),
-      kMut_archer_bot_random_act_keeps_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_bot_random_act_keeps_door_fixes_scen99, {}, 1 },
     { "archer_arrows_at_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_archer_arrows_at_door, std::size(kInputs_archer_arrows_at_door), 16,
       CompareMode::SemanticParity, false,
@@ -18319,7 +18213,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_arrows_at_door_scen99, std::size(kFamilySpawns_archer_arrows_at_door_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_arrows_at_door_fixes_scen99, std::size(kFacts_archer_arrows_at_door_fixes_scen99),
-      kMut_archer_arrows_at_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_arrows_at_door_fixes_scen99, {}, 1 },
     { "orc_swings_at_door_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_orc_swings_at_door, std::size(kInputs_orc_swings_at_door), 24,
       CompareMode::SemanticParity, false,
@@ -18333,7 +18227,7 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_orc_swings_at_door_scen99, std::size(kFamilySpawns_orc_swings_at_door_scen99),
       0, false, true, Exercises::None,
       kFacts_orc_swings_at_door_fixes_scen99, std::size(kFacts_orc_swings_at_door_fixes_scen99),
-      kMut_orc_swings_at_door_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_orc_swings_at_door_fixes_scen99, {}, 1 },
     { "archer_arrow_door_hit_points_scen99", "scen/scen1.fss", 0x00000000u,
       kInputs_archer_arrow_door_hit_points, std::size(kInputs_archer_arrow_door_hit_points), 8,
       CompareMode::SemanticParity, false,
@@ -18347,30 +18241,10 @@ inline constexpr ScenarioSpec kScenarios[] = {
       kFamilySpawns_archer_arrow_door_hit_points_scen99, std::size(kFamilySpawns_archer_arrow_door_hit_points_scen99),
       0, false, true, Exercises::None,
       kFacts_archer_arrow_door_hit_points_fixes_scen99, std::size(kFacts_archer_arrow_door_hit_points_fixes_scen99),
-      kMut_archer_arrow_door_hit_points_fixes_scen99, {}, 1, nullptr, 0, 1 },
+      kMut_archer_arrow_door_hit_points_fixes_scen99, {}, 1 },
 };
 
 inline constexpr std::size_t kScenarioCount = std::size(kScenarios);
-
-// The header-only stub fixture: three bytes of "FSS" magic and nothing else.
-// It has never loaded and is not meant to. The four rows below point at it on
-// purpose and build their whole arena from spawns and floor paints instead —
-// snapshot_dirty_bits_scen9301, z_stair_up_scen9301, z_fall_through_air_scen9301
-// and z_fall_two_story_scen9301.
-inline constexpr std::string_view kStubLevelFixture = "scen/scen9301.fss";
-
-// Is a failed level load expected for this row?
-//
-// Every OTHER row loads a real .fss, so a stub run there means the campaign
-// mount or the PhysFS search path is broken and the dump describes an empty
-// arena. `is_branch_internal` used to stand in for this test and does not
-// answer it: treasure_exit_open_prompt_scen99 is branch-internal AND loads the
-// real scen1.fss, so it was silently exempted from the one check that would
-// have caught its level going missing.
-inline constexpr bool builds_its_own_arena(const ScenarioSpec& s)
-{
-    return s.scenario_file == kStubLevelFixture;
-}
 
 // Number of scenarios that have (or will have) a master-side golden file.
 inline constexpr std::size_t kMasterComparableScenarioCount = []() {
