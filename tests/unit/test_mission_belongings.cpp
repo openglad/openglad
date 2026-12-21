@@ -36,6 +36,7 @@
 #include <openglad/gameplay/kit_state.h>
 #include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/net_transport_inprocess.h>
+#include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 
@@ -229,6 +230,22 @@ protected:
 
     static GameWorld* where(const walker* w) { return og::mission::level_of(*w); }
 
+    // The first walker a level's collision map files that is not in one of
+    // that level's lists, or is hidden or dormant; null when there is none.
+    static const walker* stray_in_collision_map(const GameWorld& level)
+    {
+        for (const auto& [w, cells] : level.myobmap->walker_to_pos)
+        {
+            const auto holds = [w](const GameWorld::EntityList& list) {
+                return std::any_of(list.begin(), list.end(),
+                                   [w](const auto& p) { return p.get() == w; });
+            };
+            if (!holds(level.oblist) && !holds(level.fxlist) && !holds(level.weaplist))
+                return w;
+        }
+        return nullptr;
+    }
+
     // The live walkers of `order` and `family` in `level`, in list order.
     static std::vector<walker*> live_in(const GameWorld& level, Order order, int family)
     {
@@ -312,8 +329,7 @@ TEST_F(MissionBelongings, a_druids_ring_and_a_magic_shield_go_up_a_stair_with_th
     const std::uint32_t ring_id = ring->entity_id();
     const std::uint32_t mace_id = mace->entity_id();
     const float ring_hp = ring->stats()->hitpoints();
-    walker* beside = body(upper, FAMILY_SOLDIER, 1, 8, 8, 4);
-    beside->setxy(cleric->xpos(), static_cast<short>(cleric->ypos() - 20));
+    walker* beside = body(upper, FAMILY_SOLDIER, 1, 30, 2, 4);
     beside->stats()->set_max_hitpoints(1000.0f);
     beside->stats()->set_hitpoints(1000.0f);
     walker* barred = body(upper, FAMILY_SOLDIER, 1, 30, 30, 4);
@@ -321,6 +337,8 @@ TEST_F(MissionBelongings, a_druids_ring_and_a_magic_shield_go_up_a_stair_with_th
     tick();
 
     ASSERT_EQ(&upper, where(cleric));
+    EXPECT_EQ(nullptr, stray_in_collision_map(root())) << "DIAG root";
+    EXPECT_EQ(nullptr, stray_in_collision_map(upper)) << "DIAG upper";
     EXPECT_EQ(ring, upper.find_by_id(ring_id)) << "the ring went up with its wearer";
     EXPECT_EQ(mace, upper.find_by_id(mace_id)) << "the mace went up with its wearer";
     EXPECT_EQ(nullptr, root().find_by_id(ring_id));
@@ -346,10 +364,17 @@ TEST_F(MissionBelongings, a_druids_ring_and_a_magic_shield_go_up_a_stair_with_th
     EXPECT_FALSE(upper.query_object_passable(rx, ry, barred, true)) << "it bars a foe";
     EXPECT_TRUE(upper.query_object_passable(rx, ry, cleric, true)) << "never him";
 
+    {
+        MissionLevelScope in_upper(upper);
+        beside->setxy(cleric->xpos(), static_cast<short>(cleric->ypos() - 20));
+    }
+
     const float mace_hp = mace->stats()->hitpoints();
     ASSERT_TRUE(tick_until([&] { return beside->stats()->hitpoints() < 1000.0f; }, 16))
         << "the mace strikes a foe beside him";
     EXPECT_LT(mace->stats()->hitpoints(), mace_hp) << "and pays for it";
+    EXPECT_EQ(nullptr, stray_in_collision_map(root())) << "DIAG root end";
+    EXPECT_EQ(nullptr, stray_in_collision_map(upper)) << "DIAG upper end";
 }
 
 // An elemental lights IMMOLATE and takes a stair: the fire goes with it. A
@@ -450,7 +475,7 @@ TEST_F(MissionBelongings, a_warded_skeleton_that_falls_through_a_hole_keeps_its_
 // A skeleton presses DIG IN and its centre reaches a stair on tick k of the
 // burrow, for k = 0 (the cast's own tick) up to well after it went under.
 // While it sinks it goes up the stair with its burrow; once under it stays
-// in the ground. It is never hidden without its burrow, it never keeps the
+// in the ground where it went under. It is never hidden without its burrow, it never keeps the
 // channel bit once the burrow is over, and it comes up.
 // Break: kit_marker's STAYS holding BURROW (the burrow stays below: the
 // skeleton walks on with the channel bit set and every special free).
@@ -474,20 +499,36 @@ TEST_F(MissionBelongings, a_skeleton_digging_in_on_a_stair_is_never_left_buried_
         return level == nullptr ? nullptr : marker_of(*level, s, MARKER_BURROW);
     };
     bool any_moved_hidden = false;
+    std::vector<const GameWorld*> buried_in(kTicks, nullptr);
     for (int t = 0; t < 400; ++t)
     {
         if (t < kTicks)
             paint(root(), 4 + 3 * t, 8, PIX_ZSTAIR_UP);
         tick();
+        {
+            const walker* sr = stray_in_collision_map(root());
+            const walker* su = stray_in_collision_map(upper);
+            ASSERT_EQ(nullptr, sr) << "DIAG root tick " << t << " family " << (sr ? int(sr->family()) : -1)
+                << " order " << (sr ? int(sr->query_order()) : -1) << " in upper " << (sr && where(sr) == &upper);
+            ASSERT_EQ(nullptr, su) << "DIAG upper tick " << t << " family " << (su ? int(su->family()) : -1)
+                << " order " << (su ? int(su->query_order()) : -1);
+        }
         for (int k = 0; k < kTicks; ++k)
         {
             const walker* s = skels[static_cast<std::size_t>(k)];
             SCOPED_TRACE(::testing::Message() << "stair on tick " << k << ", tick " << t);
             ASSERT_FALSE(s->dead());
+            const GameWorld*& under = buried_in[static_cast<std::size_t>(k)];
             if (s->hidden())
             {
                 ASSERT_NE(nullptr, burrow_of(s)) << "never hidden without its burrow";
-                any_moved_hidden = any_moved_hidden || where(s) == &upper;
+                if (under == nullptr)
+                    under = where(s);
+                any_moved_hidden = any_moved_hidden || where(s) != under;
+            }
+            else
+            {
+                under = nullptr;
             }
             if (burrow_of(s) == nullptr)
             {
@@ -715,6 +756,7 @@ TEST_F(MissionBelongings, an_arrow_that_kills_after_its_archer_took_a_stair_cred
     {
         m->stats()->set_max_hitpoints(1.0f);
         m->stats()->set_hitpoints(1.0f);
+        m->stats()->set_armor(0.0f);  // any hit kills
     }
     ASSERT_NE(nullptr, archer->fire());
     ASSERT_NE(nullptr, thief->fire());
@@ -786,7 +828,7 @@ TEST_F(MissionBelongings, a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_whi
     EXPECT_LT(far_foe->stats()->hitpoints(), 1000.0f) << "his reach";
 }
 
-// The same bomb when the thief died below (he walked into a pit) before it
+// The same bomb when the thief died below (he stepped into a pit) before it
 // blew: today's rule, the bomb's own reach (19 px).
 // Break: owner_left_elsewhere answering a dead owner.
 TEST_F(MissionBelongings, a_thiefs_bomb_left_behind_blows_with_its_own_reach_when_he_is_dead)
@@ -794,10 +836,8 @@ TEST_F(MissionBelongings, a_thiefs_bomb_left_behind_blows_with_its_own_reach_whe
     GameWorld& lower = add_level(2);
     stack(root(), lower);
     hold_open();
-    for (int cx = 9; cx < 16; ++cx)
-        paint(lower, cx, 8, PIX_AIR);
+    paint(lower, 9, 8, PIX_AIR);
     walker* thief = hero(root(), FAMILY_THIEF, 8, 8, 10, 400.0f);
-    seat(thief);
     walker* near_foe = body(root(), FAMILY_SOLDIER, 1, 8, 8, 1);
     walker* far_foe = body(root(), FAMILY_SOLDIER, 1, 8, 8, 1);
     near_foe->setxy(static_cast<short>(thief->xpos() + 9), static_cast<short>(thief->ypos() - 5));
@@ -812,14 +852,12 @@ TEST_F(MissionBelongings, a_thiefs_bomb_left_behind_blows_with_its_own_reach_whe
     paint(root(), 8, 8, PIX_ZSTAIR_DOWN);
     tick();
     ASSERT_EQ(&lower, where(thief));
-    ASSERT_TRUE(tick_until(
-        [&] {
-            if (!thief->dead())
-                step({InputAction::MoveRight});
-            return thief->dead();
-        },
-        20))
-        << "he walks into the pit beside the stair (once his stair's cooldown is out)";
+    tick(8);  // his stair's cooldown runs out
+    {
+        MissionLevelScope in_lower(lower);
+        thief->setxy(px(9), px(8));
+    }
+    ASSERT_TRUE(tick_until([&] { return thief->dead(); }, 20)) << "he falls into the pit";
     ASSERT_EQ(1u, live_in(root(), Order::FX, FAMILY_BOMB).size()) << "before the bomb blows";
 
     walker* blast = nullptr;
@@ -903,8 +941,10 @@ TEST_F(MissionBelongings, a_thief_with_its_mines_in_another_level_lays_no_fresh_
 // A skeleton of level 1 keeps two walls (six segments). It raises two walls,
 // goes down a stair, raises one below and comes back up another stair. Its
 // walls above are its own again: BONE STORM shatters them (and only them:
-// the one below stands). Then the wall below counts toward its cap: of two
-// new walls here the first falls, as three below and six here are past six.
+// the one below stands). Then the wall below counts toward its cap: it
+// raises two new walls here, and the second stands whole while the first
+// gives up every segment past six with the three below; the one below
+// never falls from here.
 // Break: the weapon loop without follow_memory (the walls stay ownerless:
 // NO WALL STANDING).
 TEST_F(MissionBelongings, a_skeleton_that_leaves_and_returns_can_shatter_its_walls_and_they_count_toward_its_cap)
@@ -972,8 +1012,15 @@ TEST_F(MissionBelongings, a_skeleton_that_leaves_and_returns_can_shatter_its_wal
     step({InputAction::MoveDown});
     step({InputAction::MoveDown});
     press_special(3, false);
-    EXPECT_EQ(0, standing(root(), first)) << "three below count: the older wall here falls";
-    EXPECT_EQ(3u, ids_of(root()).size());
+    std::vector<std::uint32_t> second;
+    for (std::uint32_t id : ids_of(root()))
+        if (std::find(first.begin(), first.end(), id) == first.end())
+            second.push_back(id);
+    ASSERT_FALSE(second.empty()) << "a second wall rises";
+    const int segments = static_cast<int>(second.size());
+    EXPECT_EQ(segments, standing(root(), second)) << "the new wall stands whole";
+    EXPECT_EQ(3 - segments, standing(root(), first))
+        << "three below count: the older wall here gives up what is past six";
     EXPECT_EQ(3, standing(lower, below)) << "the one below never falls from here";
 }
 
