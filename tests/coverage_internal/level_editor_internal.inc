@@ -1141,7 +1141,7 @@ int level_editor_test_mission_save_flows()
         for (const auto& [typed, why] : refusals)
         {
             trace_clear();
-            level_editor_testing_prompt_queue_push(typed);
+            level_editor_testing_prompt_queue_push(typed.c_str());
             picker_testing_yes_or_no_queue_push(true);
             check(drive_level_picker(data.fileLevelSaveAsButton));
             check(trace_contains("popup", why.c_str()));
