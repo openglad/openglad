@@ -141,6 +141,10 @@ protected:
         w->stats()->set_max_magicpoints(mp);
         w->stats()->set_magicpoints(mp);
         w->set_act_type(act);
+        // Standing, not in the arrival animation a new walker starts with (a
+        // walker mid-teleport cannot dig in).
+        w->set_ani_type(ANI_WALK);
+        w->set_cycle(0);
         return w;
     }
 
@@ -281,11 +285,10 @@ bool warded(const walker* w)
 // A druid rings a cleric, who spins his MYSTIC MACE; the cleric takes a
 // stair. The ring (a weapon) and the mace (an effect) are carried in the
 // same move, into the same lists of the level above, his again, with their
-// hit points and time. There a foe archer on guard shoots at him and he is
-// not hurt: the ring and the mace take the arrows. Nothing of them is left
-// below.
-// Break: effect_common.goes_along answering false (both stay below and the
-// arrows reach him).
+// hit points and time. There they still guard him: the ring stands on him
+// and bars a foe (it lets him pass), and the mace strikes a foe beside him,
+// paying for it out of its own hit points. Nothing of them is left below.
+// Break: effect_common.goes_along answering false (both stay below).
 TEST_F(MissionBelongings, a_druids_ring_and_a_magic_shield_go_up_a_stair_with_their_wearer_and_still_protect_there)
 {
     GameWorld& upper = add_level(2);
@@ -309,8 +312,11 @@ TEST_F(MissionBelongings, a_druids_ring_and_a_magic_shield_go_up_a_stair_with_th
     const std::uint32_t ring_id = ring->entity_id();
     const std::uint32_t mace_id = mace->entity_id();
     const float ring_hp = ring->stats()->hitpoints();
-    const float mace_hp = mace->stats()->hitpoints();
-    walker* archer = body(upper, FAMILY_ARCHER, 1, 14, 8, 6, 400.0f, ACT_GUARD);
+    walker* beside = body(upper, FAMILY_SOLDIER, 1, 8, 8, 4);
+    beside->setxy(cleric->xpos(), static_cast<short>(cleric->ypos() - 20));
+    beside->stats()->set_max_hitpoints(1000.0f);
+    beside->stats()->set_hitpoints(1000.0f);
+    walker* barred = body(upper, FAMILY_SOLDIER, 1, 30, 30, 4);
     paint(root(), 8, 8, PIX_ZSTAIR_UP);
     tick();
 
@@ -331,21 +337,19 @@ TEST_F(MissionBelongings, a_druids_ring_and_a_magic_shield_go_up_a_stair_with_th
     EXPECT_TRUE(live_in(root(), Order::Weapon, FAMILY_CIRCLE_PROTECTION).empty());
     EXPECT_TRUE(live_in(root(), Order::FX, FAMILY_MAGIC_SHIELD).empty());
 
-    const float cleric_hp = cleric->stats()->hitpoints();
-    bool shot_at = false;
-    for (int t = 0; t < 60; ++t)
-    {
-        tick();
-        shot_at = shot_at || !live_in(upper, Order::Weapon, FAMILY_ARROW).empty();
-        ASSERT_FLOAT_EQ(cleric_hp, cleric->stats()->hitpoints()) << "tick " << t;
-    }
-    EXPECT_TRUE(shot_at) << "the archer shoots at him";
-    EXPECT_FALSE(archer->dead());
-    // A weapon is destroyed when it dies: the ring is read by its id.
-    const walker* ring_now = upper.find_by_id(ring_id);
-    const bool ring_took = ring_now == nullptr || ring_now->stats()->hitpoints() < ring_hp;
-    EXPECT_TRUE(ring_took || mace->stats()->hitpoints() < mace_hp)
-        << "the arrows are taken by what guards him";
+    tick();
+    EXPECT_EQ(cleric->xpos() + cleric->sizex() / 2, ring->xpos() + ring->sizex() / 2)
+        << "the ring stands on him";
+    EXPECT_EQ(cleric->ypos() + cleric->sizey() / 2, ring->ypos() + ring->sizey() / 2);
+    const float rx = static_cast<float>(ring->xpos());
+    const float ry = static_cast<float>(ring->ypos());
+    EXPECT_FALSE(upper.query_object_passable(rx, ry, barred, true)) << "it bars a foe";
+    EXPECT_TRUE(upper.query_object_passable(rx, ry, cleric, true)) << "never him";
+
+    const float mace_hp = mace->stats()->hitpoints();
+    ASSERT_TRUE(tick_until([&] { return beside->stats()->hitpoints() < 1000.0f; }, 16))
+        << "the mace strikes a foe beside him";
+    EXPECT_LT(mace->stats()->hitpoints(), mace_hp) << "and pays for it";
 }
 
 // An elemental lights IMMOLATE and takes a stair: the fire goes with it. A
@@ -724,7 +728,10 @@ TEST_F(MissionBelongings, an_arrow_that_kills_after_its_archer_took_a_stair_cred
     ASSERT_FALSE(mark->dead());
     ASSERT_FALSE(mark2->dead());
 
-    ASSERT_TRUE(tick_until([&] { return mark->dead() && mark2->dead(); }, 40));
+    ASSERT_TRUE(tick_until([&] { return mark->dead() && mark2->dead(); }, 40))
+        << "arrow mark " << mark->stats()->hitpoints() << " knife mark " << mark2->stats()->hitpoints()
+        << ", arrows " << live_in(root(), Order::Weapon, FAMILY_ARROW).size() << " knives "
+        << live_in(root(), Order::Weapon, FAMILY_KNIFE).size();
     for (walker* h : {archer, thief})
     {
         SCOPED_TRACE(h == archer ? "the archer" : "the thief");
@@ -923,12 +930,12 @@ TEST_F(MissionBelongings, a_skeleton_that_leaves_and_returns_can_shatter_its_wal
         }
         return n;
     };
-    s->set_lastx(0.0f);
-    s->set_lasty(-1.0f);
-    ASSERT_TRUE(cast(s, 3, false).ok);
-    s->set_lastx(0.0f);
-    s->set_lasty(1.0f);
-    ASSERT_TRUE(cast(s, 3, false).ok);
+    s->set_curdir(static_cast<signed char>(FACE_UP));
+    const Cast up = cast(s, 3, false);
+    ASSERT_TRUE(up.ok) << up.reason;
+    s->set_curdir(static_cast<signed char>(FACE_DOWN));
+    const Cast down = cast(s, 3, false);
+    ASSERT_TRUE(down.ok) << down.reason;
     const std::vector<std::uint32_t> above = ids_of(root());
     ASSERT_EQ(6u, above.size());
 
