@@ -249,6 +249,29 @@ for the missions as they ship read the same, seed for seed, on the forty
 seeds and on the playtests of 6, 7, 14 and 22 to tick 6,000, and every
 mission of one level reads seed for seed what it read before missions.
 
+The catacomb of The Lost Delve (9), level 1091, waits for the company. Four
+of its ghosts were dormant until tick 900, so that a crew that lingered in
+the vault above found the catacomb thicker when it came down. A dormant foe
+wakes on its own level's clock, and the catacomb's clock starts when the
+company comes down, so the four came out 900 ticks after the company's
+arrival however long it had lingered, one of them beside the deep road's
+door while the kill-all waited on them. Since 2026-12-21 they are posted
+from the start, where a crew that came down after tick 900 met them on the
+one map; a crew that comes down sooner meets them at once. Measured as above
+(the crew of eight at curve 6, forty seeds, survivors at tick 600 and the
+crew's damage taken by then): as one map 0.85 (0.19) and 2,702, with the
+four dormant 0.825 (0.17) and 2,711, posted 0.825 (0.17) and 2,711, the
+survivors seed for seed as with the four dormant. Only the damage taken
+moved, on seeds 3 and 107 (2,361 to 2,359 and 2,897 to 2,889), where the
+catacomb was awake before tick 600. The survivors sit on their floor, so the
+measure cannot judge the mission. Played on to tick 6,000
+(`scripts/westlands_playtest.sh`, the same crew, ten seeds), the crew is
+gone by tick 1,800 on every seed with the four dormant and posted alike.
+Someone of the company reached the catacomb on one seed, before tick 300,
+and there the Bearer was dead by tick 900 posted and by tick 600 dormant; on
+the other nine the four stayed dormant to tick 6,000, and posted they change
+nothing else.
+
 ## Networked play
 
 Campaign state is per-machine, like the campaign cursor: the host's camp

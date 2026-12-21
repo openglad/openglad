@@ -183,7 +183,8 @@ void build_stairs()
 
 // 601 MIND THE GAP: an "air" chasm in the upper level that ground units must
 // path around (or fall through to the level below); a flyer can cross
-// straight over.
+// straight over. A stair away from the chasm climbs from the level below
+// back to the start's side, so a hero who falls in can climb out.
 void build_mind_the_gap()
 {
     LevelRuntimeData level(601, true, &headless_level_data_hooks());
@@ -192,6 +193,11 @@ void build_mind_the_gap()
     // A horizontal air band across the upper level with a walkable lip on the
     // right edge so ground pathing can route around it.
     og::mapgen::paint_rect(d.grid(1), 4, 9, 22, 10, PIX_AIR);
+    // The way back up: on the upper level's north edge, off the paths from
+    // the start round either end of the chasm and seven rows clear of it,
+    // so a fall costs the climb and the walk round again, not a short cut
+    // across.
+    og::mapgen::stair_pair(d, 0, 13, 1);
     put(d, Order::Special, FAMILY_RESERVED_TEAM, 0, 1, 4, 3);   // start above the gap
     put(d, Order::Living, FAMILY_ELF, 1, 1, 4, 15);      // foe across the gap
     put(d, Order::Treasure, FAMILY_EXIT, 0, 1, 22, 15);  // exit past the gap
@@ -234,7 +240,9 @@ void build_drop_zone()
 }
 
 // 604 ARC RANGE: an open arena to show projectile arcs (knife/rock/fireball)
-// and a pit so projectiles can drop to the level below.
+// over a small pit. A shot never leaves its level, so it flies on across
+// the pit; a hero can drop in on the skeleton below and climb back out by
+// the stair.
 void build_arc_range()
 {
     LevelRuntimeData level(604, true, &headless_level_data_hooks());
@@ -253,7 +261,10 @@ void build_arc_range()
     if (arc_exit != nullptr)
         arc_exit->stats()->set_level(605);
     save_mission_files(d, 604, "Arc Range",
-                       {"Watch thrown weapons arc — and", "drop through the pit below."});
+                       {"Watch thrown weapons arc. Shots",
+                        "fly on across the pit, but you",
+                        "can drop in on the foe below",
+                        "and climb back by the stair."});
 }
 
 // 605 THE NINEFOLD COURT: the Lua level-scripting showcase. A walled cobble
@@ -411,7 +422,7 @@ struct ExpectedLevel
     int delayed_spawns;
     int specials_disabled;
     // When set, every stack link must have >= 1 aligned UP/DOWN stair pair
-    // (601/603 go down by falling, so they opt out).
+    // (603 goes down only by falling, so it opts out).
     bool stairs_every_boundary;
 };
 
@@ -544,11 +555,15 @@ void self_check_level(const ExpectedLevel& ex)
 
     // Stair audit: each stack link reachable through at least one aligned
     // UP/DOWN pair, no stair sealed by an immobile post, and no living placed
-    // on a stair (it would be carried off at once); footing audit:
-    // every authored entity stands on ground its own footprint can occupy,
-    // and no ground troop spawns over air.
+    // on a stair (it would be carried off at once); fall-line audit: every
+    // AIR cell a ground walker can step into lands its faller on standable
+    // ground of the level below (three of the demos are built round a pit);
+    // footing audit: every authored entity stands on ground its own
+    // footprint can occupy, and no ground troop spawns over air.
     std::vector<std::string> errors =
         og::mapgen::audit_stairs(world, ex.stairs_every_boundary);
+    for (std::string& e : og::mapgen::audit_fall_lines(world))
+        errors.push_back(std::move(e));
     for (const std::string& e : og::mapgen::audit_footing(world))
         errors.push_back(e);
     for (const std::string& e : errors)
@@ -706,7 +721,7 @@ int main(int argc, char* argv[])
             //  delayed spawns, specials-disabled, stairs-every-boundary}
             const ExpectedLevel expectations[] = {
                 {600, {600, 7001}, "Stairs", 1, 0, 0, 1, 0, 0, 0, 0, 0, true},
-                {601, {601, 7011}, "Mind the Gap", 1, 0, 0, 1, 0, 0, 0, 0, 0, false},
+                {601, {601, 7011}, "Mind the Gap", 1, 0, 0, 1, 0, 0, 0, 0, 0, true},
                 {602, {602, 7021}, "Glasshouse", 1, 0, 0, 1, 0, 0, 0, 0, 0, true},
                 {603, {603, 7031}, "Drop Zone", 1, 0, 0, 1, 0, 0, 0, 0, 0, false},
                 {604, {604, 7041}, "Arc Range", 1, 0, 0, 2, 0, 0, 0, 0, 0, true},

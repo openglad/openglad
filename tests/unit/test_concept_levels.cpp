@@ -7,7 +7,8 @@
 // (the entry level and its interior level 1000 + 10 * number + 1) and grid
 // geometry, the start markers, the seeded foes and pillar generators,
 // briefing budgets, the exit chain (600→…→604→605, with the court looping
-// home to 600), aligned stair pairs on the stack links that have them, and
+// home to 600), aligned stair pairs on the stack links that have them,
+// pits that drop their fallers onto ground they can stand on, and
 // every authored entity standing on ground its own footprint can occupy. The court's
 // embedded pack (packs/concept.showcase/scripts/court.lua
 // inside the .glad) is additionally pinned end to end: registered on
@@ -24,6 +25,7 @@
 #include <openglad/core/constants.h>
 #include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mapgen/builders.h>
 #include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/pixie_data.h>
 #include <openglad/gameplay/script/campaign_hooks.h>
@@ -170,7 +172,7 @@ struct ShippedDemoLevel
     int team1_livings;    // the seeded foes, over the whole mission
     int team1_generators; // the court's four warding pillars
     int exits;            // the exit that chains the tour onward
-    // 601/603 go down by falling, so they carry no stair pair.
+    // 603 goes down only by falling, so it carries no stair pair.
     bool stairs_every_boundary;
 };
 
@@ -179,7 +181,7 @@ struct ShippedDemoLevel
 // level-scripting showcase.
 constexpr ShippedDemoLevel kDemoLevels[] = {
     {600, "Stairs", 7001, false, 24, 18, 1, 1, 0, 1, true},
-    {601, "Mind the Gap", 7011, true, 28, 18, 1, 1, 0, 1, false},
+    {601, "Mind the Gap", 7011, true, 28, 18, 1, 1, 0, 1, true},
     {602, "Glasshouse", 7021, true, 22, 16, 1, 1, 0, 1, true},
     {603, "Drop Zone", 7031, true, 22, 16, 1, 1, 0, 1, false},
     {604, "Arc Range", 7041, true, 30, 16, 1, 2, 0, 1, true},
@@ -503,6 +505,34 @@ TEST_F(ConceptCampaignTest, no_mission_places_a_living_on_a_stair)
         }
     }
     EXPECT_GE(livings, foes) << "every seeded foe of every mission was looked at";
+}
+
+// The fall-line audit the generator's self-check runs, run on the shipped
+// package as loaded: in the three demos built round a pit (601, 603 and
+// 604), every air cell a ground walker can step into drops its faller onto
+// ground it can stand on in the level below.
+// Break: build_drop_zone painting a wall under a corner of the pit, with the
+// generator's own fall-line audit taken out so that it writes the level.
+TEST_F(ConceptCampaignTest, every_pit_lands_its_faller_on_standable_ground)
+{
+    int missions_with_a_pit = 0;
+    for (const ShippedDemoLevel& expected : kDemoLevels)
+    {
+        SCOPED_TRACE("scen" + std::to_string(expected.id));
+        LoadedConceptLevel fx(expected.id);
+        ASSERT_TRUE(fx.loaded);
+        bool pit = false;
+        for (GameWorld* level : mission_levels(fx.world()))
+        {
+            const PixieData& g = level->grid;
+            for (int i = 0; i < g.w * g.h; ++i)
+                pit = pit || g.data[static_cast<std::size_t>(i)] == PIX_AIR;
+        }
+        missions_with_a_pit += pit ? 1 : 0;
+        for (const std::string& err : og::mapgen::audit_fall_lines(fx.world()))
+            ADD_FAILURE() << err;
+    }
+    EXPECT_EQ(3, missions_with_a_pit) << "the audit had the three pits to walk";
 }
 
 // ---------------------------------------------------------------------------

@@ -211,7 +211,7 @@ const std::vector<ShippedLevel>& shipped_levels()
          0, {5}},
         {8, "The Bridge of Shadow", {8, 1081}, 70, 40, 4, 17, 4, 0, 33, 1, 0,
          2, {10}},
-        {9, "The Lost Delve", {9, 1091}, 60, 50, 4, 10, 1, 0, 37, 0, 4, 1,
+        {9, "The Lost Delve", {9, 1091}, 60, 50, 4, 10, 1, 0, 37, 0, 0, 1,
          {8, 6}},
         {10, "The Golden Wood", {10, 1101}, 70, 50, 4, 12, 8, 4, 40, 1, 14, 1,
          {11, 8}},
