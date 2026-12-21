@@ -190,39 +190,45 @@ void ask_belongings(GameWorld& level, walker& owner,
 
 // `arrived` has just come into `level` by a move. What the move brings into
 // one level takes each other up again at once (follow_memory), in list order
-// (the object, then the weapon list): `arrived` a leader or an owner it
-// remembers there, and every live thing of those lists that remembers
-// `arrived` as its leader or as the owner it was left by. The effect list is
-// not asked: nothing in it has a leader or an owner (placed treasure and exit
-// pads, blood stains, opened doors), so nothing in it remembers one. The move
-// runs at the end of a tick, so no seat's input and no turn of the next tick
-// sees the two in one level and unlinked: an owner's first act there sees his
-// standing things as his, and a caster back in the level of its marker owns
-// it again before it can lay another (design 6.4).
+// (the object, the effect, then the weapon list): `arrived` a leader or an
+// owner it remembers there, and every live thing of the level that remembers
+// `arrived` as its leader or as the owner it was left by. The move runs at the
+// end of a tick, so no seat's input and no turn of the next tick sees the two
+// in one level and unlinked: an owner's first act there sees his standing
+// things as his, and a caster back in the level of its marker owns it again
+// before it can lay another (design 6.4). The effect list takes no turn, so
+// for a thing there this is the only place its owner is taken up again. No
+// shipped thing of that list is led or owned by a walker that changes level
+// (a teleporter pad's leader is its partner pad, which never moves), but a
+// pack's script can give one an owner (og.add_fx_ob, then set_owner), and
+// drop_links_to remembers him by id when he leaves.
 void take_up_on_arrival(GameWorld& level, walker& arrived)
 {
     MissionLevelScope in_level(level);
     follow_memory(level, arrived);
     const auto take_up = [&level, &arrived](const GameWorld::EntityList& list) {
-        // plumbing: the object and the weapon list, in list order
+        // plumbing: the three lists, in list order
         for (const auto& uptr : list)
             // rule: A move takes up at once what it brings into one level: the mover a leader or
-            //   an owner it remembers there, and every live thing of the arrival level's object
-            //   and weapon lists that remembers the mover as its leader or as the owner it was
-            //   left by (a follower, a wall, a banner, a mine, a marker, a summon); a rider
-            //   carried with its host the same. They are linked before any seat's input and
-            //   before any turn of the next tick (design 6.2, 6.4).
+            //   an owner it remembers there, and every live thing of the arrival level's lists
+            //   (objects, effects, weapons) that remembers the mover as its leader or as the owner
+            //   it was left by (a follower, a wall, a banner, a mine, a marker, a summon, an effect
+            //   a script gave him); a rider carried with its host the same. They are linked before
+            //   any seat's input and before any turn of the next tick (design 6.2, 6.4).
             // tests: MissionBelongings.a_skeleton_that_leaves_and_returns_can_shatter_its_walls_and_they_count_toward_its_cap
             // tests: MissionBelongings.a_ghost_riding_a_host_into_its_leaders_level_follows_him_from_the_tick_it_lands
+            // tests: MissionBelongings.a_ghost_riding_a_host_into_its_followers_level_leads_it_from_the_tick_it_lands
             // tests: MissionRoutes.a_leader_back_in_its_followers_level_is_taken_up_by_them_in_the_move
             // tests: MissionExits.a_seated_mage_back_in_a_level_lays_one_marker_there_on_its_first_tick
             // tests: MissionExits.a_seated_archmage_keeps_one_marker_in_each_level
+            // tests: MissionScripts.an_effect_a_script_gave_a_hero_is_his_again_on_the_tick_he_comes_back
             if (uptr != nullptr && uptr->dead() == 0 &&
                 (uptr->remembered_leader_id() == arrived.entity_id() ||
                  uptr->remembered_owner_id() == arrived.entity_id()))
                 follow_memory(level, *uptr);
     };
     take_up(level.oblist);
+    take_up(level.fxlist);
     take_up(level.weaplist);
 }
 
@@ -573,10 +579,12 @@ void Mission::move(GameWorld& source, GameWorld& target, walker& mover, std::int
         ask_belongings(source, *rider, along);
     move_alone(source, target, mover, x, y);
     // rule: A possessed host that changes level carries its hidden rider with it, and the two keep
-    //   their link. The move takes up for the rider what it takes up for the host: a hidden rider
-    //   takes no turn, so a leader it remembers would otherwise stay unlinked while it rides.
+    //   their link. The move takes up for the rider what it takes up for the host: the leader or
+    //   owner it remembers there, and everything there that remembers it. A hidden rider takes no
+    //   turn, so a leader it remembers would otherwise stay unlinked while it rides.
     // tests: Mission.a_possessed_host_carries_its_hidden_rider
     // tests: MissionBelongings.a_ghost_riding_a_host_into_its_leaders_level_follows_him_from_the_tick_it_lands
+    // tests: MissionBelongings.a_ghost_riding_a_host_into_its_followers_level_leads_it_from_the_tick_it_lands
     if (rider != nullptr)
     {
         carry(source, target, *rider);
