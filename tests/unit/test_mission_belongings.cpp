@@ -318,8 +318,8 @@ bool warded(const walker* w)
 // stair. The ring (a weapon) and the mace (an effect) are carried in the
 // same move, into the same lists of the level above, his again, with their
 // hit points and time; the collision maps hold each where it now is. There
-// they still guard him: the mace strikes the foe standing just above the
-// stair, paying for it out of its own hit points, and the ring stands on
+// they still guard him: the mace strikes the foe standing on its orbit
+// beside the stair, paying for it out of its own hit points, and the ring stands on
 // him and bars a foe from the ground beside him that is his alone (it lets
 // him pass). Nothing of them is left below.
 // Break: effect_common.goes_along answering false (both stay below).
@@ -346,7 +346,7 @@ TEST_F(MissionBelongings, a_druids_ring_and_a_magic_shield_go_up_a_stair_with_th
     const std::uint32_t ring_id = ring->entity_id();
     const std::uint32_t mace_id = mace->entity_id();
     const float ring_hp = ring->stats()->hitpoints();
-    walker* beside = body(upper, FAMILY_SOLDIER, 1, 8, 7, 4);  // where the mace swings
+    walker* beside = body(upper, FAMILY_SOLDIER, 1, 7, 7, 4);  // on the mace's orbit
     beside->stats()->set_max_hitpoints(1000.0f);
     beside->stats()->set_hitpoints(1000.0f);
     walker* barred = body(upper, FAMILY_SOLDIER, 1, 30, 30, 4);
@@ -846,7 +846,11 @@ TEST_F(MissionBelongings, a_thiefs_bomb_left_behind_blows_with_its_own_reach_whe
     stack(middle, bottom);
     hold_open();
     paint(root(), 8, 8, PIX_AIR);
-    paint(middle, 8, 8, PIX_AIR);
+    // He flees his bomb (a thief with no seat does): wherever he walks in the
+    // middle level, he hangs over air until he falls on.
+    for (int cx = 4; cx <= 12; ++cx)
+        for (int cy = 4; cy <= 12; ++cy)
+            paint(middle, cx, cy, PIX_AIR);
     walker* thief = hero(root(), FAMILY_THIEF, 8, 8, 10, 400.0f);
     thief->stats()->set_hitpoints(3.0f);
     walker* near_foe = body(root(), FAMILY_SOLDIER, 1, 8, 8, 1);
