@@ -40,6 +40,7 @@
 #include <openglad/resources/level_data_hooks.h>
 #include <openglad/resources/level_file_io.h>
 #include <openglad/resources/level_selection.h>
+#include <openglad/resources/og_file.h>
 #include <openglad/resources/physfs_api.h>
 #include <openglad/resources/save_data.h>
 #include <openglad/server/match_stage.h>
@@ -1494,10 +1495,12 @@ TEST_F(MissionFiles, every_shipped_missions_first_keyframe_fits_one_snapshot_mes
 // versions 9 and 11) and tryxian (13 files, version 9), counted in
 // campaigns/<name>/scen, saves to the bytes it shipped with: loaded as the
 // editor loads a level and saved again under a scratch number, each comes
-// out byte for byte as shipped, its grid image too (design 15: every
-// single-level file's saved bytes stay as they were). The generated
-// campaigns are written by the level writer through their generators, and
-// the regeneration drift check holds them to its bytes.
+// out byte for byte as shipped (design 15: every single-level file's saved
+// bytes stay as they were), and the grid image it writes holds the shipped
+// grid's tiles. (The images themselves differ in bytes: these campaigns'
+// grids were not encoded by the writer, and a run shows all 50 differ.) The
+// generated campaigns are written by the level writer through their
+// generators, and the regeneration drift check holds them to its bytes.
 // Break: the level writer writing another version-9 filler for a level whose
 // type lets the player exit at will (gladiator 36, tryxian 111 and 113).
 TEST_F(MissionFiles, every_level_of_the_hand_made_campaigns_saves_to_the_bytes_it_shipped_with)
@@ -1535,20 +1538,25 @@ TEST_F(MissionFiles, every_level_of_the_hand_made_campaigns_saves_to_the_bytes_i
             LevelFileMetadata metadata;
             ASSERT_TRUE(og::data::load_level(file, tw.world(), metadata));
             const std::string grid_png = metadata.grid_file + ".png";
-            const std::vector<std::uint8_t> shipped_grid =
-                og::resources::read_file(("pix/" + grid_png).c_str());
-            ASSERT_FALSE(shipped_grid.empty()) << grid_png;
+            const PixieData shipped_grid = og::io::read_pixie_file(grid_png.c_str());
+            ASSERT_TRUE(shipped_grid.valid()) << grid_png;
             const std::string again = std::format("scen{}.fss", scratch++);
             const bool saved = og::data::save_level(tw.world(), again, metadata);
             const std::vector<std::uint8_t> written = saved_bytes(again);
-            const std::vector<std::uint8_t> written_grid =
-                og::resources::read_file(("temp/pix/" + grid_png).c_str());
+            const PixieData written_grid =
+                og::io::read_pixie_file(("temp/pix/" + grid_png).c_str());
             std::error_code ec;
             std::filesystem::remove(std::filesystem::path(get_user_path()) / saved_path(again), ec);
             remove_saved_grids(metadata.grid_file);
             ASSERT_TRUE(saved);
             EXPECT_EQ(shipped, written) << "the writer's bytes differ from the shipped file's";
-            EXPECT_EQ(shipped_grid, written_grid) << "the grid image differs: " << grid_png;
+            ASSERT_TRUE(written_grid.valid()) << grid_png;
+            ASSERT_EQ(shipped_grid.w, written_grid.w) << grid_png;
+            ASSERT_EQ(shipped_grid.h, written_grid.h) << grid_png;
+            const std::size_t cells = static_cast<std::size_t>(shipped_grid.w) * shipped_grid.h;
+            EXPECT_TRUE(std::equal(shipped_grid.data.get(), shipped_grid.data.get() + cells,
+                                   written_grid.data.get()))
+                << "the grid's tiles differ: " << grid_png;
         }
     }
     EXPECT_EQ(kFiles, resaved) << "every file of both campaigns was resaved";
