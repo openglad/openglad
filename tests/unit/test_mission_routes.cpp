@@ -244,17 +244,16 @@ protected:
     }
 
     // The staging of the walks round a wall: the entry level holds a down
-    // stair at (20, 8) and a wall along row 12 from column 6 to 34 between it
-    // and an orc of team 1 at (20, 16), with `sitters` team-1 sitters far
-    // off. The heroes are in the level below. Returns the orc.
-    walker* orc_behind_a_wall(int sitters, int orc_row = 16, int wall_row_at = 12)
+    // stair at (20, 8) and an orc of team 1 at (20, `orc_row`), with `sitters`
+    // team-1 sitters far off. The heroes are in the level below. Returns the
+    // orc; the walls are the test's.
+    walker* orc_under_a_stair(int sitters, int orc_row)
     {
         GameWorld& below = add_level(2);
         root().below_link = GameWorld::StackLink{2, 0, 0};
         below.above_link = GameWorld::StackLink{1, 0, 0};
         spawn(below, 0, 64, 900, ACT_CONTROL);
         tile(root(), 20, 8, PIX_ZSTAIR_DOWN);
-        wall_row(root(), wall_row_at, 6, 34);
         crowd(root(), 1, sitters);
         return bot(root(), 1, static_cast<short>(20 * GRID_SIZE), static_cast<short>(orc_row * GRID_SIZE));
     }
@@ -487,7 +486,8 @@ TEST_F(MissionRoutes, a_bot_of_a_seats_colour_heads_for_a_sleeping_level_and_wak
 // resets it every tick, and the bot steps to and fro at the wall).
 TEST_F(MissionRoutes, a_bot_on_its_way_gets_round_a_wall_on_a_crowded_level)
 {
-    walker* orc = orc_behind_a_wall(210);
+    wall_row(root(), 12, 6, 34);
+    walker* orc = orc_under_a_stair(210, 16);
     ASSERT_GT(root().myobmap->size(), 200u) << "the staging: a crowded collision map";
     GameWorld& below = *og::mission::level_at(root(), 1);
 
@@ -497,13 +497,23 @@ TEST_F(MissionRoutes, a_bot_on_its_way_gets_round_a_wall_on_a_crowded_level)
 }
 
 // The same bot starting within 100 px of the stair tile, where walk_to_point
-// plans no route either, gets round the wall and reaches the stair: once the
-// wall has led it more than 100 px off, a route is planned.
+// plans no route either: the wall between it and the stair is the top of a
+// pocket of wall (columns 16 to 24, rows 10 to 12) whose one way out is a gap
+// at its top right corner, every cell of it within 100 px of the tile. Given
+// the same way every tick it keeps the memory of its walk, follows the
+// pocket's wall out through the gap and reaches the stair.
 // Break: choose_way never giving the memory back (the bot steps to and fro
-// under the wall, never 100 px off the tile).
+// under the stair and never leaves the pocket).
 TEST_F(MissionRoutes, a_bot_on_its_way_gets_round_a_wall_starting_near_its_stair)
 {
-    walker* orc = orc_behind_a_wall(0, 11, 10);
+    wall_row(root(), 10, 16, 22);
+    wall_row(root(), 12, 16, 24);
+    for (int row = 9; row <= 12; ++row)
+    {
+        tile(root(), 16, row, PIX_WALL2);
+        tile(root(), 24, row, PIX_WALL2);
+    }
+    walker* orc = orc_under_a_stair(0, 11);
     GameWorld& below = *og::mission::level_at(root(), 1);
     const int start = std::abs(orc->xpos() - 20 * GRID_SIZE) + std::abs(orc->ypos() - 8 * GRID_SIZE);
     ASSERT_LT(start, 100) << "the staging: within 100 px of the tile";
