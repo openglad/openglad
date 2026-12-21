@@ -703,8 +703,8 @@ TEST_F(MissionBelongings, an_arrow_that_kills_after_its_archer_took_a_stair_cred
         h->set_lastx(1.0f);
         h->set_lasty(0.0f);
     }
-    walker* mark = body(root(), FAMILY_SOLDIER, 1, 16, 8, 1);
-    walker* mark2 = body(root(), FAMILY_SOLDIER, 1, 16, 14, 1);
+    walker* mark = body(root(), FAMILY_SOLDIER, 1, 13, 8, 1);
+    walker* mark2 = body(root(), FAMILY_SOLDIER, 1, 13, 14, 1);
     for (walker* m : {mark, mark2})
     {
         m->stats()->set_max_hitpoints(1.0f);
@@ -725,7 +725,8 @@ TEST_F(MissionBelongings, an_arrow_that_kills_after_its_archer_took_a_stair_cred
     ASSERT_TRUE(tick_until([&] { return mark->dead() && mark2->dead(); }, 40));
     for (walker* h : {archer, thief})
     {
-        EXPECT_EQ(1, h->myguy->kills) << h->family();
+        SCOPED_TRACE(h == archer ? "the archer" : "the thief");
+        EXPECT_EQ(1, h->myguy->kills);
         EXPECT_EQ(1, h->myguy->total_hits);
         EXPECT_GT(h->myguy->exp, 0u);
     }
