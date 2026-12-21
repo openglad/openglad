@@ -497,11 +497,13 @@ TEST_F(MissionRoutes, a_bot_on_its_way_gets_round_a_wall_on_a_crowded_level)
 }
 
 // The same bot starting within 100 px of the stair tile, where walk_to_point
-// plans no route either, gets round the wall and reaches the stair.
-// Break: choose_way never giving the memory back.
+// plans no route either, gets round the wall and reaches the stair: once the
+// wall has led it more than 100 px off, a route is planned.
+// Break: choose_way never giving the memory back (the bot steps to and fro
+// under the wall, never 100 px off the tile).
 TEST_F(MissionRoutes, a_bot_on_its_way_gets_round_a_wall_starting_near_its_stair)
 {
-    walker* orc = orc_behind_a_wall(0, 13, 11);
+    walker* orc = orc_behind_a_wall(0, 11, 10);
     GameWorld& below = *og::mission::level_at(root(), 1);
     const int start = std::abs(orc->xpos() - 20 * GRID_SIZE) + std::abs(orc->ypos() - 8 * GRID_SIZE);
     ASSERT_LT(start, 100) << "the staging: within 100 px of the tile";
