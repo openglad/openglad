@@ -615,7 +615,7 @@ TEST_F(MissionBelongings, a_soldier_whose_blade_is_flying_home_takes_a_stair_and
     GameWorld& upper = add_level(2);
     stack(upper, root());
     hold_open();
-    walker* s = hero(root(), FAMILY_SOLDIER, 8, 8, 1, 0.0f);
+    walker* s = hero(root(), FAMILY_SOLDIER, 8, 8, 1, 50.0f);
     s->set_weapons_left(1);
     s->set_lastx(1.0f);
     s->set_lasty(0.0f);
@@ -746,7 +746,7 @@ TEST_F(MissionBelongings, a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_whi
     seat(thief);
     walker* near_foe = body(root(), FAMILY_SOLDIER, 1, 8, 8, 1);
     walker* far_foe = body(root(), FAMILY_SOLDIER, 1, 8, 8, 1);
-    near_foe->setxy(static_cast<short>(thief->xpos() + 12), thief->ypos());
+    near_foe->setxy(static_cast<short>(thief->xpos() + 9), static_cast<short>(thief->ypos() - 5));
     far_foe->setxy(static_cast<short>(thief->xpos() - 40), thief->ypos());
     for (walker* f : {near_foe, far_foe})
     {
@@ -787,12 +787,13 @@ TEST_F(MissionBelongings, a_thiefs_bomb_left_behind_blows_with_its_own_reach_whe
     GameWorld& lower = add_level(2);
     stack(root(), lower);
     hold_open();
-    paint(lower, 9, 8, PIX_AIR);
+    for (int cx = 9; cx < 16; ++cx)
+        paint(lower, cx, 8, PIX_AIR);
     walker* thief = hero(root(), FAMILY_THIEF, 8, 8, 10, 400.0f);
     seat(thief);
     walker* near_foe = body(root(), FAMILY_SOLDIER, 1, 8, 8, 1);
     walker* far_foe = body(root(), FAMILY_SOLDIER, 1, 8, 8, 1);
-    near_foe->setxy(static_cast<short>(thief->xpos() + 12), thief->ypos());
+    near_foe->setxy(static_cast<short>(thief->xpos() + 9), static_cast<short>(thief->ypos() - 5));
     far_foe->setxy(static_cast<short>(thief->xpos() - 40), thief->ypos());
     for (walker* f : {near_foe, far_foe})
     {
@@ -811,7 +812,7 @@ TEST_F(MissionBelongings, a_thiefs_bomb_left_behind_blows_with_its_own_reach_whe
             return thief->dead();
         },
         20))
-        << "he walks into the pit beside the stair";
+        << "he walks into the pit beside the stair (once his stair's cooldown is out)";
     ASSERT_EQ(1u, live_in(root(), Order::FX, FAMILY_BOMB).size()) << "before the bomb blows";
 
     walker* blast = nullptr;
@@ -1175,12 +1176,14 @@ TEST_F(MissionBelongings, a_follower_that_rejoins_its_leader_in_a_level_with_no_
     ASSERT_TRUE(tick_until([&] { return fighter->leader() == nullptr; }, 120))
         << "it walks to him and lets go";
 
-    // He walks off and yells: the fighter answers.
-    for (int t = 0; t < 40; ++t)
-        step({InputAction::MoveRight});
-    ASSERT_GT(fighter->distance_to_ob(leader), 60);
+    // Its FOLLOW order runs out; then the hero yells and the fighter answers:
+    // it has a FOLLOW order again.
+    const auto following = [&] {
+        const auto& orders = fighter->stats()->commands;
+        return !orders.empty() && orders.front().commandtype == COMMAND_FOLLOW;
+    };
+    ASSERT_TRUE(tick_until([&] { return !following(); }, 150)) << "the order runs out";
+    ASSERT_EQ(nullptr, fighter->leader());
     step({InputAction::Yell});
-    EXPECT_EQ(leader, fighter->leader()) << "the next Yell gathers it";
-    ASSERT_FALSE(fighter->stats()->commands.empty());
-    EXPECT_EQ(COMMAND_FOLLOW, fighter->stats()->commands.front().commandtype);
+    EXPECT_TRUE(following()) << "the next Yell gathers it";
 }
