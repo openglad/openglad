@@ -9816,6 +9816,100 @@ TEST_F(RenderEffects, a_move_told_of_a_walker_never_sighted_is_dropped_in_time)
     effects_reset_for_testing();
 }
 
+// A change of level that waits for the mission's word follows the walker: a
+// hero seen a level down, then, the mission's clock on, a level further down,
+// waits afresh for the word of the tick that took it there, holding the level
+// the camera shows; told then of both falls, it glides as one fall of two
+// levels.
+// Break: a further change waiting on the clock of the first (the camera cuts
+// as the clock moves on, before the word of the second fall comes).
+TEST_F(RenderEffects, a_change_waiting_for_word_waits_afresh_when_the_walker_moves_on)
+{
+    viewscreen* vs = view0();
+    ASSERT_NE(nullptr, vs);
+    RenderSceneGuard scene(vs);
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "floor_glide", "on");
+    GameWorld& world = scr()->world();
+
+    walker* control = setup_glide_world(vs, 3, 2);
+    ASSERT_NE(nullptr, control);
+    settle_glide_baseline(vs);
+    ASSERT_EQ(2, vs->current_floor_);
+
+    move_to_story(control, 1);
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_TRUE(trace_contains("effects", "floor_glide wait from=2 to=1"));
+    EXPECT_EQ(2, vs->current_floor_);
+
+    effects_advance_frame();
+    ++world.tick_count_;
+    move_to_story(control, 0);
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_TRUE(trace_contains("effects", "floor_glide wait from=2 to=0"))
+        << "the second fall's word has yet to come";
+    EXPECT_FALSE(trace_contains("effects", "floor_glide snap"));
+    EXPECT_EQ(2, vs->current_floor_) << "the camera holds its level";
+
+    effects_advance_frame();
+    tell_move(control, TransferKind::Fall, og::mission::index_of(story(2)),
+              og::mission::index_of(story(1)));
+    tell_move(control, TransferKind::Fall, og::mission::index_of(story(1)),
+              og::mission::index_of(story(0)));
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_TRUE(trace_contains("effects", "floor_glide start cause=2 from=2 to=0"));
+    EXPECT_FALSE(trace_contains("effects", "floor_glide snap"));
+    EXPECT_GT(vs->floor_glide_frames_left(), 0);
+    effects_reset_for_testing();
+}
+
+// A walker seen in another level, then back on the level it left before any
+// word of either move came, made no change: nothing waits, nothing is
+// recorded, and the camera neither glides nor cuts when the clock moves on.
+// Break: a change back to the level it left read as a move (it waits on, and
+// the clock's next tick records a teleport of no levels).
+TEST_F(RenderEffects, a_walker_back_on_the_level_it_left_before_any_word_made_no_change)
+{
+    viewscreen* vs = view0();
+    ASSERT_NE(nullptr, vs);
+    RenderSceneGuard scene(vs);
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "floor_glide", "on");
+    GameWorld& world = scr()->world();
+
+    walker* control = setup_glide_world(vs, 2, 0);
+    ASSERT_NE(nullptr, control);
+    settle_glide_baseline(vs);
+    const std::uint32_t id = control->entity_id();
+
+    move_to_story(control, 1);
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_TRUE(trace_contains("effects", "floor_glide wait from=0 to=1"));
+    EXPECT_TRUE(effects_level_move_waiting(id));
+
+    effects_advance_frame();
+    move_to_story(control, 0);
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_FALSE(effects_level_move_waiting(id));
+    EXPECT_FALSE(trace_contains("effects", "floor_glide"));
+
+    effects_advance_frame();
+    ++world.tick_count_;
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_FALSE(trace_contains("effects", "floor_glide"));
+    EXPECT_FALSE(effects_last_floor_change(id, nullptr)) << "no change was recorded";
+    EXPECT_EQ(0, vs->current_floor_);
+    effects_reset_for_testing();
+}
+
 namespace
 {
 
