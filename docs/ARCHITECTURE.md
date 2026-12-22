@@ -667,6 +667,31 @@ point's third byte, `spawn_level`, is the index of the walker's home level,
 and a respawn entry's last byte is the index of the level its body lies in.
 `worldz` and `vz` (86-87) stay: they are a thrown weapon's arc.
 
+Protocol v24 also sends a message too large for one header in parts. Every
+message has a 4-byte header (the protocol byte, the type, a u16 payload
+length), so one message holds at most 65,535 bytes of payload. A larger
+keyframe, delta, sim or game-flow event batch, or staged keyframe goes as
+`MessagePart` messages (type 26: u8 carried type, u16 index, u16 count of 2
+or more, then the next piece of the payload), back to back, every one but
+the last full; a message that fits goes as before, byte for byte.
+`og::sim::frame_message` is the one sending rule and `MessagePartReceiver`
+the one receiving rule (`include/openglad/gameplay/net_transport.h`). Every
+transport keeps a receiver per connection inside `ITransport`, so the game
+client, the game server, the lobby server and the lobby clients all read a
+re-assembled message as they read a classic one, and a broken sequence (an
+index that is not the next, a count or carried type that changes, a count
+of 0, 1 or above the bound, a short part before the last, any other message
+while parts are held, or re-assembled bytes above the bound) is a malformed
+message from that peer. A payload is at most 4 MiB
+(`kMaxMessagePayloadBytes`). A state above it is never sent: the server ends
+the mission for every player as when they quit it, with the words
+"This level has grown too large to continue." on the level end
+(`EndGame`'s text), which the SDL and curses displays show; a staged match
+above it is refused with the same words. A replay stores its first keyframe
+the same way, so a replay whose first keyframe fits is unchanged. The relay
+forwards each part as it forwards any frame (a part is at most 65,539
+bytes, within its 128 KiB frame limit).
+
 ### Core components (`og_gameplay`, SDL-free)
 
 | Component | File | Role |

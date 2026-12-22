@@ -2189,6 +2189,70 @@ TEST(GameLoop, a_mission_ends_with_the_water_and_lava_bands_set_back)
     display->world().delete_objects();
 }
 
+// A local game whose state grows past what the server may send ends at the
+// next frame, as when the player quits the mission: the display says why in
+// plain words, then retreats; no exception leaves the frame, the level is not
+// won, and the save on disk does not mark it cleared. (The server's bound is
+// lowered below the level's state to reach it.)
+// Break: GameServer::broadcast_current_state without its bound check (the
+// game plays on).
+// Break: the display's EndGame not showing the end's words.
+TEST(GameLoop, a_local_game_grown_past_the_bound_ends_with_the_words)
+{
+    screen* const display = og::runtime::current_session->myscreen_;
+    ASSERT_TRUE(display != nullptr);
+    write_one_soldier_company(*display);
+    glad_init();
+    ASSERT_TRUE(og::runtime::current_game_session != nullptr);
+    og::runtime::GameSession& session = *og::runtime::current_game_session;
+    ASSERT_TRUE(og::runtime::local_transport_active(session));
+
+    GameLoopFrameState st;
+    const GameLoopDeps deps = headless_frame_deps();
+    for (int i = 0; i < 4; ++i)
+        ASSERT_EQ(static_cast<int>(GameFrameResult::Continue),
+                  static_cast<int>(game_frame_with_result(*display, st, deps)));
+    og::sim::GameServer* const server =
+        og::runtime::local_transport_shadow_testing_server(session);
+    ASSERT_NE(nullptr, server);
+    server->set_max_message_payload_bytes(1000);
+
+    trace_clear();
+    testing::internal::CaptureStderr();
+    GameFrameResult result = GameFrameResult::Continue;
+    int frames = 0;
+    EXPECT_NO_THROW({
+        while (result == GameFrameResult::Continue && frames < 10)
+        {
+            result = game_frame_with_result(*display, st, deps);
+            ++frames;
+        }
+    });
+    const std::string log = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(static_cast<int>(GameFrameResult::Done), static_cast<int>(result));
+    EXPECT_LE(frames, 2) << "the game ends at the next frame";
+    const int told = [] {
+        std::lock_guard<std::mutex> lock(g_trace_mutex);
+        return static_cast<int>(std::count_if(
+            g_trace_buffer.begin(), g_trace_buffer.end(), [](const TraceEntry& entry) {
+                return entry.category == "popup" &&
+                       entry.message ==
+                           "Mission ended: This level has grown too large to continue.";
+            }));
+    }();
+    EXPECT_EQ(1, told) << "the display says why, once";
+    EXPECT_TRUE(trace_contains("popup", "Retreat!"));
+    EXPECT_NE(std::string::npos, log.find("game_server_state_too_large"));
+    EXPECT_FALSE(display->save_data.is_level_completed(1));
+    SaveData persisted;
+    ASSERT_TRUE(persisted.load("save0"));
+    EXPECT_FALSE(persisted.is_level_completed(1)) << "nothing is saved as cleared";
+
+    display->world().end = 0;
+    og::runtime::clear_local_transport_shadow(session);
+    display->world().delete_objects();
+}
+
 namespace {
 // Restores og::runtime::current_game_session, so a test can stand the loop up
 // in the state the process is in between missions (GameSession's destructor

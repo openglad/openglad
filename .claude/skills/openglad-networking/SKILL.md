@@ -124,6 +124,20 @@ seed calls `reset_level_progress()`. Rules:
 
 ## Wire-data hygiene
 
+- **Framing: 65,535 bytes a message, larger ones in parts.** The 4-byte
+  header's u16 length caps one message's payload at 65,535 bytes. A larger
+  keyframe, delta, event batch or staged keyframe goes as `MessagePart`
+  messages (type 26), back to back: build a send with the
+  `*_message_frames` forms (or `frame_message`), never with the
+  single-message `serialize_*` forms, which throw on a payload that needs
+  parts. Read through `ITransport::poll_typed` / `poll_decoded_messages`,
+  whose per-connection `MessagePartReceiver` re-assembles parts; the
+  stateless `decode_received_message` reads a part as Malformed. Stored
+  frames (a staged keyframe's bytes, a replay's first keyframe) read with
+  `deserialize_snapshot_frames`. A payload above `kMaxMessagePayloadBytes`
+  (4 MiB) is never sent; the server ends the mission with
+  `kLevelTooLargeText` instead (`GameServer::set_max_message_payload_bytes`
+  lowers the bound for a test).
 - CI sets `VALIDATE_SERIALIZATION=ON` (test/drift/asan/tsan lanes); it
   round-trips every typed message and requires equality — lossy
   read-side clamps pass a default local build and fail CI

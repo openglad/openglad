@@ -18,6 +18,7 @@
 #include <openglad/gameplay/lobby_server.h>
 #include <openglad/gameplay/lobby_state.h>
 #include <openglad/gameplay/mode/mode_state.h>
+#include <openglad/gameplay/net_transport.h>
 #include <openglad/gameplay/script/family_hooks.h>
 #include <openglad/gameplay/script/pack_scripts.h>
 #include <openglad/gameplay/script/script_host.h>
@@ -551,7 +552,10 @@ public:
         sent_.push_back({peer_id, std::vector<std::uint8_t>(data, data + len)});
     }
 
-    std::vector<og::sim::ReceivedMessage> poll() override { return {}; }
+    std::vector<og::sim::ReceivedMessage> poll() override
+    {
+        return std::exchange(received_, {});
+    }
     void accept_connections() override {}
     void disconnect(og::sim::PeerId) override {}
     [[nodiscard]] std::vector<og::sim::PeerId> connected_peers() const override
@@ -567,10 +571,17 @@ public:
     {
         return sent_;
     }
+    // Frames a joiner's poll reads next, as from peer `peer_id`.
+    void queue(og::sim::PeerId peer_id, const og::sim::MessageFrames& frames)
+    {
+        for (const std::vector<std::uint8_t>& frame : frames)
+            received_.push_back({peer_id, frame});
+    }
 
 private:
     std::vector<og::sim::PeerId> peers_;
     std::vector<og::sim::ReceivedMessage> sent_;
+    std::vector<og::sim::ReceivedMessage> received_;
 };
 
 // The owner poll driver: the first key broadcasts one generation-stamped
@@ -1726,6 +1737,118 @@ TEST_F(MatchStageTest, oversize_staged_setup_fails_legibly_and_recovers)
     EXPECT_EQ(2u, stage.stage_generation());
     EXPECT_FALSE(stage.staged_setup_bytes().empty());
     EXPECT_FALSE(stage.staged_keyframe_bytes().empty());
+}
+
+// The staged keyframe is refused only above the stage's payload bound, and
+// with the words every player is told when a level grows too large: a stage
+// whose bound is exactly its keyframe's payload stages, and one whose bound
+// is a byte less is refused, its pair cleared.
+// Break: build_staged_wire_bytes measuring with >= (a keyframe at the bound
+// refused).
+// Break: build_staged_wire_bytes without its bound check (a keyframe above
+// the bound staged).
+TEST_F(MatchStageTest, the_staged_keyframe_is_refused_with_the_words_only_above_the_bound)
+{
+    ASSERT_EQ(CampaignPackageIoError::None,
+              mount_campaign_package_with_error("modes"));
+
+    og::server::MatchStage measured({.networked = true});
+    measured.observe_inputs(make_modes_inputs(1001u), /*now_ms=*/0);
+    ASSERT_EQ(og::server::StageStatus::Staged, measured.status());
+    const std::size_t payload = og::sim::snapshot_payload_size(
+        og::sim::deserialize_snapshot_frames(measured.staged_keyframe_bytes()));
+
+    og::server::MatchStage at_bound({.networked = true,
+                                     .max_message_payload_bytes = payload});
+    at_bound.observe_inputs(make_modes_inputs(1001u), /*now_ms=*/0);
+    EXPECT_EQ(og::server::StageStatus::Staged, at_bound.status());
+    EXPECT_EQ(measured.staged_keyframe_bytes(), at_bound.staged_keyframe_bytes());
+
+    og::server::MatchStage above({.networked = true,
+                                  .max_message_payload_bytes = payload - 1});
+    testing::internal::CaptureStderr();
+    above.observe_inputs(make_modes_inputs(1001u), /*now_ms=*/0);
+    const std::string diagnostics = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(og::server::StageStatus::Failed, above.status());
+    EXPECT_EQ(og::sim::kLevelTooLargeText, above.error());
+    EXPECT_EQ(nullptr, above.world());
+    EXPECT_TRUE(above.staged_setup_bytes().empty());
+    EXPECT_TRUE(above.staged_keyframe_bytes().empty());
+    EXPECT_NE(std::string::npos, diagnostics.find("match_stage_failed"));
+}
+
+// A staged keyframe too large for one message reaches a joiner in parts and
+// its preview mirror whole: the staged world grown by thousands of walkers,
+// its keyframe goes as parts read back by the joiner's lobby poll, and the
+// mirror applies it and re-serializes to the very bytes.
+// Break: StagedPreviewMirror applying its keyframe bytes as one classic
+// message (a keyframe in parts does not apply).
+TEST_F(MatchStageTest, a_staged_keyframe_in_parts_reaches_the_preview_mirror_whole)
+{
+    ASSERT_EQ(CampaignPackageIoError::None,
+              mount_campaign_package_with_error("modes"));
+
+    og::server::MatchStage stage({.networked = true});
+    stage.observe_inputs(make_modes_inputs(1001u), /*now_ms=*/0);
+    ASSERT_EQ(og::server::StageStatus::Staged, stage.status());
+
+    og::sim::WorldSnapshot keyframe =
+        og::sim::deserialize_snapshot_frames(stage.staged_keyframe_bytes());
+    ASSERT_FALSE(keyframe.oblist.empty());
+    const og::sim::EntitySnapshot model = keyframe.oblist.front();
+    std::uint32_t next_id = 0;
+    for (const og::sim::EntitySnapshot& entity : keyframe.oblist)
+        next_id = std::max(next_id, entity.entity_id + 1u);
+    std::uint32_t noise = 0x9e3779b9u;
+    const auto next = [&noise](std::uint32_t bound) {
+        noise ^= noise << 13;
+        noise ^= noise >> 17;
+        noise ^= noise << 5;
+        return noise % bound;
+    };
+    const int width = keyframe.grid_width * GRID_SIZE - 32;
+    const int height = keyframe.grid_height * GRID_SIZE - 32;
+    for (int i = 0; i < 8000; ++i)
+    {
+        og::sim::EntitySnapshot copy = model;
+        copy.guy_id = og::sim::kNoGuyId;
+        copy.entity_id = next_id++;
+        copy.xpos = static_cast<std::int16_t>(16 + next(static_cast<std::uint32_t>(width)));
+        copy.ypos = static_cast<std::int16_t>(16 + next(static_cast<std::uint32_t>(height)));
+        copy.curdir = static_cast<std::int8_t>(next(8));
+        copy.hitpoints = 1.0f + static_cast<float>(next(100000)) / 100000.0f *
+                                    (model.max_hitpoints - 1.0f);
+        keyframe.oblist.push_back(copy);
+    }
+    keyframe.snapshot_hash = og::sim::compute_snapshot_hash(keyframe);
+    const og::sim::MessageFrames keyframe_frames = og::sim::snapshot_message_frames(keyframe);
+    ASSERT_GE(keyframe_frames.size(), 2u) << "the grown keyframe must need parts";
+    const og::sim::StagedMatchKeyframeMessage grown{
+        .stage_generation = stage.stage_generation(),
+        .snapshot_bytes = og::sim::join_frames(keyframe_frames)};
+
+    RecordingTransport joiner;
+    joiner.queue(1u, og::sim::MessageFrames{og::sim::serialize_staged_match_setup_message(
+                         make_setup_message(stage))});
+    joiner.queue(1u, og::sim::staged_match_keyframe_message_frames(grown));
+    const std::vector<og::sim::TypedReceivedMessage> messages =
+        og::sim::poll_lobby_bound_messages(joiner);
+    ASSERT_EQ(2u, messages.size());
+    ASSERT_NE(nullptr, messages[0].staged_match_setup);
+    ASSERT_NE(nullptr, messages[1].staged_match_keyframe);
+    EXPECT_EQ(grown, *messages[1].staged_match_keyframe);
+
+    og::server::StagedPreviewMirror mirror;
+    mirror.receive_setup(*messages[0].staged_match_setup);
+    mirror.receive_keyframe(*messages[1].staged_match_keyframe);
+    mirror.ensure_applied("modes", /*difficulty=*/1, /*now_ms=*/0);
+    ASSERT_EQ(og::server::MirrorStatus::Staged, mirror.status());
+    ASSERT_NE(nullptr, mirror.world());
+    EXPECT_EQ(keyframe.oblist.size(), mirror.world()->oblist.size());
+    EXPECT_EQ(grown.snapshot_bytes,
+              og::sim::join_frames(og::sim::snapshot_message_frames(
+                  og::sim::peek_keyframe_snapshot(*mirror.world()))))
+        << "the mirror world must re-serialize byte-identical to the parts";
 }
 
 // Adoption refuses an unstaged stage: Empty and Failed stages hand nothing

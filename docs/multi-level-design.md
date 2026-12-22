@@ -723,8 +723,17 @@ One server, one mirror, one snapshot stream. Version bump, one commit:
   uses the mission-wide lookup, on the server and on every client.
 * When a record's level index changes, the client starts that entity's
   smoothing afresh at its new position.
-* Every shipped mission's first keyframe must fit one snapshot message; a test
-  measures each and fails on one that does not.
+* A message whose payload is above 65,535 bytes goes in parts (a
+  MessagePart of protocol v24 carries the message's type, the part's index,
+  the count and the next piece of the payload) and arrives whole; a message
+  that fits goes as before, byte for byte. Keyframes, deltas, event batches,
+  staged keyframes and a replay's first keyframe may go in parts. A state
+  whose payload before compression is above 4 MiB is not sent: the server
+  ends the mission for every player as when they quit it, and tells each of
+  them "This level has grown too large to continue."; no win is awarded and
+  nothing is saved as cleared. A staged match above the same bound is
+  refused with the same words. Every shipped mission's first keyframe still
+  fits one snapshot message; a test measures each.
 
 ## 11. Drawing
 
