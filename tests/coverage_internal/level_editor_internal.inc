@@ -1339,9 +1339,11 @@ int level_editor_test_mission_save_flows()
     check(og::mission::level_count(data.level->world()) == 1);
 
     // A level numbered from 32000 to 32015 is a level like any other: it is
-    // written under its own number, it can have a level above it, and the
-    // mission it is the entry level of saves and loads whole.
+    // written under its own number, it can have a level above it, the
+    // mission it is the entry level of saves and loads whole, and Save As
+    // copies that mission under another such number.
     constexpr int kHighEntry = 32001;
+    constexpr int kHighCopy = 32000;
     eds().levelchanged = 0;
     open_file_level_menu();
     click_button(data.fileLevelNewButton);
@@ -1360,8 +1362,19 @@ int level_editor_test_mission_save_flows()
         check(above != nullptr && above->id == above_high &&
               above->below_link.level_id == kHighEntry);
     }
+    trace_clear();
+    level_editor_testing_prompt_queue_push(std::to_string(kHighCopy).c_str());
+    check(drive_level_picker(data.fileLevelSaveAsButton));
+    check(data.level->world().id == kHighCopy && has_file(kHighCopy));
+    check(og::mission::level_count(data.level->world()) == 2);
+    {
+        GameWorld* above = og::mission::level_above(data.level->world());
+        check(above != nullptr && above->id != above_high && has_file(above->id) &&
+              above->below_link.level_id == kHighCopy);
+    }
+    delete_level(kHighCopy);
     delete_level(kHighEntry);
-    check(!has_file(kHighEntry) && !has_file(above_high));
+    check(!has_file(kHighCopy) && !has_file(kHighEntry) && !has_file(above_high));
 
     // A lone level numbered above 32767 cannot have a level above it, whose
     // link would name it.
