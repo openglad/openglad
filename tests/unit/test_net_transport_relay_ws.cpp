@@ -90,6 +90,17 @@ public:
         };
     }
 
+    // The next socket to open takes `peer_id` over from the socket that holds
+    // it, the way the real relay lets the owner's new socket replace the old
+    // one (relay/src/game-room.ts, "Superseded by owner reconnect"): the old
+    // socket is forgotten and closed, the new one is told it joined as that
+    // peer, and nobody else is told anything (no peer_left, no peer_joined).
+    void supersede_on_next_open(og::sim::PeerId peer_id)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        supersede_on_next_open_ = peer_id;
+    }
+
     bool send_control_message(og::sim::PeerId target_peer_id,
                               const std::string& text)
     {
@@ -220,9 +231,29 @@ private:
         og::sim::PeerId host_peer_id = 0;
         std::vector<og::sim::PeerId> peer_ids;
         std::vector<std::shared_ptr<ix::WebSocket>> peer_joined_targets;
+        std::shared_ptr<ix::WebSocket> superseded_socket;
+        bool superseding = false;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            peer_id = next_peer_id_++;
+            if (supersede_on_next_open_.has_value())
+            {
+                superseding = true;
+                peer_id = *supersede_on_next_open_;
+                supersede_on_next_open_.reset();
+                const auto old_it = std::find_if(
+                    peers_.begin(), peers_.end(), [peer_id](const auto& entry) {
+                        return entry.second.peer_id == peer_id;
+                    });
+                if (old_it != peers_.end())
+                {
+                    superseded_socket = old_it->second.socket.lock();
+                    peers_.erase(old_it);
+                }
+            }
+            else
+            {
+                peer_id = next_peer_id_++;
+            }
             peers_.emplace(connection_id,
                            PeerState{
                                .peer_id = peer_id,
@@ -250,6 +281,11 @@ private:
         std::sort(peer_ids.begin(), peer_ids.end());
         send_text(socket, make_joined_text(peer_id, host_peer_id));
         send_text(socket, make_peer_list_text(peer_ids, host_peer_id));
+        if (superseding)
+        {
+            enqueue_close(superseded_socket, 1012, "Superseded by owner reconnect");
+            return;
+        }
 
         const std::string peer_joined_text =
             make_peer_joined_text(peer_id, host_peer_id);
@@ -467,7 +503,30 @@ private:
         std::shared_ptr<ix::WebSocket> socket;
         std::string payload;
         bool binary = false;
+        // A close of the socket instead of a frame, with this code and the
+        // payload as its reason.
+        std::optional<std::uint16_t> close_code;
     };
+
+    // Closes `socket` from the sender thread, after every frame enqueued
+    // before it, holding none of the relay's mutexes.
+    void enqueue_close(const std::shared_ptr<ix::WebSocket>& socket,
+                       std::uint16_t code,
+                       std::string reason)
+    {
+        if (!socket)
+            return;
+        {
+            std::lock_guard<std::mutex> lock(outbound_mutex_);
+            outbound_.push_back(Outbound{
+                .socket = socket,
+                .payload = std::move(reason),
+                .binary = false,
+                .close_code = code,
+            });
+        }
+        outbound_cv_.notify_one();
+    }
 
     // The ONE place a frame leaves the fake relay. Callers may hold
     // membership_mutex_ and/or mutex_; this takes only outbound_mutex_.
@@ -505,7 +564,9 @@ private:
             Outbound frame = std::move(outbound_.front());
             outbound_.pop_front();
             lock.unlock();
-            if (frame.binary)
+            if (frame.close_code.has_value())
+                frame.socket->close(*frame.close_code, frame.payload);
+            else if (frame.binary)
                 (void)frame.socket->sendBinary(frame.payload);
             else
                 (void)frame.socket->send(frame.payload);
@@ -572,6 +633,7 @@ private:
     std::thread sender_;
     og::sim::PeerId next_peer_id_ = 1;
     std::optional<og::sim::PeerId> host_peer_id_;
+    std::optional<og::sim::PeerId> supersede_on_next_open_;
     std::optional<DropRule> drop_next_forwarded_frame_;
     std::map<std::string, PeerState> peers_;
     std::vector<ClosedPeer> closed_peers_;
@@ -1026,6 +1088,75 @@ TEST(NetTransportRelayWs, a_peer_that_leaves_and_comes_back_starts_a_new_link)
     EXPECT_EQ(messages[0].link, messages[1].link);
     EXPECT_NE(messages[1].link, messages[2].link);
     EXPECT_EQ((std::vector<og::sim::PeerId>{host_peer_id}), joiner.connected_peers());
+}
+
+// The relay replaces the host's socket without a word to the guests when the
+// host comes back before the relay saw its old socket die (relay/src/
+// game-room.ts, "Superseded by owner reconnect"): no peer_left, no
+// peer_joined, so a guest sees no new link. When the old socket died in the
+// middle of a message in parts, the guest still holds its first part when
+// the host's next message arrives on the new socket. The guest's game client
+// drops the part, reads that message and stays connected to the host.
+// Break: MessagePartReceiver::take answering Malformed to an ordinary message
+// while it holds parts, as before (the guest drops the host).
+TEST(NetTransportRelayWs,
+     a_guest_holding_parts_when_the_relay_replaces_the_hosts_socket_reads_the_next_message)
+{
+    IxNetSystemScope net_system;
+    const int port = ix::getFreePort();
+    FakeRelayServer server(port);
+    const std::string url = std::format("ws://127.0.0.1:{}/api/room/GLAD-TEST", port);
+
+    og::sim::RelayWebSocketTransport::Options no_redial;
+    no_redial.automatic_reconnection = false;
+    og::sim::RelayWebSocketTransport old_host(url, no_redial);
+    og::sim::RelayWebSocketTransport guest(url);
+    old_host.accept_connections();
+    ASSERT_TRUE(wait_until_host_owns_room(old_host));
+    guest.accept_connections();
+    ASSERT_TRUE(poll_until_peer_count(old_host, 1u));
+    ASSERT_TRUE(poll_until_peer_count(guest, 1u));
+    const og::sim::PeerId host_peer_id = *old_host.local_peer_id();
+    const og::sim::PeerId guest_peer_id = *guest.local_peer_id();
+    og::sim::GameClient client(guest, host_peer_id);
+
+    // The first part of a keyframe in parts reaches the guest; the rest dies
+    // with the old socket.
+    const og::sim::MessageFrames parts = og::sim::frame_message(
+        og::sim::kSnapshotMessageType,
+        std::vector<std::uint8_t>(og::sim::kMaxFramePayloadBytes + 1, 0x5au));
+    ASSERT_EQ(2u, parts.size());
+    old_host.send(guest_peer_id, parts[0].data(), parts[0].size());
+    ASSERT_TRUE(wait_until([&] {
+        client.poll_messages();
+        return guest.peers_in_mid_message() == 1u;
+    })) << "the guest holds the first part";
+
+    server.supersede_on_next_open(host_peer_id);
+    og::sim::RelayWebSocketTransport new_host(url, no_redial);
+    new_host.accept_connections();
+    ASSERT_TRUE(wait_until_host_owns_room(new_host));
+    ASSERT_EQ(std::optional<og::sim::PeerId>(host_peer_id), new_host.local_peer_id());
+    ASSERT_TRUE(poll_until_peer_count(new_host, 1u));
+    ASSERT_TRUE(wait_until([&] {
+        (void)old_host.poll();
+        return old_host.link_state() == og::sim::TransportLinkState::Lost;
+    })) << "the old socket was closed";
+    client.poll_messages();
+    EXPECT_EQ(1u, guest.peers_in_mid_message()) << "the guest was told nothing";
+    EXPECT_EQ((std::vector<og::sim::PeerId>{host_peer_id}), guest.connected_peers());
+
+    og::sim::WorldSnapshot next;
+    next.tick_count = 42u;
+    new_host.send_snapshot(guest_peer_id, std::make_shared<og::sim::WorldSnapshot>(next));
+    ASSERT_TRUE(wait_until([&] {
+        client.poll_messages();
+        return client.baseline().has_value();
+    })) << "the guest reads the host's next message";
+    EXPECT_EQ(42u, client.baseline()->tick_count);
+    EXPECT_EQ(0u, guest.peers_in_mid_message());
+    EXPECT_EQ((std::vector<og::sim::PeerId>{host_peer_id}), guest.connected_peers())
+        << "the guest stays connected to the host";
 }
 
 TEST(NetTransportRelayWs,

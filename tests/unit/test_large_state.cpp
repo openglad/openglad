@@ -1,7 +1,8 @@
 // A level whose state does not fit one network message, played by the real
 // server and client over the real transports (net_transport.h, "Messages in
 // parts"): its keyframes, deltas and replay go in parts and arrive whole, an
-// ordinary game sends no part at all, and a state above the payload bound
+// ordinary game sends no part at all, a message in parts that a link loses on
+// the way heals as any lost message does, and a state above the payload bound
 // ends the mission for every player instead of escaping the server's tick.
 
 #include "../test_game_world_fixture.h"
@@ -17,6 +18,7 @@
 #include <openglad/gameplay/game_server.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/input_state.h>
+#include <openglad/gameplay/net_constants.h>
 #include <openglad/gameplay/net_transport.h>
 #include <openglad/gameplay/net_transport_inprocess.h>
 #include <openglad/gameplay/replay.h>
@@ -235,9 +237,17 @@ KeyframeSizes measure(const WorldSnapshot& keyframe)
     return sizes;
 }
 
+// What a side loses of a message in parts on its way in: every part after the
+// first (the rest of a message a dying link cut off), or every part.
+enum class Loss : std::uint8_t {
+    Tail,
+    Whole,
+};
+
 // A raw wire over an in-process transport: everything a side sends goes as
 // bytes and is read back through the receivers' part receivers, as over a
-// socket, and every frame sent is recorded.
+// socket, and every frame sent is recorded. It can lose a message in parts
+// on its way in.
 class RawWire final : public og::sim::ITransport
 {
 public:
@@ -251,7 +261,16 @@ public:
         sent_.emplace_back(data, data + len);
         inner_->send(peer_id, data, len);
     }
-    std::vector<og::sim::ReceivedMessage> poll() override { return inner_->poll(); }
+    std::vector<og::sim::ReceivedMessage> poll() override
+    {
+        std::vector<og::sim::ReceivedMessage> kept;
+        for (og::sim::ReceivedMessage& message : inner_->poll())
+        {
+            if (!lost(message.data))
+                kept.push_back(std::move(message));
+        }
+        return kept;
+    }
     void accept_connections() override { inner_->accept_connections(); }
     void disconnect(og::sim::PeerId peer_id) override { inner_->disconnect(peer_id); }
     std::vector<og::sim::PeerId> connected_peers() const override
@@ -262,9 +281,37 @@ public:
     const og::sim::MessageFrames& sent() const { return sent_; }
     void clear_sent() { sent_.clear(); }
 
+    // Loses the next message in parts carrying `carried_type` that arrives.
+    void lose_next(std::uint8_t carried_type, Loss loss)
+    {
+        lose_type_ = carried_type;
+        loss_ = loss;
+    }
+    std::size_t lost_frames() const { return lost_frames_; }
+
 private:
+    // Whether `frame` is a part of the message being lost, and lost.
+    bool lost(const std::vector<std::uint8_t>& frame)
+    {
+        if (!loss_.has_value() || frame[1] != og::sim::kMessagePartMessageType ||
+            frame[og::sim::kTransportHeaderSize] != lose_type_)
+        {
+            return false;
+        }
+        const std::size_t index = frame[5] | (frame[6] << 8);
+        const std::size_t count = frame[7] | (frame[8] << 8);
+        const bool lose = index > 0 || *loss_ == Loss::Whole;
+        if (index + 1 == count)
+            loss_.reset();
+        lost_frames_ += lose ? 1u : 0u;
+        return lose;
+    }
+
     std::shared_ptr<og::sim::InProcessTransport> inner_;
     og::sim::MessageFrames sent_;
+    std::uint8_t lose_type_ = 0;
+    std::optional<Loss> loss_;
+    std::size_t lost_frames_ = 0;
 };
 
 enum class Wire : std::uint8_t {
@@ -415,6 +462,8 @@ public:
     }
     // Everything the server sent as bytes (Wire::Raw only).
     RawWire& server_wire() { return *server_wire_; }
+    // What client i receives as bytes (Wire::Raw only).
+    RawWire& client_wire(std::size_t i) { return *clients_[i]->wire; }
     const std::string& broadcast() const { return broadcast_; }
 
 private:
@@ -656,6 +705,200 @@ TEST(LargeState, an_ordinary_game_sends_no_part_message)
     ASSERT_FALSE(link.server_wire().sent().empty());
     for (const std::vector<std::uint8_t>& frame : link.server_wire().sent())
         EXPECT_NE(og::sim::kMessagePartMessageType, frame[1]);
+}
+
+// --- A message in parts lost on its way ----------------------------------------
+
+namespace {
+
+// Whether the mirror holds the server's world: the same snapshot hash.
+bool mirror_matches(Side& host, Side& mirror)
+{
+    return mirror.keyframe().snapshot_hash == host.keyframe().snapshot_hash;
+}
+
+// The steps a lost message costs today, found by losing one whole: the next
+// delta does not follow the client's baseline, so the client asks for a
+// keyframe (GameClient::apply_delta_snapshot), and the server sends it at its
+// next step (GameServer::broadcast_current_state, a forced keyframe).
+inline constexpr int kStepsToHealALostMessage = 2;
+inline constexpr int kMostHealSteps = 8;
+
+// What losing one message in parts cost client 0, from the step after the one
+// that lost it: whether it is still connected to the server, the steps until
+// its mirror held the server's world again (0: not within kMostHealSteps),
+// the keyframes it asked for, and the hash checks the server found wrong.
+struct Healing
+{
+    bool connected = false;
+    int steps = 0;
+    std::uint32_t keyframe_requests = 0;
+    std::size_t hash_mismatches = 0;
+};
+
+Healing heal(Link& link, Side& host, Side& mirror)
+{
+    Healing healing;
+    for (int step = 1; step <= kMostHealSteps && healing.steps == 0; ++step)
+    {
+        link.step();
+        if (mirror_matches(host, mirror))
+            healing.steps = step;
+    }
+    healing.connected = !link.client_wire(0).connected_peers().empty();
+    healing.keyframe_requests = link.client(0).keyframe_request_count();
+    healing.hash_mismatches = link.server().snapshot_hash_mismatch_count();
+    return healing;
+}
+
+// The large level played over a raw wire; the delta of a tick in which every
+// walker changes goes in parts, and client 0 loses it on its way.
+Healing lose_one_delta(Loss loss)
+{
+    Side host;
+    const std::vector<walker*> walkers = build_large_level(host, 13u);
+    Side mirror;
+    mirror.root().resize_grid(kLargeSide, kLargeSide);
+    Link link(host, {&mirror}, Wire::Raw);
+    link.sync();
+    EXPECT_TRUE(mirror_matches(host, mirror));
+
+    Noise noise(99u);
+    host.run([&] {
+        for (walker* w : walkers)
+            vary(*w, noise);
+    });
+    link.client_wire(0).lose_next(og::sim::kDeltaSnapshotMessageType, loss);
+    link.step();
+    EXPECT_EQ("delta", link.broadcast());
+    EXPECT_GE(link.client_wire(0).lost_frames(), 1u) << "a delta in parts was lost";
+    EXPECT_FALSE(mirror_matches(host, mirror)) << "the client is behind";
+    return heal(link, host, mirror);
+}
+
+// The large level played over a raw wire; the keyframe the server forces when
+// client 0 confirms its first keyframe (the client's second keyframe of the
+// level) goes in parts, and the client loses it on its way.
+Healing lose_the_forced_keyframe(Loss loss)
+{
+    Side host;
+    build_large_level(host, 19u);
+    Side mirror;
+    mirror.root().resize_grid(kLargeSide, kLargeSide);
+    Link link(host, {&mirror}, Wire::Raw);
+    link.step();
+    EXPECT_TRUE(link.client(0).baseline().has_value()) << "the first keyframe arrived";
+    link.client_wire(0).lose_next(og::sim::kSnapshotMessageType, loss);
+    link.step();
+    EXPECT_EQ("keyframe", link.broadcast()) << "the client's ready forced a keyframe";
+    EXPECT_GE(link.client_wire(0).lost_frames(), 1u) << "a keyframe in parts was lost";
+    EXPECT_FALSE(mirror_matches(host, mirror)) << "the client is behind";
+    return heal(link, host, mirror);
+}
+
+// What a client whose first keyframe of the level is lost meets.
+struct FirstKeyframeLost
+{
+    // Three steps on: still connected, with no baseline, and the level still
+    // waits at its start for the client to confirm it.
+    bool waits_connected = false;
+    // Still connected one millisecond before the ready deadline.
+    bool connected_before_the_deadline = false;
+    // Cut by the server at the deadline, its seat among the disconnected.
+    bool cut_at_the_deadline = false;
+    std::size_t disconnected_players = 0;
+
+    bool operator==(const FirstKeyframeLost&) const = default;
+};
+
+FirstKeyframeLost lose_the_first_keyframe(Loss loss)
+{
+    std::uint64_t now_ms = 1000;
+    Side host;
+    build_large_level(host, 23u);
+    Side mirror;
+    mirror.root().resize_grid(kLargeSide, kLargeSide);
+    Link link(host, {&mirror}, Wire::Raw);
+    link.server().set_wall_clock_ms_source([&now_ms] { return now_ms; });
+    const auto connected = [&link] { return !link.client_wire(0).connected_peers().empty(); };
+
+    link.client_wire(0).lose_next(og::sim::kSnapshotMessageType, loss);
+    link.step();
+    EXPECT_GE(link.client_wire(0).lost_frames(), 1u) << "the first keyframe was lost";
+    for (int i = 0; i < 3; ++i)
+        link.step();
+    FirstKeyframeLost lost;
+    lost.waits_connected = connected() && !link.client(0).baseline().has_value() &&
+        host.root().tick_count_ == 0;
+    now_ms += og::sim::DISCONNECT_TIMEOUT_MS - 1;
+    link.step();
+    lost.connected_before_the_deadline = connected();
+    now_ms += 1;
+    link.step();
+    lost.cut_at_the_deadline = !connected();
+    lost.disconnected_players = link.server().disconnected_players().size();
+    return lost;
+}
+
+} // namespace
+
+// One delta lost on its way to the client, whole or by its tail (every part
+// after the first: what a dying link cuts off): the client stays connected,
+// and its mirror is the server's world again two steps later, by the one
+// keyframe it asks for. A tail lost costs exactly what a whole lost delta
+// costs; no hash check goes wrong.
+// Break: MessagePartReceiver::take answering Malformed to any new message
+// while it holds parts, as before (the client drops the server at the message
+// after the lost tail).
+TEST(LargeState, a_delta_that_loses_its_tail_heals_as_a_lost_delta_does)
+{
+    const Healing whole = lose_one_delta(Loss::Whole);
+    const Healing tail = lose_one_delta(Loss::Tail);
+    EXPECT_TRUE(whole.connected);
+    EXPECT_EQ(kStepsToHealALostMessage, whole.steps);
+    EXPECT_EQ(1u, whole.keyframe_requests);
+    EXPECT_TRUE(tail.connected) << "a lost sequence is no offence";
+    EXPECT_EQ(whole.steps, tail.steps);
+    EXPECT_EQ(1u, tail.keyframe_requests);
+    EXPECT_EQ(0u, tail.hash_mismatches);
+}
+
+// The same for the keyframe the server forces when the client confirms its
+// first: lost whole or by its tail, the client stays connected and its mirror
+// is the server's world again two steps later, by the one keyframe it asks
+// for when the next delta does not follow its baseline.
+// Break: MessagePartReceiver::take answering Malformed to any new message
+// while it holds parts, as before (the client drops the server).
+TEST(LargeState, a_forced_keyframe_that_loses_its_tail_heals_as_a_lost_delta_does)
+{
+    const Healing whole = lose_the_forced_keyframe(Loss::Whole);
+    const Healing tail = lose_the_forced_keyframe(Loss::Tail);
+    EXPECT_TRUE(whole.connected);
+    EXPECT_EQ(kStepsToHealALostMessage, whole.steps);
+    EXPECT_EQ(1u, whole.keyframe_requests);
+    EXPECT_TRUE(tail.connected) << "a lost sequence is no offence";
+    EXPECT_EQ(whole.steps, tail.steps);
+    EXPECT_EQ(1u, tail.keyframe_requests);
+    EXPECT_EQ(0u, tail.hash_mismatches);
+}
+
+// A client whose first keyframe of the level loses its tail is where a client
+// is whose first keyframe never arrives: with no baseline it never confirms
+// the level and asks for nothing, the level waits at its start, and the
+// server cuts the client at its ready deadline, DISCONNECT_TIMEOUT_MS after
+// the keyframe went out, as it cuts a client whose first keyframe was lost
+// whole. The client's own receiver never drops the connection.
+// Break: GameServer::update_timeouts without its ready-deadline cut (neither
+// client is ever cut).
+TEST(LargeState, a_first_keyframe_that_loses_its_tail_ends_as_one_never_delivered)
+{
+    const FirstKeyframeLost whole = lose_the_first_keyframe(Loss::Whole);
+    const FirstKeyframeLost tail = lose_the_first_keyframe(Loss::Tail);
+    EXPECT_TRUE(whole.waits_connected);
+    EXPECT_TRUE(whole.connected_before_the_deadline);
+    EXPECT_TRUE(whole.cut_at_the_deadline);
+    EXPECT_EQ(1u, whole.disconnected_players);
+    EXPECT_EQ(whole, tail);
 }
 
 // --- The payload bound -------------------------------------------------------
