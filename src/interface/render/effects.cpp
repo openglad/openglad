@@ -519,11 +519,17 @@ std::unordered_map<std::uint32_t, FloorTrack> floor_track_store;
 std::unordered_map<std::uint32_t, FallCue> fall_cues;
 // The moves told, in the order they came (effects_note_level_move).
 std::vector<NotedMove> noted_moves;
-// The missions (their root worlds) the fall tracker already ran over this
-// frame: once per frame and mission, so every pane sees the same cues and
-// two panes of one mission never classify the same move twice.
+// Every draw of the screen (each effects_advance_frame call), whether or not
+// it moved the frame tick: under the wall-clock cadence several draws share
+// one frame tick, and the game can move a walker between two of them.
+std::uint32_t draw_count = 0;
+// The missions (their root worlds) the fall tracker already ran over in this
+// draw: once per draw and mission, so every pane sees the same cues and two
+// panes of one mission never classify the same move twice. Once per draw,
+// not per frame tick: a move first drawn on a later draw of the same frame
+// tick would otherwise reach the panes before the tracker saw it, and cut.
 std::vector<const GameWorld*> fall_tracked_roots;
-std::uint32_t fall_track_tick = 0;
+std::uint32_t fall_track_draw = 0;
 // Move classification store (the glide): every fresh move between levels
 // the tracker sees — both directions — lands here as Stairs/Fall/Teleport,
 // queried by viewscreen::update_floor_glide the same frame. Pruned a few
@@ -1032,9 +1038,11 @@ void advance_frame_if_due(std::uint32_t now_ms)
 }
 
 // The one advance rule: one effects tick per call when the cadence is off,
-// else one tick per elapsed kWallClockCadenceIntervalMs of now_ms.
+// else one tick per elapsed kWallClockCadenceIntervalMs of now_ms. Every
+// call is a draw, ticked or not.
 void advance_frame_at(std::uint32_t now_ms)
 {
+	++draw_count;
 	if (!wall_clock_cadence)
 	{
 		advance_frame_state();
@@ -1388,14 +1396,14 @@ void track_level_falls(GameWorld& level)
 void effects_track_air_falls(GameWorld& world)
 {
 	GameWorld& root = og::mission::root_of(world);
-	if (fall_track_tick != frame_tick)
+	if (fall_track_draw != draw_count)
 	{
 		fall_tracked_roots.clear();
-		fall_track_tick = frame_tick;
+		fall_track_draw = draw_count;
 	}
 	if (std::find(fall_tracked_roots.begin(), fall_tracked_roots.end(), &root) !=
 	    fall_tracked_roots.end())
-		return; // once per frame: every viewport must see the same cues
+		return; // once per draw: every viewport must see the same cues
 	fall_tracked_roots.push_back(&root);
 	TRACE("fall_track", "run levels=%d", og::mission::level_count(root));
 	// Every level of the mission, so a move between two levels is seen

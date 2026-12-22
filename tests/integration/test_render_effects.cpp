@@ -5826,8 +5826,11 @@ TEST_F(RenderEffects, glide_suppression_ladder_snaps)
             take_to_story(control, TransferKind::Stair, 1);
             break;
         case Rung::NoRecord:
-            // Burn the tick's tracker run BEFORE the hop: the once-per-frame
-            // guard then skips it on the trigger redraw => no record => S10.
+            // Burn this draw's tracker run BEFORE the hop, then draw the pane
+            // again with no effects advance between: the once-per-draw guard
+            // skips the tracker => no record => S10. (The game advances the
+            // effects before every draw, so it reaches S10 only for a walker
+            // the tracker has lost sight of, never this way.)
             ASSERT_TRUE(do_redraw(vs));
             take_to_story(control, TransferKind::Stair, 1);
             break;
@@ -5853,6 +5856,82 @@ TEST_F(RenderEffects, glide_suppression_ladder_snaps)
         vs->editor_authoring_view_ = false;
         world.tick_count_ = 0;
         effects_reset_for_testing();
+        restore_world(vs);
+    }
+}
+
+namespace
+{
+
+// The frame rate set to Uncapped: the effects tick moves on the wall clock
+// (one tick each 14 ms), so several draws share a tick. Back to one tick a
+// call, with every effect store empty, when the test ends.
+struct WallClockCadenceGuard
+{
+    WallClockCadenceGuard() { effects_set_wall_clock_cadence(true); }
+    ~WallClockCadenceGuard() { effects_reset_for_testing(); }
+    WallClockCadenceGuard(const WallClockCadenceGuard&) = delete;
+    WallClockCadenceGuard& operator=(const WallClockCadenceGuard&) = delete;
+};
+
+} // namespace
+
+// With the frame rate Uncapped, the game draws several times in one effects
+// tick and can move a walker between two of those draws. A stair step and a
+// fall made there glide on the draw that first shows them, as at a capped
+// rate, and the fall plays its cue: the tracker looks at every draw.
+// Break: the tracker looking once an effects tick (the draw after the move
+// finds nothing recorded and cuts; the next tick's look sees the change after
+// the cut, too late for the glide).
+TEST_F(RenderEffects, uncapped_a_move_between_two_draws_of_one_effects_tick_glides)
+{
+    viewscreen* vs = view0();
+    ASSERT_NE(nullptr, vs);
+    RenderSceneGuard scene(vs);
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "floor_glide", "on");
+    cfg.apply_setting("effects", "dust", "on");
+
+    struct Case
+    {
+        const char* name;
+        int from;
+        int to;
+        TransferKind kind;
+        const char* start;
+    };
+    const Case cases[] = {
+        {"a stair step up", 0, 1, TransferKind::Stair, "floor_glide start cause=1 from=0 to=1"},
+        {"a fall", 1, 0, TransferKind::Fall, "floor_glide start cause=2 from=1 to=0"},
+    };
+    for (const Case& c : cases)
+    {
+        SCOPED_TRACE(c.name);
+        walker* control = setup_glide_world(vs, 2, c.from);
+        ASSERT_NE(nullptr, control);
+        settle_glide_baseline(vs);
+        ASSERT_EQ(c.from, vs->current_floor_);
+        WallClockCadenceGuard uncapped;
+        // One draw of the screen: the effects advance, then the pane.
+        const auto draw_at = [vs](std::uint32_t now_ms) {
+            effects_advance_frame_at(now_ms);
+            return do_redraw(vs);
+        };
+        ASSERT_TRUE(draw_at(100000)); // arms the 14 ms cadence
+        ASSERT_TRUE(draw_at(100014)); // a new effects tick, looked at
+        const std::uint32_t tick = effects_frame_tick();
+
+        take_to_story(control, c.kind, c.to);
+        trace_clear();
+        ASSERT_TRUE(draw_at(100018));
+        ASSERT_EQ(tick, effects_frame_tick()) << "the move shows on a draw of the same tick";
+        EXPECT_TRUE(trace_contains("effects", c.start));
+        EXPECT_FALSE(trace_contains("effects", "floor_glide snap"));
+        EXPECT_EQ(c.to, vs->current_floor_);
+        EXPECT_GT(vs->floor_glide_frames_left(), 0);
+        EXPECT_EQ(c.kind == TransferKind::Fall ? 8u : 0u,
+                  effects_fall_cue_frames_left(control->entity_id()));
         restore_world(vs);
     }
 }

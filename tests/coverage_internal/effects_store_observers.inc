@@ -19,7 +19,8 @@ void effects_reset_for_testing()
 	noted_moves.clear();
 	floor_change_store.clear();
 	fall_tracked_roots.clear();
-	fall_track_tick = 0;
+	draw_count = 0;
+	fall_track_draw = 0;
 }
 
 std::size_t effects_store_size()

@@ -392,8 +392,8 @@ a hidden walker. Otherwise:
    the mover only: its entity id, the kind of move (stair, fall, pad or
    script) and the indexes of the level it left and the level it came to.
    Its rider and the things taken along push none, nor does a move refused or
-   dropped. A move made at once (`move_now`: a hero's respawn at home, a new
-   seat's walker; `move_exactly`: the mirror) pushes none either. The display
+   dropped. A move made at once (`move_now`: a hero's respawn at home;
+   `move_exactly`: a new seat's walker, the mirror) pushes none either. The display
    reads the kind from this event, never from the tiles around the walker
    (section 11).
 
@@ -753,14 +753,22 @@ One server, one mirror, one snapshot stream. Version bump, one commit:
   plane, the look-up overlay. A stack of one takes the single-level path, byte
   for byte. The look-up key is read and its hold traced for every pane, in a
   stack of one too.
-* A move to a stack neighbour glides; any other move cuts. A stair step and a
-  fall between stack neighbours glide, each in its own way; a pad, a script's
-  move and a move with no event cut. The kind is the one the move's
-  `LevelMove` event tells (section 10), never one read from the tiles around
-  the walker. Falls told one after another in one frame glide as one fall of
-  their height; two stair steps in one frame cut. A change of level the
-  display sees before its event holds the pane's level while the mission's
-  clock stands still, and is a cut if the clock moves on with no event.
+* A stair step and a fall between stack neighbours glide, each in its own
+  way; a pad, a script's move and a move with no event cut. The kind is the
+  one the move's `LevelMove` event tells (section 10), never one read from the
+  tiles around the walker. Falls told one after another in one frame glide as
+  one fall of their height; two stair steps in one frame cut. The display
+  looks for a change of level at every draw, so with the frame rate Uncapped,
+  where several draws share one tick of the effects clock, a move glides on
+  the draw that first shows it.
+* A change of level the display sees before its event holds the camera at
+  the height of the level left, over the walker where it now stands, while
+  the mission's clock stands still, and is a cut if the clock moves on with
+  no event. The held picture is the one a glide starts from: a walker that
+  went up shows only its shadow on it (the levels above are drawn only while
+  the look-up key is held), and one that went down is drawn under the level
+  it left, seen through that level's air and glass. A pause that comes before
+  the clock moves keeps that picture until play resumes.
 * The label by the counters reads `FLR: k/n` in a stack of n > 1. The tower
   keeps `FLR: N` and `FN: k/n`.
 * The counters' foe row counts the delayed spawns of every level in the `+k`

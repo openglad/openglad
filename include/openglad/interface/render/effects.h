@@ -132,9 +132,11 @@ bool draw_walker_trail(walker& w, viewscreen* vs);
 // true when at least one speck pixel was blended.
 bool draw_walker_dust(walker& w, viewscreen* vs);
 
-// Falling-cue tracker: once per frame tick and mission (idempotent across
-// viewports; every level of `world`'s mission), compare the level that holds
-// every alive Living entity against the previous frame's. A change of level
+// Falling-cue tracker: once per draw (each effects_advance_frame call, so
+// under the wall-clock cadence each of several draws of one frame tick looks)
+// and mission (idempotent across viewports; every level of `world`'s
+// mission), compare the level that holds every alive Living entity against
+// the level it was last seen in. A change of level
 // is classified by the move the mission told the display about
 // (effects_note_level_move), never by the tiles around it: a fall starts the
 // falling cue. RENDER-ONLY state beside the position store; the sim is never
