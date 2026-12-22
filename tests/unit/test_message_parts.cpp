@@ -443,14 +443,19 @@ TEST(MessageParts, a_part_whose_index_is_not_the_next_one_breaks_the_sequence)
     expect_broken_sequence({good[1]}); // a sequence that starts past index 0
 }
 
-// A part whose count is not the first part's.
-// Break: MessagePartReceiver::take not comparing a held sequence's count.
+// A part whose count is not the first part's: a later part that counts more,
+// and a last part that counts fewer than the first part said.
+// Break: MessagePartReceiver::take not comparing a held sequence's count (the
+// recounted last part completes the message).
 TEST(MessageParts, a_part_whose_count_is_not_the_first_parts_breaks_the_sequence)
 {
     const MessageFrames good = good_keyframe_frames();
     std::vector<std::uint8_t> recounted = good[1];
     set_u16(recounted, kCountOffset, static_cast<std::uint16_t>(good.size() + 1));
     expect_broken_sequence({good[0], recounted});
+    std::vector<std::uint8_t> first_counts_more = good[0];
+    set_u16(first_counts_more, kCountOffset, static_cast<std::uint16_t>(good.size() + 1));
+    expect_broken_sequence({first_counts_more, good[1]});
 }
 
 // A part whose carried type is not the first part's.

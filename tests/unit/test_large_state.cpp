@@ -497,8 +497,8 @@ struct BoundedGame
 // in-process transport's typed path (every message validated through its
 // frames and the part receiver), the mirror is the server's world after the
 // first keyframe and after every tick, and the client's hash checks agree.
-// Break: snapshot_message_frames refusing a keyframe that needs parts (the
-// validator delivers nothing and the client never gets its baseline).
+// Break: the in-process validator reading a keyframe back as one classic
+// message (a keyframe in parts throws out of the server's send).
 TEST(LargeState, a_level_whose_keyframe_needs_parts_plays_over_the_in_process_transport)
 {
     Side host;

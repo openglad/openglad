@@ -867,8 +867,10 @@ void deliver_staged_pair(MatchStage& stage,
             og::sim::staged_match_keyframe_message_frames(
                 {.stage_generation = stage.stage_generation(),
                  .snapshot_bytes = stage.staged_keyframe_bytes()});
-        // The wrapper serializers refuse oversize (they cannot here — the
-        // stage already enforced the inner cap), but stay defensive.
+        // The wrapper serializers refuse oversize (the stage already enforced
+        // the setup's cap and the keyframe's payload bound; only a keyframe
+        // that does not compress at all, near that bound, could pass the
+        // wrapper's), so stay defensive.
         if (!setup_wire.empty() && !keyframe_frames.empty())
         {
             if (generation_moved)
