@@ -737,7 +737,19 @@ One server, one mirror, one snapshot stream. Version bump, one commit:
   MessagePart of protocol v24 carries the message's type, the part's index,
   the count and the next piece of the payload) and arrives whole; a message
   that fits goes as before, byte for byte. Keyframes, deltas, event batches,
-  staged keyframes and a replay's first keyframe may go in parts. A state
+  staged keyframes and a replay's first keyframe may go in parts. A
+  sequence of parts that cannot be completed is lost, not an offence: a new
+  message that begins while parts are held (an ordinary message or a first
+  part) drops them and is taken as usual, and a later part that does not
+  continue the held sequence (another index, count or carried type, or
+  nothing held) is dropped with it. The receiver goes on as if the message
+  had never been sent, and the game heals the loss as it heals any lost
+  message: a delta that does not follow the client's baseline makes it ask
+  for a keyframe, two ticks in all. A part wrong in itself stays an offence
+  from its peer (malformed): too short for its fields or not the length its
+  header states, a carried type that may not travel in parts, a count below 2
+  or above the bound, an index not below its count, a part before the last
+  that is not full, or re-assembled bytes above the bound. A state
   whose payload before compression is above 4 MiB is not sent: the server
   ends the mission for every player as when they quit it, and tells each of
   them "This level has grown too large to continue."; no win is awarded and

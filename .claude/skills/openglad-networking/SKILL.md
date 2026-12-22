@@ -132,7 +132,18 @@ seed calls `reset_level_progress()`. Rules:
   single-message `serialize_*` forms, which throw on a payload that needs
   parts. Read through `ITransport::poll_typed` / `poll_decoded_messages`,
   whose per-connection `MessagePartReceiver` re-assembles parts; the
-  stateless `decode_received_message` reads a part as Malformed. Stored
+  stateless `decode_received_message` reads a part as Malformed. A
+  sequence that cannot be completed is LOST, never an offence (the relay
+  silently replaces a returning host's socket, so a guest can hold the
+  first parts of a message whose rest never comes): a new message while
+  parts are held (ordinary, or a part of index 0) drops them and is taken;
+  a later part that does not continue the held sequence (index, count,
+  carried type, or nothing held) is `Step::Lost` and hands nothing on. The
+  game heals it like any lost message (delta gap, keyframe request: two
+  ticks). Only a part wrong in itself (length, carried type, count, index
+  not below count, short non-last part, re-assembled bytes above the
+  bound) is `Step::Malformed`, which each receiver treats as any malformed
+  message. Never make a lost sequence disconnect a peer. Stored
   frames (a staged keyframe's bytes, a replay's first keyframe) read with
   `deserialize_snapshot_frames`. A payload above `kMaxMessagePayloadBytes`
   (4 MiB) is never sent; the server ends the mission with
