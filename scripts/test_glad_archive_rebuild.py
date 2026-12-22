@@ -159,6 +159,9 @@ def run_cases(s: Scratch) -> None:
     newer_ns = s.stamp.stat().st_mtime_ns + 10 * 1_000_000_000
     os.utime(s.campaign / "campaign.yaml", ns=(newer_ns, newer_ns))
     s.step("3 a file touched, bytes the same", composed=False, consumed=False)
+    # Back in the past, so that no file of the tree is newer than what the
+    # later builds write: in case 9 only the bytes tell the backup apart.
+    os.utime(s.campaign / "campaign.yaml", ns=(OLD_TIME_NS, OLD_TIME_NS))
 
     s.write("README.md", b"provenance, edited\n", ships=False)
     s.step("4 README.md edited", composed=False, consumed=False)
