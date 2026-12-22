@@ -287,9 +287,8 @@ void replace_loaded_world_state(LevelRuntimeData* level, GameWorld& loaded_world
     // weather; only the authoritative side re-rolls it afterwards.
     dst.set_weather(loaded_world.weather());
     // The level's own content (its title, rules, links, planes, entities and
-    // collision map), then its mission, as every carry of a loaded level
-    // takes it: loaded_world is a stack local of LevelRuntimeData::load that
-    // dies the moment this returns.
+    // collision map), then its mission: loaded_world is a stack local of
+    // LevelRuntimeData::load that dies the moment this returns.
     dst.take_level_content_from(loaded_world);
     if (!dst.myobmap)
         dst.myobmap = std::make_unique<obmap>();

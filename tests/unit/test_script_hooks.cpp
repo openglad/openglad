@@ -38,9 +38,9 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
-#include "family_registry_dump.h"
 #include "unit_pack_store_guard.h"
 
 using namespace og::script;
@@ -1962,39 +1962,47 @@ TEST_F(ScriptHooksTest, bind_pass_binds_a_specials_list_both_passes_agree_on)
 }
 
 // ---------------------------------------------------------------------------
-// A pack written while a level could hold stacked floors may declare a
-// weapon's cylinder height (`sizez`) and whether it drops through floors
-// (`can_drop_floors`). Levels have no floors now: the two keys are still
-// accepted, so such a pack loads, and nothing reads them, so the weapon the
-// pack installs is the weapon it installs without them, field for field.
-// Break: drop "sizez" from the weapon's accepted keys in family_decl.cpp
-// (the declaration is refused as an unknown key: red).
+// A weapon's cylinder height (`sizez`) and whether it dropped through floors
+// (`can_drop_floors`) went with the stacked floors a level once held: they
+// are no keys of a weapon, and a declaration that carries one is refused as
+// an unknown key, by name, and installs nothing. Control: the same weapon
+// without the key is declared.
+// Break: put "sizez" and "can_drop_floors" back among the weapon's accepted
+// keys in family_decl.cpp (the declarations load: red).
 // ---------------------------------------------------------------------------
 
-TEST_F(ScriptHooksTest, a_weapon_declaring_the_retired_height_keys_loads_and_they_change_nothing)
-{
-    const auto install = [](const std::string& keys) {
-        init_all_registries();
-        og::data::ClasspackData data;
-        register_pack_family_chunk(
-            {"gldz", "gldz/families/oldbolt.lua",
-             "og.family('weapon', { id = 'gldz:oldbolt', name = 'OLDBOLT'" + keys + " })\n"});
-        const DeclareResult declared = declare_pack_families("gldz", data);
-        clear_pack_family_chunks();
-        EXPECT_TRUE(declared.ok) << declared.error;
-        EXPECT_EQ(1u, data.weapons.size());
-        EXPECT_EQ(1, og::resources::install_classpack_data(std::move(data)));
-        EXPECT_GE(og::families::resolve_family_string_id(Order::Weapon, "gldz:oldbolt"), 0)
-            << "the pack weapon must be installed";
-        return og::testing::dump_installed_families();
-    };
+namespace {
 
-    const std::string with_keys = install(",\n  sizez = 12, can_drop_floors = true");
-    ASSERT_FALSE(HasFailure()) << "a pack declaring the retired keys loads";
-    const std::string without_keys = install("");
-    ASSERT_FALSE(HasFailure());
-    ASSERT_NE(std::string::npos, with_keys.find("OLDBOLT"))
-        << "the dump holds the pack weapon, so the comparison below sees it";
-    EXPECT_EQ(without_keys, with_keys)
-        << "the retired keys change nothing in the installed registry";
+// Declares the pack weapon 'gldz:oldbolt' with `keys` added to its table.
+DeclareResult declare_oldbolt(const std::string& keys, og::data::ClasspackData& data)
+{
+    init_all_registries();
+    register_pack_family_chunk(
+        {"gldz", "gldz/families/oldbolt.lua",
+         "og.family('weapon', { id = 'gldz:oldbolt', name = 'OLDBOLT'" + keys + " })\n"});
+    DeclareResult declared = declare_pack_families("gldz", data);
+    clear_pack_family_chunks();
+    return declared;
+}
+
+} // namespace
+
+TEST_F(ScriptHooksTest, a_weapon_declaring_a_retired_height_key_is_refused_and_named)
+{
+    for (const auto& [key, value] : {std::pair<std::string, std::string>{"sizez", "12"},
+                                     std::pair<std::string, std::string>{"can_drop_floors", "true"}})
+    {
+        SCOPED_TRACE(key);
+        og::data::ClasspackData data;
+        const DeclareResult declared = declare_oldbolt(",\n  " + key + " = " + value, data);
+        EXPECT_FALSE(declared.ok);
+        EXPECT_NE(std::string::npos, declared.error.find("unknown key '" + key + "'"))
+            << declared.error;
+        EXPECT_TRUE(data.weapons.empty()) << "the refused declaration installs no weapon";
+    }
+
+    og::data::ClasspackData data;
+    const DeclareResult control = declare_oldbolt("", data);
+    EXPECT_TRUE(control.ok) << control.error;
+    EXPECT_EQ(1u, data.weapons.size());
 }

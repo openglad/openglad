@@ -5,7 +5,9 @@
 > mission, each an ordinary level of its own, joined by its stair and air
 > tiles. Nothing below describes the current game; it is kept as the record
 > of what the floors were. An old file of several floors still loads, as a
-> mission (`docs/multi-level-design.md`, 3.4).
+> mission (`docs/multi-level-design.md`, 3.4). **Update (2026-12-22, PR #626):**
+> it no longer does: a version 10 or 11 file of several floors is refused, and
+> a file of one floor loads as before.
 
 Status: shipped, as "Multi-floor scenarios". This document is the reference for
 the Z-axis feature.

@@ -2,6 +2,8 @@
 
 #include <atomic>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 
 void level_picker_testing_input_reset();
 void level_picker_testing_click(int x, int y);
@@ -1125,16 +1127,14 @@ int level_editor_test_mission_save_flows()
     check(data.add_level_above());
     // Save As refuses, before any question, a number of the mission being
     // edited (here one of a level not written yet, which the copy would be
-    // written over before that level is saved), a number of the import band,
-    // and a number above 32767 for a level joined to others. Nothing is
-    // written and the mission stays as it is.
+    // written over before that level is saved) and a number above 32767 for
+    // a level joined to others. Nothing is written and the mission stays as
+    // it is.
     {
         const int unwritten = data.edited_level().id;
         check(unwritten == 1012 && !has_file(unwritten));
         const std::vector<std::pair<std::string, std::string>> refusals = {
             {"1012", "Save As: Level 1012 is a level of this mission. Choose another number."},
-            {"32000", "Save As: Level numbers 32000 to 32015 are kept for the levels of old "
-                      "files. Choose another number."},
             {"40000", "Save As: A level joined to other levels needs a number from 1 to 32767. "
                       "Choose another number."},
         };
@@ -1150,34 +1150,11 @@ int level_editor_test_mission_save_flows()
             check(data.level->world().id == 1);
             check(og::mission::level_count(data.level->world()) == 3);
         }
-        check(!has_file(unwritten) && !has_file(kImportedInteriorLevelFirst) && !has_file(40000));
+        check(!has_file(unwritten) && !has_file(40000));
     }
-    // A level numbered in the band of imported levels takes a real number
-    // before it is written, and the link to it follows.
-    {
-        GameWorld& band = data.edited_level();
-        GameWorld* under = og::mission::level_below(band);
-        check(under != nullptr);
-        band.id = kImportedInteriorLevelFirst;
-        if (under != nullptr)
-            under->above_link.level_id = static_cast<short>(kImportedInteriorLevelFirst);
-        // With every number held, the save is refused before a file of the
-        // campaign changes, and the level keeps its number.
-        {
-            check(data.removed_levels.empty());
-            const std::vector<int> files_before = list_all_level_numbers();
-            for (int number = 1; number < kImportedInteriorLevelFirst; ++number)
-                data.removed_levels.emplace_back(number, og::data::level_grid_name(number));
-            check(!data.saveLevel());
-            check(band.id == kImportedInteriorLevelFirst);
-            check(list_all_level_numbers() == files_before);
-            data.removed_levels.clear();
-        }
-        check(data.saveLevel());
-        check(band.id == 1012);
-        check(under != nullptr && under->above_link.level_id == 1012);
-        check(!has_file(kImportedInteriorLevelFirst) && has_file(1012));
-    }
+    // The save writes the new level under the number it was given.
+    check(data.saveLevel());
+    check(data.edited_level().id == 1012 && has_file(1012));
     check(data.loadLevel(1));
     check(og::mission::level_count(data.level->world()) == 3);
 
@@ -1309,7 +1286,7 @@ int level_editor_test_mission_save_flows()
         check(!has_file(12) && !has_file(full_top) && has_file(1051));
         // Save As gives every interior level a free number: with every
         // number held it is refused, and nothing is written or renumbered.
-        for (int number = 1; number < kImportedInteriorLevelFirst; ++number)
+        for (int number = 1; number <= kMaxLinkedLevelNumber; ++number)
             data.removed_levels.emplace_back(number, og::data::level_grid_name(number));
         check(!data.saveLevelAs(13));
         check(!has_file(13));
@@ -1322,7 +1299,7 @@ int level_editor_test_mission_save_flows()
         check(og::mission::level_count(data.level->world()) == 1);
     }
     data.removed_levels.clear();
-    for (int number = 1; number < kImportedInteriorLevelFirst; ++number)
+    for (int number = 1; number <= kMaxLinkedLevelNumber; ++number)
         data.removed_levels.emplace_back(number, og::data::level_grid_name(number));
     check(!data.add_level_above());
     check(trace_contains("popup", "No level number is free."));
@@ -1361,82 +1338,42 @@ int level_editor_test_mission_save_flows()
     check(data.loadLevel(8));
     check(og::mission::level_count(data.level->world()) == 1);
 
-    // A lone level numbered in the import band is written under its own
-    // number: no link names it. It cannot have a level above it, whose link
-    // would name it; nor can a lone level numbered above 32767.
-    const int lone_band = kImportedInteriorLevelFirst + 1;
+    // A level numbered from 32000 to 32015 is a level like any other: it is
+    // written under its own number, it can have a level above it, and the
+    // mission it is the entry level of saves and loads whole.
+    constexpr int kHighEntry = 32001;
     eds().levelchanged = 0;
     open_file_level_menu();
     click_button(data.fileLevelNewButton);
-    data.level->world().id = lone_band;
+    data.level->world().id = kHighEntry;
     check(data.saveLevel());
-    check(data.level->world().id == lone_band);
-    check(has_file(lone_band));
-    trace_clear();
-    check(!data.add_level_above());
-    check(trace_contains("popup", std::format("Add Level: Level {} cannot have a level above it",
-                                              lone_band).c_str()));
-    check(og::mission::level_count(data.level->world()) == 1);
+    check(data.level->world().id == kHighEntry && has_file(kHighEntry));
+    check(data.add_level_above());
+    const int above_high = data.edited_level().id;
+    check(above_high != kHighEntry && og::mission::level_count(data.level->world()) == 2);
+    check(data.saveLevel());
+    check(data.level->world().id == kHighEntry && has_file(kHighEntry) && has_file(above_high));
+    check(data.loadLevel(kHighEntry));
+    check(og::mission::level_count(data.level->world()) == 2);
+    {
+        GameWorld* above = og::mission::level_above(data.level->world());
+        check(above != nullptr && above->id == above_high &&
+              above->below_link.level_id == kHighEntry);
+    }
+    delete_level(kHighEntry);
+    check(!has_file(kHighEntry) && !has_file(above_high));
+
+    // A lone level numbered above 32767 cannot have a level above it, whose
+    // link would name it.
+    eds().levelchanged = 0;
+    open_file_level_menu();
+    click_button(data.fileLevelNewButton);
     data.level->world().id = 40000;
     trace_clear();
     check(!data.add_level_above());
-    check(trace_contains("popup", "Add Level: Level 40000 cannot have a level above it"));
+    check(trace_contains("popup", "Add Level: Level 40000 cannot have a level above it: give it "
+                                  "a number from 1 to 32767 first (Save As)."));
     check(og::mission::level_count(data.level->world()) == 1);
-    eds().levelchanged = 0;
-
-    // A level taken out of a mission while numbered in the band (made in
-    // memory from an old file) never had a file: the save that forgets it
-    // leaves the file of that number, the lone level's, alone.
-    check(data.loadLevel(8));
-    check(data.add_level_above());
-    {
-        GameWorld& made = data.edited_level();
-        GameWorld* under = og::mission::level_below(made);
-        check(under != nullptr);
-        made.id = lone_band;
-        if (under != nullptr)
-            under->above_link.level_id = static_cast<short>(lone_band);
-    }
-    check(data.remove_top_level());
-    check(data.removed_levels.size() == 1 && data.removed_levels.front().first == lone_band);
-    check(data.saveLevel());
-    check(has_file(lone_band) && has_file(8));
-    check(data.loadLevel(lone_band));
-    check(og::mission::level_count(data.level->world()) == 1);
-    check(data.loadLevel(8));
-    check(og::mission::level_count(data.level->world()) == 1);
-
-    // An entry level numbered in the band that has other levels (an exit pad
-    // of it naming an interior level joins that level on the next load) is
-    // not saved under another number without a word: the save is refused,
-    // with a message, before anything is written, and the level keeps its
-    // number. Save As, as the message says, gives it one.
-    check(data.add_level_above());
-    {
-        GameWorld& root = data.level->world();
-        GameWorld* above = og::mission::level_above(root);
-        check(above != nullptr);
-        const int above_id = above != nullptr ? above->id : 0;
-        root.id = lone_band;
-        if (above != nullptr)
-            above->below_link.level_id = static_cast<short>(lone_band);
-        const std::vector<int> files_before = list_all_level_numbers();
-        trace_clear();
-        check(!data.saveLevel());
-        check(trace_contains("popup", std::format(
-            "Save Level: Level {} is joined to other levels, and numbers {} to {} are kept for "
-            "the levels of old files: give it another number with Save As.",
-            lone_band, kImportedInteriorLevelFirst, kImportedInteriorLevelLast).c_str()));
-        check(root.id == lone_band && og::mission::level_count(root) == 2);
-        check(list_all_level_numbers() == files_before);
-        check(!has_file(above_id));
-        check(data.saveLevelAs(9));
-        check(root.id == 9 && has_file(9));
-        check(data.loadLevel(9));
-        check(og::mission::level_count(data.level->world()) == 2);
-        delete_level(9);
-        check(!has_file(9) && has_file(lone_band) && has_file(8));
-    }
     eds().levelchanged = 0;
 
     // delete_level takes the interior levels of its mission with it, but not
@@ -1458,6 +1395,133 @@ int level_editor_test_mission_save_flows()
 
     check(level_editor_testing_prompt_queue_ref().empty());
     check(picker_testing_yes_or_no_queue_remaining() == 0);
+    check(mount_guard.restore());
+    delete_campaign(helper_id);
+    check(get_mounted_campaign() == mount_guard.initially_mounted());
+    return failed_check == 0 ? 0 : -failed_check;
+}
+
+// An old level file of several floors does not load in the editor: File >
+// Load of such a level (here a version-10 file the editor wrote, its floor
+// count made 2 in the package) fails as the load of any unreadable level
+// does, and the editor keeps the level it held, under its own number, with
+// nothing of the file. The caller reads the loader's message and the
+// editor's "Failed to load level." from the log. Returns 0, or minus the
+// first failing check.
+int level_editor_test_an_old_file_of_several_floors_does_not_load()
+{
+    int check_index = 0;
+    int failed_check = 0;
+    const auto check = [&check_index, &failed_check](bool condition) {
+        ++check_index;
+        if (!condition && failed_check == 0)
+        {
+            failed_check = check_index;
+            Log("level-editor old-floors check {} failed\n", check_index);
+        }
+    };
+
+    LevelEditorTestingStateGuard editor_state_guard;
+    LevelEditorTestingMountGuard mount_guard;
+    LevelEditorTestingYesNoGuard yes_no_guard;
+    LevelEditorTestingPromptGuard prompt_guard;
+    LevelEditorTestingMouseEventGuard mouse_event_guard;
+
+    const std::string helper_id = "coverage.old_floors";
+    delete_campaign(helper_id);
+    check(create_new_campaign(helper_id));
+    check(mount_guard.switch_to(helper_id));
+
+    LevelEditorData data;
+    check(data.loadCampaign(helper_id));
+    check(data.loadLevel(1));
+    data.level->set_draw_pos(0, 0);
+    data.mode = Mode::Terrain;
+    data.reset_mode_buttons();
+    data.update_menu_buttons();
+
+    MouseState& menu_mouse = query_mouse_no_poll();
+    menu_mouse.left = false;
+    menu_mouse.right = false;
+    const auto click_button = [&](SimpleButton& button) {
+        bool menu_done = false;
+        const int x = button.area.x + 1;
+        const int y = button.area.y + 1;
+        data.mouse_up(x, y, x, y, menu_done);
+        check(!menu_done);
+    };
+    const auto drive_level_picker = [&](SimpleButton& choice) {
+        level_picker_testing_input_reset();
+        LevelEditorDialogDismissState dismiss_state;
+        LevelEditorTestingThread driver(
+            SDL_CreateThread(
+                level_editor_picker_driver,
+                "level_editor_old_floors_picker", &dismiss_state),
+            dismiss_state);
+        if (!driver.valid())
+            return false;
+        data.current_menu.clear();
+        click_button(data.fileButton);
+        click_button(data.fileLevelButton);
+        click_button(choice);
+        const int thread_result = driver.stop_and_join();
+        level_editor_clear_dialog_dismissal_events();
+        return thread_result == 0;
+    };
+
+    // Level 2: level 1 with a guard that holds its post, which the writer
+    // writes as a version-10 file of one floor.
+    {
+        walker* guard = data.level->world().add_ob(Order::Living, FAMILY_SOLDIER);
+        check(guard != nullptr);
+        if (guard != nullptr)
+        {
+            guard->setxy(GRID_SIZE * 2, GRID_SIZE * 2);
+            guard->set_guard_hold_post(true);
+        }
+    }
+    check(data.saveLevelAs(2));
+    check(data.loadLevel(2));
+    check(data.level->world().oblist.size() == 1);
+    // Its floor count, the file's last byte, made 2 in the package.
+    bool patched = false;
+    check(mutate_packaged_campaign(helper_id, helper_id, [&patched] {
+              const std::filesystem::path path =
+                  std::filesystem::path(get_user_path()) / "temp" / "scen" / "scen2.fss";
+              std::vector<char> bytes;
+              {
+                  std::ifstream in(path, std::ios::binary);
+                  bytes.assign(std::istreambuf_iterator<char>(in),
+                               std::istreambuf_iterator<char>());
+              }
+              if (bytes.size() < 4 || bytes[3] != 10 || bytes.back() != 1)
+                  return false;
+              bytes.back() = 2;
+              std::ofstream out(path, std::ios::binary | std::ios::trunc);
+              out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+              patched = static_cast<bool>(out);
+              return patched;
+          }) == CampaignMutationError::None);
+    check(patched);
+    check(remount_campaign_package_with_error() == CampaignPackageIoError::None);
+
+    check(data.loadLevel(1));
+    const int held_w = data.level->world().grid.w;
+    const int held_h = data.level->world().grid.h;
+    const std::size_t held_objects = data.level->world().oblist.size();
+    level_editor_testing_prompt_queue_push("2");
+    eds().levelchanged = 0;
+    check(drive_level_picker(data.fileLevelLoadButton));
+    check(data.level->world().id == 1);
+    check(data.level->world().grid.w == held_w && data.level->world().grid.h == held_h);
+    check(data.level->world().oblist.size() == held_objects);
+    check(std::none_of(data.level->world().oblist.begin(), data.level->world().oblist.end(),
+                       [](const auto& ob) { return ob->guard_hold_post(); }));
+    check(og::mission::level_count(data.level->world()) == 1);
+    check(!data.loadLevel(2));
+    check(data.level->world().id == 1);
+
+    check(level_editor_testing_prompt_queue_ref().empty());
     check(mount_guard.restore());
     delete_campaign(helper_id);
     check(get_mounted_campaign() == mount_guard.initially_mounted());

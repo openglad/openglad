@@ -123,9 +123,9 @@ or without art of the pack's own, and for the door (`core:door`, wire id 18)
 it is every door's hit points on both settings of Gameplay Fixes; with none
 declared a door has 5,000, or 7,500 with the setting on (Gameplay Fixes BN).
 
-A weapon declaration may still carry `sizez` and `can_drop_floors`, the
-height keys of the stacked floors a level could once hold. They are accepted
-so an older pack still loads, and nothing reads them: a level has no floors.
+A weapon has no `sizez` or `can_drop_floors` key: they were the height keys
+of the stacked floors a level could once hold. A declaration that carries one
+is refused as an unknown key, and the error names it.
 
 Two weapon keys make a weapon family act as standing scenery (the New
 Specials bone wall and war banner use both):

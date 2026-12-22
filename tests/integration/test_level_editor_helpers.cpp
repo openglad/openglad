@@ -43,6 +43,7 @@ int level_editor_test_decor_migrated_roundtrip();
 int level_editor_test_mouse_release_workflows();
 int level_editor_test_save_failure_reporting();
 int level_editor_test_mission_save_flows();
+int level_editor_test_an_old_file_of_several_floors_does_not_load();
 int level_editor_test_save_with_an_unreadable_campaign_writes_nothing();
 int level_editor_test_campaign_menu_flows();
 int level_editor_test_nameless_selection_panel_rows();
@@ -250,15 +251,33 @@ TEST(LevelEditorHelpers, failed_saves_report_and_keep_the_level_dirty)
 // and a reload gives the same mission, a level taken out loses its files at
 // the next save (and not before), Save As copies the mission under fresh
 // numbers and leaves the source loadable, Save As refuses (asking nothing) an
-// interior level's number, a number of the mission it edits, a number of the
-// import band and, for a level joined to others, one above 32767, a lone
-// level of the band keeps its number and gets no level above it, Save refuses
-// with a message an entry level of the band that has other levels, a dropped
-// link is named, and the campaign check reads exits out of interior levels.
+// interior level's number, a number of the mission it edits and, for a level
+// joined to others, one above 32767, a level numbered 32001 saves and loads
+// with a level above it like any other, a lone level numbered above 32767
+// gets no level above it, a dropped link is named, and the campaign check
+// reads exits out of interior levels.
 TEST(LevelEditorHelpers, the_editor_saves_copies_and_checks_a_mission_as_a_whole)
 {
     ASSERT_EQ(0, level_editor_test_mission_save_flows())
         << "a mission editing step failed at the negated check index";
+}
+
+// File > Load of an old level file of several floors fails as the load of
+// any unreadable level does: the loader says why, the editor says "Failed to
+// load level.", and it keeps the level it held.
+// Break: drop the refusal of a floor count above one in the level reader
+// (level 2 loads, and the editor holds it).
+TEST(LevelEditorHelpers, the_editor_does_not_load_an_old_file_of_several_floors)
+{
+    testing::internal::CaptureStderr();
+    const int result = level_editor_test_an_old_file_of_several_floors_does_not_load();
+    const std::string log = testing::internal::GetCapturedStderr();
+    ASSERT_EQ(0, result) << "an editor step failed at the negated check index\n" << log;
+    EXPECT_NE(std::string::npos,
+              log.find("Level 2 was saved with 2 stacked floors. This version of the game "
+                       "reads one level per file."))
+        << log;
+    EXPECT_NE(std::string::npos, log.find("Failed to load level.")) << log;
 }
 
 // A level save into a mounted campaign whose archive cannot be unpacked must
