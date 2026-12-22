@@ -1864,9 +1864,10 @@ TEST_F(MatchStageTest, a_staged_keyframe_in_parts_reaches_the_preview_mirror_who
 namespace {
 
 // The level the stage's sending in parts is shown with: a 255 x 255 grid of
-// varied plain tiles, one team-0 start marker and 4000 soldiers, archers,
-// mages and the like of varied teams and levels in varied places, written as
-// level kLargeStageLevel of the mounted campaign by the production writer.
+// varied tiles, one team-0 start marker, a few foes, and 4000 treasures
+// (food, bars and potions, which never act) of varied amounts in varied
+// places, written as level kLargeStageLevel of the mounted campaign by the
+// production writer.
 inline constexpr int kLargeStageLevel = 9880;
 
 bool write_large_stage_level()
@@ -1890,17 +1891,27 @@ bool write_large_stage_level()
         return false;
     marker->set_team_num(0);
     marker->setxy(96, 128);
-    constexpr std::array<int, 6> kFamilies = {FAMILY_SOLDIER, FAMILY_ELF, FAMILY_ARCHER,
-                                              FAMILY_MAGE, FAMILY_SKELETON, FAMILY_CLERIC};
-    for (int i = 0; i < 4000; ++i)
+    for (int i = 0; i < 4; ++i)
     {
-        walker* const foe = world.add_ob(Order::Living, kFamilies[next(kFamilies.size())]);
+        walker* const foe = world.add_ob(Order::Living, FAMILY_SOLDIER);
         if (foe == nullptr)
             return false;
-        foe->set_team_num(static_cast<unsigned char>(1 + next(7)));
-        foe->setxy(static_cast<short>(32 + next(255 * GRID_SIZE - 96)),
-                   static_cast<short>(32 + next(255 * GRID_SIZE - 96)));
-        foe->stats()->set_level(static_cast<short>(1 + next(20)));
+        foe->set_team_num(1);
+        foe->setxy(static_cast<short>(4000 + 64 * i), 4000);
+    }
+    constexpr std::array<int, 8> kTreasures = {
+        FAMILY_DRUMSTICK,     FAMILY_GOLD_BAR,          FAMILY_SILVER_BAR,
+        FAMILY_MAGIC_POTION,  FAMILY_INVIS_POTION,      FAMILY_INVULNERABLE_POTION,
+        FAMILY_FLIGHT_POTION, FAMILY_SPEED_POTION};
+    for (int i = 0; i < 4000; ++i)
+    {
+        walker* const treasure =
+            world.add_fx_ob(Order::Treasure, kTreasures[next(kTreasures.size())]);
+        if (treasure == nullptr)
+            return false;
+        treasure->setxy(static_cast<short>(32 + next(255 * GRID_SIZE - 96)),
+                        static_cast<short>(32 + next(255 * GRID_SIZE - 96)));
+        treasure->stats()->set_level(static_cast<short>(1 + next(1000)));
     }
     og::data::LevelFileMetadata metadata;
     metadata.grid_file = std::format("mp{}", kLargeStageLevel);
@@ -1968,7 +1979,7 @@ TEST_F(MatchStageTest, a_large_level_is_staged_in_parts_to_every_joiner_and_play
     og::server::drive_lobby_stage(stage, inputs, /*now_ms=*/0, &owner, broadcast);
     ASSERT_EQ(og::server::StageStatus::Staged, stage.status()) << stage.error();
     ASSERT_NE(nullptr, stage.world());
-    EXPECT_GT(stage.world()->oblist.size(), 4000u);
+    EXPECT_EQ(4000u, stage.world()->fxlist.size());
 
     const og::sim::WorldSnapshot staged =
         og::sim::deserialize_snapshot_frames(stage.staged_keyframe_bytes());

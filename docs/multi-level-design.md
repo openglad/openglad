@@ -731,8 +731,11 @@ One server, one mirror, one snapshot stream. Version bump, one commit:
   whose payload before compression is above 4 MiB is not sent: the server
   ends the mission for every player as when they quit it, and tells each of
   them "This level has grown too large to continue."; no win is awarded and
-  nothing is saved as cleared. A staged match above the same bound is
-  refused with the same words. Every shipped mission's first keyframe still
+  nothing is saved as cleared. The bound is measured at every broadcast, at
+  every client's first keyframe of a level and when a level loads
+  in-session, so no player waits for a state that cannot be sent; a level
+  too large as it loads ends there, for good. A staged match above the same
+  bound is refused with the same words. Every shipped mission's first keyframe still
   fits one snapshot message; a test measures each.
 
 ## 11. Drawing

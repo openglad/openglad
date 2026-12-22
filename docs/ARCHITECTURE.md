@@ -682,12 +682,26 @@ re-assembled message as they read a classic one, and a broken sequence (an
 index that is not the next, a count or carried type that changes, a count
 of 0, 1 or above the bound, a short part before the last, any other message
 while parts are held, or re-assembled bytes above the bound) is a malformed
-message from that peer. A payload is at most 4 MiB
-(`kMaxMessagePayloadBytes`). A state above it is never sent: the server ends
-the mission for every player as when they quit it, with the words
-"This level has grown too large to continue." on the level end
-(`EndGame`'s text), which the SDL and curses displays show; a staged match
-above it is refused with the same words. A replay stores its first keyframe
+message from that peer. A receiver lives only while its peer is in the
+middle of a message. The parts of a peer that left are dropped after the
+poll that saw it go, and a transport that keeps a peer's id across a lost
+and re-made link (the WebSocket clients' one server, the relay's peers)
+counts the links on each frame (`ReceivedMessage::link`), so parts the old
+link cut off are dropped instead of breaking the new link's first message.
+A payload is at most 4 MiB (`kMaxMessagePayloadBytes`). A state above it is
+never sent: the server measures every broadcast, every client's first
+keyframe of a level and every level it loads in-session, and above the
+bound ends the mission for every client sent the level's setup, as when
+they quit it, with the words "This level has grown too large to continue."
+on the level end (`EndGame`'s text), which the SDL and curses displays
+show. The end is terminal unless the withdraw hook loads a level
+in-session, and a level too large before its first tick runs no withdraw
+hook (a reload would bring it back as large). A staged match above the
+bound is refused with the same words. The measure costs no serialization
+of its own: `peek_measured_keyframe` takes the size from the serialization
+the keyframe's hash is computed over. An event batch carries at most 4096
+events (`kMaxEventBatchEvents`), the count every reader takes; the server
+sends a tick's events in as many batches as that needs. A replay stores its first keyframe
 the same way, so a replay whose first keyframe fits is unchanged. The relay
 forwards each part as it forwards any frame (a part is at most 65,539
 bytes, within its 128 KiB frame limit).
