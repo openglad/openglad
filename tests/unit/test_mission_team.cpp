@@ -12,6 +12,7 @@
 // the roster fold and the win shares cover the whole mission, and so do the
 // HUD's waiting foes and the foes the attract demo reads.
 
+#include "../level_move_events.h"
 #include "../test_game_world_fixture.h"
 
 #include <gtest/gtest.h>
@@ -847,6 +848,29 @@ TEST_F(MissionTeam, a_hero_who_dies_in_an_interior_level_respawns_at_home_when_t
     EXPECT_FALSE(on_map(inner, h));
     EXPECT_FALSE(in_list(inner.oblist, h));
     EXPECT_TRUE(root().respawn.respawn_queue.empty());
+}
+
+// The respawn's move home is no queued move: it tells the display nothing
+// (the display shows the hero at home with a cut).
+// Break: the respawn's move home pushing a LevelMove event.
+TEST_F(MissionTeam, a_heros_respawn_at_home_tells_the_display_no_move)
+{
+    respawns(og::sim::kRespawnModeHeroes);
+    GameWorld& inner = add_level(2);
+    living(root(), 1, 480, 760);
+    walker* h = hero(root(), 0, 320, 320, 41);
+    h->set_spawn_point(128, 128, 0);
+    ASSERT_TRUE(og::mission::move_now(*h, inner, 320, 320));
+    tick();
+    kill(h);
+    tw.events.clear();
+    for (int t = 0; t < 13; ++t)
+    {
+        tick();
+        EXPECT_TRUE(og::test::level_moves(tw.events).empty()) << "tick " << t;
+    }
+    ASSERT_FALSE(h->dead());
+    EXPECT_EQ(&root(), og::mission::level_of(*h)) << "the hero is home";
 }
 
 // A hero whose home is the interior level it dies in comes back at home

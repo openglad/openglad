@@ -255,6 +255,7 @@ std::string event_kind_symbol(std::uint32_t kind_raw)
         case EventKind::WithdrawToLevel:          return "withdraw_to_level";
         case EventKind::ScoreChange:              return "score_change";
         case EventKind::DamageNumber:             return "damage_number";
+        case EventKind::LevelMove:                return "level_move";
     }
     char buf[40];
     std::snprintf(buf, sizeof(buf), "kind_%u", kind_raw);

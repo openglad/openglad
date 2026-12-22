@@ -20,6 +20,7 @@
 
 class DrawPlanes;
 class GameWorld;
+namespace og::mission { enum class TransferKind : std::uint8_t; }
 class PixieData;
 class viewscreen;
 class walker;
@@ -131,30 +132,41 @@ bool draw_walker_trail(walker& w, viewscreen* vs);
 // true when at least one speck pixel was blended.
 bool draw_walker_dust(walker& w, viewscreen* vs);
 
-// Falling-cue tracker: once per frame tick and mission (idempotent across
-// viewports; every level of `world`'s mission), compare the level that holds
-// every alive Living entity against the previous frame's and start a falling
-// cue where it DROPPED to a level below via an air fall — i.e. not a Z-stair
-// descent and not a teleport (landed beyond the sim's 4-cell landing nudge).
-// RENDER-ONLY state beside the position store; the sim is never touched.
-// Shares the "dust" effects key with draw_walker_dust (the caller gates
-// both), so the OFF path stays byte-identical. Also records EVERY observed
-// move between levels (both directions) into the classification store
-// behind effects_last_floor_change below, feeding the glide camera.
+// Falling-cue tracker: once per draw (each effects_advance_frame call, so
+// under the wall-clock cadence each of several draws of one frame tick looks)
+// and mission (idempotent across viewports; every level of `world`'s
+// mission), compare the level that holds every alive Living entity against
+// the level it was last seen in. A change of level
+// is classified by the move the mission told the display about
+// (effects_note_level_move), never by the tiles around it: a fall starts the
+// falling cue. RENDER-ONLY state beside the position store; the sim is never
+// touched. Shares the "dust" effects key with draw_walker_dust (the caller
+// gates the cue on it), so the OFF path stays byte-identical. Also records
+// EVERY observed move between levels (both directions) into the
+// classification store behind effects_last_floor_change below, feeding the
+// glide camera.
 void effects_track_air_falls(GameWorld& world);
+
+// A move between two levels of the mission, as the mission tells it (a
+// LevelMove sim event, og::sim::EventKind::LevelMove): the mover's entity id,
+// the kind of move, and the mission indexes of the level it left and the
+// level it came to. Noted for the falling-cue tracker, which reads it at the
+// mover's next sighting and drops it there, used or not.
+void effects_note_level_move(std::uint32_t entity_id, og::mission::TransferKind kind,
+                             int from_index, int to_index);
 
 // Classification of an entity's last observed move between two levels of
 // one stack (from and to are the levels' places in the stack), recorded by
-// effects_track_air_falls: a deliberate Z-stair step (|delta| == 1), an air
-// fall (drop, no stair, landed within the sim's landing nudge — any
-// magnitude), or a teleport (everything else); a move to a level outside
-// the stack is a teleport.
+// effects_track_air_falls from the moves noted: one stair step to the next
+// level is Stairs, falls only, down, are a Fall (of as many levels as it
+// dropped), anything else (a pad, a script's move, a move nothing told) is a
+// Teleport; so is a move to a level outside the stack.
 // Render-only, like the fall cues; drives the glide camera's per-cause
 // easing (Teleport ⇒ snap).
 enum class FloorChangeKind : std::int8_t { Stairs, Fall, Teleport };
 struct FloorChange
 {
-	std::uint32_t tick; // effects frame tick when the change was seen
+	std::uint32_t tick; // effects frame tick when the change was classified
 	short from;
 	short to;
 	FloorChangeKind kind;
@@ -163,6 +175,14 @@ struct FloorChange
 // Last observed move for entity_id, classified Stairs/Fall/Teleport.
 // Returns false if none recorded. Records are pruned after a few frames.
 bool effects_last_floor_change(std::uint32_t entity_id, FloorChange* out);
+
+// Is entity_id's change of level, seen this frame, still waiting for the
+// mission to tell what kind of move it was? The tracker sees the change in
+// the snapshot that shows it, and the move's event comes after that snapshot
+// on the wire, so it can come a frame later; it always comes before any later
+// tick's snapshot, so the change waits while the mission's clock (its root's
+// tick count) stands still, and a change nothing told by then is a teleport.
+bool effects_level_move_waiting(std::uint32_t entity_id);
 
 // Draw the active falling cues that landed in `level` (the camera plane):
 // for ~8 frames after the fall, a grey 2px motion smear slides down-screen
@@ -212,6 +232,8 @@ UpperFloorShadowMaskStats upper_floor_shadow_mask_stats_for_testing();
 // number of stored positions for one entity id.
 std::size_t effects_store_size();
 std::size_t effects_store_depth(std::uint32_t entity_id);
+// The moves told (effects_note_level_move) and not yet read or dropped.
+std::size_t effects_noted_moves_size();
 // Falling-cue introspection: frames of the entity's cue still to play
 // (0 = no active cue).
 std::uint32_t effects_fall_cue_frames_left(std::uint32_t entity_id);

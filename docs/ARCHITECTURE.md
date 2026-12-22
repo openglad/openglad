@@ -311,7 +311,11 @@ The `og::sim` module defines typed events for decoupling game logic from renderi
 
 The enumerators live in `include/openglad/gameplay/event.h` — that enum is the
 only list; a copy here rots. `DamageNumber` is the one kind the sim never
-emits: `GameServer` lifts it from the authoritative walkers.
+emits: `GameServer` lifts it from the authoritative walkers. `LevelMove` is
+pushed by the mission, not by entity code: one for each queued move between
+levels it applies, for the mover only, telling the display the kind of move
+(stair, fall, pad, script) so the glide and the fall cue never read it from
+the tiles (docs/multi-level-design.md 6.2 and 11).
 
 ```cpp
 struct Event {
@@ -337,7 +341,8 @@ Entity code (walker::act, combat, specials, treasure pickup, ...)
        ↓
 Runtime layer (after SimWorld::tick() returns)
   → drain SimEventLog
-  → dispatch: play sounds, show notifications, apply palette/redraw requests
+  → dispatch: play sounds, show notifications, apply palette/redraw requests,
+    note level moves for the glide and the fall cue
 ```
 
 **`SimEventLog`** is owned by `GameContext` (`ctx().sim_events`), making it globally accessible to entity code without passing extra parameters through the call chain.

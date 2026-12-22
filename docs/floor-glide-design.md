@@ -184,6 +184,20 @@ Radar rebuild, entity floor selection, occlusion, `draw_upper_floor_shadows` (vi
 
 Re-trigger: newest event wins; `from_eff` = live fractional z; span clamp ±3.
 
+**Update (2026-12-22, PR #626):** the Detect column no longer holds. The
+display does not read the kind of a move from the tiles (the departure-cell
+stair probe, the air beside the cell left, the `kFallCueMaxNudgePx` nudge
+test are gone): a stair step nudged by its landing search beside a hole read
+as a fall, and a fall nudged under a stair as a stair step. The
+mission tells it instead: every queued move it applies pushes a `LevelMove`
+sim event with the move's kind (docs/multi-level-design.md 6.2, 10), the
+screen notes it (`effects_note_level_move`), and the tracker classifies by
+the note: one stair step to the next level is Stairs; falls only, down, a
+Fall of their height; a pad, a script's move, two stair steps or a move with
+no note, Teleport. A change seen before its note holds the camera's plane
+while the mission's clock stands still (`effects_level_move_waiting`, the
+`floor_glide wait` trace), and snaps when the clock moves on with none.
+
 ---
 
 ## 4. State layout
@@ -241,6 +255,8 @@ struct FloorChange { std::uint32_t tick; short from; short to; FloorChangeKind k
 static std::unordered_map<std::uint32_t, FloorChange> floor_change_store;
 ```
 
+**Update (2026-12-22, PR #626):** the probe and the table below are replaced: the kind comes from the move's `LevelMove` event, noted per walker and read at its next sighting (see the update under §3); the store, its record and the glide trigger are unchanged.
+
 Inside the per-entity loop, where a fresh (`frame_tick − prev.tick <= 2`) floor diff is seen (**both directions** — today only `f < prev.floor` is examined; add the rise branch), record:
 
 ```
@@ -264,7 +280,7 @@ bool effects_last_floor_change(std::uint32_t entity_id, FloorChange* out);
 
 Prune in `effects_advance_frame` (effects.cpp:822-851, alongside `floor_track_store`): drop entries with `frame_tick − tick > 4`. Clear `floor_change_store` in `effects_reset_for_testing` (effects.cpp:1369-1381).
 
-**Critical call-site note (found during verification):** the tracker currently runs ONLY from `draw_floor_effects` when cfg `dust` is on + camera pass + multifloor + `!editor_authoring_view_` (view.cpp:1250-1254). With dust off it never baselines, and classification would silently always be Unknown. Therefore `update_floor_glide` itself calls `effects_track_air_falls(vworld)` every frame (gated: `floor_count>1 && cfg.is_on("effects","floor_glide") && editor_floor_override_<0 && !editor_authoring_view_`). The once-per-frame guard makes the later dust-path call a no-op; `effects_advance_frame()` runs before all viewport redraws (screen.cpp:1249-1259), so frame_tick ordering is consistent. First frame after enabling the feature mid-level baselines only ⇒ that frame's change classifies Unknown ⇒ snap (acceptable, once).
+**Critical call-site note (found during verification):** the tracker currently runs ONLY from `draw_floor_effects` when cfg `dust` is on + camera pass + multifloor + `!editor_authoring_view_` (view.cpp:1250-1254). With dust off it never baselines, and classification would silently always be Unknown. Therefore `update_floor_glide` itself calls `effects_track_air_falls(vworld)` every frame (gated: `floor_count>1 && cfg.is_on("effects","floor_glide") && editor_floor_override_<0 && !editor_authoring_view_`). The once-per-frame guard makes the later dust-path call a no-op; `effects_advance_frame()` runs before all viewport redraws (screen.cpp:1249-1259), so frame_tick ordering is consistent. First frame after enabling the feature mid-level baselines only ⇒ that frame's change classifies Unknown ⇒ snap (acceptable, once). **Update (2026-12-22, PR #626):** the guard is once per draw (each `effects_advance_frame` call), not once per frame tick. With the frame rate Uncapped the frame tick moves on the wall clock (one tick each 14 ms) while the game draws on every loop pass, so a move first drawn on a later draw of the same tick found the tracker already run, no record, and snapped; the tracker now looks at every draw.
 
 ---
 

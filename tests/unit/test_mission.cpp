@@ -9,6 +9,7 @@
 // the levels, the mission's tick, the hand-over of the mission's state, the
 // moves between levels and their landing, waking, and the census.
 
+#include "../level_move_events.h"
 #include "../test_family_hook_dispatch.h"
 #include "../test_game_world_fixture.h"
 #include "../test_save_state_guard.h"
@@ -1801,6 +1802,36 @@ TEST_F(Mission, an_arrival_with_nothing_clear_in_reach_is_refused)
     EXPECT_TRUE(in_list(root().oblist, hero));
     EXPECT_EQ(64, hero->xpos());
     EXPECT_EQ(64, hero->ypos());
+}
+
+// A move refused (nothing clear where it lands) and a move dropped (its walker
+// died before the moves were applied) tell the display nothing; the move that
+// landed in the same tick tells its own.
+// Break: the event pushed for every request applied, whatever its outcome.
+TEST_F(Mission, a_refused_or_dropped_move_tells_the_display_nothing)
+{
+    walker* hero = spawn(root(), 0, 64, 64);
+    walker* walled = spawn(root(), 0, 128, 64);
+    walker* doomed = spawn(root(), 0, 96, 64);
+    GameWorld& member = hold_open(2);
+    for (int y = 6; y <= 14; ++y)
+        for (int x = 21; x <= 29; ++x)
+            wall(member, x, y);
+    lua("og.register_level_hooks(1, {\n"
+        "  on_tick = function(level, tick) og.find_by_id(" + std::to_string(doomed->entity_id()) +
+        "):set_dead(1) end,\n"
+        "})\n");
+    ASSERT_TRUE(og::mission::request_transfer(*walled, member, 400, 160, TransferKind::Pad));
+    ASSERT_TRUE(og::mission::request_transfer(*doomed, member, 200, 200, TransferKind::Pad));
+    ASSERT_TRUE(og::mission::request_transfer(*hero, member, 160, 480, TransferKind::Pad));
+
+    tw.events.clear();
+    tick();
+    ASSERT_EQ(TransferOutcome::Refused, mission().last_outcome(walled->entity_id()));
+    ASSERT_EQ(TransferOutcome::Dropped, mission().last_outcome(doomed->entity_id()));
+    ASSERT_EQ(TransferOutcome::Moved, mission().last_outcome(hero->entity_id()));
+    og::test::expect_one_told_move(tw.events, hero->entity_id(), TransferKind::Pad, 0,
+                                   og::mission::index_of(member), root().tick_count_);
 }
 
 // --- Lookups -----------------------------------------------------------------------------

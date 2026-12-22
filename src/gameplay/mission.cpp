@@ -273,6 +273,19 @@ landing_spot(GameWorld& target, walker& mover, std::int16_t x, std::int16_t y,
     return target.nearest_landing_cell(mover, cx, cy, rings, avoid_air);
 }
 
+// Tells the display a queued move landed: one LevelMove event, stamped with
+// the level it came to.
+void announce_move(og::sim::SimEventLog& events, const TransferRequest& request)
+{
+    const std::uint8_t stamp = events.current_level_;
+    events.current_level_ = static_cast<std::uint8_t>(request.target_level);
+    events.push(og::sim::EventKind::LevelMove, request.entity_id,
+                og::sim::pack_level_move({static_cast<std::uint8_t>(request.kind),
+                                          static_cast<std::uint8_t>(request.source_level),
+                                          static_cast<std::uint8_t>(request.target_level)}));
+    events.current_level_ = stamp;
+}
+
 }  // namespace
 
 // --- Mission ----------------------------------------------------------------
@@ -491,7 +504,7 @@ bool Mission::queue(const TransferRequest& request)
     return true;
 }
 
-TransferOutcome Mission::apply(const TransferRequest& request)
+TransferOutcome Mission::apply(const TransferRequest& request, og::sim::SimEventLog& events)
 {
     GameWorld& source = *level_at(request.source_level);
     GameWorld& target = *level_at(request.target_level);
@@ -519,10 +532,23 @@ TransferOutcome Mission::apply(const TransferRequest& request)
     // tests: MissionRoutes.a_hero_on_a_pad_into_the_mission_moves_with_no_prompt_and_lands_latched_on_the_return_pad
     if (request.kind == TransferKind::Pad)
         latch_arrival(target, *mover);
+    // rule: A queued move that landed is told to the display: one LevelMove event for the mover
+    //   (its kind, the level it left, the level it came to), stamped with the level it came to.
+    //   The rider and the things that went with it, a refused move, a dropped one and a move made
+    //   at once (move_now, move_exactly: a respawn's move home, the mirror's) tell nothing.
+    // tests: MissionExits.a_stair_up_tells_the_display_one_stair_move
+    // tests: MissionExits.a_stair_down_tells_the_display_one_stair_move
+    // tests: MissionExits.a_fall_tells_the_display_one_fall_move
+    // tests: MissionRoutes.a_pad_into_the_mission_tells_the_display_one_pad_move
+    // tests: MissionScripts.send_to_level_tells_the_display_one_script_move
+    // tests: Mission.a_refused_or_dropped_move_tells_the_display_nothing
+    // tests: MissionBelongings.a_hosts_rider_and_the_things_he_takes_along_tell_the_display_nothing
+    // tests: MissionTeam.a_heros_respawn_at_home_tells_the_display_no_move
+    announce_move(events, request);
     return TransferOutcome::Moved;
 }
 
-void Mission::apply_transfers()
+void Mission::apply_transfers(og::sim::SimEventLog& events)
 {
     std::vector<TransferRequest> queued;
     queued.swap(transfers_);
@@ -531,7 +557,7 @@ void Mission::apply_transfers()
     //   at once (mission_exits.cpp)
     for (const TransferRequest& request : queued)
     {
-        outcomes_.emplace_back(request.entity_id, apply(request));
+        outcomes_.emplace_back(request.entity_id, apply(request, events));
         finish_exit(*root_, request, outcomes_.back().second);
     }
 }
@@ -738,7 +764,7 @@ void Mission::tick(og::sim::SimEventLog& events)
     }
 
     // Steps 3 to 5: the moves, the waking, the census and the completion decision.
-    apply_transfers();
+    apply_transfers(events);
     wake_levels();
     root_->level_done = census();
     // rule: A tick that ended the mission skips the sweeps of every level.

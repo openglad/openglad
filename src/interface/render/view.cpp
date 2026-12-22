@@ -556,8 +556,9 @@ void viewscreen::update_floor_glide(GameWorld& vworld, walker* controlob,
 	const bool s4_authoring = editor_authoring_view_;
 	// The dust path calls the fall tracker only when cfg "dust" is on, so the
 	// classifier would silently never baseline with dust off: run it here
-	// under the glide's own gate (the once-per-frame guard makes the later
-	// dust-path call a no-op; effects_advance_frame ran before all viewports).
+	// under the glide's own gate (the once-per-draw guard makes the later
+	// dust-path call a no-op; effects_advance_frame ran before all viewports,
+	// so the tracker has looked at the world this pane draws).
 	if (!s1_cfg_off && !s2_single_plane && !s4_authoring)
 		effects_track_air_falls(vworld);
 	const bool suppressed =
@@ -595,6 +596,19 @@ void viewscreen::update_floor_glide(GameWorld& vworld, walker* controlob,
 				glide_cause_ = FloorGlideCause::None;
 		}
 		current_floor_ = new_floor;
+		rebaseline();
+		return;
+	}
+
+	// Floor changed, but the mission has not yet told what kind of move it
+	// was: its word comes after the snapshot that shows the change, before
+	// any later tick's (effects_level_move_waiting). Hold the plane the
+	// camera shows, neither gliding nor cutting, until it comes or the clock
+	// moves on without it.
+	if (effects_level_move_waiting(control_id))
+	{
+		TRACE("effects", "floor_glide wait from=%d to=%d", static_cast<int>(prev_floor),
+		      static_cast<int>(new_floor));
 		rebaseline();
 		return;
 	}

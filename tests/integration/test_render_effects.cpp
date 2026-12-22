@@ -35,6 +35,8 @@
 #include <openglad/interface/game_context.h>
 #include <openglad/interface/render/pal32.h>
 #include <openglad/interface/game_loop_state.h>
+#include <openglad/gameplay/game_client.h>
+#include <openglad/gameplay/game_server.h>
 #include <openglad/gameplay/net_constants.h>
 #include <openglad/gameplay/net_transport.h>
 #include <openglad/gameplay/net_transport_inprocess.h>
@@ -59,6 +61,7 @@
 #include <utility>
 #include <vector>
 
+#include "test_game_world_fixture.h"
 #include "test_live_game.h"
 
 extern cfg_store cfg;
@@ -362,8 +365,9 @@ void place_in_story(walker* w, int x, int y)
     w->setxy(static_cast<short>(x), static_cast<short>(y));
 }
 
-// `w` (in an object list) moves to story f, landing on (x, y): a stair
-// step, a fall, a pad; within its own story, a step.
+// `w` (in an object list) moves to story f, landing on (x, y), and nothing
+// tells the display what kind of move it was (take_to_story tells);
+// within its own story, a step.
 void move_to_story(walker* w, int f, int x, int y)
 {
     GameWorld& to = story(f);
@@ -380,6 +384,53 @@ void move_to_story(walker* w, int f, int x, int y)
 void move_to_story(walker* w, int f)
 {
     move_to_story(w, f, w->xpos(), w->ypos());
+}
+
+using og::mission::TransferKind;
+
+// The mission's word of a move it applied, its LevelMove event, handed to
+// the screen as a tick's events are: `w` took a move of `kind` from the
+// mission's level `from_index` to its level `to_index`.
+void tell_move(const walker* w, og::mission::TransferKind kind, int from_index, int to_index)
+{
+    og::sim::Event ev;
+    ev.kind = og::sim::EventKind::LevelMove;
+    ev.a = w->entity_id();
+    ev.b = og::sim::pack_level_move({static_cast<std::uint8_t>(kind),
+                                     static_cast<std::uint8_t>(from_index),
+                                     static_cast<std::uint8_t>(to_index)});
+    ev.level = static_cast<std::uint8_t>(to_index);
+    og::sim::SimEventBatch batch;
+    batch.events.push_back(ev);
+    scr()->dispatch_cosmetic_events(batch);
+}
+
+// `w` takes a move of `kind` to story f, landing on (x, y), and the mission
+// tells of it, as it does of every move it applies; within its own story,
+// a step, and nothing to tell.
+void take_to_story(walker* w, og::mission::TransferKind kind, int f, int x, int y)
+{
+    GameWorld& from = og::mission::level_holding(scr()->world(), w);
+    move_to_story(w, f, x, y);
+    if (&from != &story(f))
+        tell_move(w, kind, og::mission::index_of(from), og::mission::index_of(story(f)));
+}
+
+// `w` takes a move of `kind` straight up or down to story f.
+void take_to_story(walker* w, og::mission::TransferKind kind, int f)
+{
+    take_to_story(w, kind, f, w->xpos(), w->ypos());
+}
+
+// `w` falls straight down to story f, a level a move, each told as the
+// mission tells a fall: a walker falls one level at a time.
+void fall_to_story(walker* w, int f)
+{
+    const int from = og::mission::level_holding(scr()->world(), w).id - kStoryLevelId;
+    move_to_story(w, f);
+    for (int at = from; at > f; --at)
+        tell_move(w, TransferKind::Fall, og::mission::index_of(story(at)),
+                  og::mission::index_of(story(at - 1)));
 }
 
 struct KeyBindingGuard
@@ -3687,7 +3738,7 @@ TEST_F(RenderEffects, fall_cue_plays_smear_then_puff_after_an_air_fall)
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     effects_advance_frame();
-    move_to_story(faller, 0); // the instant fall, straight down
+    take_to_story(faller, TransferKind::Fall, 0); // the instant fall, straight down
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("effects", "fall_cue"))
         << "dust off must not track or draw falling cues";
@@ -3703,7 +3754,7 @@ TEST_F(RenderEffects, fall_cue_plays_smear_then_puff_after_an_air_fall)
     ASSERT_FALSE(trace_contains("effects", "fall_cue"))
         << "no cue before the drop";
     effects_advance_frame();
-    move_to_story(faller, 0);
+    take_to_story(faller, TransferKind::Fall, 0);
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("effects", "fall_cue start id="))
         << "the drop to the level below must start a cue";
@@ -3908,7 +3959,7 @@ TEST_F(RenderEffects, fall_cue_smear_never_paints_past_the_viewport_edge)
     effects_reset_for_testing();
     ASSERT_TRUE(do_redraw(vs));
     effects_advance_frame();
-    move_to_story(faller, 0);
+    take_to_story(faller, TransferKind::Fall, 0);
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_EQ(8u, effects_fall_cue_frames_left(id)) << "setup: the cue runs";
 
@@ -3945,38 +3996,49 @@ TEST_F(RenderEffects, fall_cue_absent_for_stair_descents_teleports_and_dust_off)
     ASSERT_NE(nullptr, mover);
     const std::uint32_t id = mover->entity_id();
 
-    // A Z-stair descent: the mover relocates in place FROM a stair tile of
-    // the level above — a deliberate move down, not a fall. No cue may
-    // start.
-    PixieData& upper = story(1).grid;
-    const Sint32 gi = (200 + mover->sizex() / 2) / GRID_SIZE;
-    const Sint32 gj = (120 + mover->sizey() / 2) / GRID_SIZE;
-    upper.data[static_cast<std::size_t>(gi + static_cast<Sint32>(upper.w) * gj)] =
-        static_cast<unsigned char>(PIX_ZSTAIR_DOWN);
+    // Each move drops the mover straight down to the spot under it, where a
+    // fall lands: what the mission tells of the move, not where it lands,
+    // decides. A stair step down, a pad and a script's move start no cue.
+    const std::pair<const char*, TransferKind> told[] = {
+        {"a stair step down", TransferKind::Stair},
+        {"a pad", TransferKind::Pad},
+        {"a script's move", TransferKind::Script},
+    };
+    for (const auto& [name, kind] : told)
+    {
+        SCOPED_TRACE(name);
+        move_to_story(mover, 1, 200, 120);
+        effects_reset_for_testing();
+        trace_clear();
+        ASSERT_TRUE(do_redraw(vs));
+        effects_advance_frame();
+        take_to_story(mover, kind, 0);
+        ASSERT_TRUE(do_redraw(vs));
+        EXPECT_FALSE(trace_contains("effects", "fall_cue"))
+            << "only a fall plays the cue";
+        EXPECT_EQ(0u, effects_fall_cue_frames_left(id));
+    }
+
+    // A move nothing tells of waits for word while the mission's clock
+    // stands still, and is no fall once the clock moves on without it.
+    GameWorld& world = scr()->world();
+    const std::uint32_t saved_tick = world.tick_count_;
+    move_to_story(mover, 1, 200, 120);
     effects_reset_for_testing();
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     effects_advance_frame();
     move_to_story(mover, 0);
     ASSERT_TRUE(do_redraw(vs));
-    ASSERT_FALSE(trace_contains("effects", "fall_cue"))
-        << "a stair descent must not read as a fall";
-    ASSERT_EQ(0u, effects_fall_cue_frames_left(id));
-    upper.data[static_cast<std::size_t>(gi + static_cast<Sint32>(upper.w) * gj)] =
-        static_cast<unsigned char>(PIX_GRASS1);
-
-    // A teleport to the level below: the landing lies far beyond the sim's
-    // 4-cell A5 landing nudge, so it cannot be an air fall.
-    move_to_story(mover, 1, 200, 120);
-    effects_reset_for_testing();
-    trace_clear();
-    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_TRUE(effects_level_move_waiting(id)) << "the change waits for word";
     effects_advance_frame();
-    move_to_story(mover, 0, 40, 40);
+    ++world.tick_count_;
     ASSERT_TRUE(do_redraw(vs));
-    ASSERT_FALSE(trace_contains("effects", "fall_cue"))
-        << "a far teleport to the level below must not read as a fall";
-    ASSERT_EQ(0u, effects_fall_cue_frames_left(id));
+    world.tick_count_ = saved_tick;
+    EXPECT_FALSE(effects_level_move_waiting(id)) << "the clock moved on without word";
+    EXPECT_FALSE(trace_contains("effects", "fall_cue"))
+        << "a move nothing told of is no fall";
+    EXPECT_EQ(0u, effects_fall_cue_frames_left(id));
 
     // Dust off: the whole pass is gated — the identical fall scene renders
     // byte-identically to a baseline with no fall machinery at all.
@@ -3985,7 +4047,7 @@ TEST_F(RenderEffects, fall_cue_absent_for_stair_descents_teleports_and_dust_off)
     effects_reset_for_testing();
     ASSERT_TRUE(do_redraw(vs));
     effects_advance_frame();
-    move_to_story(mover, 0);
+    take_to_story(mover, TransferKind::Fall, 0);
     ASSERT_TRUE(do_redraw(vs));
     const std::vector<RGB> off = grab_viewport(vs);
     // Replay with dust on but WITHOUT a change of level: no cue, identical
@@ -5387,9 +5449,9 @@ walker* setup_glide_world(viewscreen* vs, int stories, int control_story)
     return control;
 }
 
-// Stamp `pix` on story `f`'s grid at the walker's center cell. The
-// classifier's departure-cell probe reads this cell in the level the walker
-// LEFT, so an in-place +/-1 step over a Z-stair tile classifies as Stairs.
+// Stamp `pix` on story `f`'s grid at the walker's center cell: the stair it
+// takes, drawn where it stands. The glide reads the kind of move from what
+// the mission tells (take_to_story), never from this tile.
 void put_tile_under(const walker* w, int f, unsigned char pix)
 {
     PixieData& g = story(f).grid;
@@ -5455,7 +5517,7 @@ TEST_F(RenderEffects, glide_off_is_byte_identical_and_on_diverges)
         cfg.apply_setting("effects", "floor_glide", mode);
         move_to_story(control, 0, 160, 120);
         settle_glide_baseline(vs);
-        move_to_story(control, 1); // the in-place Z-stair step
+        take_to_story(control, TransferKind::Stair, 1); // the in-place Z-stair step
         out->clear();
         for (int f = 0; f < 8; f++)
         {
@@ -5566,7 +5628,7 @@ TEST_F(RenderEffects, glide_endpoint_frame_matches_snapped_steady_state)
                    static_cast<unsigned char>(PIX_ZSTAIR_UP));
 
     settle_glide_baseline(vs);
-    move_to_story(control, 1);
+    take_to_story(control, TransferKind::Stair, 1);
     trace_clear();
     ASSERT_TRUE(do_redraw(vs)); // trigger: render frame i = 1
     ASSERT_EQ(15, vs->floor_glide_frames_left());
@@ -5595,7 +5657,7 @@ TEST_F(RenderEffects, glide_endpoint_frame_matches_snapped_steady_state)
     effects_advance_frame();
     ASSERT_TRUE(vs->redraw());
     effects_advance_frame();
-    move_to_story(control, 1);
+    take_to_story(control, TransferKind::Stair, 1);
     ASSERT_TRUE(vs->redraw());
     ASSERT_EQ(15, vs->floor_glide_frames_left())
         << "the no-arg redraw overload must start the same glide";
@@ -5604,10 +5666,12 @@ TEST_F(RenderEffects, glide_endpoint_frame_matches_snapped_steady_state)
     restore_world(vs);
 }
 
-// 10.2-4: cause/duration matrix via introspection. Stairs = 16 frames both
-// directions; falls scale 9/12/14 with the story count (clamped at 3);
-// teleports (rise without stair, multi-level stair jump, drop beyond the
-// landing nudge) never animate.
+// 10.2-4: cause/duration matrix via introspection. A stair step = 16 frames
+// both directions; a fall scales 9/12/14 with the levels it drops (clamped
+// at 3), told a level a move as the mission tells it; a pad, a script's
+// move, a fall told rising, a stair step told across two levels and two
+// stair steps seen in one frame never animate. What the mission tells
+// decides, never where the walker lands: a fall landing far off glides.
 TEST_F(RenderEffects, glide_cause_and_duration_matrix)
 {
     viewscreen* vs = view0();
@@ -5622,35 +5686,45 @@ TEST_F(RenderEffects, glide_cause_and_duration_matrix)
         int stories;
         int from;
         int to;
-        bool stair_under; // Z-stair on the departure level's cell
-        bool xy_jump;     // relocate beyond the fall nudge => Teleport
-        Sint32 want_left; // frames_left on the trigger frame (N - 1)
-        Sint32 want_cause; // 0 None / 1 Stairs / 2 Fall
+        TransferKind kind;    // what the mission tells of the move
+        bool level_by_level;  // told a level a move, else as one move
+        bool far;             // lands 6 cells off the spot under it
+        Sint32 want_left;     // frames_left on the trigger frame (N - 1)
+        Sint32 want_cause;    // 0 None / 1 Stairs / 2 Fall
     };
     const Case cases[] = {
-        {"stair_up", 2, 0, 1, true, false, 15, 1},
-        {"stair_down", 2, 1, 0, true, false, 15, 1},
-        {"fall_1_story", 2, 1, 0, false, false, 8, 2},
-        {"fall_2_stories", 3, 2, 0, false, false, 11, 2},
-        {"fall_3_stories_clamps_n", 4, 3, 0, false, false, 13, 2},
-        {"fall_4_stories_still_clamped", 5, 4, 0, false, false, 13, 2},
-        {"teleport_drop_beyond_nudge", 2, 1, 0, false, true, 0, 0},
-        {"rise_without_stair", 2, 0, 1, false, false, 0, 0},
-        {"stair_jump_2_up", 3, 0, 2, true, false, 0, 0},
+        {"stair_up", 2, 0, 1, TransferKind::Stair, true, false, 15, 1},
+        {"stair_down", 2, 1, 0, TransferKind::Stair, true, false, 15, 1},
+        {"fall_1_story", 2, 1, 0, TransferKind::Fall, true, false, 8, 2},
+        {"fall_2_stories", 3, 2, 0, TransferKind::Fall, true, false, 11, 2},
+        {"fall_3_stories_clamps_n", 4, 3, 0, TransferKind::Fall, true, false, 13, 2},
+        {"fall_4_stories_still_clamped", 5, 4, 0, TransferKind::Fall, true, false, 13, 2},
+        {"fall_landing_far_off", 2, 1, 0, TransferKind::Fall, true, true, 8, 2},
+        {"pad_down", 2, 1, 0, TransferKind::Pad, true, false, 0, 0},
+        {"script_up", 2, 0, 1, TransferKind::Script, true, false, 0, 0},
+        {"fall_told_rising", 2, 0, 1, TransferKind::Fall, true, false, 0, 0},
+        {"stair_told_across_two_levels", 3, 0, 2, TransferKind::Stair, false, false, 0, 0},
+        {"two_stair_steps_in_one_frame", 3, 0, 2, TransferKind::Stair, true, false, 0, 0},
     };
     for (const Case& c : cases)
     {
         SCOPED_TRACE(c.name);
         walker* control = setup_glide_world(vs, c.stories, c.from);
         ASSERT_NE(nullptr, control);
-        if (c.stair_under)
-            put_tile_under(control, c.from,
-                           static_cast<unsigned char>(
-                               c.to > c.from ? PIX_ZSTAIR_UP
-                                             : PIX_ZSTAIR_DOWN));
         settle_glide_baseline(vs);
-        // xy_jump: 6 cells > the 5-cell kFallCueMaxNudgePx
-        move_to_story(control, c.to, c.xy_jump ? 160 + 6 * GRID_SIZE : 160, 120);
+        move_to_story(control, c.to, c.far ? 160 + 6 * GRID_SIZE : 160, 120);
+        const int step = c.to > c.from ? 1 : -1;
+        if (c.level_by_level)
+        {
+            for (int at = c.from; at != c.to; at += step)
+                tell_move(control, c.kind, og::mission::index_of(story(at)),
+                          og::mission::index_of(story(at + step)));
+        }
+        else
+        {
+            tell_move(control, c.kind, og::mission::index_of(story(c.from)),
+                      og::mission::index_of(story(c.to)));
+        }
         ASSERT_TRUE(do_redraw(vs));
         EXPECT_EQ(c.want_left, vs->floor_glide_frames_left());
         EXPECT_EQ(c.want_cause, vs->floor_glide_cause());
@@ -5716,18 +5790,18 @@ TEST_F(RenderEffects, glide_suppression_ladder_snaps)
         switch (row.rung)
         {
         case Rung::None:
-            move_to_story(control, 1);
+            take_to_story(control, TransferKind::Stair, 1);
             break;
         case Rung::CfgOff:
             cfg.apply_setting("effects", "floor_glide", "off");
-            move_to_story(control, 1);
+            take_to_story(control, TransferKind::Stair, 1);
             break;
         case Rung::Authoring:
             vs->editor_authoring_view_ = true;
-            move_to_story(control, 1);
+            take_to_story(control, TransferKind::Stair, 1);
             break;
         case Rung::ControlNull:
-            move_to_story(control, 1);
+            take_to_story(control, TransferKind::Stair, 1);
             vs->control = nullptr;
             want_floor = 0; // no control walker => the bottom plane
             break;
@@ -5740,22 +5814,25 @@ TEST_F(RenderEffects, glide_suppression_ladder_snaps)
         }
         case Rung::WorldKey:
             vs->glide_world_key_ = nullptr; // level-load identity change
-            move_to_story(control, 1);
+            take_to_story(control, TransferKind::Stair, 1);
             break;
         case Rung::WorldTick:
             world.tick_count_ = 50; // ran backwards: restart/reset
-            move_to_story(control, 1);
+            take_to_story(control, TransferKind::Stair, 1);
             break;
         case Rung::Stale:
             effects_advance_frame(); // settle left diff 1; push it to 3
             effects_advance_frame();
-            move_to_story(control, 1);
+            take_to_story(control, TransferKind::Stair, 1);
             break;
         case Rung::NoRecord:
-            // Burn the tick's tracker run BEFORE the hop: the once-per-frame
-            // guard then skips it on the trigger redraw => no record => S10.
+            // Burn this draw's tracker run BEFORE the hop, then draw the pane
+            // again with no effects advance between: the once-per-draw guard
+            // skips the tracker => no record => S10. (The game advances the
+            // effects before every draw, so it reaches S10 only for a walker
+            // the tracker has lost sight of, never this way.)
             ASSERT_TRUE(do_redraw(vs));
-            move_to_story(control, 1);
+            take_to_story(control, TransferKind::Stair, 1);
             break;
         }
 
@@ -5783,6 +5860,82 @@ TEST_F(RenderEffects, glide_suppression_ladder_snaps)
     }
 }
 
+namespace
+{
+
+// The frame rate set to Uncapped: the effects tick moves on the wall clock
+// (one tick each 14 ms), so several draws share a tick. Back to one tick a
+// call, with every effect store empty, when the test ends.
+struct WallClockCadenceGuard
+{
+    WallClockCadenceGuard() { effects_set_wall_clock_cadence(true); }
+    ~WallClockCadenceGuard() { effects_reset_for_testing(); }
+    WallClockCadenceGuard(const WallClockCadenceGuard&) = delete;
+    WallClockCadenceGuard& operator=(const WallClockCadenceGuard&) = delete;
+};
+
+} // namespace
+
+// With the frame rate Uncapped, the game draws several times in one effects
+// tick and can move a walker between two of those draws. A stair step and a
+// fall made there glide on the draw that first shows them, as at a capped
+// rate, and the fall plays its cue: the tracker looks at every draw.
+// Break: the tracker looking once an effects tick (the draw after the move
+// finds nothing recorded and cuts; the next tick's look sees the change after
+// the cut, too late for the glide).
+TEST_F(RenderEffects, uncapped_a_move_between_two_draws_of_one_effects_tick_glides)
+{
+    viewscreen* vs = view0();
+    ASSERT_NE(nullptr, vs);
+    RenderSceneGuard scene(vs);
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "floor_glide", "on");
+    cfg.apply_setting("effects", "dust", "on");
+
+    struct Case
+    {
+        const char* name;
+        int from;
+        int to;
+        TransferKind kind;
+        const char* start;
+    };
+    const Case cases[] = {
+        {"a stair step up", 0, 1, TransferKind::Stair, "floor_glide start cause=1 from=0 to=1"},
+        {"a fall", 1, 0, TransferKind::Fall, "floor_glide start cause=2 from=1 to=0"},
+    };
+    for (const Case& c : cases)
+    {
+        SCOPED_TRACE(c.name);
+        walker* control = setup_glide_world(vs, 2, c.from);
+        ASSERT_NE(nullptr, control);
+        settle_glide_baseline(vs);
+        ASSERT_EQ(c.from, vs->current_floor_);
+        WallClockCadenceGuard uncapped;
+        // One draw of the screen: the effects advance, then the pane.
+        const auto draw_at = [vs](std::uint32_t now_ms) {
+            effects_advance_frame_at(now_ms);
+            return do_redraw(vs);
+        };
+        ASSERT_TRUE(draw_at(100000)); // arms the 14 ms cadence
+        ASSERT_TRUE(draw_at(100014)); // a new effects tick, looked at
+        const std::uint32_t tick = effects_frame_tick();
+
+        take_to_story(control, c.kind, c.to);
+        trace_clear();
+        ASSERT_TRUE(draw_at(100018));
+        ASSERT_EQ(tick, effects_frame_tick()) << "the move shows on a draw of the same tick";
+        EXPECT_TRUE(trace_contains("effects", c.start));
+        EXPECT_FALSE(trace_contains("effects", "floor_glide snap"));
+        EXPECT_EQ(c.to, vs->current_floor_);
+        EXPECT_GT(vs->floor_glide_frames_left(), 0);
+        EXPECT_EQ(c.kind == TransferKind::Fall ? 8u : 0u,
+                  effects_fall_cue_frames_left(control->entity_id()));
+        restore_world(vs);
+    }
+}
+
 // 10.2-6: newest-event-wins retarget. A fall triggered mid-stair-glide
 // switches the cause and duration and continues from the live fractional
 // camera height — never a snap-back to an integer.
@@ -5800,7 +5953,7 @@ TEST_F(RenderEffects, glide_retarget_switches_cause_and_stays_continuous)
                    static_cast<unsigned char>(PIX_ZSTAIR_UP));
 
     settle_glide_baseline(vs);
-    move_to_story(control, 1);
+    take_to_story(control, TransferKind::Stair, 1);
     ASSERT_TRUE(do_redraw(vs)); // stair-up trigger, i = 1 of 16
     ASSERT_EQ(15, vs->floor_glide_frames_left());
     ASSERT_EQ(1, vs->floor_glide_cause());
@@ -5823,7 +5976,7 @@ TEST_F(RenderEffects, glide_retarget_switches_cause_and_stays_continuous)
     // Retarget: an in-place fall back to the bottom level (grass departure
     // cell on the level above, zero XY nudge). Newest event wins uniformly.
     effects_advance_frame();
-    move_to_story(control, 0);
+    take_to_story(control, TransferKind::Fall, 0);
     ASSERT_TRUE(do_redraw(vs));
     EXPECT_EQ(2, vs->floor_glide_cause()) << "cause switches to Fall";
     EXPECT_EQ(8, vs->floor_glide_frames_left())
@@ -5860,7 +6013,7 @@ TEST_F(RenderEffects, glide_ghost_hold_keeps_the_alpha_of_the_level_above)
     keystates.set(SDLK_V, true);
 
     settle_glide_baseline(vs);
-    move_to_story(control, 1);
+    take_to_story(control, TransferKind::Stair, 1);
     ASSERT_TRUE(do_redraw(vs)); // stair-up trigger under the hold
     ASSERT_EQ(15, vs->floor_glide_frames_left());
     ASSERT_TRUE(vs->ghost_hold_override_);
@@ -5942,7 +6095,7 @@ TEST_F(RenderEffects, deep_levels_stop_shrinking_at_half_scale_mid_glide)
     settle_glide_baseline(vs);
 
     // Climb to story 7 over the stair, then read a mid-glide frame.
-    move_to_story(control, 7);
+    take_to_story(control, TransferKind::Stair, 7);
     ASSERT_TRUE(do_redraw(vs)); // stair-up trigger
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_GT(vs->floor_glide_frames_left(), 0) << "setup: the glide runs";
@@ -5992,7 +6145,7 @@ TEST_F(RenderEffects, glide_departing_pass_is_terrain_only)
         ASSERT_TRUE(do_redraw(vs));
         *steady = grab_viewport(vs);
         effects_advance_frame(); // the extra steady redraw burned tick 2
-        move_to_story(control, 0); // the in-place stair descent
+        take_to_story(control, TransferKind::Stair, 0); // the in-place stair descent
         trace_clear();
         glide_frames->clear();
         for (int f = 0; f < 5; f++)
@@ -6132,7 +6285,7 @@ TEST_F(RenderEffects, glide_adds_zero_render_rng_draws)
         ASSERT_NE(nullptr, ghost);
         ghost->set_invisibility_left(100);
         settle_glide_baseline(vs);
-        move_to_story(control, 0); // the in-place stair descent
+        take_to_story(control, TransferKind::Stair, 0); // the in-place stair descent
         out->clear();
         for (int f = 0; f < 5; f++)
         {
@@ -6182,7 +6335,7 @@ TEST_F(RenderEffects, glide_multistory_fall_sweeps_through_and_overshoots)
     ASSERT_NE(nullptr, control);
 
     settle_glide_baseline(vs);
-    move_to_story(control, 0); // two-story in-place air fall
+    fall_to_story(control, 0); // two-story in-place air fall
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_EQ(11, vs->floor_glide_frames_left()) << "N = 12 for 2 stories";
     ASSERT_EQ(2, vs->floor_glide_cause());
@@ -6245,7 +6398,7 @@ TEST_F(RenderEffects, glide_restores_camera_and_publishes_one_sample)
     std::uint64_t prev_seq = base->render_sample_seq;
 
     effects_advance_frame(); // fresh tick so the hop classifies
-    move_to_story(control, 1);
+    take_to_story(control, TransferKind::Stair, 1);
     for (int f = 0; f < 6; f++)
     {
         ASSERT_TRUE(do_redraw(vs));
@@ -6509,12 +6662,12 @@ TEST_F(RenderEffects, zz_capture_effect_scenes)
         },
         [&](int f) {
             const int lap = f % 32;
-            if (lap == 0)
-                move_to_story(mover, 1, 88, 100);
+            if (lap == 0) // back up for the next lap: a pad, no cue
+                take_to_story(mover, TransferKind::Pad, 1, 88, 100);
             else if (lap < 16)
                 place_in_story(mover, 88 + lap * 6, 100);
-            else if (lap == 16)
-                move_to_story(mover, 0); // walked off the platform edge: the fall
+            else if (lap == 16) // walked off the platform edge: the fall
+                take_to_story(mover, TransferKind::Fall, 0);
         });
 
     // Glide close-ups (docs/floor-glide-design.md §10.3), split so each
@@ -6558,12 +6711,12 @@ TEST_F(RenderEffects, zz_capture_effect_scenes)
                 else if (f == 8)
                     place_in_story(vs->control, 168, 120);
                 else if (f == 10)
-                    move_to_story(vs->control, 1); // the up-glide (16 frames)
+                    take_to_story(vs->control, TransferKind::Stair, 1); // the up-glide (16 frames)
                 // A short look-up-hold blip mid-up-glide: the alpha of the
                 // level above re-bases to the ghost curve instantly, no cancel.
                 keystates.set(SDLK_V, f >= 13 && f < 21);
                 if (f == 55)
-                    move_to_story(vs->control, 0); // the down-glide: entity vanish
+                    take_to_story(vs->control, TransferKind::Stair, 0); // the down-glide: entity vanish
             });
     }
 
@@ -6590,14 +6743,14 @@ TEST_F(RenderEffects, zz_capture_effect_scenes)
             const int lap = f % 28;
             if (lap == 0)
             {
-                // Reset for the second lap: a stairless two-story rise is a
+                // Reset for the second lap: a pad's two-story rise is a
                 // Teleport — it snaps by design (discontinuity is the message).
-                move_to_story(vs->control, 2, 80, 96);
+                take_to_story(vs->control, TransferKind::Pad, 2, 80, 96);
             }
             else if (lap < 10)
                 place_in_story(vs->control, 80 + lap * 7, 96);
             else if (lap == 10)
-                move_to_story(vs->control, 0); // off the edge: two stories down
+                fall_to_story(vs->control, 0); // off the edge: two stories down
         });
 
     // The depth close-ups read through the fade-below plane layers, which
@@ -7855,7 +8008,7 @@ TEST_F(RenderEffects, fall_cue_draws_only_in_the_view_of_its_landing_level)
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     effects_advance_frame();
-    move_to_story(faller, 0); // the instant air fall, straight down
+    take_to_story(faller, TransferKind::Fall, 0); // the instant air fall, straight down
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("effects", "fall_cue start id="))
         << "the drop seen from the level above must still record a cue";
@@ -8090,7 +8243,8 @@ public:
         w->setxy(static_cast<short>(own_x(f, x)), static_cast<short>(own_y(f, y)));
     }
 
-    // A change of story, landing on (x, y): a stair step, a fall, a pad.
+    // A change of story, landing on (x, y), that the mission tells nothing
+    // of (as a hero's respawn at home).
     void move(walker* w, int to, int x, int y)
     {
         EXPECT_TRUE(og::mission::move_now(*w, level(to),
@@ -8104,6 +8258,41 @@ public:
         const int f = story_of(w);
         move(w, to, w->xpos() + f * build_.dx * GRID_SIZE,
              w->ypos() + f * build_.dy * GRID_SIZE);
+    }
+
+    // A move of `kind` to story `to`, landing on (x, y), and the mission's
+    // word of it: a stair step, a fall, a pad, a script's move.
+    void take(walker* w, og::mission::TransferKind kind, int to, int x, int y)
+    {
+        const int from = story_of(w);
+        move(w, to, x, y);
+        tell_move(w, kind, og::mission::index_of(level(from)), og::mission::index_of(level(to)));
+    }
+
+    // A move of `kind` straight up or down.
+    void take(walker* w, og::mission::TransferKind kind, int to)
+    {
+        const int f = story_of(w);
+        take(w, kind, to, w->xpos() + f * build_.dx * GRID_SIZE,
+             w->ypos() + f * build_.dy * GRID_SIZE);
+    }
+
+    // A fall down to story `to`, landing on (x, y), told a level a move as
+    // the mission tells it: a walker falls one level at a time.
+    void fall(walker* w, int to, int x, int y)
+    {
+        const int from = story_of(w);
+        move(w, to, x, y);
+        for (int f = from; f > to; --f)
+            tell_move(w, TransferKind::Fall, og::mission::index_of(level(f)),
+                      og::mission::index_of(level(f - 1)));
+    }
+
+    // A fall straight down.
+    void fall(walker* w, int to)
+    {
+        const int f = story_of(w);
+        fall(w, to, w->xpos() + f * build_.dx * GRID_SIZE, w->ypos() + f * build_.dy * GRID_SIZE);
     }
 
 private:
@@ -8590,8 +8779,8 @@ TEST_F(RenderEffects, stack_a_fall_through_air_glides_and_plays_its_cue)
             effects_advance_frame();
             frames.push_back(story_frame(vs));
             effects_advance_frame();
-            s.move(w, 0, 160 + GRID_SIZE, 120);
-            s.move(faller, 0, 200 + 2 * GRID_SIZE, 110);
+            s.fall(w, 0, 160 + GRID_SIZE, 120);
+            s.fall(faller, 0, 200 + 2 * GRID_SIZE, 110);
             for (int step = 0; step < 16; ++step)
             {
                 frames.push_back(story_frame(vs));
@@ -8625,9 +8814,10 @@ TEST_F(RenderEffects, stack_a_fall_through_air_glides_and_plays_its_cue)
 
 // Beside glide_cause_and_duration_matrix and
 // fall_cue_absent_for_stair_descents_teleports_and_dust_off: a stair step
-// to the next level glides as Stairs, a fall through air as a Fall of its
-// height and plays a cue; a rise without a stair, a drop beyond the landing
-// nudge and a two-level stair jump cut, with no cue.
+// the mission tells of glides as Stairs, a fall it tells of (a level a move)
+// as a Fall of its height and plays a cue; a pad, a script's move and two
+// stair steps seen in one frame cut, with no cue. A move it tells nothing of
+// waits the frame the mission's clock stands still, then cuts.
 TEST_F(RenderEffects, stack_glide_cause_and_duration_matrix)
 {
     EffectsCfgGuard guard;
@@ -8640,21 +8830,21 @@ TEST_F(RenderEffects, stack_glide_cause_and_duration_matrix)
         int stories;
         int from;
         int to;
-        bool stair_under;
-        bool xy_jump;
+        std::optional<TransferKind> told; // each level of the way a move
         Sint32 want_left;
         Sint32 want_cause;
     };
     const Case cases[] = {
-        {"stair_up", 2, 0, 1, true, false, 15, 1},
-        {"stair_down", 2, 1, 0, true, false, 15, 1},
-        {"fall_1_story", 2, 1, 0, false, false, 8, 2},
-        {"fall_2_stories", 3, 2, 0, false, false, 11, 2},
-        {"fall_3_stories_clamps_n", 4, 3, 0, false, false, 13, 2},
-        {"fall_4_stories_still_clamped", 5, 4, 0, false, false, 13, 2},
-        {"teleport_drop_beyond_nudge", 2, 1, 0, false, true, 0, 0},
-        {"rise_without_stair", 2, 0, 1, false, false, 0, 0},
-        {"stair_jump_2_up", 3, 0, 2, true, false, 0, 0},
+        {"stair_up", 2, 0, 1, TransferKind::Stair, 15, 1},
+        {"stair_down", 2, 1, 0, TransferKind::Stair, 15, 1},
+        {"fall_1_story", 2, 1, 0, TransferKind::Fall, 8, 2},
+        {"fall_2_stories", 3, 2, 0, TransferKind::Fall, 11, 2},
+        {"fall_3_stories_clamps_n", 4, 3, 0, TransferKind::Fall, 13, 2},
+        {"fall_4_stories_still_clamped", 5, 4, 0, TransferKind::Fall, 13, 2},
+        {"pad_down", 2, 1, 0, TransferKind::Pad, 0, 0},
+        {"script_up", 2, 0, 1, TransferKind::Script, 0, 0},
+        {"two_stair_steps_up", 3, 0, 2, TransferKind::Stair, 0, 0},
+        {"untold_rise", 2, 0, 1, std::nullopt, 0, 0},
     };
     for (const Case& c : cases)
     {
@@ -8664,28 +8854,44 @@ TEST_F(RenderEffects, stack_glide_cause_and_duration_matrix)
             [&c](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
                 walker* const w = s.add(c.from, Order::Living, FAMILY_SOLDIER, 160, 120);
                 ASSERT_NE(nullptr, w);
-                if (c.stair_under)
-                    s.set_tile(c.from, (160 + w->sizex() / 2) / GRID_SIZE,
-                               (120 + w->sizey() / 2) / GRID_SIZE,
-                               tile(c.to > c.from ? PIX_ZSTAIR_UP : PIX_ZSTAIR_DOWN));
                 vs->control = w;
+                GameWorld& root = s.level(0);
+                const std::uint32_t saved_tick = root.tick_count_;
                 frames.push_back(story_frame(vs));
                 effects_advance_frame();
                 frames.push_back(story_frame(vs));
                 effects_advance_frame();
-                s.move(w, c.to, c.xy_jump ? 160 + 6 * GRID_SIZE : 160, 120);
-                for (int step = 0; step < 17; ++step)
+                s.move(w, c.to);
+                const int step = c.to > c.from ? 1 : -1;
+                for (int at = c.from; c.told.has_value() && at != c.to; at += step)
+                    tell_move(w, *c.told, og::mission::index_of(s.level(at)),
+                              og::mission::index_of(s.level(at + step)));
+                for (int f = 0; f < 17; ++f)
                 {
                     frames.push_back(story_frame(vs));
                     effects_advance_frame();
+                    ++root.tick_count_; // the mission's next tick
                 }
+                root.tick_count_ = saved_tick;
             });
         ASSERT_EQ(19u, stack.size());
         EXPECT_EQ(c.want_left, stack[2].glide_left);
         EXPECT_EQ(c.want_cause, stack[2].glide_cause);
-        EXPECT_EQ(c.to, stack[2].camera_floor);
+        if (c.told.has_value())
+        {
+            EXPECT_EQ(c.to, stack[2].camera_floor);
+            EXPECT_FALSE(any_trace(stack, "floor_glide wait")) << "told: no wait";
+        }
+        else
+        {
+            EXPECT_EQ(c.from, stack[2].camera_floor) << "the camera holds its level";
+            EXPECT_TRUE(any_trace({stack[2]}, "floor_glide wait from=0 to=1"));
+            EXPECT_EQ(c.to, stack[3].camera_floor) << "the clock moved on: a cut";
+            EXPECT_EQ(0, stack[3].glide_left);
+            EXPECT_TRUE(any_trace({stack[3]}, "floor_glide snap kind=2"));
+        }
         EXPECT_EQ(c.want_cause == 2, any_trace(stack, "fall_cue start"))
-            << "a cue plays for a fall through air and for nothing else";
+            << "a cue plays for a fall and for nothing else";
     }
 }
 
@@ -8721,7 +8927,7 @@ TEST_F(RenderEffects, stack_deep_levels_stop_shrinking_at_half_scale)
             steady_bottom = vs->compute_floor_pass(0, 7, false);
             steady_near = vs->compute_floor_pass(2, 7, false);
             effects_advance_frame();
-            s.move(w, 3);
+            s.fall(w, 3);
             for (int step = 0; step < 6; ++step)
             {
                 frames.push_back(story_frame(vs));
@@ -8908,18 +9114,18 @@ TEST_F(RenderEffects, stack_glide_suppression_ladder_snaps)
                 switch (rung)
                 {
                 case Rung::None:
-                    s.move(w, 1);
+                    s.take(w, TransferKind::Stair, 1);
                     break;
                 case Rung::CfgOff:
                     cfg.apply_setting("effects", "floor_glide", "off");
-                    s.move(w, 1);
+                    s.take(w, TransferKind::Stair, 1);
                     break;
                 case Rung::Authoring:
                     vs->editor_authoring_view_ = true;
-                    s.move(w, 1);
+                    s.take(w, TransferKind::Stair, 1);
                     break;
                 case Rung::ControlNull:
-                    s.move(w, 1);
+                    s.take(w, TransferKind::Stair, 1);
                     vs->control = nullptr;
                     break;
                 case Rung::ControlSwap:
@@ -8931,20 +9137,20 @@ TEST_F(RenderEffects, stack_glide_suppression_ladder_snaps)
                 }
                 case Rung::WorldKey:
                     vs->glide_world_key_ = nullptr;
-                    s.move(w, 1);
+                    s.take(w, TransferKind::Stair, 1);
                     break;
                 case Rung::WorldTick:
                     scr()->world().tick_count_ = 50;
-                    s.move(w, 1);
+                    s.take(w, TransferKind::Stair, 1);
                     break;
                 case Rung::Stale:
                     effects_advance_frame();
                     effects_advance_frame();
-                    s.move(w, 1);
+                    s.take(w, TransferKind::Stair, 1);
                     break;
                 case Rung::NoRecord:
                     frames.push_back(story_frame(vs));
-                    s.move(w, 1);
+                    s.take(w, TransferKind::Stair, 1);
                     break;
                 }
                 frames.push_back(story_frame(vs));
@@ -8981,11 +9187,11 @@ TEST_F(RenderEffects, stack_glide_retarget_switches_cause_and_stays_continuous)
         [](Stories& s, viewscreen* vs, std::vector<StoryFrame>& frames) {
             walker* const w = settle_on_a_stair(s, vs, frames, 0, tile(PIX_ZSTAIR_UP));
             ASSERT_NE(nullptr, w);
-            s.move(w, 1);
+            s.take(w, TransferKind::Stair, 1);
             for (int f = 0; f < 5; ++f)
                 frames.push_back(story_frame(vs));
             effects_advance_frame();
-            s.move(w, 0);
+            s.take(w, TransferKind::Fall, 0);
             frames.push_back(story_frame(vs));
         });
     ASSERT_EQ(8u, stack.size());
@@ -9039,7 +9245,7 @@ TEST_F(RenderEffects, stack_glide_departing_level_is_drawn_terrain_only)
                 ASSERT_NE(nullptr, w);
                 frames.push_back(story_frame(vs));
                 effects_advance_frame();
-                s.move(w, 0);
+                s.take(w, TransferKind::Stair, 0);
                 for (int f = 0; f < 5; ++f)
                     frames.push_back(story_frame(vs));
                 if (monster != nullptr)
@@ -9109,7 +9315,7 @@ TEST_F(RenderEffects, stack_glide_under_the_look_up_hold_keeps_the_ghost)
             keystates.set(SDLK_V, true);
             walker* const w = settle_on_a_stair(s, vs, frames, 0, tile(PIX_ZSTAIR_UP));
             ASSERT_NE(nullptr, w);
-            s.move(w, 1);
+            s.take(w, TransferKind::Stair, 1);
             frames.push_back(story_frame(vs));
             EXPECT_TRUE(vs->ghost_hold_override_);
             int guard_frames = 0;
@@ -9171,7 +9377,7 @@ TEST_F(RenderEffects, stack_glide_adds_no_render_rng_draws)
                 EXPECT_GT(counter.calls, on_its_level)
                     << "on the camera's level the invisible walker draws numbers";
                 effects_advance_frame();
-                s.move(w, 0);
+                s.take(w, TransferKind::Stair, 0);
                 for (int f = 0; f < 5; ++f)
                 {
                     const std::uint64_t before = counter.calls;
@@ -9217,7 +9423,7 @@ TEST_F(RenderEffects, stack_glide_off_snaps_and_on_glides)
                     frames.push_back(story_frame(vs));
                     effects_advance_frame();
                 }
-                s.move(w, 1);
+                s.take(w, TransferKind::Stair, 1);
                 for (int f = 0; f < 8; ++f)
                     frames.push_back(story_frame(vs));
             }
@@ -9414,7 +9620,7 @@ TEST_F(RenderEffects, a_level_s_offset_moves_where_the_pane_draws_it)
         frames.push_back(story_frame(vs));
         effects_advance_frame();
         // The fall to the bottom glides.
-        s.move(w, 0);
+        s.fall(w, 0);
         for (int step = 0; step < 3; ++step)
         {
             frames.push_back(story_frame(vs));
@@ -9437,7 +9643,7 @@ TEST_F(RenderEffects, a_level_s_offset_moves_where_the_pane_draws_it)
         }
         effects_advance_frame();
         // The faller drops through the air.
-        s.move(faller, 0);
+        s.fall(faller, 0);
         frames.push_back(story_frame(vs));
         effects_advance_frame();
         frames.push_back(story_frame(vs));
@@ -9483,13 +9689,14 @@ TEST_F(RenderEffects, a_stair_step_in_the_stack_glides_and_a_pad_to_another_stac
             effects_advance_frame();
             out.push_back(story_frame(vs));
             effects_advance_frame();
-            s.move(w, 1);
+            s.take(w, TransferKind::Stair, 1);
             out.push_back(story_frame(vs));
             effects_advance_frame();
             out.push_back(story_frame(vs));
             effects_advance_frame();
             EXPECT_EQ(1, vs->shown_level_);
             ASSERT_TRUE(og::mission::move_now(*w, *high, 160, 120));
+            tell_move(w, TransferKind::Pad, og::mission::index_of(s.level(1)), other_top);
             out.push_back(story_frame(vs));
             effects_advance_frame();
             out.push_back(story_frame(vs));
@@ -9508,10 +9715,10 @@ TEST_F(RenderEffects, a_stair_step_in_the_stack_glides_and_a_pad_to_another_stac
 
 // A player's hero steps onto a stair and takes it in the same tick, so no
 // frame shows it on the stair: last seen beside the stair, it arrives on the
-// paired stair, or by it when the landing search nudged it, and the pane
-// glides as up or down a stair. Arriving further from the stair than the
-// landing search reaches is a jump, and cuts.
-TEST_F(RenderEffects, a_hero_last_seen_beside_a_stair_glides_when_it_lands_on_or_by_the_paired_stair)
+// paired stair, or by it when the landing search nudged it. The mission
+// tells a stair step, and the pane glides as up or down a stair wherever
+// the hero arrives, even further than the landing search reaches.
+TEST_F(RenderEffects, a_stair_step_glides_wherever_the_hero_arrives)
 {
     EffectsCfgGuard guard;
     all_effects_off();
@@ -9523,12 +9730,11 @@ TEST_F(RenderEffects, a_hero_last_seen_beside_a_stair_glides_when_it_lands_on_or
         unsigned char stair;
         int land_dx; // the landing cell, from the cell the hero was seen on
         int land_dy;
-        int cause;   // the glide's cause; 0: a cut
     };
     const Case cases[] = {
-        {"up onto the paired stair", 0, tile(PIX_ZSTAIR_UP), 1, 0, 1},
-        {"down, nudged off the paired stair", 1, tile(PIX_ZSTAIR_DOWN), 0, -1, 1},
-        {"up, beyond the landing search", 0, tile(PIX_ZSTAIR_UP), 5, 0, 0},
+        {"up onto the paired stair", 0, tile(PIX_ZSTAIR_UP), 1, 0},
+        {"down, nudged off the paired stair", 1, tile(PIX_ZSTAIR_DOWN), 0, -1},
+        {"up, beyond the landing search", 0, tile(PIX_ZSTAIR_UP), 5, 0},
     };
     for (const Case& c : cases)
     {
@@ -9546,34 +9752,31 @@ TEST_F(RenderEffects, a_hero_last_seen_beside_a_stair_glides_when_it_lands_on_or
                 effects_advance_frame();
                 out.push_back(story_frame(vs));
                 effects_advance_frame();
-                s.move(w, 1 - c.from, 160 + c.land_dx * GRID_SIZE, 120 + c.land_dy * GRID_SIZE);
+                s.take(w, TransferKind::Stair, 1 - c.from, 160 + c.land_dx * GRID_SIZE,
+                       120 + c.land_dy * GRID_SIZE);
                 out.push_back(story_frame(vs));
             });
         ASSERT_EQ(3u, frames.size());
         EXPECT_EQ(c.from, frames[1].camera_floor);
         EXPECT_EQ(1 - c.from, frames[2].camera_floor);
-        EXPECT_EQ(c.cause, frames[2].glide_cause);
-        EXPECT_EQ(c.cause == 1 ? 15 : 0, frames[2].glide_left);
+        EXPECT_EQ(1, frames[2].glide_cause);
+        EXPECT_EQ(15, frames[2].glide_left);
         const std::string start = "floor_glide start cause=1 from=" + std::to_string(c.from) +
                                   " to=" + std::to_string(1 - c.from);
-        EXPECT_EQ(c.cause == 1, any_trace({frames[2]}, start));
-        if (c.cause == 0)
-        {
-            EXPECT_FALSE(any_trace({frames[2]}, "floor_glide start"));
-        }
+        EXPECT_TRUE(any_trace({frames[2]}, start));
     }
 }
 
 // On a walkway's edge a down stair and open air can both lie beside one cell
 // (Westlands 4's upper level: the stair south of the walkway, air to its
-// east). A hero last seen on that cell that lands under the air walked off
-// the edge: the pane glides as a fall and the fall leaves its cue, as does a
-// walker that was seen standing on the air itself. Under the stair it is a
-// stair step.
-// Break: the stair read from any stair beside the cell last seen and within
-// the stair landing rings of the arrival, before the air under the arrival
-// (the fall glides as a stair step and leaves no cue).
-TEST_F(RenderEffects, a_hero_walking_off_an_edge_beside_a_stair_falls)
+// east). What the mission tells of the move decides, never the tiles around
+// where the hero was last seen nor where it lands: a fall glides as a fall
+// and leaves its cue, whether it lands under the air or, nudged by the
+// landing search, under the stair; a stair step glides as one with no cue,
+// whether it lands under the stair or, nudged, under the air.
+// Break: the kind read from a stair or air beside the cell last seen (the
+// nudged rows swap stair and fall).
+TEST_F(RenderEffects, on_an_edge_beside_a_stair_the_move_told_decides_stair_or_fall)
 {
     EffectsCfgGuard guard;
     all_effects_off();
@@ -9585,12 +9788,15 @@ TEST_F(RenderEffects, a_hero_walking_off_an_edge_beside_a_stair_falls)
         int seen_dx; // the cell it was last seen on, from the edge's walkway cell
         int land_dx; // the cell it lands under, from the walkway cell
         int land_dy;
+        TransferKind told;
         int cause;   // 1: a stair step, 2: a fall
     };
     const Case cases[] = {
-        {"a hero walks east off the edge", 0, 1, 0, 2},
-        {"a walker seen on the air drops", 1, 1, 0, 2},
-        {"a hero steps south onto the stair", 0, 0, 1, 1},
+        {"a hero walks east off the edge", 0, 1, 0, TransferKind::Fall, 2},
+        {"a walker seen on the air drops", 1, 1, 0, TransferKind::Fall, 2},
+        {"a hero steps south onto the stair", 0, 0, 1, TransferKind::Stair, 1},
+        {"a fall nudged under the stair", 0, 0, 1, TransferKind::Fall, 2},
+        {"a stair step nudged under the air", 0, 1, 0, TransferKind::Stair, 1},
     };
     for (const Case& c : cases)
     {
@@ -9610,7 +9816,7 @@ TEST_F(RenderEffects, a_hero_walking_off_an_edge_beside_a_stair_falls)
                 effects_advance_frame();
                 out.push_back(story_frame(vs));
                 effects_advance_frame();
-                s.move(w, 0, 160 + c.land_dx * GRID_SIZE, 120 + c.land_dy * GRID_SIZE);
+                s.take(w, c.told, 0, 160 + c.land_dx * GRID_SIZE, 120 + c.land_dy * GRID_SIZE);
                 out.push_back(story_frame(vs));
             });
         ASSERT_EQ(3u, frames.size());
@@ -9621,6 +9827,390 @@ TEST_F(RenderEffects, a_hero_walking_off_an_edge_beside_a_stair_falls)
             "floor_glide start cause=" + std::to_string(c.cause) + " from=1 to=0";
         EXPECT_TRUE(any_trace({frames[2]}, start));
         EXPECT_EQ(c.cause == 2, any_trace({frames[2]}, "fall_cue start"));
+    }
+}
+
+// What the mission tells of a move is read at the mover's next sighting and
+// dropped there, used or not. Told of a stair step up and one back down
+// between two frames, the display sees the walker where it was; a later move
+// up that nothing tells of is not taken for that old stair step: the camera
+// holds its level for word, and cuts when the mission's clock moves on
+// without it.
+// Break: a told move kept past the mover's next sighting (the later move
+// glides as a stair step).
+TEST_F(RenderEffects, a_move_told_before_the_last_sighting_does_not_classify_a_later_one)
+{
+    viewscreen* vs = view0();
+    ASSERT_NE(nullptr, vs);
+    RenderSceneGuard scene(vs);
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "floor_glide", "on");
+    GameWorld& world = scr()->world();
+
+    walker* control = setup_glide_world(vs, 2, 0);
+    ASSERT_NE(nullptr, control);
+    settle_glide_baseline(vs);
+    take_to_story(control, TransferKind::Stair, 1);
+    take_to_story(control, TransferKind::Stair, 0);
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_EQ(0, vs->current_floor_);
+    EXPECT_FALSE(trace_contains("effects", "floor_glide"));
+    EXPECT_EQ(0u, effects_noted_moves_size()) << "read at the sighting and dropped";
+
+    effects_advance_frame();
+    move_to_story(control, 1);
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_TRUE(trace_contains("effects", "floor_glide wait from=0 to=1"));
+    EXPECT_FALSE(trace_contains("effects", "floor_glide start"));
+    EXPECT_EQ(0, vs->current_floor_) << "the camera holds its level";
+
+    effects_advance_frame();
+    ++world.tick_count_;
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_TRUE(trace_contains("effects", "floor_glide snap kind=2"));
+    EXPECT_FALSE(trace_contains("effects", "floor_glide start"));
+    EXPECT_EQ(1, vs->current_floor_);
+    EXPECT_EQ(0, vs->floor_glide_frames_left());
+    effects_reset_for_testing();
+}
+
+// A move told of a walker the tracker never sights (one that died as it
+// arrived, or while nothing that tracks moves is on) is dropped once it is
+// as old as anything the render store keeps.
+// Break: told moves never dropped (the store grows without bound).
+TEST_F(RenderEffects, a_move_told_of_a_walker_never_sighted_is_dropped_in_time)
+{
+    effects_reset_for_testing();
+    effects_note_level_move(0xFFFFFF00u, TransferKind::Fall, 1, 0);
+    ASSERT_EQ(1u, effects_noted_moves_size());
+    for (int f = 0; f < 120; ++f)
+        effects_advance_frame();
+    EXPECT_EQ(1u, effects_noted_moves_size()) << "kept for 120 frames";
+    effects_advance_frame();
+    EXPECT_EQ(0u, effects_noted_moves_size()) << "dropped on the 121st";
+    effects_reset_for_testing();
+}
+
+// A change of level that waits for the mission's word follows the walker: a
+// hero seen a level down, then, the mission's clock on, a level further down,
+// waits afresh for the word of the tick that took it there, holding the level
+// the camera shows; told then of both falls, it glides as one fall of two
+// levels.
+// Break: a further change waiting on the clock of the first (the camera cuts
+// as the clock moves on, before the word of the second fall comes).
+TEST_F(RenderEffects, a_change_waiting_for_word_waits_afresh_when_the_walker_moves_on)
+{
+    viewscreen* vs = view0();
+    ASSERT_NE(nullptr, vs);
+    RenderSceneGuard scene(vs);
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "floor_glide", "on");
+    GameWorld& world = scr()->world();
+
+    walker* control = setup_glide_world(vs, 3, 2);
+    ASSERT_NE(nullptr, control);
+    settle_glide_baseline(vs);
+    ASSERT_EQ(2, vs->current_floor_);
+
+    move_to_story(control, 1);
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_TRUE(trace_contains("effects", "floor_glide wait from=2 to=1"));
+    EXPECT_EQ(2, vs->current_floor_);
+
+    effects_advance_frame();
+    ++world.tick_count_;
+    move_to_story(control, 0);
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_TRUE(trace_contains("effects", "floor_glide wait from=2 to=0"))
+        << "the second fall's word has yet to come";
+    EXPECT_FALSE(trace_contains("effects", "floor_glide snap"));
+    EXPECT_EQ(2, vs->current_floor_) << "the camera holds its level";
+
+    effects_advance_frame();
+    tell_move(control, TransferKind::Fall, og::mission::index_of(story(2)),
+              og::mission::index_of(story(1)));
+    tell_move(control, TransferKind::Fall, og::mission::index_of(story(1)),
+              og::mission::index_of(story(0)));
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_TRUE(trace_contains("effects", "floor_glide start cause=2 from=2 to=0"));
+    EXPECT_FALSE(trace_contains("effects", "floor_glide snap"));
+    EXPECT_GT(vs->floor_glide_frames_left(), 0);
+    effects_reset_for_testing();
+}
+
+// A walker seen in another level, then back on the level it left before any
+// word of either move came, made no change: nothing waits, nothing is
+// recorded, and the camera neither glides nor cuts when the clock moves on.
+// Break: a change back to the level it left read as a move (a teleport of no
+// levels is recorded for it).
+TEST_F(RenderEffects, a_walker_back_on_the_level_it_left_before_any_word_made_no_change)
+{
+    viewscreen* vs = view0();
+    ASSERT_NE(nullptr, vs);
+    RenderSceneGuard scene(vs);
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "floor_glide", "on");
+    GameWorld& world = scr()->world();
+
+    walker* control = setup_glide_world(vs, 2, 0);
+    ASSERT_NE(nullptr, control);
+    settle_glide_baseline(vs);
+    const std::uint32_t id = control->entity_id();
+
+    move_to_story(control, 1);
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_TRUE(trace_contains("effects", "floor_glide wait from=0 to=1"));
+    EXPECT_TRUE(effects_level_move_waiting(id));
+
+    effects_advance_frame();
+    move_to_story(control, 0);
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_FALSE(effects_level_move_waiting(id));
+    EXPECT_FALSE(trace_contains("effects", "floor_glide"));
+
+    effects_advance_frame();
+    ++world.tick_count_;
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_FALSE(trace_contains("effects", "floor_glide"));
+    EXPECT_FALSE(effects_last_floor_change(id, nullptr)) << "no change was recorded";
+    EXPECT_EQ(0, vs->current_floor_);
+    effects_reset_for_testing();
+}
+
+namespace
+{
+
+// One side of a networked mission for the remote pane: a world that is the
+// root of a mission of two levels, the second stacked over the first (the
+// server's world, or a client's mirror built as the same mission).
+class NetStack
+{
+public:
+    NetStack()
+    {
+        root().id = kStoryLevelId;
+        root().my_team = 0;
+        auto level = std::make_unique<GameWorld>(977u);
+        level->clear();
+        level->create_new_grid();
+        level->id = static_cast<short>(kStoryLevelId + 1);
+        GameWorld* const upper = og::mission::make_root(root()).add_level(std::move(level));
+        EXPECT_NE(nullptr, upper);
+        if (upper != nullptr)
+        {
+            root().above_link = GameWorld::StackLink{static_cast<short>(upper->id), 0, 0};
+            upper->below_link = GameWorld::StackLink{kStoryLevelId, 0, 0};
+        }
+    }
+
+    GameWorld& root() { return tw_.world(); }
+    GameWorld& level(int index) { return *og::mission::level_at(root(), index); }
+    og::sim::SimEventLog& events() { return tw_.events; }
+
+    // Runs fn with this side's gameplay context installed.
+    template <typename Fn>
+    decltype(auto) run(Fn&& fn)
+    {
+        ScopedGameplayContext context(tw_.level, tw_.save, tw_.events, cfg);
+        return fn();
+    }
+
+private:
+    TestGameWorld tw_{kStoryLevelId};
+};
+
+// What a pane drew of one frame of the remote game.
+struct RemoteFrame
+{
+    int hero_level = -1; // the mission index of the mirror's level holding the hero
+    Sint32 camera_floor = 0;
+    Sint32 glide_left = 0;
+    Sint32 glide_cause = 0;
+    float camera_z = 0.0f;
+    std::vector<std::string> traces;
+};
+
+// A remote player's pane over one move of its hero between the two levels:
+// a server over the host's mission and a client over its mirror, linked in
+// process with every message round-tripped through the wire. Each frame the
+// server ticks and broadcasts (the tick's snapshot, then its events, two
+// messages), the client takes what came, and the pane draws the mirror's
+// hero. The hero stands on level `from` until the third frame, whose tick
+// moves it to level `to` by a move of `kind`; with `split`, the client takes
+// only one message that frame (the snapshot), and the events the next.
+std::vector<RemoteFrame> remote_glide(bool split, int from, int to, TransferKind kind)
+{
+    viewscreen* const vs = view0();
+    vs->current_floor_ = 0;
+    vs->glide_frames_left_ = 0;
+    vs->glide_total_ = 0;
+    vs->glide_cause_ = viewscreen::FloorGlideCause::None;
+    vs->glide_prev_control_id_ = 0;
+    vs->glide_last_seen_frame_ = 0;
+    vs->glide_world_key_ = nullptr;
+    vs->glide_world_tick_ = 0;
+    effects_reset_for_testing();
+
+    NetStack host;
+    NetStack mirror;
+    walker* const hero = host.run([&] {
+        GameWorld& in = host.level(from);
+        og::mission::MissionLevelScope in_level(in);
+        walker* const w = in.add_ob(Order::Living, FAMILY_SOLDIER);
+        EXPECT_NE(nullptr, w);
+        if (w != nullptr)
+        {
+            w->set_team_num(0);
+            w->set_act_type(ACT_CONTROL);
+            w->setxy(160, 120);
+        }
+        return w;
+    });
+    EXPECT_NE(nullptr, hero);
+    if (hero == nullptr)
+        return {};
+
+    og::sim::InProcessTransport::Options options;
+    options.validate_serialization = true;
+    const auto server_transport = og::sim::InProcessTransport::create_server(options);
+    server_transport->accept_connections();
+    const auto client_transport = server_transport->create_client_transport();
+    const og::sim::PeerId peer = client_transport->local_peer_id();
+    og::sim::GameServer server(host.root(), host.events(), *server_transport);
+    og::sim::GameClient client(*client_transport, peer, &mirror.root());
+    client.set_sim_event_batch_callback(
+        [](const og::sim::SimEventBatch& batch) { scr()->dispatch_sim_event_batch(batch); });
+    host.run([&] {
+        server.connect_client(peer);
+        server.bind_player(peer, 0u, 0, hero);
+    });
+    for (int i = 0; i < 4; ++i)
+    {
+        host.run([&] { server.step(); });
+        mirror.run([&] { client.poll_messages(1.0f, og::sim::MAX_INBOUND_MESSAGES_PER_TICK); });
+    }
+    EXPECT_TRUE(client.baseline().has_value()) << "the client holds the server's world";
+
+    std::vector<RemoteFrame> frames;
+    for (int f = 0; f < 8; ++f)
+    {
+        if (f == 2)
+        {
+            host.run([&] {
+                EXPECT_TRUE(og::mission::request_transfer(*hero, host.level(to), hero->xpos(),
+                                                          hero->ypos(), kind));
+            });
+        }
+        host.run([&] { server.step(); });
+        trace_clear();
+        RemoteFrame frame;
+        mirror.run([&] {
+            client.poll_messages(1.0f, split && f == 2 ? 1 : og::sim::MAX_INBOUND_MESSAGES_PER_TICK);
+            effects_advance_frame();
+            walker* const shown = og::mission::find_by_id(mirror.root(), hero->entity_id());
+            EXPECT_NE(nullptr, shown);
+            if (shown == nullptr)
+                return;
+            GameWorld& holder = og::mission::level_holding(mirror.root(), shown);
+            frame.hero_level = og::mission::index_of(holder);
+            vs->update_floor_glide(holder, shown);
+        });
+        frame.camera_floor = vs->current_floor_;
+        frame.glide_left = vs->floor_glide_frames_left();
+        frame.glide_cause = vs->floor_glide_cause();
+        frame.camera_z = vs->floor_glide_camera_z();
+        {
+            std::lock_guard<std::mutex> lock(g_trace_mutex);
+            for (const TraceEntry& entry : g_trace_buffer)
+            {
+                if (entry.category == "effects" && entry.message.rfind("floor_glide", 0) == 0)
+                    frame.traces.push_back(entry.message);
+            }
+        }
+        frames.push_back(frame);
+    }
+    EXPECT_EQ(&host.level(to), &og::mission::level_holding(host.root(), hero));
+    effects_reset_for_testing();
+    vs->current_floor_ = 0;
+    vs->glide_frames_left_ = 0;
+    vs->glide_total_ = 0;
+    vs->glide_cause_ = viewscreen::FloorGlideCause::None;
+    vs->glide_world_key_ = nullptr;
+    return frames;
+}
+
+bool any_remote_trace(const RemoteFrame& frame, std::string_view text)
+{
+    return std::any_of(frame.traces.begin(), frame.traces.end(), [text](const std::string& t) {
+        return t.find(text) != std::string::npos;
+    });
+}
+
+} // namespace
+
+// A remote player sees the glide the local game shows. The server sends a
+// tick's snapshot and then its events, as two messages: a client that takes
+// both in one frame, as the local game does, glides on the frame the move
+// shows; one that takes only the snapshot that frame holds the pane's level
+// a frame for the events, then glides exactly the same way, a stair step as
+// a stair step and a fall as a fall.
+// Break: the display not waiting for the move's events (the client that
+// takes the snapshot alone cuts).
+TEST_F(RenderEffects, a_remote_client_glides_as_the_local_game_does_when_the_events_come_a_frame_late)
+{
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "floor_glide", "on");
+    struct Case
+    {
+        const char* name;
+        int from;
+        int to;
+        TransferKind kind;
+        const char* start;
+    };
+    const Case cases[] = {
+        {"a stair step up", 0, 1, TransferKind::Stair, "floor_glide start cause=1 from=0 to=1 n=16"},
+        {"a fall", 1, 0, TransferKind::Fall, "floor_glide start cause=2 from=1 to=0 n=9"},
+    };
+    for (const Case& c : cases)
+    {
+        SCOPED_TRACE(c.name);
+        const std::vector<RemoteFrame> local = remote_glide(false, c.from, c.to, c.kind);
+        const std::vector<RemoteFrame> late = remote_glide(true, c.from, c.to, c.kind);
+        ASSERT_EQ(8u, local.size());
+        ASSERT_EQ(8u, late.size());
+        // Frame 2 shows the move.
+        EXPECT_EQ(c.from, local[1].hero_level);
+        EXPECT_EQ(c.to, local[2].hero_level);
+        EXPECT_EQ(c.to, late[2].hero_level) << "the snapshot came: the mirror's hero moved";
+        EXPECT_EQ(c.from, local[1].camera_floor);
+        EXPECT_TRUE(any_remote_trace(local[2], c.start)) << "both messages in one frame";
+        EXPECT_EQ(c.to, local[2].camera_floor);
+        EXPECT_EQ(c.from, late[2].camera_floor) << "the snapshot alone: the pane holds";
+        EXPECT_TRUE(any_remote_trace(late[2], "floor_glide wait"));
+        EXPECT_FALSE(any_remote_trace(late[2], "floor_glide snap"));
+        EXPECT_TRUE(any_remote_trace(late[3], c.start)) << "the events a frame late";
+        for (std::size_t f = 2; f + 1 < late.size(); ++f)
+        {
+            SCOPED_TRACE(testing::Message() << "glide frame " << f - 2);
+            EXPECT_EQ(local[f].camera_floor, late[f + 1].camera_floor);
+            EXPECT_EQ(local[f].glide_left, late[f + 1].glide_left);
+            EXPECT_EQ(local[f].glide_cause, late[f + 1].glide_cause);
+            EXPECT_EQ(local[f].camera_z, late[f + 1].camera_z);
+        }
     }
 }
 
@@ -10199,7 +10789,7 @@ TEST_F(RenderEffects, two_panes_on_a_stack_track_falls_once_a_frame_and_draw_the
         EXPECT_EQ(0, draw(low).runs) << "the second pane drawn in the frame does not";
         effects_advance_frame();
     }
-    s.move(faller, 0);
+    s.fall(faller, 0);
     const PaneDraw from_above = draw(high);
     const PaneDraw landing = draw(low);
     EXPECT_EQ(1, from_above.runs);

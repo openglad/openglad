@@ -324,6 +324,15 @@ void dispatch_cosmetic_screen_events(screen& self,
             case og::sim::EventKind::RequestRedraw:
                 self.redrawme = 1;
                 break;
+            case og::sim::EventKind::LevelMove:
+                {
+                    // The move says what kind it was: the glide and the fall
+                    // cue read it (effects.h), never the tiles around it.
+                    const og::sim::LevelMovePayload move = og::sim::unpack_level_move(ev.b);
+                    effects_note_level_move(ev.a, static_cast<og::mission::TransferKind>(move.kind),
+                                            move.from, move.to);
+                }
+                break;
             case og::sim::EventKind::None:
             case og::sim::EventKind::EndGame:
             case og::sim::EventKind::SetEnd:
@@ -388,6 +397,7 @@ bool dispatch_game_flow_screen_events(screen& self,
             case og::sim::EventKind::SetPalette:
             case og::sim::EventKind::RequestRedraw:
             case og::sim::EventKind::DamageNumber:
+            case og::sim::EventKind::LevelMove:
             default:
                 break;
         }

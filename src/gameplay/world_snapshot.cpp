@@ -3354,6 +3354,8 @@ bool is_game_flow_event(EventKind kind) noexcept
     case EventKind::SetPalette:
     case EventKind::RequestRedraw:
     case EventKind::DamageNumber:
+    // A move between levels only tells the display how to show it.
+    case EventKind::LevelMove:
         return false;
     }
 

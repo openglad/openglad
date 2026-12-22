@@ -35,6 +35,7 @@
 #include <openglad/interface/cheat_handler.h>
 #include <openglad/interface/input.h>
 #include <openglad/interface/level_runtime_data.h>
+#include <openglad/interface/render/effects.h>
 #include <openglad/interface/render/pal32.h>
 #include <openglad/interface/render/view.h>
 #include <openglad/interface/replay_runtime.h>
@@ -61,7 +62,9 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -256,6 +259,40 @@ int bars_drawn(viewscreen& pane)
     }
     return bars;
 }
+
+// The play mission with `extra` tiles laid over its levels' own (each
+// against the level of that id), written over the files the fixture wrote.
+bool write_play_mission_with(const std::vector<std::pair<int, Tile>>& extra)
+{
+    for (PlayLevel spec : play_levels())
+    {
+        for (const auto& [id, tile] : extra)
+        {
+            if (id == spec.id)
+                spec.tiles.push_back(tile);
+        }
+        if (!write_play_level(spec))
+            return false;
+    }
+    return true;
+}
+
+// The falling dust setting (it gates the fall cue), on for the test and put
+// back after it.
+class DustOn
+{
+public:
+    DustOn() : dust_(cfg.get_setting("effects", "dust"))
+    {
+        cfg.apply_setting("effects", "dust", "on");
+    }
+    ~DustOn() { cfg.apply_setting("effects", "dust", dust_.empty() ? "on" : dust_); }
+    DustOn(const DustOn&) = delete;
+    DustOn& operator=(const DustOn&) = delete;
+
+private:
+    std::string dust_;
+};
 
 class SdlMission : public ::testing::Test
 {
@@ -654,15 +691,15 @@ TEST_F(SdlMission, a_tile_damaged_in_an_interior_level_is_damaged_there_on_the_d
 // second pane, whose hero stayed,
 // draws the entry level. A wounded foe sent up the stair after the hero is
 // drawn on the pane that shows the level above and not on the other, and on
-// both once the second hero, set on the stair, has been carried up after it.
-// The foe strikes a hero there. No guy goes missing and no damage number
-// loses its owner on the way.
+// both once the second hero, set on the stair, has been carried up after it,
+// its pane gliding up the stair too. The foe strikes a hero there. No guy
+// goes missing and no damage number loses its owner on the way.
 // Breaks: the root's tick running the entry level alone (the move the stair
 // asks for is never applied); a pane drawing the entry level whatever level
-// holds its character (viewscreen::shown_level); the display reading a stair
-// step between levels only from the cell the walker was last seen on (the
-// pane cuts); the display attaching a damage number to an owner of its entry
-// level only (the hit's number is dropped as having no owner).
+// holds its character (viewscreen::shown_level); the display reading the
+// kind of a move from the tiles around the cell the walker was last seen on
+// (the second pane cuts); the display attaching a damage number to an owner
+// of its entry level only (the hit's number is dropped as having no owner).
 TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
 {
     live_game::build_save(&scr(), "gladiator", kEntry, 2,
@@ -763,6 +800,8 @@ TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
 
     put_on_cell(*server, authority, *other, kStairUpX, kStairUpY);
     frames = 0;
+    owner_lost = owner_lost || trace_contains("damage_numbers", "drop unknown owner");
+    trace_clear();
     while (og::mission::level_of(*other) != &above && frames < 10)
     {
         ASSERT_NO_FATAL_FAILURE(play_frame(st));
@@ -770,6 +809,16 @@ TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
     }
     ASSERT_EQ(&above, og::mission::level_of(*other)) << "after " << frames << " frames";
     EXPECT_LE(frames, 2) << "a seated hero set on the stair is carried at once";
+    EXPECT_TRUE(trace_contains("effects", "floor_glide start cause=1 from=1 to=2"))
+        << "the second pane glides up the stair\n" << glide_traces();
+    // The glide over, the second pane draws the level above as its own.
+    frames = 0;
+    while (second->floor_glide_frames_left() > 0 && frames < 20)
+    {
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
+        ++frames;
+    }
+    ASSERT_EQ(0, second->floor_glide_frames_left()) << "after " << frames << " frames";
     ASSERT_NO_FATAL_FAILURE(play_frame(st));
     EXPECT_EQ(og::mission::index_of(*shown_above), second->shown_level_);
     EXPECT_EQ(1, bars_drawn(*first));
@@ -867,6 +916,199 @@ TEST_F(SdlMission, the_display_follows_a_hero_down_the_hole_and_through_a_pad)
 
     scr().world().end = 0;
     og::runtime::clear_local_transport_shadow(session);
+}
+
+// A hero takes the entry level's down stair from the cell beside it, and the
+// cell of the level below under the stair is a wall: the stair's landing
+// search puts it on the nearest clear cell, one row up and one column left,
+// which in the entry level is a hole's air, beside the cell it was last seen
+// on. Seen from the tiles, that is a fall through that air; the move itself
+// was a stair step, and the pane glides as a stair step, with no fall cue.
+// Break: the display reading the kind of a move from the tiles around the
+// cell the walker left (the pane glides a fall and plays the fall cue).
+TEST_F(SdlMission, a_stair_step_nudged_beside_a_hole_glides_as_a_stair_step)
+{
+    ASSERT_TRUE(write_play_mission_with({{kEntry, {kStairBackX - 1, kStairBackY - 1, PIX_AIR}},
+                                         {kBelow, {kStairBackX, kStairBackY, PIX_WALL2}}}));
+    write_company(scr());
+    DrawSettings draw_settings;
+    DustOn dust;
+    glad_init();
+    ASSERT_TRUE(og::runtime::current_game_session != nullptr);
+    og::runtime::GameSession& session = *og::runtime::current_game_session;
+    screen* const server = og::runtime::local_transport_shadow_testing_server_screen(session);
+    ASSERT_NE(nullptr, server);
+    GameWorld& authority = server->world();
+    ASSERT_EQ(4, og::mission::level_count(authority));
+    GameWorld& below = *og::mission::level_by_id(authority, kBelow);
+    viewscreen* const pane = scr().viewob[0].get();
+
+    GameLoopFrameState st;
+    for (int i = 0; i < 4; ++i)
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    walker* const hero = seat_hero(authority, 0);
+    ASSERT_NE(nullptr, hero);
+    put_on_cell(*server, authority, *hero, kStairBackX - 1, kStairBackY);
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    trace_clear();
+    const int frames = walk_right_until(
+        st, 0, [&] { return og::mission::level_of(*hero) == &below; }, 20);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_EQ(&below, og::mission::level_of(*hero)) << "after " << frames << " frames";
+    ASSERT_EQ(std::make_pair(kStairBackX - 1, kStairBackY - 1), centre(*hero))
+        << "nudged onto the cell under the entry level's air";
+
+    ASSERT_NE(nullptr, pane->control);
+    EXPECT_EQ(hero->entity_id(), pane->control->entity_id());
+    EXPECT_TRUE(trace_contains("effects", "floor_glide start cause=1 from=1 to=0"))
+        << "the pane glides down the stair\n" << glide_traces();
+    EXPECT_EQ(1, pane->floor_glide_cause()) << "a stair step";
+    EXPECT_EQ(0u, effects_fall_cue_frames_left(hero->entity_id())) << "no fall cue for a stair";
+
+    end_game();
+}
+
+// A hero walks into the entry level's hole from the cell beside it, and the
+// cell of the level below under the hole is a wall: the fall's landing search
+// puts it on the nearest clear cell, one row up and one column left, which in
+// the entry level is an up stair, beside the cell it was last seen on. Seen
+// from the tiles, that is a stair step; the move itself was a fall, and the
+// pane glides as a fall, the fall cue playing where it landed.
+// Break: the display reading the kind of a move from the tiles around the
+// cell the walker left (the pane glides a stair step, with no fall cue).
+TEST_F(SdlMission, a_fall_nudged_under_a_stair_glides_as_a_fall)
+{
+    ASSERT_TRUE(write_play_mission_with({{kEntry, {kHoleX - 1, kHoleY - 1, PIX_ZSTAIR_UP}},
+                                         {kBelow, {kHoleX, kHoleY, PIX_WALL2}}}));
+    write_company(scr());
+    DrawSettings draw_settings;
+    DustOn dust;
+    glad_init();
+    ASSERT_TRUE(og::runtime::current_game_session != nullptr);
+    og::runtime::GameSession& session = *og::runtime::current_game_session;
+    screen* const server = og::runtime::local_transport_shadow_testing_server_screen(session);
+    ASSERT_NE(nullptr, server);
+    GameWorld& authority = server->world();
+    ASSERT_EQ(4, og::mission::level_count(authority));
+    GameWorld& below = *og::mission::level_by_id(authority, kBelow);
+    viewscreen* const pane = scr().viewob[0].get();
+
+    GameLoopFrameState st;
+    for (int i = 0; i < 4; ++i)
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    walker* const hero = seat_hero(authority, 0);
+    ASSERT_NE(nullptr, hero);
+    put_on_cell(*server, authority, *hero, kHoleX - 1, kHoleY);
+    ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    trace_clear();
+    const int frames = walk_right_until(
+        st, 0, [&] { return og::mission::level_of(*hero) == &below; }, 30);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_EQ(&below, og::mission::level_of(*hero)) << "after " << frames << " frames";
+    ASSERT_EQ(std::make_pair(kHoleX - 1, kHoleY - 1), centre(*hero))
+        << "nudged onto the cell under the entry level's stair";
+
+    ASSERT_NE(nullptr, pane->control);
+    EXPECT_EQ(hero->entity_id(), pane->control->entity_id());
+    EXPECT_TRUE(trace_contains("effects", "floor_glide start cause=2 from=1 to=0"))
+        << "the pane glides down with the fall\n" << glide_traces();
+    EXPECT_EQ(2, pane->floor_glide_cause()) << "a fall";
+    EXPECT_GT(effects_fall_cue_frames_left(hero->entity_id()), 0u) << "the fall cue plays";
+
+    end_game();
+}
+
+// A pad, a script's move and a move nothing tells of (a hero's respawn at
+// home is one) between two levels of one stack cut: the pane shows the level
+// the hero came to at once, with no glide and no fall cue, whatever lies
+// beside the cell it left (the entry level's hole, its up stair). A move
+// nothing tells of holds the pane's level for the frame that shows it, until
+// the mission's next tick shows no word came.
+// Break: a pad or a script's move read as a stair step or a fall (the pane
+// glides), or a move nothing tells of read as one.
+TEST_F(SdlMission, a_pad_a_scripts_move_and_an_untold_move_between_stack_neighbours_cut)
+{
+    write_company(scr());
+    DrawSettings draw_settings;
+    DustOn dust;
+    glad_init();
+    ASSERT_TRUE(og::runtime::current_game_session != nullptr);
+    og::runtime::GameSession& session = *og::runtime::current_game_session;
+    screen* const server = og::runtime::local_transport_shadow_testing_server_screen(session);
+    ASSERT_NE(nullptr, server);
+    GameWorld& authority = server->world();
+    ASSERT_EQ(4, og::mission::level_count(authority));
+    viewscreen* const pane = scr().viewob[0].get();
+
+    GameLoopFrameState st;
+    for (int i = 0; i < 4; ++i)
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    walker* const hero = seat_hero(authority, 0);
+    ASSERT_NE(nullptr, hero);
+
+    struct Case
+    {
+        const char* name;
+        int cell_x; // the entry level's cell it leaves from
+        int cell_y;
+        int to;     // the level it goes to
+        int place;  // that level's place in the stack
+        std::optional<og::mission::TransferKind> told;
+    };
+    const Case cases[] = {
+        {"a pad down beside the hole", kHoleX - 1, kHoleY, kBelow, 0,
+         og::mission::TransferKind::Pad},
+        {"a script's move up beside the up stair", kStairUpX - 1, kStairUpY, kAbove, 2,
+         og::mission::TransferKind::Script},
+        {"a move nothing tells of, down beside the hole", kHoleX - 1, kHoleY, kBelow, 0,
+         std::nullopt},
+    };
+    for (const Case& c : cases)
+    {
+        SCOPED_TRACE(c.name);
+        if (og::mission::level_of(*hero) != &authority)
+        {
+            ScopedServerWorldContext in_server(*server);
+            ASSERT_TRUE(og::mission::move_now(*hero, authority, hero->xpos(), hero->ypos()));
+        }
+        put_on_cell(*server, authority, *hero, c.cell_x, c.cell_y);
+        for (int i = 0; i < 20; ++i)
+            ASSERT_NO_FATAL_FAILURE(play_frame(st)) << "the pane settles in the entry level";
+        ASSERT_EQ(1, pane->current_floor_) << "the entry level, between the two others";
+        ASSERT_EQ(0, pane->floor_glide_frames_left());
+
+        GameWorld& target = *og::mission::level_by_id(authority, c.to);
+        trace_clear();
+        {
+            ScopedServerWorldContext in_server(*server);
+            if (c.told.has_value())
+                ASSERT_TRUE(og::mission::request_transfer(*hero, target, hero->xpos(),
+                                                          hero->ypos(), *c.told));
+            else
+                ASSERT_TRUE(og::mission::move_now(*hero, target, hero->xpos(), hero->ypos()));
+        }
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
+        ASSERT_EQ(&target, og::mission::level_of(*hero));
+        if (!c.told.has_value())
+        {
+            EXPECT_EQ(1, pane->current_floor_) << "the pane holds its level for word";
+            EXPECT_TRUE(trace_contains("effects", "floor_glide wait from=1 to=0"))
+                << glide_traces();
+            ASSERT_NO_FATAL_FAILURE(play_frame(st));
+        }
+        else
+        {
+            EXPECT_FALSE(trace_contains("effects", "floor_glide wait"))
+                << "the local game takes a tick's snapshot and its events in one frame";
+        }
+        EXPECT_EQ(c.place, pane->current_floor_) << glide_traces();
+        EXPECT_EQ(0, pane->floor_glide_frames_left());
+        EXPECT_TRUE(trace_contains("effects", "floor_glide snap kind=2")) << glide_traces();
+        EXPECT_FALSE(trace_contains("effects", "floor_glide start")) << glide_traces();
+        EXPECT_EQ(0u, effects_fall_cue_frames_left(hero->entity_id()));
+    }
+
+    end_game();
 }
 
 // The level browser (SET LEVEL, the editor's Load and Save As) and the

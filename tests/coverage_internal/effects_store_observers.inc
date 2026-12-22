@@ -16,9 +16,11 @@ void effects_reset_for_testing()
 	render_store.clear();
 	floor_track_store.clear();
 	fall_cues.clear();
+	noted_moves.clear();
 	floor_change_store.clear();
 	fall_tracked_roots.clear();
-	fall_track_tick = 0;
+	draw_count = 0;
+	fall_track_draw = 0;
 }
 
 std::size_t effects_store_size()
@@ -30,6 +32,11 @@ std::size_t effects_store_depth(std::uint32_t entity_id)
 {
 	const auto it = render_store.find(entity_id);
 	return it == render_store.end() ? 0 : it->second.count;
+}
+
+std::size_t effects_noted_moves_size()
+{
+	return noted_moves.size();
 }
 
 std::uint32_t effects_fall_cue_frames_left(std::uint32_t entity_id)

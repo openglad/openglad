@@ -165,8 +165,10 @@ private:
     void adopt_level(std::unique_ptr<GameWorld> level);
     static void rehome(GameWorld& from, GameWorld& to);
     bool queue(const TransferRequest& request);
-    void apply_transfers();
-    TransferOutcome apply(const TransferRequest& request);
+    // Applies the queued moves in order; each one that lands pushes a
+    // LevelMove event into `events` (og::sim::EventKind::LevelMove).
+    void apply_transfers(og::sim::SimEventLog& events);
+    TransferOutcome apply(const TransferRequest& request, og::sim::SimEventLog& events);
     static void carry(GameWorld& source, GameWorld& target, walker& w);
     // A thing `owner` owns that answered "take me" when he left `source`
     // (design 6.4): carried to `target`, centred on him, his again.

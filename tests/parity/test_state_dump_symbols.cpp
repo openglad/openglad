@@ -45,7 +45,7 @@ TEST(EventKindSymbol, no_two_named_kinds_share_a_symbol)
         (void)symbol;
         rendered.insert(event_kind_symbol(static_cast<std::uint32_t>(kind)));
     }
-    EXPECT_EQ(std::size_t{12}, rendered.size())
+    EXPECT_EQ(std::size_t{13}, rendered.size())
         << "each named EventKind must render a DISTINCT symbol; a duplicate "
            "would make two kinds indistinguishable in a golden dump";
 }
@@ -56,7 +56,7 @@ TEST(EventKindSymbol, out_of_range_kind_renders_the_numeric_fallback)
         << "a raw value no enumerator names must fall through the switch to "
            "the numeric guard, not to a silent placeholder";
     EXPECT_EQ(std::string("kind_1"), event_kind_symbol(1u))
-        << "1 is a GAP in the sparse EventKind numbering (0, 4, 8, 11..19); "
+        << "1 is a GAP in the sparse EventKind numbering (0, 4, 8, 11..20); "
            "it must render numerically, never as a neighbouring symbol";
 }
 
