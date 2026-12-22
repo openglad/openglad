@@ -952,6 +952,54 @@ TEST(MissionNet, a_capture_takes_the_ids_removed_in_every_level)
     });
 }
 
+// A measured keyframe tells the size of its payload (snapshot_payload_size)
+// to the byte, without serializing it again, for a mission whose keyframe
+// carries removed ids and changed tiles in more than one level: the hash's
+// payload, plus the removed ids and dirty tiles a keyframe carries and the
+// hash leaves out. A consuming capture tells it as a peek does, and a keyframe
+// with nothing removed or changed too.
+// Break: measured_keyframe_impl not adding the removed ids back.
+// Break: measured_keyframe_impl counting only the entry level's dirty tiles.
+TEST(MissionNet, a_measured_keyframe_tells_its_payload_size_to_the_byte)
+{
+    MissionSide host({2, 3});
+    walker* const near = host.living(0, 1, 160, 160);
+    walker* const far = host.living(2, 1, 320, 320);
+    host.living(1, 0, 96, 96);
+    cell(host.level(0), 4, 5) = PIX_GRASS1;
+    cell(host.level(2), 4, 5) = PIX_GRASS1;
+    host.run([&] {
+        (void)og::sim::capture_snapshot(host.root());
+        host.root().remove_ob(near);
+        ASSERT_NE(0, host.root().damage_tile(static_cast<short>(4 * GRID_SIZE + 2),
+                                             static_cast<short>(5 * GRID_SIZE + 2)));
+        {
+            MissionLevelScope in_level(host.level(2));
+            host.level(2).remove_ob(far);
+            ASSERT_NE(0, host.level(2).damage_tile(static_cast<short>(4 * GRID_SIZE + 2),
+                                                   static_cast<short>(5 * GRID_SIZE + 2)));
+        }
+
+        const og::sim::MeasuredKeyframe peeked = og::sim::peek_measured_keyframe(host.root());
+        ASSERT_EQ(2u, peeked.snapshot.removed_entity_ids.size());
+        ASSERT_EQ(1u, peeked.snapshot.grid_dirty_tiles.size());
+        ASSERT_EQ(2u, peeked.snapshot.members.size());
+        ASSERT_EQ(1u, peeked.snapshot.members[1].grid_dirty_tiles.size());
+        EXPECT_EQ(og::sim::snapshot_payload_size(peeked.snapshot), peeked.payload_bytes);
+
+        const og::sim::MeasuredKeyframe captured =
+            og::sim::capture_measured_keyframe(host.root());
+        EXPECT_EQ(peeked.payload_bytes, captured.payload_bytes);
+        EXPECT_EQ(og::sim::snapshot_payload_size(captured.snapshot), captured.payload_bytes);
+
+        const og::sim::MeasuredKeyframe clean = og::sim::peek_measured_keyframe(host.root());
+        EXPECT_TRUE(clean.snapshot.removed_entity_ids.empty()) << "the capture took them";
+        EXPECT_TRUE(clean.snapshot.grid_dirty_tiles.empty());
+        EXPECT_EQ(og::sim::snapshot_payload_size(clean.snapshot), clean.payload_bytes);
+        EXPECT_LT(clean.payload_bytes, captured.payload_bytes);
+    });
+}
+
 // A capture drops from its removed ids every id a level's lists still hold,
 // also a walker's that has not entered the world yet (it has no record). The
 // ids the levels hold are gathered once: a removed id, which no level's index

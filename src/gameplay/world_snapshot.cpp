@@ -1614,8 +1614,11 @@ std::vector<std::uint8_t> serialize_snapshot_payload_for_hash(
     return payload;
 }
 
+// `payload_bytes`, when given, receives the size of the payload the hash is
+// computed over.
 std::uint32_t compute_snapshot_hash_impl(const og::sim::WorldSnapshot& snapshot,
-                                         const GameWorld* world = nullptr)
+                                         const GameWorld* world = nullptr,
+                                         std::size_t* payload_bytes = nullptr)
 {
     const std::vector<std::uint8_t> payload =
         serialize_snapshot_payload_for_hash(snapshot, world);
@@ -1623,6 +1626,8 @@ std::uint32_t compute_snapshot_hash_impl(const og::sim::WorldSnapshot& snapshot,
     {
         throw std::runtime_error("snapshot hash payload exceeds zlib input size");
     }
+    if (payload_bytes != nullptr)
+        *payload_bytes = payload.size();
 
     return static_cast<std::uint32_t>(
         crc32(0UL,
@@ -2945,7 +2950,8 @@ std::unordered_set<std::uint32_t> ids_held_by_levels(GameWorld& world)
 
 og::sim::WorldSnapshot capture_snapshot_impl(GameWorld& world,
                                              bool keyframe,
-                                             bool consume_transients)
+                                             bool consume_transients,
+                                             std::size_t* hash_payload_bytes = nullptr)
 {
     og::sim::WorldSnapshot snapshot;
     snapshot.tick_count = world.tick_count_;
@@ -3037,9 +3043,30 @@ og::sim::WorldSnapshot capture_snapshot_impl(GameWorld& world,
             return held.contains(entity_id);
         });
     }
-    snapshot.snapshot_hash = compute_snapshot_hash_impl(snapshot, &world);
+    snapshot.snapshot_hash =
+        compute_snapshot_hash_impl(snapshot, &world, hash_payload_bytes);
 
     return snapshot;
+}
+
+og::sim::MeasuredKeyframe measured_keyframe_impl(GameWorld& world,
+                                                 bool consume_transients)
+{
+    std::size_t hash_payload_bytes = 0;
+    og::sim::MeasuredKeyframe measured;
+    measured.snapshot =
+        capture_snapshot_impl(world, true, consume_transients, &hash_payload_bytes);
+    // The hash's payload is the keyframe's with its removed ids written as an
+    // empty list and every grid's dirty tiles left out (a keyframe carries
+    // every grid whole): add them back.
+    std::size_t dirty_tiles = measured.snapshot.grid_dirty_tiles.size();
+    for (const og::sim::MemberSnapshot& member : measured.snapshot.members)
+        dirty_tiles += member.grid_dirty_tiles.size();
+    measured.payload_bytes =
+        hash_payload_bytes +
+        measured.snapshot.removed_entity_ids.size() * sizeof(std::uint32_t) +
+        dirty_tiles * kGridDirtyTileWireBytes;
+    return measured;
 }
 
 } // namespace
@@ -3064,6 +3091,16 @@ WorldSnapshot peek_snapshot(GameWorld& world)
 WorldSnapshot peek_keyframe_snapshot(GameWorld& world)
 {
     return capture_snapshot_impl(world, true, false);
+}
+
+MeasuredKeyframe capture_measured_keyframe(GameWorld& world)
+{
+    return measured_keyframe_impl(world, true);
+}
+
+MeasuredKeyframe peek_measured_keyframe(GameWorld& world)
+{
+    return measured_keyframe_impl(world, false);
 }
 
 namespace {
@@ -3132,7 +3169,8 @@ og::sim::SimEventBatch deserialize_event_batch_payload(
     og::sim::SimEventBatch batch;
     batch.sequence = reader.read_u32("event_batch.sequence");
     const std::uint32_t event_count = read_bounded_count(
-        reader, "event_batch.count", 4096, batch_name);
+        reader, "event_batch.count",
+        static_cast<std::uint32_t>(og::sim::kMaxEventBatchEvents), batch_name);
     batch.events.reserve(event_count);
     for (std::uint32_t i = 0; i < event_count; ++i)
         batch.events.push_back(
@@ -3175,6 +3213,18 @@ std::vector<std::uint8_t> one_message(og::sim::MessageFrames frames,
     if (frames.size() != 1)
         throw std::runtime_error(name + ": payload exceeds 16-bit wire length");
     return std::move(frames.front());
+}
+
+// A batch above kMaxEventBatchEvents is sent as nothing: every reader would
+// refuse it.
+og::sim::MessageFrames event_batch_frames(std::uint8_t message_type,
+                                          const og::sim::SimEventBatch& batch,
+                                          const char* batch_name)
+{
+    if (batch.events.size() > og::sim::kMaxEventBatchEvents)
+        return {};
+    return og::sim::frame_message(message_type,
+                                  serialize_event_batch_payload(batch, batch_name));
 }
 
 } // namespace
@@ -3277,8 +3327,7 @@ WorldSnapshot deserialize_delta(std::span<const std::uint8_t> data)
 
 MessageFrames sim_event_batch_message_frames(const SimEventBatch& batch)
 {
-    return frame_message(kSimEventBatchMessageType,
-                         serialize_event_batch_payload(batch, "sim event batch"));
+    return event_batch_frames(kSimEventBatchMessageType, batch, "sim event batch");
 }
 
 std::vector<std::uint8_t> serialize_sim_event_batch(const SimEventBatch& batch)
@@ -3300,9 +3349,8 @@ SimEventBatch deserialize_sim_event_batch(std::span<const std::uint8_t> data)
 
 MessageFrames game_flow_event_batch_message_frames(const SimEventBatch& batch)
 {
-    return frame_message(
-        kGameFlowEventBatchMessageType,
-        serialize_event_batch_payload(batch, "game flow event batch"));
+    return event_batch_frames(kGameFlowEventBatchMessageType, batch,
+                              "game flow event batch");
 }
 
 std::vector<std::uint8_t> serialize_game_flow_event_batch(

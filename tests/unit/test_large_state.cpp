@@ -323,6 +323,10 @@ public:
                 [flows = &client->flows](const og::sim::SimEventBatch& batch) {
                     flows->push_back(batch);
                 });
+            client->client->set_sim_event_batch_callback(
+                [sims = &client->sims](const og::sim::SimEventBatch& batch) {
+                    sims->push_back(batch);
+                });
             clients_.push_back(std::move(client));
         }
         // Each client's seat drives a hero of its own.
@@ -360,6 +364,12 @@ public:
             else if (record.event.starts_with("broadcast_keyframe"))
                 broadcast_ = "keyframe";
         }
+        poll_clients();
+    }
+
+    // Every client takes what came.
+    void poll_clients()
+    {
         for (std::size_t i = 0; i < clients_.size(); ++i)
             mirrors_[i]->run([&] { clients_[i]->client->poll_messages(1.0f); });
     }
@@ -394,9 +404,14 @@ public:
 
     og::sim::GameServer& server() { return *server_; }
     og::sim::GameClient& client(std::size_t i) { return *clients_[i]->client; }
+    og::sim::PeerId peer(std::size_t i) const { return clients_[i]->peer; }
     const std::vector<og::sim::SimEventBatch>& flows(std::size_t i) const
     {
         return clients_[i]->flows;
+    }
+    const std::vector<og::sim::SimEventBatch>& sims(std::size_t i) const
+    {
+        return clients_[i]->sims;
     }
     // Everything the server sent as bytes (Wire::Raw only).
     RawWire& server_wire() { return *server_wire_; }
@@ -410,6 +425,7 @@ private:
         og::sim::PeerId peer = 0;
         std::unique_ptr<og::sim::GameClient> client;
         std::vector<og::sim::SimEventBatch> flows;
+        std::vector<og::sim::SimEventBatch> sims;
     };
 
     Side& host_;
@@ -485,6 +501,39 @@ struct BoundedGame
     {
         for (int i = 0; i < 20; ++i)
             host.add(FAMILY_SOLDIER, 1, static_cast<short>(64 + i * 16), 320);
+    }
+
+    // The server loads the next level in-session (no return to the lobby):
+    // its level hook makes the host's world that level at its first tick,
+    // grown past the lowered bound when `grown`.
+    void load_next_levels_in_session(bool grown)
+    {
+        link->server().on_level_transition = [this, grown](int next_level) {
+            GameWorld& world = host.root();
+            world.current_scenario = static_cast<short>(next_level);
+            world.game_ended = false;
+            world.next_level = -1;
+            world.set_level_tick_count(0);
+            if (grown)
+                grow();
+            return true;
+        };
+    }
+
+    // The level is won with `next_level` next: its last state and level end
+    // go out, then the server loads the next level, and the clients take it
+    // all.
+    void win_to(int next_level)
+    {
+        GameWorld& world = host.root();
+        world.game_ended = true;
+        world.ending = 0;
+        world.next_level = static_cast<short>(next_level);
+        host.run([&] {
+            link->server().broadcast_current_state(og::sim::SnapshotCaptureMode::Peek,
+                                                   og::sim::EventDeliveryMode::Drain);
+        });
+        link->poll_clients();
     }
 };
 
@@ -655,9 +704,12 @@ TEST(LargeState, a_level_grown_past_the_lowered_bound_ends_for_every_player_with
 
 // A server with no withdraw hook (or one that fails) still ends the level
 // for every player with the words, once: the players must be told, and the
-// level cannot go on.
+// level cannot go on. No level loads after it, so the end is terminal even
+// outside return-to-lobby mode: no display waits for a next level.
 // Break: GameServer::withdraw_every_player returning before the level end
 // when the hook did not take the withdraw.
+// Break: withdraw_every_player marking the end terminal only in
+// return-to-lobby mode (each display waits for a level that never loads).
 TEST(LargeState, without_a_withdraw_hook_the_level_still_ends_once_with_the_words)
 {
     BoundedGame game;
@@ -671,8 +723,9 @@ TEST(LargeState, without_a_withdraw_hook_the_level_still_ends_once_with_the_word
     const std::vector<LevelEnd> expected = {{1, level, og::sim::kLevelTooLargeText}};
     EXPECT_EQ(expected, level_ends(game.link->flows(0)));
     EXPECT_EQ(expected, level_ends(game.link->flows(1)));
-    EXPECT_FALSE(has_set_end(game.link->flows(0)))
-        << "outside return-to-lobby mode the level end carries no SetEnd";
+    EXPECT_TRUE(has_set_end(game.link->flows(0)))
+        << "no level loads after it: the end is terminal";
+    EXPECT_TRUE(has_set_end(game.link->flows(1)));
     for (int i = 0; i < 3; ++i)
         game.link->step();
     EXPECT_EQ(expected, level_ends(game.link->flows(0))) << "told once";
@@ -718,6 +771,231 @@ TEST(LargeState, a_level_reloaded_by_the_withdraw_streams_again)
         << "and the server streams it again";
     EXPECT_EQ(1u, level_ends(game.link->flows(0)).size());
     game.link->expect_mirrors_match();
+}
+
+// On a server that loads the next level in-session, a level too large as it
+// loads ends at once for every player, with the words: in the step that loads
+// it each client gets the win's level end, the new level's setup and then a
+// terminal level end carrying the words, so none waits for a first keyframe
+// it could never be sent (until the ready deadline cut it). The withdraw hook
+// does not run: a withdraw would only load the level again, as large. Nothing
+// more is sent after it, even once the clients confirm the level.
+// Break: prepare_clients_for_loaded_level without its measure (the clients
+// are told nothing as the level loads).
+// Break: withdraw_every_player running the withdraw hook before the level's
+// first tick.
+TEST(LargeState, a_level_too_large_as_it_loads_in_session_ends_at_once_for_every_player)
+{
+    BoundedGame game;
+    int withdrawals = 0;
+    game.link->server().on_withdraw_accepted = [&](int) {
+        ++withdrawals;
+        return false;
+    };
+    constexpr int kNextLevel = 7;
+    game.load_next_levels_in_session(/*grown=*/true);
+    game.link->sync();
+    const std::uint32_t generation = game.link->client(0).initial_setup()->setup_generation;
+    game.lower_bound_above_the_current_state();
+
+    testing::internal::CaptureStderr();
+    EXPECT_NO_THROW(game.win_to(kNextLevel));
+    const std::string log = testing::internal::GetCapturedStderr();
+    EXPECT_NE(std::string::npos, log.find("game_server_state_too_large"));
+    const std::vector<LevelEnd> expected = {{0, kNextLevel, ""},
+                                            {1, kNextLevel, og::sim::kLevelTooLargeText}};
+    for (std::size_t i = 0; i < 2; ++i)
+    {
+        SCOPED_TRACE(i);
+        EXPECT_EQ(expected, level_ends(game.link->flows(i)));
+        EXPECT_TRUE(has_set_end(game.link->flows(i)));
+        ASSERT_TRUE(game.link->client(i).initial_setup().has_value());
+        EXPECT_LT(generation, game.link->client(i).initial_setup()->setup_generation)
+            << "the client was sent the new level's setup";
+    }
+    EXPECT_EQ(0, withdrawals);
+
+    const std::size_t flows_before = game.link->flows(0).size();
+    game.link->client(0).send_client_ready();
+    game.link->client(1).send_client_ready();
+    for (int i = 0; i < 3; ++i)
+        EXPECT_NO_THROW(game.link->step());
+    EXPECT_EQ(flows_before, game.link->flows(0).size()) << "told once";
+    EXPECT_EQ(expected, level_ends(game.link->flows(1)));
+}
+
+// A level that grows past the bound after it loaded in-session, before its
+// first keyframes went out, ends then, for every player, with the words: the
+// clients that confirmed the new level are told by a terminal level end
+// instead of being sent a keyframe the wire refuses; the withdraw hook does
+// not run (nothing was played); and nothing more is sent however long the
+// clients wait and confirm.
+// Break: send_first_keyframe without its measure (the keyframe goes out).
+// Break: broadcast_launch_handshake without its latch (each later step ends
+// the level again).
+TEST(LargeState, a_level_grown_past_the_bound_before_its_first_keyframes_ends_for_every_player)
+{
+    BoundedGame game;
+    int withdrawals = 0;
+    game.link->server().on_withdraw_accepted = [&](int) {
+        ++withdrawals;
+        return false;
+    };
+    constexpr int kNextLevel = 8;
+    game.load_next_levels_in_session(/*grown=*/false);
+    game.link->sync();
+    game.lower_bound_above_the_current_state();
+    game.win_to(kNextLevel);
+    ASSERT_EQ((std::vector<LevelEnd>{{0, kNextLevel, ""}}), level_ends(game.link->flows(0)))
+        << "the level fits as it loads";
+    const std::uint32_t seen = game.link->client(0).last_seen_server_tick();
+
+    game.grow();
+    game.link->client(0).send_client_ready();
+    game.link->client(1).send_client_ready();
+    testing::internal::CaptureStderr();
+    EXPECT_NO_THROW(game.link->step());
+    (void)testing::internal::GetCapturedStderr();
+    const std::vector<LevelEnd> expected = {{0, kNextLevel, ""},
+                                            {1, kNextLevel, og::sim::kLevelTooLargeText}};
+    for (std::size_t i = 0; i < 2; ++i)
+    {
+        SCOPED_TRACE(i);
+        EXPECT_EQ(expected, level_ends(game.link->flows(i)));
+        EXPECT_TRUE(has_set_end(game.link->flows(i)));
+    }
+    EXPECT_EQ(seen, game.link->client(0).last_seen_server_tick()) << "no keyframe went out";
+    EXPECT_EQ(0, withdrawals);
+
+    for (int i = 0; i < 3; ++i)
+    {
+        game.link->client(0).send_client_ready();
+        game.link->client(1).send_client_ready();
+        EXPECT_NO_THROW(game.link->step());
+    }
+    EXPECT_EQ(expected, level_ends(game.link->flows(0))) << "told once";
+    EXPECT_EQ(expected, level_ends(game.link->flows(1)));
+    EXPECT_EQ(seen, game.link->client(1).last_seen_server_tick());
+}
+
+// A level too large for the first keyframes of the session that starts on it
+// ends before any is sent: each client gets the level's setup and a terminal
+// level end with the words, and no keyframe; the withdraw hook does not run.
+// Break: send_initial_snapshots not ending the mission when a first keyframe
+// is refused (the clients are told nothing).
+TEST(LargeState, a_level_too_large_for_its_first_keyframes_ends_before_any_is_sent)
+{
+    BoundedGame game;
+    int withdrawals = 0;
+    game.link->server().on_withdraw_accepted = [&](int) {
+        ++withdrawals;
+        return false;
+    };
+    game.link->server().set_max_message_payload_bytes(
+        og::sim::snapshot_payload_size(game.host.keyframe()) - 1);
+    testing::internal::CaptureStderr();
+    game.host.run([&] {
+        game.link->server().send_initial_snapshots(og::sim::SnapshotCaptureMode::Peek);
+    });
+    game.link->step();
+    (void)testing::internal::GetCapturedStderr();
+    const int level = game.host.root().current_scenario;
+    for (std::size_t i = 0; i < 2; ++i)
+    {
+        SCOPED_TRACE(i);
+        EXPECT_TRUE(game.link->client(i).initial_setup().has_value());
+        EXPECT_FALSE(game.link->client(i).baseline().has_value()) << "no keyframe";
+        EXPECT_EQ((std::vector<LevelEnd>{{1, level, og::sim::kLevelTooLargeText}}),
+                  level_ends(game.link->flows(i)));
+        EXPECT_TRUE(has_set_end(game.link->flows(i)));
+    }
+    EXPECT_EQ(0, withdrawals);
+}
+
+// A client's first keyframe sent outside a broadcast (a seat added during a
+// level) is measured as every other: above the bound, the mission ends for
+// every player with the words, and the withdraw hook runs once (the level was
+// played).
+// Break: send_initial_snapshot not ending the mission when the keyframe is
+// refused.
+TEST(LargeState, a_first_keyframe_sent_during_a_level_above_the_bound_ends_it)
+{
+    BoundedGame game;
+    int withdrawals = 0;
+    game.link->server().on_withdraw_accepted = [&](int) {
+        ++withdrawals;
+        return false;
+    };
+    game.link->sync();
+    game.lower_bound_above_the_current_state();
+    game.grow();
+    testing::internal::CaptureStderr();
+    game.host.run([&] {
+        game.link->server().send_initial_snapshot(game.link->peer(1),
+                                                  og::sim::SnapshotCaptureMode::Peek);
+    });
+    game.link->step();
+    (void)testing::internal::GetCapturedStderr();
+    const int level = game.host.root().current_scenario;
+    const std::vector<LevelEnd> expected = {{1, level, og::sim::kLevelTooLargeText}};
+    EXPECT_EQ(expected, level_ends(game.link->flows(0)));
+    EXPECT_EQ(expected, level_ends(game.link->flows(1)));
+    EXPECT_EQ(1, withdrawals);
+}
+
+// A tick of more events than one batch may carry reaches every client whole
+// and in order: the server sends them as consecutive batches of at most
+// kMaxEventBatchEvents events, each numbered, which every reader takes, over
+// the in-process transport (each batch read back as the wire carries it) and
+// over a raw wire; the client stays with the server.
+// Break: GameServer::forward_event_batch sending a tick's events as one batch
+// (no reader takes it: the in-process transport delivers nothing, and a raw
+// reader drops the connection).
+TEST(LargeState, a_tick_of_more_events_than_a_batch_carries_reaches_every_client_in_batches)
+{
+    for (const Wire wire : {Wire::Typed, Wire::Raw})
+    {
+        SCOPED_TRACE(wire == Wire::Typed ? "typed" : "raw");
+        Side host;
+        host.add(FAMILY_SOLDIER, 0, 160, 160);
+        host.add(FAMILY_ARCHER, 1, 480, 480);
+        Side mirror;
+        Link link(host, {&mirror}, wire);
+        link.sync();
+        const std::size_t sims_before = link.sims(0).size();
+
+        constexpr std::uint32_t kMarker = 0x5eedu;
+        const std::size_t count = og::sim::kMaxEventBatchEvents + 1;
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            host.events().push(og::sim::EventKind::PlaySound,
+                               static_cast<std::uint32_t>(i), kMarker);
+        }
+        link.step();
+
+        std::vector<std::uint32_t> sounds;
+        std::vector<std::uint32_t> sequences;
+        for (std::size_t b = sims_before; b < link.sims(0).size(); ++b)
+        {
+            const og::sim::SimEventBatch& batch = link.sims(0)[b];
+            EXPECT_LE(batch.events.size(), og::sim::kMaxEventBatchEvents);
+            sequences.push_back(batch.sequence);
+            for (const og::sim::Event& event : batch.events)
+            {
+                if (event.kind == og::sim::EventKind::PlaySound && event.b == kMarker)
+                    sounds.push_back(event.a);
+            }
+        }
+        ASSERT_EQ(count, sounds.size());
+        for (std::size_t i = 0; i < count; ++i)
+            ASSERT_EQ(i, sounds[i]) << "in order";
+        ASSERT_GE(sequences.size(), 2u);
+        for (std::size_t b = 1; b < sequences.size(); ++b)
+            EXPECT_EQ(sequences[b - 1] + 1u, sequences[b]);
+        link.step();
+        EXPECT_EQ(host.root().tick_count_, link.client(0).last_seen_server_tick())
+            << "the client stays with the server";
+    }
 }
 
 // A tick that ends the level on its own ends as it ended, even above the

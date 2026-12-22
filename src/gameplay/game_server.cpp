@@ -25,6 +25,7 @@
 #include <climits>
 #include <cstddef>
 #include <format>
+#include <iterator>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -491,12 +492,34 @@ og::sim::WorldSnapshot capture_server_snapshot(GameWorld& world,
     return og::sim::capture_snapshot(world);
 }
 
-og::sim::WorldSnapshot capture_server_keyframe(GameWorld& world,
-                                               og::sim::SnapshotCaptureMode mode)
+og::sim::MeasuredKeyframe capture_server_keyframe(GameWorld& world,
+                                                  og::sim::SnapshotCaptureMode mode)
 {
     if (mode == og::sim::SnapshotCaptureMode::Peek)
-        return og::sim::peek_keyframe_snapshot(world);
-    return og::sim::capture_keyframe_snapshot(world);
+        return og::sim::peek_measured_keyframe(world);
+    return og::sim::capture_measured_keyframe(world);
+}
+
+// `batch` as batches of at most kMaxEventBatchEvents events, in order, each
+// numbered from `next_sequence` on (which it advances): none for no events.
+std::vector<og::sim::SimEventBatch> bounded_event_batches(
+    og::sim::SimEventBatch batch, std::uint32_t& next_sequence)
+{
+    std::vector<og::sim::SimEventBatch> batches;
+    for (std::size_t first = 0; first < batch.events.size();
+         first += og::sim::kMaxEventBatchEvents)
+    {
+        const std::size_t last =
+            std::min(batch.events.size(), first + og::sim::kMaxEventBatchEvents);
+        og::sim::SimEventBatch& part = batches.emplace_back();
+        part.sequence = next_sequence++;
+        part.events.assign(
+            std::make_move_iterator(batch.events.begin() +
+                                    static_cast<std::ptrdiff_t>(first)),
+            std::make_move_iterator(batch.events.begin() +
+                                    static_cast<std::ptrdiff_t>(last)));
+    }
+    return batches;
 }
 
 bool has_living_member_for_any_bound_team(
@@ -2134,7 +2157,8 @@ void GameServer::handle_exit_prompt_response(bool accepted,
     // exit wins used to transition without EndGame, so clients persisted their
     // pre-win wallet/cursor.
     forward_level_end_to_clients(prompt.withdraw_prompt ? 1 : 0,
-                                 prompt.destination_level);
+                                 prompt.destination_level,
+                                 /*terminal=*/return_to_lobby_mode_);
     if (return_to_lobby_mode_)
         return;
 
@@ -2148,8 +2172,7 @@ void GameServer::abort_level_for_all()
     // return every peer to the team-build menu (retry available) — rather than
     // the requesting client simply leaving and its character becoming AI. Any
     // player (host or client) may trigger this.
-    withdraw_every_player(/*send_last_state=*/true, /*reason=*/{},
-                          /*told_anyway=*/false);
+    withdraw_every_player(WithdrawCause::PlayerQuit);
 }
 
 void GameServer::end_mission_too_large()
@@ -2157,29 +2180,36 @@ void GameServer::end_mission_too_large()
     LogError("game_server_state_too_large level={} bound={}\n",
              world_.current_scenario, max_message_payload_bytes_);
     ended_too_large_ = true;
-    withdraw_every_player(/*send_last_state=*/false, kLevelTooLargeText,
-                          /*told_anyway=*/true);
+    withdraw_every_player(WithdrawCause::StateTooLarge);
 }
 
-void GameServer::withdraw_every_player(bool send_last_state,
-                                       std::string_view reason,
-                                       bool told_anyway)
+void GameServer::withdraw_every_player(WithdrawCause cause)
 {
     clear_pending_exit_prompt();
     clear_pause_state();
 
+    const bool too_large = cause == WithdrawCause::StateTooLarge;
     const int destination = static_cast<int>(world_.current_scenario);
     // As with a prompted withdraw, the hook can restore the checkpoint before
     // EndGame is forwarded. Preserve ordering: old-level state, then outcome.
-    if (send_last_state)
+    // A state too large to send has no last state to send.
+    if (!too_large)
         send_forced_keyframe_to_ready_clients();
-    const bool handled =
-        on_withdraw_accepted ? on_withdraw_accepted(destination) : false;
-    if (!handled && !told_anyway)
+    // A level too large before its first tick has nothing to undo, and a
+    // reload would bring it back as large.
+    const bool runs_hook = !too_large || world_.level_tick_count() != 0;
+    const bool handled = (runs_hook && on_withdraw_accepted)
+        ? on_withdraw_accepted(destination)
+        : false;
+    if (!handled && !too_large)
         return;
 
-    forward_level_end_to_clients(1, destination, reason);
-    if (!handled || return_to_lobby_mode_)
+    const bool loads_in_session = handled && !return_to_lobby_mode_;
+    forward_level_end_to_clients(
+        1, destination, /*terminal=*/!loads_in_session,
+        too_large ? std::string_view(kLevelTooLargeText) : std::string_view{},
+        too_large ? EventReach::SetUpClients : EventReach::ReadyClients);
+    if (!loads_in_session)
         return;
 
     prepare_clients_for_loaded_level();
@@ -2208,7 +2238,9 @@ bool GameServer::handle_level_transition(std::int16_t next_level)
 }
 
 void GameServer::forward_level_end_to_clients(int ending, int next_level,
-                                              std::string_view reason)
+                                              bool terminal,
+                                              std::string_view reason,
+                                              EventReach reach)
 {
     SimEventBatch batch;
 
@@ -2226,7 +2258,7 @@ void GameServer::forward_level_end_to_clients(int ending, int next_level,
     // Return-to-lobby uses that same destination to advance each private save,
     // so mark the batch explicitly as terminal. The display runtime treats a
     // SetEnd that accompanies EndGame as a marker and still runs the win fold.
-    if (return_to_lobby_mode_)
+    if (terminal)
     {
         Event set_end_event;
         set_end_event.kind = EventKind::SetEnd;
@@ -2244,13 +2276,12 @@ void GameServer::forward_level_end_to_clients(int ending, int next_level,
     batch.events.push_back(std::move(endgame_event));
     og::sim::normalize_endgame_event_order(batch);
 
-    forward_event_batch(batch);
+    forward_event_batch(batch, reach);
 }
 
 void GameServer::send_forced_keyframe_to_ready_clients()
 {
-    const WorldSnapshot full =
-        capture_server_keyframe(world_, SnapshotCaptureMode::Peek);
+    const WorldSnapshot full = peek_keyframe_snapshot(world_);
     for (auto& [peer_id, client] : clients_)
     {
         if (!should_send_to_client(client))
@@ -2352,6 +2383,11 @@ void GameServer::prepare_clients_for_loaded_level()
         }
     }
     last_polled_messages_.clear();
+
+    // A level too large to send from its first tick ends as it loads: no
+    // client could be sent its first keyframe of it.
+    if (peek_measured_keyframe(world_).payload_bytes > max_message_payload_bytes_)
+        end_mission_too_large();
 }
 
 void GameServer::rebind_players_for_loaded_level()
@@ -2633,31 +2669,47 @@ bool GameServer::apply_polled_inputs(std::uint32_t expected_tick)
     return should_tick_world;
 }
 
-void GameServer::send_initial_snapshot(PeerId peer_id,
-                                       SnapshotCaptureMode capture_mode)
+bool GameServer::send_first_keyframe(PeerId peer_id,
+                                     SnapshotCaptureMode capture_mode)
 {
-    ConnectedClientState& client = clients_[peer_id];
-    send_initial_setup(peer_id);
-    WorldSnapshot keyframe = capture_server_keyframe(world_, capture_mode);
-    seed_client_snapshot_baseline(client.snapshot_state, keyframe);
+    MeasuredKeyframe keyframe = capture_server_keyframe(world_, capture_mode);
+    if (keyframe.payload_bytes > max_message_payload_bytes_)
+        return false;
+    ConnectedClientState& client = clients_.at(peer_id);
+    seed_client_snapshot_baseline(client.snapshot_state, keyframe.snapshot);
     client.has_initial_snapshot = true;
     client.client_ready = false;
     client.ready_deadline_ms = now_ms() + DISCONNECT_TIMEOUT_MS;
     client.allow_initial_keyframe_without_ready = false;
     client.budget_pending_keyframe = false;
     client.force_keyframe = false;
-    remember_snapshot_hash(client, keyframe);
-    transport_.send_snapshot(peer_id,
-                             std::make_shared<WorldSnapshot>(std::move(keyframe)));
+    remember_snapshot_hash(client, keyframe.snapshot);
+    transport_.send_snapshot(
+        peer_id, std::make_shared<WorldSnapshot>(std::move(keyframe.snapshot)));
+    return true;
+}
+
+void GameServer::send_initial_snapshot(PeerId peer_id,
+                                       SnapshotCaptureMode capture_mode)
+{
+    send_initial_setup(peer_id);
+    if (!send_first_keyframe(peer_id, capture_mode))
+        end_mission_too_large();
 }
 
 void GameServer::send_initial_snapshots(SnapshotCaptureMode capture_mode)
 {
+    // Every client gets its setup, so the level end of a state too large
+    // reaches each of them; no keyframe is tried after the first refused.
+    bool too_large = false;
     for (const auto& [peer_id, client] : clients_)
     {
         (void)client;
-        send_initial_snapshot(peer_id, capture_mode);
+        send_initial_setup(peer_id);
+        too_large = too_large || !send_first_keyframe(peer_id, capture_mode);
     }
+    if (too_large)
+        end_mission_too_large();
 }
 
 bool GameServer::should_send_to_client(const ConnectedClientState& client) const
@@ -2686,7 +2738,7 @@ bool GameServer::should_send_keyframe(const ConnectedClientState& client,
     return should_send;
 }
 
-void GameServer::forward_event_batch(const SimEventBatch& batch)
+void GameServer::forward_event_batch(const SimEventBatch& batch, EventReach reach)
 {
     if (batch.events.empty())
         return;
@@ -2694,27 +2746,32 @@ void GameServer::forward_event_batch(const SimEventBatch& batch)
     SimEventBatch sim_batch;
     SimEventBatch game_flow_batch;
     og::sim::split_event_batches(batch, sim_batch, game_flow_batch);
-    if (!sim_batch.events.empty())
-        sim_batch.sequence = next_sim_event_sequence_++;
-    if (!game_flow_batch.events.empty())
-        game_flow_batch.sequence = next_game_flow_event_sequence_++;
+    // No reader takes a batch of more than kMaxEventBatchEvents events: a
+    // longer run goes as consecutive batches, each with its own sequence.
+    const std::vector<SimEventBatch> sim_batches =
+        bounded_event_batches(std::move(sim_batch), next_sim_event_sequence_);
+    const std::vector<SimEventBatch> game_flow_batches = bounded_event_batches(
+        std::move(game_flow_batch), next_game_flow_event_sequence_);
 
     for (const auto& [peer_id, client] : clients_)
     {
-        if (!should_send_to_client(client))
+        const bool reached = reach == EventReach::SetUpClients
+            ? client.initial_setup_sent
+            : should_send_to_client(client);
+        if (!reached)
             continue;
 
-        if (!sim_batch.events.empty())
+        for (const SimEventBatch& part : sim_batches)
         {
             transport_.send_sim_event_batch(
                 peer_id,
-                std::make_shared<SimEventBatch>(sim_batch));
+                std::make_shared<SimEventBatch>(part));
         }
-        if (!game_flow_batch.events.empty())
+        for (const SimEventBatch& part : game_flow_batches)
         {
             transport_.send_game_flow_event_batch(
                 peer_id,
-                std::make_shared<SimEventBatch>(game_flow_batch));
+                std::make_shared<SimEventBatch>(part));
         }
     }
 }
@@ -2998,13 +3055,11 @@ void GameServer::broadcast_current_state(SnapshotCaptureMode capture_mode,
         }
     }
 
-    std::optional<WorldSnapshot> keyframe = std::nullopt;
+    std::optional<MeasuredKeyframe> keyframe = std::nullopt;
     const auto ensure_keyframe = [&]() -> const WorldSnapshot& {
         if (!keyframe.has_value())
-        {
-            keyframe = capture_server_keyframe(world_, SnapshotCaptureMode::Peek);
-        }
-        return *keyframe;
+            keyframe = peek_measured_keyframe(world_);
+        return keyframe->snapshot;
     };
     snapshot.snapshot_hash = ensure_keyframe().snapshot_hash;
 
@@ -3012,7 +3067,7 @@ void GameServer::broadcast_current_state(SnapshotCaptureMode capture_mode,
     // mission ends for every player, as when they quit it. A tick that ends
     // the level on its own ends as it ended.
     if (!delivering_endgame &&
-        snapshot_payload_size(ensure_keyframe()) > max_message_payload_bytes_)
+        keyframe->payload_bytes > max_message_payload_bytes_)
     {
         end_mission_too_large();
         return;
@@ -3053,7 +3108,10 @@ void GameServer::broadcast_current_state(SnapshotCaptureMode capture_mode,
         {
             if (!client.has_player_binding() && !client.spectator_admitted)
                 continue;
-            send_initial_snapshot(peer_id, SnapshotCaptureMode::Peek);
+            // The state was measured above: it fits, or this tick ends the
+            // level on its own and the joiner goes unseeded.
+            send_initial_setup(peer_id);
+            (void)send_first_keyframe(peer_id, SnapshotCaptureMode::Peek);
             continue;
         }
 
@@ -3221,6 +3279,10 @@ bool GameServer::launch_gate_closed() const
 
 void GameServer::broadcast_launch_handshake()
 {
+    // The mission ended for its size: no first keyframe is sent until a level
+    // loads.
+    if (ended_too_large_)
+        return;
     std::vector<PeerId> ordered_peers;
     ordered_peers.reserve(clients_.size());
     for (const auto& [peer_id, client] : clients_)
@@ -3230,6 +3292,9 @@ void GameServer::broadcast_launch_handshake()
     }
     std::sort(ordered_peers.begin(), ordered_peers.end());
 
+    // Every client owed a setup gets it, so the level end of a state too large
+    // reaches each of them; no keyframe is tried after the first refused.
+    bool too_large = false;
     std::size_t keyframe_budget_remaining = kMaxKeyframesPerTick;
     for (const PeerId peer_id : ordered_peers)
     {
@@ -3238,7 +3303,9 @@ void GameServer::broadcast_launch_handshake()
         {
             if (!client.has_player_binding() && !client.spectator_admitted)
                 continue;
-            send_initial_snapshot(peer_id, SnapshotCaptureMode::Peek);
+            send_initial_setup(peer_id);
+            too_large =
+                too_large || !send_first_keyframe(peer_id, SnapshotCaptureMode::Peek);
             continue;
         }
 
@@ -3257,22 +3324,16 @@ void GameServer::broadcast_launch_handshake()
             client.force_keyframe = true;
             continue;
         }
-        WorldSnapshot full =
-            capture_server_keyframe(world_, SnapshotCaptureMode::Peek);
-        seed_client_snapshot_baseline(client.snapshot_state, full);
-        client.has_initial_snapshot = true;
-        client.client_ready = false;
-        client.ready_deadline_ms = now_ms() + DISCONNECT_TIMEOUT_MS;
-        client.allow_initial_keyframe_without_ready = false;
-        client.budget_pending_keyframe = false;
-        client.force_keyframe = false;
-        remember_snapshot_hash(client, full);
-        transport_.send_snapshot(
-            peer_id,
-            std::make_shared<WorldSnapshot>(std::move(full)));
+        if (too_large || !send_first_keyframe(peer_id, SnapshotCaptureMode::Peek))
+        {
+            too_large = true;
+            continue;
+        }
         if (budgeted_initial_keyframe && keyframe_budget_remaining > 0)
             --keyframe_budget_remaining;
     }
+    if (too_large)
+        end_mission_too_large();
 }
 
 void GameServer::step()

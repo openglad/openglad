@@ -244,6 +244,12 @@ struct SimEventBatch {
     std::vector<Event> events;
 };
 
+// The most events one sim or game-flow event batch carries, on both ends: the
+// server sends a tick's events in batches of at most this many, the
+// *_event_batch_message_frames forms send no larger batch, and a reader
+// refuses a larger count.
+inline constexpr std::size_t kMaxEventBatchEvents = 4096;
+
 using GameFlowEventBatch = SimEventBatch;
 
 struct WorldSnapshot {
@@ -626,6 +632,18 @@ WorldSnapshot capture_keyframe_snapshot(GameWorld& world);
 // preserve entity dirty masks and transient bookkeeping in the live world.
 WorldSnapshot peek_snapshot(GameWorld& world);
 WorldSnapshot peek_keyframe_snapshot(GameWorld& world);
+// A keyframe (as capture_keyframe_snapshot or peek_keyframe_snapshot takes
+// it) with the size of its payload before compression, snapshot_payload_size:
+// what the bound kMaxMessagePayloadBytes is measured against. The size comes
+// from the serialization the keyframe's hash is computed over, which is the
+// keyframe's payload without its removed ids and its grids' dirty tiles, so
+// measuring costs no second serialization.
+struct MeasuredKeyframe {
+    WorldSnapshot snapshot;
+    std::size_t payload_bytes = 0;
+};
+MeasuredKeyframe capture_measured_keyframe(GameWorld& world);
+MeasuredKeyframe peek_measured_keyframe(GameWorld& world);
 // Returns false when the snapshot could not be faithfully applied — a
 // full-grid resend whose payload size mismatches the target world's grid
 // (the world is running a DIFFERENT map than the sender: the unrecoverable
@@ -649,8 +667,9 @@ std::vector<std::uint8_t> serialize_game_flow_event_batch(const SimEventBatch& b
 SimEventBatch deserialize_game_flow_event_batch(std::span<const std::uint8_t> data);
 // The forms that are sent: the one classic message, or its parts when the
 // payload does not fit one header (frame_message, net_transport.h). Empty
-// when the payload before compression is above kMaxMessagePayloadBytes: such
-// a state cannot be sent.
+// when the payload before compression is above kMaxMessagePayloadBytes, or a
+// batch holds more than kMaxEventBatchEvents events: such a message cannot be
+// sent.
 MessageFrames snapshot_message_frames(const WorldSnapshot& snapshot);
 MessageFrames delta_message_frames(const WorldSnapshot& delta);
 MessageFrames sim_event_batch_message_frames(const SimEventBatch& batch);

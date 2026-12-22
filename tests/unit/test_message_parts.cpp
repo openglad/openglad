@@ -894,6 +894,41 @@ TEST(MessageParts, a_message_above_the_bound_is_sent_by_no_send_path)
     EXPECT_THROW((void)og::sim::serialize_replay(header, huge, {}), std::runtime_error);
 }
 
+// A batch of more events than a reader takes is sent by no send path, however
+// small its payload: the frame forms give nothing for kMaxEventBatchEvents + 1
+// events, and for kMaxEventBatchEvents the message (in parts) a reader takes
+// whole.
+// Break: event_batch_frames without its event count bound (a batch goes out
+// that every reader refuses).
+TEST(MessageParts, a_batch_of_more_events_than_a_reader_takes_is_not_sent)
+{
+    const og::sim::SimEventBatch at_bound =
+        event_batch(og::sim::kMaxEventBatchEvents, 0, og::sim::EventKind::PlaySound);
+    for (const MessageFrames& frames :
+         {og::sim::sim_event_batch_message_frames(at_bound),
+          og::sim::game_flow_event_batch_message_frames(at_bound)})
+    {
+        ASSERT_GE(frames.size(), 2u);
+        const std::optional<og::sim::WholeMessage> whole =
+            og::sim::read_one_message(og::sim::join_frames(frames));
+        ASSERT_TRUE(whole.has_value());
+        EXPECT_EQ(og::sim::kMaxEventBatchEvents,
+                  og::sim::deserialize_sim_event_batch_message_payload(whole->payload)
+                      .events.size());
+    }
+
+    const og::sim::SimEventBatch above =
+        event_batch(og::sim::kMaxEventBatchEvents + 1, 0, og::sim::EventKind::PlaySound);
+    EXPECT_TRUE(og::sim::sim_event_batch_message_frames(above).empty());
+    EXPECT_TRUE(og::sim::game_flow_event_batch_message_frames(above).empty());
+    RecordingTransport transport;
+    testing::internal::CaptureStderr();
+    transport.send_sim_event_batch(9u, std::make_shared<og::sim::SimEventBatch>(above));
+    const std::string log = testing::internal::GetCapturedStderr();
+    EXPECT_TRUE(transport.sent().empty());
+    EXPECT_NE(std::string::npos, log.find("transport_message_too_large"));
+}
+
 // The in-process transport's validator reads each of the four kinds back the
 // way the wire carries it, in parts when it is large, and delivers what it
 // read; its raw path re-assembles parts too.
