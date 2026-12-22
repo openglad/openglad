@@ -447,6 +447,11 @@ struct LevelEnd
     bool operator==(const LevelEnd&) const = default;
 };
 
+void PrintTo(const LevelEnd& end, std::ostream* os)
+{
+    *os << "{" << end.ending << ", " << end.destination << ", \"" << end.text << "\"}";
+}
+
 std::vector<LevelEnd> level_ends(const std::vector<og::sim::SimEventBatch>& flows)
 {
     std::vector<LevelEnd> ends;
@@ -914,10 +919,10 @@ TEST(LargeState, a_level_too_large_for_its_first_keyframes_ends_before_any_is_se
 
 // A client's first keyframe sent outside a broadcast (a seat added during a
 // level) is measured as every other: above the bound, the mission ends for
-// every player with the words, and the withdraw hook runs once (the level was
-// played).
+// every player with the words there and then, before another step, and the
+// withdraw hook runs once (the level was played).
 // Break: send_initial_snapshot not ending the mission when the keyframe is
-// refused.
+// refused (the players are told only by the next step's broadcast).
 TEST(LargeState, a_first_keyframe_sent_during_a_level_above_the_bound_ends_it)
 {
     BoundedGame game;
@@ -934,12 +939,15 @@ TEST(LargeState, a_first_keyframe_sent_during_a_level_above_the_bound_ends_it)
         game.link->server().send_initial_snapshot(game.link->peer(1),
                                                   og::sim::SnapshotCaptureMode::Peek);
     });
-    game.link->step();
+    game.link->poll_clients();
     (void)testing::internal::GetCapturedStderr();
     const int level = game.host.root().current_scenario;
     const std::vector<LevelEnd> expected = {{1, level, og::sim::kLevelTooLargeText}};
     EXPECT_EQ(expected, level_ends(game.link->flows(0)));
     EXPECT_EQ(expected, level_ends(game.link->flows(1)));
+    EXPECT_EQ(1, withdrawals);
+    game.link->step();
+    EXPECT_EQ(expected, level_ends(game.link->flows(0))) << "told once";
     EXPECT_EQ(1, withdrawals);
 }
 
