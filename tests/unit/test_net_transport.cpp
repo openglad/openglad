@@ -13,6 +13,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -931,22 +932,42 @@ TEST(NetTransport, staged_wrapper_refuses_oversize_or_empty_inner_without_throwi
     // rejected on read.
     EXPECT_TRUE(og::sim::serialize_staged_match_setup_message({}).empty());
 
-    // The default transport send path skips a refused serialization instead
-    // of putting a malformed frame on the wire.
+    // The default transport send path sends a staged keyframe one past the
+    // cap in parts (two of them, which read back as the keyframe), and skips
+    // one above the payload bound instead of putting a malformed frame on
+    // the wire.
     MockTransport transport;
     transport.send_staged_match_keyframe(
         1u, std::make_shared<og::sim::StagedMatchKeyframeMessage>(oversize));
-    EXPECT_TRUE(transport.sent_messages().empty());
+    ASSERT_EQ(2u, transport.sent_messages().size());
+    og::sim::MessageFrames parts;
+    for (const og::sim::ReceivedMessage& sent : transport.sent_messages())
+    {
+        EXPECT_EQ(og::sim::kMessagePartMessageType, sent.data[1]);
+        parts.push_back(sent.data);
+    }
+    const std::optional<og::sim::WholeMessage> parted =
+        og::sim::read_one_message(og::sim::join_frames(parts));
+    ASSERT_TRUE(parted.has_value());
+    EXPECT_EQ(og::sim::kStagedMatchKeyframeMessageType, parted->type);
+    EXPECT_EQ(oversize,
+              og::sim::deserialize_staged_match_keyframe_payload(parted->payload));
+    og::sim::StagedMatchKeyframeMessage above_bound = at_cap;
+    above_bound.snapshot_bytes.assign(og::sim::kMaxStagedKeyframeInnerBytes + 1u, 0x5a);
+    MockTransport refusing;
+    refusing.send_staged_match_keyframe(
+        1u, std::make_shared<og::sim::StagedMatchKeyframeMessage>(above_bound));
+    EXPECT_TRUE(refusing.sent_messages().empty());
 
     // A well-formed message reaches the wire through the same default path.
     og::sim::StagedMatchSetupMessage small;
     small.stage_generation = 9u;
     small.setup_bytes = {0x01};
-    transport.send_staged_match_setup(
+    refusing.send_staged_match_setup(
         1u, std::make_shared<og::sim::StagedMatchSetupMessage>(small));
-    ASSERT_EQ(1u, transport.sent_messages().size());
+    ASSERT_EQ(1u, refusing.sent_messages().size());
     const auto typed = og::sim::decode_received_message(
-        transport.sent_messages().front());
+        refusing.sent_messages().front());
     EXPECT_EQ(og::sim::TypedReceivedMessageKind::StagedMatchSetup, typed.kind);
     ASSERT_NE(nullptr, typed.staged_match_setup);
     EXPECT_EQ(small, *typed.staged_match_setup);

@@ -1,0 +1,850 @@
+// A level whose state does not fit one network message, played by the real
+// server and client over the real transports (net_transport.h, "Messages in
+// parts"): its keyframes, deltas and replay go in parts and arrive whole, an
+// ordinary game sends no part at all, and a state above the payload bound
+// ends the mission for every player instead of escaping the server's tick.
+
+#include "../test_game_world_fixture.h"
+
+#include <gtest/gtest.h>
+#include <ixwebsocket/IXGetFreePort.h>
+
+#include <openglad/core/constants.h>
+#include <openglad/core/order.h>
+#include <openglad/core/pixdefs.h>
+#include <openglad/core/runtime_trace.h>
+#include <openglad/gameplay/game_client.h>
+#include <openglad/gameplay/game_server.h>
+#include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/input_state.h>
+#include <openglad/gameplay/net_transport.h>
+#include <openglad/gameplay/net_transport_inprocess.h>
+#include <openglad/gameplay/replay.h>
+#include <openglad/gameplay/sim_event_log.h>
+#include <openglad/gameplay/statistics.h>
+#include <openglad/gameplay/walker.h>
+#include <openglad/gameplay/world_snapshot.h>
+#include <openglad/platform/net_transport_websocket_client.h>
+#include <openglad/platform/net_transport_websocket_server.h>
+#include <openglad/resources/gloader.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using namespace std::chrono_literals;
+using og::sim::WorldSnapshot;
+
+template <typename Predicate>
+bool wait_until(Predicate&& predicate, std::chrono::milliseconds timeout = 5s)
+{
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        if (predicate())
+            return true;
+        std::this_thread::sleep_for(5ms);
+    }
+    return predicate();
+}
+
+loader& large_state_loader()
+{
+    static loader instance{EntityFactory{}};
+    return instance;
+}
+
+// The loader's walkers for a world: the server's are made by add_ob and the
+// mirror's by the snapshot apply, both through these.
+void wire_loader(GameWorld& world)
+{
+    loader* game_loader = &large_state_loader();
+    world.entity_factory = [game_loader](Order order, std::int32_t family) {
+        return game_loader->create_walker_owned(order, family);
+    };
+    world.entity_configurator = [game_loader](walker& entity, Order order,
+                                              std::int32_t family) -> const PixieData* {
+        game_loader->set_walker(&entity, order, family);
+        return game_loader->graphics_for(entity.query_order(), entity.family());
+    };
+    world.entity_derived_stats = [game_loader](walker* entity, Order order,
+                                               std::int32_t family) {
+        if (entity != nullptr)
+            game_loader->set_derived_stats(entity, order, family);
+    };
+}
+
+std::string difference(const std::optional<og::sim::ReplayVerificationFailure>& failure)
+{
+    return failure.has_value()
+        ? failure->field + ": " + failure->expected_value + " vs " + failure->actual_value
+        : std::string("none");
+}
+
+// A small deterministic random source for the level's variety.
+class Noise
+{
+public:
+    explicit Noise(std::uint32_t seed) : state_(seed | 1u) {}
+    std::uint32_t next(std::uint32_t bound)
+    {
+        state_ ^= state_ << 13;
+        state_ ^= state_ >> 17;
+        state_ ^= state_ << 5;
+        return state_ % bound;
+    }
+
+private:
+    std::uint32_t state_;
+};
+
+// One side of a link: a lone world with the loader's walkers.
+class Side
+{
+public:
+    Side()
+    {
+        wire_loader(root());
+        root().my_team = 0;
+    }
+
+    GameWorld& root() { return tw_.world(); }
+    og::sim::SimEventLog& events() { return tw_.events; }
+
+    template <typename Fn>
+    decltype(auto) run(Fn&& fn)
+    {
+        ScopedGameplayContext context(tw_.level, tw_.save, tw_.events, cfg);
+        return fn();
+    }
+
+    void tick(int count = 1)
+    {
+        run([&] {
+            for (int i = 0; i < count; ++i)
+                root().tick();
+        });
+    }
+
+    // A stationary walker of `family` and `team` at (x, y).
+    walker* add(int family, int team, short x, short y)
+    {
+        return run([&] {
+            walker* w = root().add_ob(Order::Living, family);
+            EXPECT_NE(nullptr, w);
+            w->set_team_num(static_cast<unsigned char>(team));
+            w->set_real_team_num(255);
+            w->set_act_type(ACT_CONTROL);
+            w->setxy(x, y);
+            return w;
+        });
+    }
+
+    WorldSnapshot keyframe()
+    {
+        return run([&] { return og::sim::peek_keyframe_snapshot(root()); });
+    }
+
+private:
+    TestGameWorld tw_{1};
+};
+
+inline constexpr std::array<unsigned char, 16> kTiles = {
+    PIX_GRASS1, PIX_GRASS2, PIX_GRASS3, PIX_GRASS4,
+    PIX_WATER1, PIX_WATER2, PIX_WATER3, PIX_FLOOR1,
+    PIX_PAVEMENT1, PIX_PAVEMENT2, PIX_PAVEMENT3, PIX_CARPET_M,
+    PIX_GRASS_DARK_1, PIX_GRASS_DARK_2, PIX_GRASS_LIGHT_1, PIX_GRASS_RUBBLE,
+};
+inline constexpr std::array<int, 8> kFamilies = {
+    FAMILY_SOLDIER, FAMILY_ELF, FAMILY_ARCHER, FAMILY_MAGE,
+    FAMILY_SKELETON, FAMILY_CLERIC, FAMILY_THIEF, FAMILY_ORC,
+};
+inline constexpr int kLargeSide = 255;
+inline constexpr std::size_t kLargeWalkers = 4000;
+
+// The grid of a large level: 255 x 255 cells of varied tiles.
+void make_large_grid(GameWorld& world, std::uint32_t seed)
+{
+    world.resize_grid(kLargeSide, kLargeSide);
+    Noise noise(seed);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(kLargeSide) * kLargeSide; ++i)
+        world.grid.data[i] = kTiles[noise.next(kTiles.size())];
+}
+
+// Sets a walker somewhere on the large level, facing somewhere, with some of
+// its hit points.
+void vary(walker& w, Noise& noise)
+{
+    w.setxy(static_cast<short>(16 + noise.next(kLargeSide * GRID_SIZE - 64)),
+            static_cast<short>(16 + noise.next(kLargeSide * GRID_SIZE - 64)));
+    w.set_curdir(static_cast<signed char>(noise.next(8)));
+    w.stats()->set_hitpoints(
+        1.0f + static_cast<float>(noise.next(1000)) / 1000.0f * w.stats()->max_hitpoints());
+}
+
+// A level whose first keyframe does not fit one message: the large grid and
+// kLargeWalkers walkers of varied families, teams, places, facings and hit
+// points.
+std::vector<walker*> build_large_level(Side& side, std::uint32_t seed)
+{
+    make_large_grid(side.root(), seed);
+    Noise noise(seed * 31u);
+    std::vector<walker*> walkers;
+    walkers.reserve(kLargeWalkers);
+    for (std::size_t i = 0; i < kLargeWalkers; ++i)
+    {
+        walker* w = side.add(kFamilies[noise.next(kFamilies.size())],
+                             static_cast<int>(noise.next(8)), 160, 160);
+        side.run([&] { vary(*w, noise); });
+        walkers.push_back(w);
+    }
+    return walkers;
+}
+
+// The keyframe's carried bytes in parts (what the compressed payload is) and
+// its payload before compression.
+struct KeyframeSizes
+{
+    std::size_t parts = 0;
+    std::size_t carried = 0;
+    std::size_t uncompressed = 0;
+};
+
+KeyframeSizes measure(const WorldSnapshot& keyframe)
+{
+    const og::sim::MessageFrames frames = og::sim::snapshot_message_frames(keyframe);
+    KeyframeSizes sizes;
+    sizes.parts = frames.size();
+    sizes.uncompressed = og::sim::snapshot_payload_size(keyframe);
+    const std::optional<og::sim::WholeMessage> whole =
+        og::sim::read_one_message(og::sim::join_frames(frames));
+    if (whole.has_value())
+        sizes.carried = whole->payload.size();
+    return sizes;
+}
+
+// A raw wire over an in-process transport: everything a side sends goes as
+// bytes and is read back through the receivers' part receivers, as over a
+// socket, and every frame sent is recorded.
+class RawWire final : public og::sim::ITransport
+{
+public:
+    explicit RawWire(std::shared_ptr<og::sim::InProcessTransport> inner)
+        : inner_(std::move(inner))
+    {
+    }
+
+    void send(og::sim::PeerId peer_id, const std::uint8_t* data, std::size_t len) override
+    {
+        sent_.emplace_back(data, data + len);
+        inner_->send(peer_id, data, len);
+    }
+    std::vector<og::sim::ReceivedMessage> poll() override { return inner_->poll(); }
+    void accept_connections() override { inner_->accept_connections(); }
+    void disconnect(og::sim::PeerId peer_id) override { inner_->disconnect(peer_id); }
+    std::vector<og::sim::PeerId> connected_peers() const override
+    {
+        return inner_->connected_peers();
+    }
+
+    const og::sim::MessageFrames& sent() const { return sent_; }
+    void clear_sent() { sent_.clear(); }
+
+private:
+    std::shared_ptr<og::sim::InProcessTransport> inner_;
+    og::sim::MessageFrames sent_;
+};
+
+enum class Wire : std::uint8_t {
+    Typed, // the in-process transport's typed path, every message validated
+    Raw,   // bytes over RawWire
+};
+
+// The carried type of each part among `frames`.
+std::vector<std::uint8_t> carried_types(const og::sim::MessageFrames& frames)
+{
+    std::vector<std::uint8_t> types;
+    for (const std::vector<std::uint8_t>& frame : frames)
+    {
+        if (frame[1] == og::sim::kMessagePartMessageType)
+            types.push_back(frame[og::sim::kTransportHeaderSize]);
+    }
+    return types;
+}
+
+// A server over `host` and one client per mirror, linked in process.
+class Link
+{
+public:
+    Link(Side& host, std::vector<Side*> mirrors, Wire wire = Wire::Typed)
+        : host_(host), mirrors_(std::move(mirrors))
+    {
+        og::runtime::set_runtime_trace_enabled(true);
+        og::runtime::clear_runtime_trace();
+        og::sim::InProcessTransport::Options options;
+        options.validate_serialization = true;
+        server_inner_ = og::sim::InProcessTransport::create_server(options);
+        server_inner_->accept_connections();
+        og::sim::ITransport* server_transport = server_inner_.get();
+        if (wire == Wire::Raw)
+        {
+            server_wire_ = std::make_unique<RawWire>(server_inner_);
+            server_transport = server_wire_.get();
+        }
+        server_ = std::make_unique<og::sim::GameServer>(host.root(), host.events(),
+                                                        *server_transport);
+        for (Side* mirror : mirrors_)
+        {
+            Client client;
+            client.inner = server_inner_->create_client_transport();
+            client.peer = client.inner->local_peer_id();
+            og::sim::ITransport* client_transport = client.inner.get();
+            if (wire == Wire::Raw)
+            {
+                client.wire = std::make_unique<RawWire>(client.inner);
+                client_transport = client.wire.get();
+            }
+            client.client = std::make_unique<og::sim::GameClient>(
+                *client_transport, client.peer, &mirror->root());
+            client.client->set_game_flow_event_batch_callback(
+                [flows = &client.flows](const og::sim::SimEventBatch& batch) {
+                    flows->push_back(batch);
+                });
+            clients_.push_back(std::move(client));
+        }
+        host.run([&] {
+            for (Client& client : clients_)
+                server_->connect_client(client.peer);
+        });
+    }
+
+    ~Link()
+    {
+        og::runtime::clear_runtime_trace();
+        og::runtime::set_runtime_trace_enabled(false);
+    }
+    Link(const Link&) = delete;
+    Link& operator=(const Link&) = delete;
+
+    // One server step, then every client takes what came.
+    void step()
+    {
+        og::runtime::clear_runtime_trace();
+        host_.run([&] { server_->step(); });
+        broadcast_.clear();
+        for (const og::runtime::RuntimeTraceRecord& record : og::runtime::drain_runtime_trace())
+        {
+            if (record.category != "game_server")
+                continue;
+            if (record.event == "broadcast_delta_snapshot")
+                broadcast_ = "delta";
+            else if (record.event.starts_with("broadcast_keyframe"))
+                broadcast_ = "keyframe";
+        }
+        for (std::size_t i = 0; i < clients_.size(); ++i)
+            mirrors_[i]->run([&] { clients_[i].client->poll_messages(1.0f); });
+    }
+
+    void sync()
+    {
+        for (int i = 0; i < 4; ++i)
+            step();
+        for (Client& client : clients_)
+        {
+            ASSERT_TRUE(client.client->baseline().has_value());
+            ASSERT_EQ(host_.root().tick_count_, client.client->last_seen_server_tick());
+        }
+    }
+
+    // Every mirror holds the server's world: the same keyframe, hash
+    // included.
+    void expect_mirrors_match()
+    {
+        const WorldSnapshot server = host_.keyframe();
+        for (std::size_t i = 0; i < mirrors_.size(); ++i)
+        {
+            SCOPED_TRACE(i);
+            const WorldSnapshot mirror = mirrors_[i]->keyframe();
+            EXPECT_EQ("none", difference(og::sim::find_first_snapshot_difference(
+                                  server.tick_count, server, mirror)));
+            EXPECT_EQ(server.snapshot_hash, mirror.snapshot_hash);
+            EXPECT_EQ(server.oblist.size(), mirror.oblist.size());
+        }
+        EXPECT_EQ(0u, server_->snapshot_hash_mismatch_count());
+    }
+
+    og::sim::GameServer& server() { return *server_; }
+    og::sim::GameClient& client(std::size_t i) { return *clients_[i].client; }
+    const std::vector<og::sim::SimEventBatch>& flows(std::size_t i) const
+    {
+        return clients_[i].flows;
+    }
+    // Everything the server sent as bytes (Wire::Raw only).
+    RawWire& server_wire() { return *server_wire_; }
+    const std::string& broadcast() const { return broadcast_; }
+
+private:
+    struct Client
+    {
+        std::shared_ptr<og::sim::InProcessTransport> inner;
+        std::unique_ptr<RawWire> wire;
+        og::sim::PeerId peer = 0;
+        std::unique_ptr<og::sim::GameClient> client;
+        std::vector<og::sim::SimEventBatch> flows;
+    };
+
+    Side& host_;
+    std::vector<Side*> mirrors_;
+    std::shared_ptr<og::sim::InProcessTransport> server_inner_;
+    std::unique_ptr<RawWire> server_wire_;
+    std::unique_ptr<og::sim::GameServer> server_;
+    std::vector<Client> clients_;
+    std::string broadcast_;
+};
+
+// The level ends of a client's game-flow batches: (ending, destination,
+// text) of each EndGame.
+struct LevelEnd
+{
+    std::int32_t ending = 0;
+    std::int32_t destination = 0;
+    std::string text;
+    bool operator==(const LevelEnd&) const = default;
+};
+
+std::vector<LevelEnd> level_ends(const std::vector<og::sim::SimEventBatch>& flows)
+{
+    std::vector<LevelEnd> ends;
+    for (const og::sim::SimEventBatch& batch : flows)
+    {
+        for (const og::sim::Event& event : batch.events)
+        {
+            if (event.kind == og::sim::EventKind::EndGame)
+            {
+                ends.push_back({static_cast<std::int32_t>(event.a),
+                                static_cast<std::int32_t>(event.b), event.text});
+            }
+        }
+    }
+    return ends;
+}
+
+bool has_set_end(const std::vector<og::sim::SimEventBatch>& flows)
+{
+    return std::any_of(flows.begin(), flows.end(), [](const og::sim::SimEventBatch& batch) {
+        return std::any_of(batch.events.begin(), batch.events.end(),
+                           [](const og::sim::Event& event) {
+                               return event.kind == og::sim::EventKind::SetEnd;
+                           });
+    });
+}
+
+// A small level of a few walkers, its server and two clients synced, its
+// bound lowered just above its keyframe: what the bound tests start from.
+struct BoundedGame
+{
+    Side host;
+    Side mirror_a;
+    Side mirror_b;
+    std::unique_ptr<Link> link;
+
+    BoundedGame()
+    {
+        host.add(FAMILY_SOLDIER, 0, 160, 160);
+        host.add(FAMILY_ARCHER, 1, 480, 480);
+        link = std::make_unique<Link>(host, std::vector<Side*>{&mirror_a, &mirror_b});
+    }
+
+    void lower_bound_above_the_current_state()
+    {
+        link->server().set_max_message_payload_bytes(
+            og::sim::snapshot_payload_size(host.keyframe()) + 64);
+    }
+
+    // Grows the level past the lowered bound: many walkers more.
+    void grow()
+    {
+        for (int i = 0; i < 20; ++i)
+            host.add(FAMILY_SOLDIER, 1, static_cast<short>(64 + i * 16), 320);
+    }
+};
+
+} // namespace
+
+// --- A large level over the in-process transport --------------------------
+
+// A 255 x 255 level of varied tiles and 4000 varied walkers has a first
+// keyframe that compresses to more than one message holds. Played over the
+// in-process transport's typed path (every message validated through its
+// frames and the part receiver), the mirror is the server's world after the
+// first keyframe and after every tick, and the client's hash checks agree.
+// Break: snapshot_message_frames refusing a keyframe that needs parts (the
+// validator delivers nothing and the client never gets its baseline).
+TEST(LargeState, a_level_whose_keyframe_needs_parts_plays_over_the_in_process_transport)
+{
+    Side host;
+    build_large_level(host, 7u);
+    Side mirror;
+    mirror.root().resize_grid(kLargeSide, kLargeSide);
+
+    const KeyframeSizes sizes = measure(host.keyframe());
+    std::cout << "large level first keyframe: " << sizes.uncompressed
+              << " bytes before compression, " << sizes.carried << " compressed, "
+              << sizes.parts << " parts\n";
+    ASSERT_GT(sizes.carried, og::sim::kMaxFramePayloadBytes)
+        << "the level must not shrink below one message";
+    ASSERT_GE(sizes.parts, 2u);
+
+    Link link(host, {&mirror});
+    link.sync();
+    link.expect_mirrors_match();
+    for (int i = 0; i < 4; ++i)
+        link.step();
+    link.expect_mirrors_match();
+}
+
+// The same over a raw wire, as over a socket: every frame either side sends
+// states at most 65,535 bytes of payload, the keyframe went as MessagePart
+// messages carrying it, and the mirror is the server's world.
+// Break: the server's shared keyframe broadcast sending only the first part.
+TEST(LargeState, a_level_whose_keyframe_needs_parts_plays_over_a_raw_wire)
+{
+    Side host;
+    build_large_level(host, 9u);
+    Side mirror_a;
+    Side mirror_b;
+    mirror_a.root().resize_grid(kLargeSide, kLargeSide);
+    mirror_b.root().resize_grid(kLargeSide, kLargeSide);
+
+    Link link(host, {&mirror_a, &mirror_b}, Wire::Raw);
+    link.sync();
+    for (int i = 0; i < 4; ++i)
+        link.step();
+    link.expect_mirrors_match();
+
+    const og::sim::MessageFrames& sent = link.server_wire().sent();
+    for (const std::vector<std::uint8_t>& frame : sent)
+    {
+        og::sim::TransportEnvelope envelope;
+        ASSERT_TRUE(og::sim::decode_transport_envelope(frame, envelope));
+        EXPECT_LE(static_cast<std::size_t>(envelope.payload_length),
+                  og::sim::kMaxFramePayloadBytes);
+        EXPECT_EQ(og::sim::kTransportHeaderSize + envelope.payload_length, frame.size());
+    }
+    const std::vector<std::uint8_t> types = carried_types(sent);
+    EXPECT_GE(std::count(types.begin(), types.end(), og::sim::kSnapshotMessageType), 4)
+        << "each client's first keyframe went in parts";
+}
+
+// A delta above the limit: every one of the 4000 walkers moves, turns and
+// is hurt in one tick, the server sends that tick's delta in parts, and the
+// mirror applies it.
+// Break: ITransport::send_delta_snapshot sending the single-message form (a
+// throw out of the server's tick).
+TEST(LargeState, a_delta_above_the_limit_arrives_in_parts_and_applies)
+{
+    Side host;
+    const std::vector<walker*> walkers = build_large_level(host, 13u);
+    Side mirror;
+    mirror.root().resize_grid(kLargeSide, kLargeSide);
+    Link link(host, {&mirror}, Wire::Raw);
+    link.sync();
+    link.expect_mirrors_match();
+
+    Noise noise(99u);
+    host.run([&] {
+        for (walker* w : walkers)
+            vary(*w, noise);
+    });
+    link.server_wire().clear_sent();
+    link.step();
+    ASSERT_EQ("delta", link.broadcast());
+    const std::vector<std::uint8_t> types = carried_types(link.server_wire().sent());
+    EXPECT_GE(std::count(types.begin(), types.end(), og::sim::kDeltaSnapshotMessageType), 2)
+        << "the delta went in parts";
+    link.expect_mirrors_match();
+}
+
+// A game whose messages all fit sends no part message at all: every frame
+// of an ordinary game is a classic message.
+// Break: frame_message sending parts for every message of a carriable type.
+TEST(LargeState, an_ordinary_game_sends_no_part_message)
+{
+    Side host;
+    host.add(FAMILY_SOLDIER, 0, 160, 160);
+    host.add(FAMILY_ARCHER, 1, 480, 480);
+    Side mirror;
+    Link link(host, {&mirror}, Wire::Raw);
+    link.sync();
+    for (int i = 0; i < 8; ++i)
+        link.step();
+    link.expect_mirrors_match();
+    ASSERT_FALSE(link.server_wire().sent().empty());
+    for (const std::vector<std::uint8_t>& frame : link.server_wire().sent())
+        EXPECT_NE(og::sim::kMessagePartMessageType, frame[1]);
+}
+
+// --- The payload bound -------------------------------------------------------
+
+// With the server's bound lowered, a level that grows past it ends for every
+// player at the next tick, told once in plain words: each client gets one
+// level end, a withdraw to the current level (no win) carrying the words,
+// marked terminal; the server's withdraw hook (what "Quit this mission"
+// runs) runs once; no exception leaves the server's step; and nothing more
+// is broadcast after it.
+// Break: GameServer::broadcast_current_state without its bound check (the
+// level plays on past the bound).
+// Break: end_mission_too_large without its latch (every later tick ends the
+// level again).
+TEST(LargeState, a_level_grown_past_the_lowered_bound_ends_for_every_player_with_the_words)
+{
+    BoundedGame game;
+    game.link->server().set_return_to_lobby_mode(true);
+    std::vector<int> withdrawals;
+    game.link->server().on_withdraw_accepted = [&](int destination) {
+        withdrawals.push_back(destination);
+        return true;
+    };
+    game.link->sync();
+    game.lower_bound_above_the_current_state();
+    game.link->step();
+    ASSERT_TRUE(level_ends(game.link->flows(0)).empty()) << "the level fits its bound";
+
+    game.grow();
+    testing::internal::CaptureStderr();
+    EXPECT_NO_THROW(game.link->step());
+    const std::string log = testing::internal::GetCapturedStderr();
+    EXPECT_NE(std::string::npos, log.find("game_server_state_too_large"));
+    const int level = game.host.root().current_scenario;
+    const std::vector<LevelEnd> expected = {{1, level, og::sim::kLevelTooLargeText}};
+    EXPECT_EQ(expected, level_ends(game.link->flows(0)));
+    EXPECT_EQ(expected, level_ends(game.link->flows(1)));
+    EXPECT_TRUE(has_set_end(game.link->flows(0)));
+    EXPECT_TRUE(has_set_end(game.link->flows(1)));
+    EXPECT_EQ((std::vector<int>{level}), withdrawals);
+
+    const std::size_t flows_before = game.link->flows(0).size();
+    const std::uint32_t seen_before = game.link->client(0).last_seen_server_tick();
+    for (int i = 0; i < 3; ++i)
+        EXPECT_NO_THROW(game.link->step());
+    EXPECT_EQ(flows_before, game.link->flows(0).size()) << "told once";
+    EXPECT_EQ(seen_before, game.link->client(0).last_seen_server_tick())
+        << "nothing more is broadcast";
+    EXPECT_EQ(1u, withdrawals.size());
+}
+
+// A server with no withdraw hook (or one that fails) still ends the level
+// for every player with the words, once: the players must be told, and the
+// level cannot go on.
+// Break: GameServer::withdraw_every_player returning before the level end
+// when the hook did not take the withdraw.
+TEST(LargeState, without_a_withdraw_hook_the_level_still_ends_once_with_the_words)
+{
+    BoundedGame game;
+    game.link->sync();
+    game.lower_bound_above_the_current_state();
+    game.grow();
+    testing::internal::CaptureStderr();
+    EXPECT_NO_THROW(game.link->step());
+    (void)testing::internal::GetCapturedStderr();
+    const int level = game.host.root().current_scenario;
+    const std::vector<LevelEnd> expected = {{1, level, og::sim::kLevelTooLargeText}};
+    EXPECT_EQ(expected, level_ends(game.link->flows(0)));
+    EXPECT_EQ(expected, level_ends(game.link->flows(1)));
+    EXPECT_FALSE(has_set_end(game.link->flows(0)))
+        << "outside return-to-lobby mode the level end carries no SetEnd";
+    for (int i = 0; i < 3; ++i)
+        game.link->step();
+    EXPECT_EQ(expected, level_ends(game.link->flows(0))) << "told once";
+}
+
+// On a server that reloads the level in-session (no return to the lobby),
+// the withdraw hook's reload makes every client load the level again, and the
+// reloaded level streams again: the latch is released when a level loads.
+// (The hook stands in for a reload of a level that fits by raising the bound
+// again.)
+// Break: prepare_clients_for_loaded_level not releasing the latch (the
+// reloaded level is never sent).
+TEST(LargeState, a_level_reloaded_by_the_withdraw_streams_again)
+{
+    BoundedGame game;
+    game.link->sync();
+    const std::uint32_t generation = game.link->client(0).initial_setup()->setup_generation;
+    game.lower_bound_above_the_current_state();
+    int withdrawals = 0;
+    game.link->server().on_withdraw_accepted = [&](int) {
+        ++withdrawals;
+        game.link->server().set_max_message_payload_bytes(og::sim::kMaxMessagePayloadBytes);
+        return true;
+    };
+    game.grow();
+
+    testing::internal::CaptureStderr();
+    game.link->step();
+    (void)testing::internal::GetCapturedStderr();
+    EXPECT_EQ(1, withdrawals);
+    EXPECT_EQ(1u, level_ends(game.link->flows(0)).size());
+    for (int i = 0; i < 4; ++i)
+        game.link->step();
+    ASSERT_TRUE(game.link->client(0).initial_setup().has_value());
+    EXPECT_LT(generation, game.link->client(0).initial_setup()->setup_generation)
+        << "the clients load the level again";
+    EXPECT_EQ(game.host.root().tick_count_, game.link->client(0).last_seen_server_tick())
+        << "and the server streams it again";
+    EXPECT_EQ(1u, level_ends(game.link->flows(0)).size());
+    game.link->expect_mirrors_match();
+}
+
+// A tick that ends the level on its own ends as it ended, even above the
+// bound: its own level end goes out, without the words, and no withdraw runs.
+// Break: the bound check ahead of the tick's own level end (the win becomes
+// a withdraw).
+TEST(LargeState, a_tick_that_ends_the_level_itself_ends_as_it_ended_above_the_bound)
+{
+    BoundedGame game;
+    int withdrawals = 0;
+    game.link->server().on_withdraw_accepted = [&](int) {
+        ++withdrawals;
+        return true;
+    };
+    game.link->sync();
+    game.lower_bound_above_the_current_state();
+    game.grow();
+    game.host.events().push(og::sim::EventKind::EndGame, 0u, static_cast<std::uint32_t>(-1));
+    game.link->step();
+    const std::vector<LevelEnd> ends = level_ends(game.link->flows(0));
+    ASSERT_EQ(1u, ends.size());
+    EXPECT_EQ(0, ends[0].ending);
+    EXPECT_TRUE(ends[0].text.empty());
+    EXPECT_EQ(0, withdrawals);
+}
+
+// --- A replay ----------------------------------------------------------------
+
+// A replay whose first keyframe needs parts records it in parts (its own
+// length field holds them) and plays back to the same state; a replay whose
+// first keyframe fits stores it byte for byte as the one message it always
+// was.
+// Break: serialize_replay storing the single-message form (a throw on the
+// large level).
+TEST(LargeState, a_replay_whose_first_keyframe_needs_parts_records_and_plays_back)
+{
+    Side host;
+    build_large_level(host, 17u);
+    og::sim::ReplayHeader header;
+    header.campaign_id = "test";
+    header.level_id = 1;
+    og::sim::ReplayRecorder recorder(header);
+    host.run([&] { recorder.record_initial_world(host.root()); });
+    ASSERT_GE(og::sim::snapshot_message_frames(recorder.initial_snapshot()).size(), 2u);
+    InputState idle;
+    idle.clear();
+    for (std::uint32_t tick = 1; tick <= 4; ++tick)
+    {
+        recorder.record_input(tick, idle);
+        host.tick();
+        host.run([&] { recorder.record_world_keyframe(tick, host.root()); });
+    }
+
+    og::sim::ReplayPlayer player;
+    ASSERT_TRUE(player.load_bytes(recorder.serialize()));
+    player.set_checkpoints(recorder.checkpoints());
+    Side playback;
+    playback.root().resize_grid(kLargeSide, kLargeSide);
+    ASSERT_TRUE(playback.run(
+        [&] { return og::sim::apply_snapshot(playback.root(), player.initial_snapshot()); }));
+    for (std::uint32_t tick = 1; tick <= 4; ++tick)
+    {
+        playback.tick();
+        const std::optional<og::sim::ReplayVerificationFailure> failure =
+            playback.run([&] { return player.verify_world(playback.root(), tick); });
+        EXPECT_EQ("none", difference(failure)) << "tick " << tick;
+    }
+    EXPECT_EQ("none", difference(og::sim::find_first_snapshot_difference(
+                          4, host.keyframe(), playback.keyframe())));
+
+    Side small;
+    small.add(FAMILY_SOLDIER, 0, 160, 160);
+    og::sim::ReplayRecorder small_recorder(header);
+    small.run([&] { small_recorder.record_initial_world(small.root()); });
+    const std::vector<std::uint8_t> bytes = small_recorder.serialize();
+    const std::vector<std::uint8_t> classic =
+        og::sim::serialize_snapshot(small_recorder.initial_snapshot());
+    EXPECT_NE(bytes.end(), std::search(bytes.begin(), bytes.end(), classic.begin(), classic.end()))
+        << "a fitting first keyframe is stored as its one classic message";
+}
+
+// --- The real WebSocket pair --------------------------------------------------
+
+// The large level's first keyframe crosses the real WebSocket server and
+// client transports in parts (each frame within both ends' frame limits) and
+// arrives whole: the mirror is the server's world.
+// Break: kMessagePartDataBytes raised past what one header states (the
+// parts no longer frame and the keyframe never arrives).
+TEST(NetTransportWebSocketServer, a_keyframe_in_parts_crosses_the_real_websocket_pair_whole)
+{
+    const int port = ix::getFreePort();
+    og::sim::WebSocketServerTransport::Options server_options;
+    server_options.host = "127.0.0.1";
+    og::sim::WebSocketServerTransport server_transport(port, server_options);
+    server_transport.accept_connections();
+
+    og::sim::WebSocketClientTransport::Options client_options;
+    client_options.remote_peer_id = 1u;
+    client_options.automatic_reconnection = false;
+    og::sim::WebSocketClientTransport client_transport(
+        std::format("ws://127.0.0.1:{}", port), client_options);
+    client_transport.accept_connections();
+    ASSERT_TRUE(wait_until([&] {
+        (void)client_transport.poll();
+        return client_transport.connected_peers().size() == 1u;
+    }));
+
+    Side host;
+    build_large_level(host, 21u);
+    ASSERT_GE(og::sim::snapshot_message_frames(host.keyframe()).size(), 2u);
+    Side mirror;
+    mirror.root().resize_grid(kLargeSide, kLargeSide);
+    og::sim::GameServer server(host.root(), host.events(), server_transport);
+    og::sim::GameClient client(client_transport, client_options.remote_peer_id,
+                               &mirror.root());
+
+    ASSERT_TRUE(wait_until([&] {
+        host.run([&] { server.poll_incoming_messages(); });
+        return server_transport.connected_peers().size() == 1u;
+    }));
+    walker* const hero = host.add(FAMILY_SOLDIER, 0, 320, 320);
+    host.run([&] { server.bind_player(server_transport.connected_peers().front(), 0u, 0, hero); });
+
+    ASSERT_TRUE(wait_until(
+        [&] {
+            mirror.run([&] { client.poll_messages(1.0f); });
+            if (!client.baseline().has_value())
+                host.run([&] { server.step(); });
+            return client.baseline().has_value();
+        },
+        30s))
+        << "the first keyframe never arrived whole";
+    ASSERT_TRUE(wait_until([&] {
+        mirror.run([&] { client.poll_messages(1.0f); });
+        return client.last_seen_server_tick() == host.root().tick_count_;
+    }));
+    const WorldSnapshot server_keyframe = host.keyframe();
+    const WorldSnapshot mirror_keyframe = mirror.keyframe();
+    EXPECT_EQ("none", difference(og::sim::find_first_snapshot_difference(
+                          server_keyframe.tick_count, server_keyframe, mirror_keyframe)));
+    EXPECT_EQ(server_keyframe.snapshot_hash, mirror_keyframe.snapshot_hash);
+    EXPECT_EQ(kLargeWalkers + 1, mirror_keyframe.oblist.size());
+}
