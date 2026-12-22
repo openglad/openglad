@@ -378,6 +378,7 @@ std::vector<TypedReceivedMessage> MultiplexTransport::poll_typed()
         }
         sync_endpoint_peers(endpoint);
     }
+    drop_parts_of_departed_peers();
     return messages;
 }
 

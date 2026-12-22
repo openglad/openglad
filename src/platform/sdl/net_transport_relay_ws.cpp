@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -458,7 +459,10 @@ struct RelayWebSocketTransport::Impl
                         decode_incoming_relay_payload(entry.payload))
                 {
                     if (!blocked_peers.contains(decoded->peer_id))
+                    {
+                        decoded->link = link_of(decoded->peer_id);
                         received.push_back(std::move(*decoded));
+                    }
                 }
                 break;
 
@@ -640,6 +644,7 @@ private:
 
             if (!local_peer_id_.has_value() || *local_peer_id_ != *peer_id)
                 remote_peers.insert(*peer_id);
+            peer_links.erase(*peer_id);
 
             if (const auto is_host =
                     extract_json_bool_field(text, "is_host");
@@ -656,6 +661,7 @@ private:
             if (!peer_id.has_value())
                 return;
             remote_peers.erase(*peer_id);
+            peer_links.erase(*peer_id);
             if (host_peer_id_.has_value() && *host_peer_id_ == *peer_id)
                 host_peer_id_.reset();
             return;
@@ -681,6 +687,20 @@ private:
         host_peer_id_.reset();
         remote_peers.clear();
         blocked_peers.clear();
+        peer_links.clear();
+    }
+
+    // Which link of `peer_id` its frames come on now (ReceivedMessage::link).
+    // A peer keeps its id when it leaves the room and comes back (the owner
+    // does), and every peer's frames start over when this socket is made
+    // again: a peer that joins or leaves, and every peer when this socket
+    // connects or drops, gets a link number no earlier frame had.
+    std::uint32_t link_of(PeerId peer_id)
+    {
+        const auto [it, inserted] = peer_links.try_emplace(peer_id, next_link);
+        if (inserted)
+            ++next_link;
+        return it->second;
     }
 
     void enqueue_disconnect(std::uint64_t generation)
@@ -745,6 +765,8 @@ private:
     std::optional<PeerId> host_peer_id_;
     std::unordered_set<PeerId> remote_peers;
     std::unordered_set<PeerId> blocked_peers;
+    std::unordered_map<PeerId, std::uint32_t> peer_links;
+    std::uint32_t next_link = 1;
 };
 
 RelayWebSocketTransport::RelayWebSocketTransport(std::string url)

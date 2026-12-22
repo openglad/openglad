@@ -878,18 +878,28 @@ std::vector<ReceivedMessage> InProcessTransport::poll()
 
 std::vector<TypedReceivedMessage> InProcessTransport::poll_typed()
 {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<ReceivedMessage> raw_drained;
+    std::vector<TypedReceivedMessage> typed_drained;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        raw_drained = std::move(raw_messages_);
+        raw_messages_.clear();
+        typed_drained = std::move(typed_messages_);
+        typed_messages_.clear();
+    }
+
+    // The raw frames are decoded outside the lock: the part receivers belong
+    // to this poll thread, and dropping a departed peer's parts asks
+    // connected_peers(), which takes the lock.
     std::vector<TypedReceivedMessage> drained;
-    drained.reserve(typed_messages_.size() + raw_messages_.size());
-    for (const ReceivedMessage& message : raw_messages_)
+    drained.reserve(typed_drained.size() + raw_drained.size());
+    for (const ReceivedMessage& message : raw_drained)
     {
         if (std::optional<TypedReceivedMessage> typed = decode_incoming(message))
             drained.push_back(std::move(*typed));
     }
-    raw_messages_.clear();
+    drop_parts_of_departed_peers();
 
-    std::vector<TypedReceivedMessage> typed_drained = std::move(typed_messages_);
-    typed_messages_.clear();
     drained.insert(drained.end(),
                    std::make_move_iterator(typed_drained.begin()),
                    std::make_move_iterator(typed_drained.end()));

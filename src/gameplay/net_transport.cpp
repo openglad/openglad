@@ -2156,8 +2156,20 @@ void ITransport::send_frames(PeerId peer_id, const MessageFrames& frames,
 std::optional<TypedReceivedMessage> ITransport::decode_incoming(
     const ReceivedMessage& message)
 {
-    MessagePartReceiver::Taken taken =
-        part_receivers_[message.peer_id].take(message.data);
+    HeldParts held;
+    if (const auto found = held_parts_.find(message.peer_id);
+        found != held_parts_.end())
+    {
+        // Parts that came on another link of this peer belong to a message
+        // that link never finished: they are dropped, not continued.
+        if (found->second.link == message.link)
+            held = std::move(found->second);
+        held_parts_.erase(found);
+    }
+    held.link = message.link;
+    MessagePartReceiver::Taken taken = held.receiver.take(message.data);
+    if (held.receiver.holding())
+        held_parts_.emplace(message.peer_id, std::move(held));
     switch (taken.step)
     {
     case MessagePartReceiver::Step::Ordinary:
@@ -2172,6 +2184,17 @@ std::optional<TypedReceivedMessage> ITransport::decode_incoming(
     return malformed_typed_message(message.peer_id);
 }
 
+void ITransport::drop_parts_of_departed_peers()
+{
+    if (held_parts_.empty())
+        return;
+    const std::vector<PeerId> connected = connected_peers();
+    std::erase_if(held_parts_, [&connected](const auto& entry) {
+        return std::find(connected.begin(), connected.end(), entry.first) ==
+               connected.end();
+    });
+}
+
 std::vector<TypedReceivedMessage> ITransport::poll_typed()
 {
     std::vector<TypedReceivedMessage> typed_messages;
@@ -2180,6 +2203,7 @@ std::vector<TypedReceivedMessage> ITransport::poll_typed()
         if (std::optional<TypedReceivedMessage> typed = decode_incoming(message))
             typed_messages.push_back(std::move(*typed));
     }
+    drop_parts_of_departed_peers();
     return typed_messages;
 }
 

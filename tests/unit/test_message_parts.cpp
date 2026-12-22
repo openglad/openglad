@@ -69,10 +69,12 @@ public:
         connected_ = std::move(peers);
     }
 
-    void queue(og::sim::PeerId peer_id, const MessageFrames& frames)
+    // `link`: which link of the peer the frames come on (ReceivedMessage::link).
+    void queue(og::sim::PeerId peer_id, const MessageFrames& frames,
+               std::uint32_t link = 0)
     {
         for (const std::vector<std::uint8_t>& frame : frames)
-            received_.push_back({peer_id, frame});
+            received_.push_back({peer_id, frame, link});
     }
 
     const std::vector<og::sim::ReceivedMessage>& sent() const { return sent_; }
@@ -668,6 +670,92 @@ TEST(MessageParts, a_multiplex_reassembles_parts_from_a_raw_endpoint)
     ASSERT_NE(nullptr, messages[0].snapshot);
     EXPECT_EQ(names(large_snapshot()),
               names(*messages[0].snapshot));
+}
+
+// --- Lost links and departed peers ---------------------------------------------
+
+// Parts cut off by a lost link are dropped and the next link starts clean: the
+// client holds the first part of a keyframe, its link to the server drops and
+// is made again within one poll (the server keeps its peer id), and the
+// keyframe sent again on the new link reaches the client whole. The client
+// keeps its connection and holds nothing afterwards.
+// Break: ITransport::decode_incoming continuing held parts whatever link a
+// frame came on (the new first part breaks the old sequence: Malformed, and
+// the client drops the connection).
+TEST(MessageParts, parts_cut_off_by_a_lost_link_are_dropped_and_the_next_link_starts_clean)
+{
+    const MessageFrames good = good_keyframe_frames();
+    RecordingTransport transport;
+    transport.set_connected_peers({7u});
+    og::sim::GameClient client(transport, 7u);
+    transport.queue(7u, {good[0]}, 1u);
+    transport.queue(7u, good, 2u);
+    client.poll_messages();
+    EXPECT_TRUE(transport.disconnected().empty())
+        << "the first part on the new link is no broken sequence";
+    ASSERT_TRUE(client.baseline().has_value());
+    EXPECT_EQ(names(large_snapshot()), names(*client.baseline()));
+    EXPECT_EQ(0u, transport.peers_in_mid_message());
+}
+
+// A peer that leaves in the middle of a message leaves no parts behind, while
+// a peer still connected keeps its held parts from one poll to the next and
+// its message arrives whole.
+// Break: ITransport::poll_typed not dropping a departed peer's parts (peer 7's
+// first part stays held after it left).
+TEST(MessageParts, a_peer_that_leaves_in_the_middle_of_a_message_leaves_no_parts_behind)
+{
+    const MessageFrames good = good_keyframe_frames();
+    RecordingTransport transport;
+    transport.set_connected_peers({7u, 8u});
+    transport.queue(7u, {good[0]});
+    transport.queue(8u, {good[0]});
+    EXPECT_TRUE(og::sim::poll_decoded_messages(transport).empty());
+    EXPECT_EQ(2u, transport.peers_in_mid_message());
+
+    transport.set_connected_peers({8u});
+    EXPECT_TRUE(og::sim::poll_decoded_messages(transport).empty());
+    EXPECT_EQ(1u, transport.peers_in_mid_message()) << "peer 7 left: its part is dropped";
+
+    transport.queue(8u, MessageFrames(good.begin() + 1, good.end()));
+    const std::vector<og::sim::TypedReceivedMessage> messages =
+        og::sim::poll_decoded_messages(transport);
+    ASSERT_EQ(1u, messages.size());
+    EXPECT_EQ(8u, messages[0].peer_id);
+    EXPECT_EQ(og::sim::TypedReceivedMessageKind::Snapshot, messages[0].kind);
+    ASSERT_NE(nullptr, messages[0].snapshot);
+    EXPECT_EQ(names(large_snapshot()), names(*messages[0].snapshot));
+    EXPECT_EQ(0u, transport.peers_in_mid_message());
+}
+
+// The in-process and multiplexed transports, which read raw frames through
+// their own part receivers, keep nothing of a peer that sent the first part of
+// a message and left; while it was connected, its part was held.
+// Break: InProcessTransport::poll_typed not dropping a departed peer's parts.
+// Break: MultiplexTransport::poll_typed not dropping a departed peer's parts.
+TEST(MessageParts, in_process_and_multiplexed_transports_keep_no_parts_of_a_departed_peer)
+{
+    const MessageFrames good = good_keyframe_frames();
+
+    og::sim::InProcessTransport::LinkedPair pair =
+        og::sim::InProcessTransport::create_linked_pair();
+    pair.client->send(pair.peer_id, good[0].data(), good[0].size());
+    EXPECT_TRUE(pair.server->poll_typed().empty());
+    EXPECT_EQ(1u, pair.server->peers_in_mid_message());
+    pair.client->disconnect(pair.peer_id);
+    EXPECT_TRUE(pair.server->connected_peers().empty());
+    EXPECT_TRUE(pair.server->poll_typed().empty());
+    EXPECT_EQ(0u, pair.server->peers_in_mid_message());
+
+    auto endpoint = std::make_shared<RecordingTransport>();
+    endpoint->set_connected_peers({5u});
+    og::sim::MultiplexTransport multiplex({endpoint});
+    endpoint->queue(5u, {good[0]});
+    EXPECT_TRUE(multiplex.poll_typed().empty());
+    EXPECT_EQ(1u, multiplex.peers_in_mid_message());
+    endpoint->set_connected_peers({});
+    EXPECT_TRUE(multiplex.poll_typed().empty());
+    EXPECT_EQ(0u, multiplex.peers_in_mid_message());
 }
 
 // A re-assembled message that does not read (here a staged keyframe whose

@@ -968,6 +968,66 @@ TEST(NetTransportRelayWs, relay_broadcast_reaches_all_other_connected_peers)
     EXPECT_EQ(41u, decode_client_ready_tick(client_two_messages.front().data));
 }
 
+// A relay peer keeps its id when it leaves the room and comes back (the owner
+// always does), so the relay transport counts each peer's links: two frames
+// from the host between membership changes carry the same link number, and a
+// frame after the host left and came back another. That is what drops the
+// parts of a message the host's old link cut off instead of letting them
+// break its next message.
+// Break: the relay's BinaryMessage arm not stamping the frame's link.
+TEST(NetTransportRelayWs, a_peer_that_leaves_and_comes_back_starts_a_new_link)
+{
+    IxNetSystemScope net_system;
+    const int port = ix::getFreePort();
+    FakeRelayServer server(port);
+
+    og::sim::RelayWebSocketTransport host(
+        std::format("ws://127.0.0.1:{}/api/room/GLAD-TEST", port));
+    og::sim::RelayWebSocketTransport joiner(
+        std::format("ws://127.0.0.1:{}/api/room/GLAD-TEST", port));
+    host.accept_connections();
+    ASSERT_TRUE(wait_until_host_owns_room(host));
+    joiner.accept_connections();
+    ASSERT_TRUE(poll_until_peer_count(host, 1u));
+    ASSERT_TRUE(poll_until_peer_count(joiner, 1u));
+    const og::sim::PeerId host_peer_id = *host.local_peer_id();
+    const og::sim::PeerId joiner_peer_id = *joiner.local_peer_id();
+
+    std::vector<std::uint8_t> from_host = {
+        2u,
+        static_cast<std::uint8_t>(host_peer_id & 0xffu),
+        static_cast<std::uint8_t>((host_peer_id >> 8) & 0xffu),
+        static_cast<std::uint8_t>((host_peer_id >> 16) & 0xffu),
+        static_cast<std::uint8_t>((host_peer_id >> 24) & 0xffu),
+    };
+    const std::vector<std::uint8_t> heartbeat =
+        og::sim::serialize_heartbeat_message(og::sim::HeartbeatMessage{});
+    from_host.insert(from_host.end(), heartbeat.begin(), heartbeat.end());
+
+    ASSERT_TRUE(server.send_binary_message(joiner_peer_id, from_host));
+    ASSERT_TRUE(server.send_binary_message(joiner_peer_id, from_host));
+    ASSERT_TRUE(server.send_control_message(
+        joiner_peer_id,
+        std::format(R"({{"type":"peer_left","peer_id":{}}})", host_peer_id)));
+    ASSERT_TRUE(server.send_control_message(
+        joiner_peer_id,
+        std::format(R"({{"type":"peer_joined","peer_id":{},"is_host":true}})",
+                    host_peer_id)));
+    ASSERT_TRUE(server.send_binary_message(joiner_peer_id, from_host));
+
+    const std::vector<og::sim::ReceivedMessage> messages =
+        poll_until_messages(joiner, 3u);
+    ASSERT_EQ(3u, messages.size());
+    for (const og::sim::ReceivedMessage& message : messages)
+    {
+        EXPECT_EQ(host_peer_id, message.peer_id);
+        EXPECT_EQ(heartbeat, message.data);
+    }
+    EXPECT_EQ(messages[0].link, messages[1].link);
+    EXPECT_NE(messages[1].link, messages[2].link);
+    EXPECT_EQ((std::vector<og::sim::PeerId>{host_peer_id}), joiner.connected_peers());
+}
+
 TEST(NetTransportRelayWs,
      dropped_relay_delta_triggers_keyframe_request_and_client_recovery)
 {

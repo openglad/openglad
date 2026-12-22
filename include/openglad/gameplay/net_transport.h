@@ -696,6 +696,12 @@ struct StagedMatchKeyframeMessage {
 struct ReceivedMessage {
     PeerId peer_id = 0;
     std::vector<std::uint8_t> data;
+    // Which link of the peer the frame came on. A transport that keeps a
+    // peer's id across a lost and re-made link (a client's one server, a
+    // relay's peers) counts the links here, so the parts of a message cut off
+    // by the old link are dropped instead of breaking the first message of
+    // the new one. Stays 0 where a peer id is never used for a second link.
+    std::uint32_t link = 0;
 };
 
 enum class TypedReceivedMessageKind : std::uint8_t {
@@ -1016,6 +1022,13 @@ public:
         return TransportLinkState::Connected;
     }
 
+    // How many peers are in the middle of a message in parts: whose parts
+    // this transport holds until the rest arrives. Poll thread only.
+    [[nodiscard]] std::size_t peers_in_mid_message() const noexcept
+    {
+        return held_parts_.size();
+    }
+
 protected:
     // Hands each frame of a message to send(), back to back. A message that
     // cannot be sent (no frames: above kMaxMessagePayloadBytes) is logged and
@@ -1028,12 +1041,26 @@ protected:
     // decode_received_message does; a part held until the rest of its
     // message arrives gives nullopt; the last part gives the whole message;
     // a broken sequence gives Malformed for the peer (its held parts
-    // dropped). Called on the poll() thread only.
+    // dropped). Parts held from an earlier link of the peer (another
+    // ReceivedMessage::link) are dropped first: the new link starts clean.
+    // Called on the poll() thread only.
     [[nodiscard]] std::optional<TypedReceivedMessage> decode_incoming(
         const ReceivedMessage& message);
 
+    // Drops the held parts of every peer connected_peers() no longer lists,
+    // so a peer that left in the middle of a message leaves no bytes behind.
+    // Called after each pass of decode_incoming over one poll, on the poll()
+    // thread, never under a lock connected_peers() takes.
+    void drop_parts_of_departed_peers();
+
 private:
-    std::map<PeerId, MessagePartReceiver> part_receivers_;
+    // Only peers in the middle of a message are here, with the link their
+    // parts came on.
+    struct HeldParts {
+        std::uint32_t link = 0;
+        MessagePartReceiver receiver;
+    };
+    std::map<PeerId, HeldParts> held_parts_;
 };
 
 // One poll, decoded once: poll_typed() on a typed transport, otherwise every
