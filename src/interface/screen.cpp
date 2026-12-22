@@ -190,6 +190,7 @@ const char* save_data_io_error_string(SaveDataIoError err)
 // From picker.cpp
 extern Sint32 calculate_level(Uint32 temp_exp);
 bool yes_or_no_prompt(const char* title, const char* message, bool default_value);
+void popup_dialog(const char* title, const char* message);
 
 namespace
 {
@@ -354,6 +355,10 @@ bool dispatch_game_flow_screen_events(screen& self,
         {
             case og::sim::EventKind::EndGame:
                 self.sync_save_data_from_world();
+                // The server ended the level and says why (a level grown too
+                // large to send): the players read it before the results.
+                if (!ev.text.empty())
+                    popup_dialog("Mission ended", ev.text.c_str());
                 return self.endgame(static_cast<short>(ev.a),
                                     static_cast<short>(
                                         static_cast<std::int32_t>(ev.b)));

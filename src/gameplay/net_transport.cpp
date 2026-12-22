@@ -1,5 +1,6 @@
 #include <openglad/gameplay/net_transport.h>
 
+#include <openglad/core/util.h>
 #include <openglad/gameplay/input_state_net.h>
 #include <openglad/gameplay/world_snapshot.h>
 
@@ -269,6 +270,65 @@ og::sim::TypedReceivedMessage malformed_typed_message(og::sim::PeerId peer_id)
     return typed_message;
 }
 
+// A message re-assembled from its parts, read through the payload entry its
+// classic reader uses. The receiver gives only the types that may travel in
+// parts; the last of them is the staged keyframe.
+og::sim::TypedReceivedMessage decode_whole_message(
+    og::sim::PeerId peer_id,
+    const og::sim::WholeMessage& whole)
+{
+    using og::sim::TypedReceivedMessageKind;
+    og::sim::TypedReceivedMessage typed_message;
+    typed_message.peer_id = peer_id;
+    try
+    {
+        switch (whole.type)
+        {
+        case og::sim::kSnapshotMessageType:
+            typed_message.kind = TypedReceivedMessageKind::Snapshot;
+            typed_message.snapshot = std::make_shared<og::sim::WorldSnapshot>(
+                og::sim::deserialize_snapshot_message_payload(whole.payload));
+            return typed_message;
+
+        case og::sim::kDeltaSnapshotMessageType:
+            typed_message.kind = TypedReceivedMessageKind::DeltaSnapshot;
+            typed_message.snapshot = std::make_shared<og::sim::WorldSnapshot>(
+                og::sim::deserialize_delta_message_payload(whole.payload));
+            return typed_message;
+
+        case og::sim::kSimEventBatchMessageType:
+            typed_message.kind = TypedReceivedMessageKind::SimEventBatch;
+            typed_message.event_batch = std::make_shared<og::sim::SimEventBatch>(
+                og::sim::deserialize_sim_event_batch_message_payload(whole.payload));
+            return typed_message;
+
+        case og::sim::kGameFlowEventBatchMessageType:
+            typed_message.kind = TypedReceivedMessageKind::GameFlowEventBatch;
+            typed_message.event_batch = std::make_shared<og::sim::SimEventBatch>(
+                og::sim::deserialize_game_flow_event_batch_message_payload(
+                    whole.payload));
+            return typed_message;
+
+        default:
+        {
+            std::optional<og::sim::StagedMatchKeyframeMessage> decoded =
+                og::sim::deserialize_staged_match_keyframe_payload(whole.payload);
+            if (!decoded.has_value())
+                return malformed_typed_message(peer_id);
+            typed_message.kind = TypedReceivedMessageKind::StagedMatchKeyframe;
+            typed_message.staged_match_keyframe =
+                std::make_shared<og::sim::StagedMatchKeyframeMessage>(
+                    std::move(*decoded));
+            return typed_message;
+        }
+        }
+    }
+    catch (const std::exception&)
+    {
+        return malformed_typed_message(peer_id);
+    }
+}
+
 template <typename GuyLike>
 void append_serialized_guy(std::vector<std::uint8_t>& payload,
                            const GuyLike& guy)
@@ -486,6 +546,19 @@ og::sim::LobbyPlayer read_lobby_player(PayloadReader& reader)
 }
 
 template <typename Message>
+std::optional<Message> deserialize_payload(
+    std::span<const std::uint8_t> payload,
+    const std::function<void(PayloadReader&, Message&)>& decode)
+{
+    PayloadReader reader(payload);
+    Message message;
+    decode(reader, message);
+    if (!reader.finished())
+        return std::nullopt;
+    return message;
+}
+
+template <typename Message>
 std::optional<Message> deserialize_message(
     std::span<const std::uint8_t> bytes,
     std::uint8_t expected_type,
@@ -496,17 +569,182 @@ std::optional<Message> deserialize_message(
     if (!payload.has_value())
         return std::nullopt;
 
-    PayloadReader reader(*payload);
-    Message message;
-    decode(reader, message);
-    if (!reader.finished())
-        return std::nullopt;
-    return message;
+    return deserialize_payload(*payload, decode);
+}
+
+void append_u16(std::vector<std::uint8_t>& bytes, std::size_t value)
+{
+    bytes.push_back(static_cast<std::uint8_t>(value & 0xffu));
+    bytes.push_back(static_cast<std::uint8_t>((value >> 8) & 0xffu));
+}
+
+std::uint16_t read_u16_at(std::span<const std::uint8_t> bytes, std::size_t offset)
+{
+    return static_cast<std::uint16_t>(
+        static_cast<std::uint16_t>(bytes[offset]) |
+        static_cast<std::uint16_t>(static_cast<std::uint16_t>(bytes[offset + 1]) << 8));
 }
 
 } // namespace
 
 namespace og::sim {
+
+bool can_travel_in_parts(std::uint8_t message_type) noexcept
+{
+    switch (message_type)
+    {
+    case kSnapshotMessageType:
+    case kDeltaSnapshotMessageType:
+    case kSimEventBatchMessageType:
+    case kGameFlowEventBatchMessageType:
+    case kStagedMatchKeyframeMessageType:
+        return true;
+    default:
+        return false;
+    }
+}
+
+MessageFrames frame_message(std::uint8_t message_type,
+                            std::span<const std::uint8_t> payload)
+{
+    if (payload.size() <= kMaxFramePayloadBytes)
+    {
+        MessageFrames frames(1);
+        frames.front().reserve(kTransportHeaderSize + payload.size());
+        append_transport_header(frames.front(), message_type,
+                                static_cast<std::uint16_t>(payload.size()));
+        frames.front().insert(frames.front().end(), payload.begin(), payload.end());
+        return frames;
+    }
+    if (payload.size() > kMaxMessagePayloadBytes ||
+        !can_travel_in_parts(message_type))
+    {
+        return {};
+    }
+
+    const std::size_t count =
+        (payload.size() + kMessagePartDataBytes - 1) / kMessagePartDataBytes;
+    MessageFrames frames;
+    frames.reserve(count);
+    for (std::size_t index = 0; index < count; ++index)
+    {
+        const std::size_t offset = index * kMessagePartDataBytes;
+        const std::size_t length =
+            std::min(kMessagePartDataBytes, payload.size() - offset);
+        std::vector<std::uint8_t>& frame = frames.emplace_back();
+        frame.reserve(kTransportHeaderSize + kMessagePartFieldBytes + length);
+        append_transport_header(
+            frame, kMessagePartMessageType,
+            static_cast<std::uint16_t>(kMessagePartFieldBytes + length));
+        frame.push_back(message_type);
+        append_u16(frame, index);
+        append_u16(frame, count);
+        const auto data = payload.subspan(offset, length);
+        frame.insert(frame.end(), data.begin(), data.end());
+    }
+    return frames;
+}
+
+std::vector<std::uint8_t> join_frames(const MessageFrames& frames)
+{
+    std::vector<std::uint8_t> bytes;
+    for (const std::vector<std::uint8_t>& frame : frames)
+        bytes.insert(bytes.end(), frame.begin(), frame.end());
+    return bytes;
+}
+
+MessagePartReceiver::Taken MessagePartReceiver::broken()
+{
+    type_ = 0;
+    count_ = 0;
+    next_index_ = 0;
+    payload_.clear();
+    payload_.shrink_to_fit();
+    return {.step = Step::Broken, .message = {}};
+}
+
+MessagePartReceiver::Taken MessagePartReceiver::take(
+    std::span<const std::uint8_t> frame)
+{
+    TransportEnvelope envelope;
+    const bool part = decode_transport_envelope(frame, envelope) &&
+        envelope.message_type == kMessagePartMessageType;
+    if (!part)
+        return holding() ? broken() : Taken{};
+
+    if (frame.size() != kTransportHeaderSize + envelope.payload_length ||
+        envelope.payload_length < kMessagePartFieldBytes)
+    {
+        return broken();
+    }
+    const std::uint8_t carried_type = frame[kTransportHeaderSize];
+    const std::uint16_t index = read_u16_at(frame, kTransportHeaderSize + 1);
+    const std::uint16_t count = read_u16_at(frame, kTransportHeaderSize + 3);
+    const std::span<const std::uint8_t> data =
+        frame.subspan(kTransportHeaderSize + kMessagePartFieldBytes);
+    const std::uint16_t expected_index = holding() ? next_index_ : 0;
+    if (!can_travel_in_parts(carried_type) || count < 2 ||
+        count > kMaxMessageParts || index != expected_index ||
+        (holding() && (count != count_ || carried_type != type_)) ||
+        (index + 1 < count && data.size() != kMessagePartDataBytes) ||
+        payload_.size() + data.size() > kMaxMessagePayloadBytes)
+    {
+        return broken();
+    }
+
+    type_ = carried_type;
+    count_ = count;
+    payload_.insert(payload_.end(), data.begin(), data.end());
+    ++next_index_;
+    if (next_index_ < count_)
+        return {.step = Step::Held, .message = {}};
+
+    Taken whole{.step = Step::Whole,
+                .message = {.type = type_, .payload = std::move(payload_)}};
+    type_ = 0;
+    count_ = 0;
+    next_index_ = 0;
+    payload_ = {};
+    return whole;
+}
+
+std::optional<WholeMessage> read_one_message(std::span<const std::uint8_t> frames)
+{
+    MessagePartReceiver receiver;
+    std::size_t offset = 0;
+    while (offset < frames.size())
+    {
+        TransportEnvelope envelope;
+        const std::span<const std::uint8_t> rest = frames.subspan(offset);
+        if (!decode_transport_envelope(rest, envelope) ||
+            rest.size() < kTransportHeaderSize + envelope.payload_length)
+        {
+            return std::nullopt;
+        }
+        const std::size_t frame_size =
+            kTransportHeaderSize + envelope.payload_length;
+        const std::span<const std::uint8_t> frame = rest.first(frame_size);
+        offset += frame_size;
+        MessagePartReceiver::Taken taken = receiver.take(frame);
+        switch (taken.step)
+        {
+        case MessagePartReceiver::Step::Held:
+            continue;
+        case MessagePartReceiver::Step::Ordinary:
+            taken.message.type = envelope.message_type;
+            taken.message.payload.assign(frame.begin() + kTransportHeaderSize,
+                                         frame.end());
+            [[fallthrough]];
+        case MessagePartReceiver::Step::Whole:
+            if (offset != frames.size())
+                return std::nullopt;
+            return std::move(taken.message);
+        case MessagePartReceiver::Step::Broken:
+            return std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
 
 std::vector<std::uint8_t> serialize_initial_setup_message(
     const InitialSetupMessage& message)
@@ -1212,27 +1450,32 @@ std::optional<PackTransferDoneMessage> deserialize_pack_transfer_done_message(
 
 namespace {
 
-// Shared v13 staged-wrapper writer: u32 generation + length-prefixed inner
-// message bytes. Refuses (empty result, never a throw) when the inner
-// message would push the wrapper payload past the u16 transport cap, so the
-// owner's poll loop can never die on an oversize staged world — it reports
-// StageStatus::Failed instead (#218).
-std::vector<std::uint8_t> serialize_staged_wrapper(
-    std::uint8_t message_type,
+// Shared v13 staged-wrapper payload: u32 generation + length-prefixed inner
+// message bytes. Refuses (empty result, never a throw) an empty inner message
+// or one longer than `max_inner_bytes`, so the owner's poll loop can never die
+// on an oversize staged world — it reports StageStatus::Failed instead (#218).
+std::vector<std::uint8_t> staged_wrapper_payload(
     std::uint32_t stage_generation,
-    const std::vector<std::uint8_t>& inner_bytes)
+    const std::vector<std::uint8_t>& inner_bytes,
+    std::size_t max_inner_bytes)
 {
-    if (inner_bytes.empty() ||
-        inner_bytes.size() > kMaxStagedInnerMessageBytes)
-    {
+    if (inner_bytes.empty() || inner_bytes.size() > max_inner_bytes)
         return {};
-    }
 
     std::vector<std::uint8_t> payload;
     payload.reserve(8 + inner_bytes.size());
     append_u32(payload, stage_generation);
     append_bytes(payload, inner_bytes);
-    return wrap_transport_message(message_type, payload);
+    return payload;
+}
+
+void decode_staged_keyframe(PayloadReader& reader,
+                            StagedMatchKeyframeMessage& message)
+{
+    message.stage_generation = reader.read_u32();
+    message.snapshot_bytes = reader.read_bytes(kMaxStagedKeyframeInnerBytes);
+    if (message.snapshot_bytes.empty())
+        reader.fail();
 }
 
 } // namespace
@@ -1240,9 +1483,12 @@ std::vector<std::uint8_t> serialize_staged_wrapper(
 std::vector<std::uint8_t> serialize_staged_match_setup_message(
     const StagedMatchSetupMessage& message)
 {
-    return serialize_staged_wrapper(kStagedMatchSetupMessageType,
-                                    message.stage_generation,
-                                    message.setup_bytes);
+    const std::vector<std::uint8_t> payload = staged_wrapper_payload(
+        message.stage_generation, message.setup_bytes,
+        kMaxStagedInnerMessageBytes);
+    if (payload.empty())
+        return {};
+    return wrap_transport_message(kStagedMatchSetupMessageType, payload);
 }
 
 std::optional<StagedMatchSetupMessage> deserialize_staged_match_setup_message(
@@ -1259,26 +1505,38 @@ std::optional<StagedMatchSetupMessage> deserialize_staged_match_setup_message(
         });
 }
 
+MessageFrames staged_match_keyframe_message_frames(
+    const StagedMatchKeyframeMessage& message)
+{
+    const std::vector<std::uint8_t> payload = staged_wrapper_payload(
+        message.stage_generation, message.snapshot_bytes,
+        kMaxStagedKeyframeInnerBytes);
+    if (payload.empty())
+        return {};
+    return frame_message(kStagedMatchKeyframeMessageType, payload);
+}
+
 std::vector<std::uint8_t> serialize_staged_match_keyframe_message(
     const StagedMatchKeyframeMessage& message)
 {
-    return serialize_staged_wrapper(kStagedMatchKeyframeMessageType,
-                                    message.stage_generation,
-                                    message.snapshot_bytes);
+    MessageFrames frames = staged_match_keyframe_message_frames(message);
+    if (frames.size() != 1)
+        return {};
+    return std::move(frames.front());
 }
 
 std::optional<StagedMatchKeyframeMessage>
 deserialize_staged_match_keyframe_message(std::span<const std::uint8_t> bytes)
 {
     return deserialize_message<StagedMatchKeyframeMessage>(
-        bytes, kStagedMatchKeyframeMessageType,
-        [](PayloadReader& reader, StagedMatchKeyframeMessage& message) {
-            message.stage_generation = reader.read_u32();
-            message.snapshot_bytes =
-                reader.read_bytes(kMaxStagedInnerMessageBytes);
-            if (message.snapshot_bytes.empty())
-                reader.fail();
-        });
+        bytes, kStagedMatchKeyframeMessageType, decode_staged_keyframe);
+}
+
+std::optional<StagedMatchKeyframeMessage>
+deserialize_staged_match_keyframe_payload(std::span<const std::uint8_t> payload)
+{
+    return deserialize_payload<StagedMatchKeyframeMessage>(
+        payload, decode_staged_keyframe);
 }
 
 bool ITransport::supports_typed_messages() const noexcept
@@ -1298,8 +1556,7 @@ void ITransport::send_snapshot(PeerId peer_id,
     if (!snapshot)
         return;
 
-    const std::vector<std::uint8_t> bytes = serialize_snapshot(*snapshot);
-    send(peer_id, bytes.data(), bytes.size());
+    send_frames(peer_id, snapshot_message_frames(*snapshot), "snapshot");
 }
 
 void ITransport::send_delta_snapshot(PeerId peer_id,
@@ -1308,8 +1565,7 @@ void ITransport::send_delta_snapshot(PeerId peer_id,
     if (!snapshot)
         return;
 
-    const std::vector<std::uint8_t> bytes = serialize_delta(*snapshot);
-    send(peer_id, bytes.data(), bytes.size());
+    send_frames(peer_id, delta_message_frames(*snapshot), "delta");
 }
 
 void ITransport::send_input(PeerId peer_id,
@@ -1329,8 +1585,8 @@ void ITransport::send_sim_event_batch(PeerId peer_id,
     if (!batch)
         return;
 
-    const std::vector<std::uint8_t> bytes = serialize_sim_event_batch(*batch);
-    send(peer_id, bytes.data(), bytes.size());
+    send_frames(peer_id, sim_event_batch_message_frames(*batch),
+                "sim event batch");
 }
 
 void ITransport::send_game_flow_event_batch(
@@ -1340,9 +1596,8 @@ void ITransport::send_game_flow_event_batch(
     if (!batch)
         return;
 
-    const std::vector<std::uint8_t> bytes =
-        serialize_game_flow_event_batch(*batch);
-    send(peer_id, bytes.data(), bytes.size());
+    send_frames(peer_id, game_flow_event_batch_message_frames(*batch),
+                "game flow event batch");
 }
 
 void ITransport::send_lobby_message(PeerId peer_id,
@@ -1573,11 +1828,9 @@ void ITransport::send_staged_match_keyframe(
     if (!message)
         return;
 
-    const std::vector<std::uint8_t> bytes =
-        serialize_staged_match_keyframe_message(*message);
-    if (bytes.empty()) // oversize refusal — the owner gates this pre-send
-        return;
-    send(peer_id, bytes.data(), bytes.size());
+    // An oversize refusal sends nothing: the owner gates this pre-send.
+    send_frames(peer_id, staged_match_keyframe_message_frames(*message),
+                "staged keyframe");
 }
 
 TypedReceivedMessage decode_received_message(const ReceivedMessage& message)
@@ -1888,11 +2141,45 @@ TypedReceivedMessage decode_received_message(const ReceivedMessage& message)
     }
 }
 
+void ITransport::send_frames(PeerId peer_id, const MessageFrames& frames,
+                             const char* what)
+{
+    if (frames.empty())
+    {
+        LogError("transport_message_too_large kind={} peer={}\n", what, peer_id);
+        return;
+    }
+    for (const std::vector<std::uint8_t>& frame : frames)
+        send(peer_id, frame.data(), frame.size());
+}
+
+std::optional<TypedReceivedMessage> ITransport::decode_incoming(
+    const ReceivedMessage& message)
+{
+    MessagePartReceiver::Taken taken =
+        part_receivers_[message.peer_id].take(message.data);
+    switch (taken.step)
+    {
+    case MessagePartReceiver::Step::Ordinary:
+        return decode_received_message(message);
+    case MessagePartReceiver::Step::Held:
+        return std::nullopt;
+    case MessagePartReceiver::Step::Whole:
+        return decode_whole_message(message.peer_id, taken.message);
+    case MessagePartReceiver::Step::Broken:
+        break;
+    }
+    return malformed_typed_message(message.peer_id);
+}
+
 std::vector<TypedReceivedMessage> ITransport::poll_typed()
 {
     std::vector<TypedReceivedMessage> typed_messages;
     for (const auto& message : poll())
-        typed_messages.push_back(decode_received_message(message));
+    {
+        if (std::optional<TypedReceivedMessage> typed = decode_incoming(message))
+            typed_messages.push_back(std::move(*typed));
+    }
     return typed_messages;
 }
 

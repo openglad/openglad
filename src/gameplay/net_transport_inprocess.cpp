@@ -258,16 +258,24 @@ const char* runtime_trace_snapshot_kind(
     }
 }
 
+// The validators read a message back the way the wire carries it: its
+// frames (one message, or its parts) through a part receiver and the payload
+// reader. A message the wire cannot carry (no frames: above the payload
+// bound) gives nullptr, and the send delivers nothing, as on the wire.
 std::shared_ptr<og::sim::WorldSnapshot> validate_snapshot_roundtrip(
     const std::shared_ptr<og::sim::WorldSnapshot>& snapshot,
     bool is_delta)
 {
-    const std::vector<std::uint8_t> bytes =
-        is_delta ? og::sim::serialize_delta(*snapshot)
-                 : og::sim::serialize_snapshot(*snapshot);
+    const og::sim::MessageFrames frames =
+        is_delta ? og::sim::delta_message_frames(*snapshot)
+                 : og::sim::snapshot_message_frames(*snapshot);
+    if (frames.empty())
+        return nullptr;
+    const og::sim::WholeMessage whole =
+        og::sim::read_one_message(og::sim::join_frames(frames)).value();
     og::sim::WorldSnapshot decoded =
-        is_delta ? og::sim::deserialize_delta(bytes)
-                 : og::sim::deserialize_snapshot(bytes);
+        is_delta ? og::sim::deserialize_delta_message_payload(whole.payload)
+                 : og::sim::deserialize_snapshot_message_payload(whole.payload);
 
     const std::optional<og::sim::ReplayVerificationFailure> failure =
         [&]() -> std::optional<og::sim::ReplayVerificationFailure> {
@@ -328,12 +336,17 @@ std::shared_ptr<og::sim::SimEventBatch> validate_event_batch_roundtrip(
     const std::shared_ptr<og::sim::SimEventBatch>& batch,
     bool game_flow)
 {
-    const std::vector<std::uint8_t> bytes =
-        game_flow ? og::sim::serialize_game_flow_event_batch(*batch)
-                  : og::sim::serialize_sim_event_batch(*batch);
+    const og::sim::MessageFrames frames =
+        game_flow ? og::sim::game_flow_event_batch_message_frames(*batch)
+                  : og::sim::sim_event_batch_message_frames(*batch);
+    if (frames.empty())
+        return nullptr;
+    const og::sim::WholeMessage whole =
+        og::sim::read_one_message(og::sim::join_frames(frames)).value();
     og::sim::SimEventBatch decoded =
-        game_flow ? og::sim::deserialize_game_flow_event_batch(bytes)
-                  : og::sim::deserialize_sim_event_batch(bytes);
+        game_flow
+            ? og::sim::deserialize_game_flow_event_batch_message_payload(whole.payload)
+            : og::sim::deserialize_sim_event_batch_message_payload(whole.payload);
 
     const std::optional<TransportValidationFailure> failure =
         find_first_event_batch_difference(*batch, decoded);
@@ -464,6 +477,8 @@ void InProcessTransport::send_snapshot(PeerId peer_id,
     message.snapshot = validate_serialization_
         ? validate_snapshot_roundtrip(snapshot, false)
         : std::move(snapshot);
+    if (!message.snapshot)
+        return;
     peer->enqueue_typed(std::move(message));
 }
 
@@ -481,6 +496,8 @@ void InProcessTransport::send_delta_snapshot(
     message.snapshot = validate_serialization_
         ? validate_snapshot_roundtrip(snapshot, true)
         : std::move(snapshot);
+    if (!message.snapshot)
+        return;
     peer->enqueue_typed(std::move(message));
 }
 
@@ -524,6 +541,8 @@ void InProcessTransport::send_sim_event_batch(
     message.event_batch = validate_serialization_
         ? validate_event_batch_roundtrip(batch, false)
         : std::move(batch);
+    if (!message.event_batch)
+        return;
     peer->enqueue_typed(std::move(message));
 }
 
@@ -541,6 +560,8 @@ void InProcessTransport::send_game_flow_event_batch(
     message.event_batch = validate_serialization_
         ? validate_event_batch_roundtrip(batch, true)
         : std::move(batch);
+    if (!message.event_batch)
+        return;
     peer->enqueue_typed(std::move(message));
 }
 
@@ -861,7 +882,10 @@ std::vector<TypedReceivedMessage> InProcessTransport::poll_typed()
     std::vector<TypedReceivedMessage> drained;
     drained.reserve(typed_messages_.size() + raw_messages_.size());
     for (const ReceivedMessage& message : raw_messages_)
-        drained.push_back(decode_received_message(message));
+    {
+        if (std::optional<TypedReceivedMessage> typed = decode_incoming(message))
+            drained.push_back(std::move(*typed));
+    }
     raw_messages_.clear();
 
     std::vector<TypedReceivedMessage> typed_drained = std::move(typed_messages_);

@@ -2148,20 +2148,38 @@ void GameServer::abort_level_for_all()
     // return every peer to the team-build menu (retry available) — rather than
     // the requesting client simply leaving and its character becoming AI. Any
     // player (host or client) may trigger this.
+    withdraw_every_player(/*send_last_state=*/true, /*reason=*/{},
+                          /*told_anyway=*/false);
+}
+
+void GameServer::end_mission_too_large()
+{
+    LogError("game_server_state_too_large level={} bound={}\n",
+             world_.current_scenario, max_message_payload_bytes_);
+    ended_too_large_ = true;
+    withdraw_every_player(/*send_last_state=*/false, kLevelTooLargeText,
+                          /*told_anyway=*/true);
+}
+
+void GameServer::withdraw_every_player(bool send_last_state,
+                                       std::string_view reason,
+                                       bool told_anyway)
+{
     clear_pending_exit_prompt();
     clear_pause_state();
 
     const int destination = static_cast<int>(world_.current_scenario);
     // As with a prompted withdraw, the hook can restore the checkpoint before
     // EndGame is forwarded. Preserve ordering: old-level state, then outcome.
-    send_forced_keyframe_to_ready_clients();
+    if (send_last_state)
+        send_forced_keyframe_to_ready_clients();
     const bool handled =
         on_withdraw_accepted ? on_withdraw_accepted(destination) : false;
-    if (!handled)
+    if (!handled && !told_anyway)
         return;
 
-    forward_level_end_to_clients(1, destination);
-    if (return_to_lobby_mode_)
+    forward_level_end_to_clients(1, destination, reason);
+    if (!handled || return_to_lobby_mode_)
         return;
 
     prepare_clients_for_loaded_level();
@@ -2189,7 +2207,8 @@ bool GameServer::handle_level_transition(std::int16_t next_level)
     return true;
 }
 
-void GameServer::forward_level_end_to_clients(int ending, int next_level)
+void GameServer::forward_level_end_to_clients(int ending, int next_level,
+                                              std::string_view reason)
 {
     SimEventBatch batch;
 
@@ -2220,6 +2239,8 @@ void GameServer::forward_level_end_to_clients(int ending, int next_level)
         static_cast<std::uint32_t>(static_cast<std::int32_t>(ending));
     endgame_event.b =
         static_cast<std::uint32_t>(static_cast<std::int32_t>(next_level));
+    // Why the level ended, when the server ended it (the displays say it).
+    endgame_event.text = std::string(reason);
     batch.events.push_back(std::move(endgame_event));
     og::sim::normalize_endgame_event_order(batch);
 
@@ -2255,6 +2276,7 @@ void GameServer::prepare_clients_for_loaded_level()
     // stay frozen — "in a level but no one can move".
     clear_pause_state();
     clear_pending_exit_prompt();
+    ended_too_large_ = false;
 
     events_.clear();
     world_.clear_removed_entity_ids();
@@ -2867,6 +2889,10 @@ void GameServer::open_exit_prompt(const PendingExitPromptState& prompt)
 void GameServer::broadcast_current_state(SnapshotCaptureMode capture_mode,
                                          EventDeliveryMode event_mode)
 {
+    // The mission ended for its size: nothing more is sent until a level
+    // loads.
+    if (ended_too_large_)
+        return;
     og::runtime::emit_runtime_trace(
         og::runtime::make_runtime_trace_record(
             "game_server", "broadcast_current_state_begin"));
@@ -2982,6 +3008,16 @@ void GameServer::broadcast_current_state(SnapshotCaptureMode capture_mode,
     };
     snapshot.snapshot_hash = ensure_keyframe().snapshot_hash;
 
+    // A state above the payload bound cannot be sent, even in parts: the
+    // mission ends for every player, as when they quit it. A tick that ends
+    // the level on its own ends as it ended.
+    if (!delivering_endgame &&
+        snapshot_payload_size(ensure_keyframe()) > max_message_payload_bytes_)
+    {
+        end_mission_too_large();
+        return;
+    }
+
     std::vector<PeerId> ordered_peers;
     ordered_peers.reserve(clients_.size());
     for (const auto& [peer_id, client] : clients_)
@@ -3076,9 +3112,12 @@ void GameServer::broadcast_current_state(SnapshotCaptureMode capture_mode,
                     trace.tick = full.tick_count;
                     trace.snapshot_kind = "keyframe";
                     og::runtime::emit_runtime_trace(std::move(trace));
-                    const std::vector<std::uint8_t> bytes =
-                        serialize_snapshot(full);
-                    transport_.broadcast(bytes.data(), bytes.size());
+                    // Parts of one keyframe go back to back to every peer.
+                    for (const std::vector<std::uint8_t>& frame :
+                         snapshot_message_frames(full))
+                    {
+                        transport_.broadcast(frame.data(), frame.size());
+                    }
                     broadcast_keyframe_sent = true;
                 }
                 seed_client_snapshot_baseline(client.snapshot_state, full);

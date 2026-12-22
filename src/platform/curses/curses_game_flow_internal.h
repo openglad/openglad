@@ -95,6 +95,10 @@ inline void apply_game_flow_batch(const og::sim::SimEventBatch& batch,
             end.ended = true;
             end.ending = static_cast<short>(static_cast<std::int32_t>(ev.a));
             end.next_level = static_cast<short>(static_cast<std::int32_t>(ev.b));
+            // The server ended the level and says why (a level grown too
+            // large to send).
+            if (!ev.text.empty())
+                messages.push_back(ev.text);
             break;
         case og::sim::EventKind::SetEnd:
             end.ended = true;

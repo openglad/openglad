@@ -12,6 +12,7 @@
 #include <fstream>
 #include <format>
 #include <iterator>
+#include <stdexcept>
 #include <type_traits>
 
 namespace og::sim {
@@ -811,8 +812,16 @@ std::vector<std::uint8_t> serialize_replay(const ReplayHeader& header,
                                            const WorldSnapshot& initial_snapshot,
                                            std::span<const InputStateMessage> frames)
 {
+    // The first keyframe as the wire sends it: its one message, or its parts
+    // back to back when it does not fit one (a replay whose keyframe fits is
+    // byte for byte what it was). The section's u32 length holds either.
     const std::vector<std::uint8_t> initial_snapshot_bytes =
-        serialize_snapshot(initial_snapshot);
+        join_frames(snapshot_message_frames(initial_snapshot));
+    if (initial_snapshot_bytes.empty())
+    {
+        throw std::runtime_error(
+            "replay: first keyframe is above the message payload bound");
+    }
     const std::span<const std::uint8_t> campaign_bytes(
         reinterpret_cast<const std::uint8_t*>(header.campaign_id.data()),
         header.campaign_id.size());
@@ -987,7 +996,7 @@ std::optional<ReplayData> deserialize_replay(std::span<const std::uint8_t> bytes
     try
     {
         replay.initial_snapshot =
-            deserialize_snapshot(initial_snapshot_bytes);
+            deserialize_snapshot_frames(initial_snapshot_bytes);
     }
     catch (const std::runtime_error&)
     {

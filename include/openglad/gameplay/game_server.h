@@ -4,6 +4,7 @@
 #include <openglad/gameplay/sim_input_handler.h>
 #include <openglad/gameplay/world_snapshot.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +12,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -248,6 +250,15 @@ public:
     {
         return return_to_lobby_mode_;
     }
+    // The largest payload a state may have before compression
+    // (kMaxMessagePayloadBytes unless lowered; a test lowers it to reach it).
+    // A keyframe above it cannot be sent, even in parts: the mission ends for
+    // every player with kLevelTooLargeText, the way "Quit this mission" ends
+    // it (no win, nothing saved as cleared).
+    void set_max_message_payload_bytes(std::size_t bytes) noexcept
+    {
+        max_message_payload_bytes_ = std::min(bytes, kMaxMessagePayloadBytes);
+    }
 
     [[nodiscard]] bool pending_exit_prompt() const noexcept
     {
@@ -324,12 +335,21 @@ private:
     void open_exit_prompt(const PendingExitPromptState& prompt);
     // Withdraw ALL players to the current level (any peer's "quit this mission").
     void abort_level_for_all();
+    // The same withdraw when the state has grown past the payload bound: the
+    // last state cannot be sent, and the level end carries kLevelTooLargeText.
+    // Nothing more is broadcast until a level loads.
+    void end_mission_too_large();
+    // The withdraw both share. The level end goes out whenever the withdraw
+    // hook took it or `told_anyway` (a mission too large ends regardless).
+    void withdraw_every_player(bool send_last_state, std::string_view reason,
+                               bool told_anyway);
     [[nodiscard]] bool handle_level_transition(std::int16_t next_level);
     // Forward a terminal EndGame (plus palette/redraw) to every display so each
     // peer shows the results screen and returns to the menu. Used by the
     // exit-portal / withdraw paths in return-to-lobby mode (the win path's
     // EndGame is already synthesized by broadcast_current_state).
-    void forward_level_end_to_clients(int ending, int next_level);
+    void forward_level_end_to_clients(int ending, int next_level,
+                                      std::string_view reason = {});
     // Exit acceptance can finalize and load the next world synchronously,
     // outside the normal tick broadcast. Flush one full old-level snapshot
     // first so every EndGame consumer folds the authoritative score/tick.
@@ -415,6 +435,9 @@ private:
     std::vector<PeerId> local_peer_ids_;
     std::function<std::uint64_t()> wall_clock_ms_source_;
     bool return_to_lobby_mode_ = false;
+    std::size_t max_message_payload_bytes_ = kMaxMessagePayloadBytes;
+    // Set when the mission ended for its size; cleared when a level loads.
+    bool ended_too_large_ = false;
 };
 
 } // namespace og::sim

@@ -40,7 +40,7 @@ constexpr std::size_t kMessageHeaderSize = og::sim::kTransportHeaderSize;
 constexpr std::size_t kDeltaWirePayloadHeaderSize =
     og::sim::kDeltaPayloadHeaderSize;
 constexpr std::size_t kZlibChunkSize = 4096;
-constexpr std::size_t kMaxDecompressedPayloadBytes = 4U * 1024U * 1024U;
+constexpr std::size_t kMaxDecompressedPayloadBytes = og::sim::kMaxMessagePayloadBytes;
 constexpr std::uint32_t kMaxSnapshotStringBytes = 1024;
 constexpr std::uint32_t kMaxGridCellCount = 255U * 255U;
 constexpr std::uint32_t kMaxGridDirtyTileCount = kMaxGridCellCount;
@@ -3106,9 +3106,8 @@ og::sim::Event deserialize_event_payload(ByteReader& reader,
     return event;
 }
 
-std::vector<std::uint8_t> serialize_event_batch_message(
+std::vector<std::uint8_t> serialize_event_batch_payload(
     const og::sim::SimEventBatch& batch,
-    std::uint8_t message_type,
     const char* batch_name)
 {
     std::vector<std::uint8_t> payload;
@@ -3122,53 +3121,14 @@ std::vector<std::uint8_t> serialize_event_batch_message(
     append_u32(payload, static_cast<std::uint32_t>(batch.events.size()));
     for (const auto& event : batch.events)
         serialize_event_payload(payload, event);
-
-    if (payload.size() > std::numeric_limits<std::uint16_t>::max())
-    {
-        throw std::runtime_error(std::string(batch_name) +
-                                 ": payload exceeds 16-bit wire length");
-    }
-
-    std::vector<std::uint8_t> bytes;
-    bytes.reserve(kMessageHeaderSize + payload.size());
-    append_transport_header(bytes, message_type,
-                            static_cast<std::uint16_t>(payload.size()));
-    append_bytes(bytes, payload.data(), payload.size());
-    return bytes;
+    return payload;
 }
 
-og::sim::SimEventBatch deserialize_event_batch_message(
-    std::span<const std::uint8_t> data,
-    std::uint8_t message_type,
+og::sim::SimEventBatch deserialize_event_batch_payload(
+    std::span<const std::uint8_t> payload,
     const char* batch_name)
 {
-    if (data.data() == nullptr || data.size() < kMessageHeaderSize)
-    {
-        throw std::runtime_error(std::string(batch_name) +
-                                 ": truncated header");
-    }
-
-    og::sim::TransportEnvelope envelope;
-    if (!decode_transport_envelope(data, envelope))
-    {
-        throw std::runtime_error(std::string(batch_name) +
-                                 ": unsupported protocol version " +
-                                 std::to_string(data[0]));
-    }
-    if (envelope.message_type != message_type)
-    {
-        throw std::runtime_error(std::string(batch_name) +
-                                 ": unexpected message type " +
-                                 std::to_string(envelope.message_type));
-    }
-    if (data.size() != kMessageHeaderSize + envelope.payload_length)
-    {
-        throw std::runtime_error(std::string(batch_name) +
-                                 ": payload length mismatch");
-    }
-
-    ByteReader reader(data.data() + kMessageHeaderSize, envelope.payload_length,
-                      batch_name);
+    ByteReader reader(payload.data(), payload.size(), batch_name);
     og::sim::SimEventBatch batch;
     batch.sequence = reader.read_u32("event_batch.sequence");
     const std::uint32_t event_count = read_bounded_count(
@@ -3181,109 +3141,110 @@ og::sim::SimEventBatch deserialize_event_batch_message(
     return batch;
 }
 
+// The payload of one classic message of `message_type`: the bytes after a
+// header that names that type and states exactly their length.
+std::span<const std::uint8_t> classic_message_payload(
+    std::span<const std::uint8_t> data,
+    std::uint8_t message_type,
+    const std::string& name)
+{
+    if (data.data() == nullptr || data.size() < kMessageHeaderSize)
+        throw std::runtime_error(name + ": truncated header");
+
+    og::sim::TransportEnvelope envelope;
+    if (!decode_transport_envelope(data, envelope))
+    {
+        throw std::runtime_error(name + ": unsupported protocol version " +
+                                 std::to_string(data[0]));
+    }
+    if (envelope.message_type != message_type)
+    {
+        throw std::runtime_error(name + ": unexpected message type " +
+                                 std::to_string(envelope.message_type));
+    }
+    if (data.size() != kMessageHeaderSize + envelope.payload_length)
+        throw std::runtime_error(name + ": payload length mismatch");
+    return data.subspan(kMessageHeaderSize, envelope.payload_length);
+}
+
+// The one classic message of `frames`, which a single-message form returns:
+// a payload that needs parts (or cannot be sent at all) throws.
+std::vector<std::uint8_t> one_message(og::sim::MessageFrames frames,
+                                      const std::string& name)
+{
+    if (frames.size() != 1)
+        throw std::runtime_error(name + ": payload exceeds 16-bit wire length");
+    return std::move(frames.front());
+}
+
 } // namespace
+
+std::size_t snapshot_payload_size(const WorldSnapshot& snapshot)
+{
+    return serialize_snapshot_payload(snapshot).size();
+}
+
+MessageFrames snapshot_message_frames(const WorldSnapshot& snapshot)
+{
+    const std::vector<std::uint8_t> payload = serialize_snapshot_payload(snapshot);
+    if (payload.size() > kMaxMessagePayloadBytes)
+        return {};
+    return frame_message(kSnapshotMessageType, compress_zlib_payload(payload));
+}
 
 std::vector<std::uint8_t> serialize_snapshot(const WorldSnapshot& snapshot)
 {
-    const std::vector<std::uint8_t> payload = serialize_snapshot_payload(snapshot);
-    const std::vector<std::uint8_t> compressed = compress_zlib_payload(payload);
+    return one_message(snapshot_message_frames(snapshot), "snapshot message");
+}
 
-    if (compressed.size() > std::numeric_limits<std::uint16_t>::max())
-    {
-        throw std::runtime_error("snapshot message: payload exceeds 16-bit wire length");
-    }
-
-    std::vector<std::uint8_t> bytes;
-    bytes.reserve(kMessageHeaderSize + compressed.size());
-    append_transport_header(bytes, kSnapshotMessageType,
-                            static_cast<std::uint16_t>(compressed.size()));
-    append_bytes(bytes, compressed.data(), compressed.size());
-    return bytes;
+WorldSnapshot deserialize_snapshot_message_payload(std::span<const std::uint8_t> payload)
+{
+    return deserialize_snapshot_payload(
+        decompress_zlib_payload(payload.data(), payload.size()));
 }
 
 WorldSnapshot deserialize_snapshot(std::span<const std::uint8_t> data)
 {
-    if (data.data() == nullptr || data.size() < kMessageHeaderSize)
-    {
-        throw std::runtime_error("snapshot message: truncated header");
-    }
-    og::sim::TransportEnvelope envelope;
-    if (!decode_transport_envelope(data, envelope))
-    {
-        throw std::runtime_error(
-            "snapshot message: unsupported protocol version " +
-            std::to_string(data[0]));
-    }
-    if (envelope.message_type != kSnapshotMessageType)
-    {
-        throw std::runtime_error(
-            "snapshot message: unexpected message type " +
-            std::to_string(envelope.message_type));
-    }
-    if (data.size() != kMessageHeaderSize + envelope.payload_length)
-    {
-        throw std::runtime_error("snapshot message: payload length mismatch");
-    }
-
-    const std::vector<std::uint8_t> payload =
-        decompress_zlib_payload(data.data() + kMessageHeaderSize, envelope.payload_length);
-    return deserialize_snapshot_payload(payload);
+    return deserialize_snapshot_message_payload(
+        classic_message_payload(data, kSnapshotMessageType, "snapshot message"));
 }
 
-std::vector<std::uint8_t> serialize_delta(const WorldSnapshot& delta)
+WorldSnapshot deserialize_snapshot_frames(std::span<const std::uint8_t> frames)
+{
+    const std::optional<WholeMessage> whole = read_one_message(frames);
+    if (!whole.has_value() || whole->type != kSnapshotMessageType)
+        throw std::runtime_error("snapshot frames: not one whole keyframe");
+    return deserialize_snapshot_message_payload(whole->payload);
+}
+
+MessageFrames delta_message_frames(const WorldSnapshot& delta)
 {
     const std::vector<std::uint8_t> payload = serialize_delta_payload(delta);
+    if (payload.size() > kMaxMessagePayloadBytes)
+        return {};
     const std::vector<std::uint8_t> compressed = compress_zlib_payload(payload);
     const bool use_uncompressed = compressed.size() >= payload.size();
     const std::vector<std::uint8_t>& wire_payload =
         use_uncompressed ? payload : compressed;
-    const std::size_t framed_payload_size =
-        kDeltaWirePayloadHeaderSize + wire_payload.size();
 
-    if (framed_payload_size > std::numeric_limits<std::uint16_t>::max())
-    {
-        throw std::runtime_error("delta message: payload exceeds 16-bit wire length");
-    }
-
-    std::vector<std::uint8_t> bytes;
-    bytes.reserve(kMessageHeaderSize + framed_payload_size);
-    append_transport_header(bytes, kDeltaSnapshotMessageType,
-                            static_cast<std::uint16_t>(framed_payload_size));
-    bytes.push_back(use_uncompressed ? kDeltaPayloadUncompressedFlag : 0U);
-    append_bytes(bytes, wire_payload.data(), wire_payload.size());
-    return bytes;
+    std::vector<std::uint8_t> carried;
+    carried.reserve(kDeltaWirePayloadHeaderSize + wire_payload.size());
+    carried.push_back(use_uncompressed ? kDeltaPayloadUncompressedFlag : 0U);
+    append_bytes(carried, wire_payload.data(), wire_payload.size());
+    return frame_message(kDeltaSnapshotMessageType, carried);
 }
 
-WorldSnapshot deserialize_delta(std::span<const std::uint8_t> data)
+std::vector<std::uint8_t> serialize_delta(const WorldSnapshot& delta)
 {
-    if (data.data() == nullptr || data.size() < kMessageHeaderSize)
-    {
-        throw std::runtime_error("delta message: truncated header");
-    }
-    og::sim::TransportEnvelope envelope;
-    if (!decode_transport_envelope(data, envelope))
-    {
-        throw std::runtime_error(
-            "delta message: unsupported protocol version " +
-            std::to_string(data[0]));
-    }
+    return one_message(delta_message_frames(delta), "delta message");
+}
 
-    if (envelope.message_type != kDeltaSnapshotMessageType)
-    {
-        throw std::runtime_error(
-            "delta message: unexpected message type " +
-            std::to_string(envelope.message_type));
-    }
-    if (data.size() != kMessageHeaderSize + envelope.payload_length)
-    {
-        throw std::runtime_error("delta message: payload length mismatch");
-    }
-    if (envelope.payload_length < kDeltaWirePayloadHeaderSize)
-    {
+WorldSnapshot deserialize_delta_message_payload(std::span<const std::uint8_t> payload)
+{
+    if (payload.size() < kDeltaWirePayloadHeaderSize)
         throw std::runtime_error("delta message: truncated payload flags");
-    }
 
-    const std::uint8_t payload_flags = data[kMessageHeaderSize];
+    const std::uint8_t payload_flags = payload[0];
     if ((payload_flags & ~kDeltaPayloadSupportedFlags) != 0)
     {
         throw std::runtime_error(
@@ -3292,48 +3253,75 @@ WorldSnapshot deserialize_delta(std::span<const std::uint8_t> data)
     }
     const bool payload_is_uncompressed =
         (payload_flags & kDeltaPayloadUncompressedFlag) != 0;
-    const std::size_t wire_payload_length =
-        static_cast<std::size_t>(envelope.payload_length) -
-        kDeltaWirePayloadHeaderSize;
-    const std::uint8_t* const wire_payload =
-        data.data() + kMessageHeaderSize + kDeltaWirePayloadHeaderSize;
+    const std::span<const std::uint8_t> wire_payload =
+        payload.subspan(kDeltaWirePayloadHeaderSize);
 
-    std::vector<std::uint8_t> payload;
+    std::vector<std::uint8_t> raw;
     if (payload_is_uncompressed)
     {
-        payload.assign(wire_payload, wire_payload + wire_payload_length);
+        raw.assign(wire_payload.begin(), wire_payload.end());
     }
     else
     {
-        payload = decompress_zlib_payload(wire_payload, wire_payload_length);
+        raw = decompress_zlib_payload(wire_payload.data(), wire_payload.size());
     }
 
-    return deserialize_delta_payload(payload);
+    return deserialize_delta_payload(raw);
+}
+
+WorldSnapshot deserialize_delta(std::span<const std::uint8_t> data)
+{
+    return deserialize_delta_message_payload(
+        classic_message_payload(data, kDeltaSnapshotMessageType, "delta message"));
+}
+
+MessageFrames sim_event_batch_message_frames(const SimEventBatch& batch)
+{
+    return frame_message(kSimEventBatchMessageType,
+                         serialize_event_batch_payload(batch, "sim event batch"));
 }
 
 std::vector<std::uint8_t> serialize_sim_event_batch(const SimEventBatch& batch)
 {
-    return serialize_event_batch_message(batch, kSimEventBatchMessageType,
-                                         "sim event batch");
+    return one_message(sim_event_batch_message_frames(batch), "sim event batch");
+}
+
+SimEventBatch deserialize_sim_event_batch_message_payload(
+    std::span<const std::uint8_t> payload)
+{
+    return deserialize_event_batch_payload(payload, "sim event batch");
 }
 
 SimEventBatch deserialize_sim_event_batch(std::span<const std::uint8_t> data)
 {
-    return deserialize_event_batch_message(data, kSimEventBatchMessageType,
-                                           "sim event batch");
+    return deserialize_sim_event_batch_message_payload(classic_message_payload(
+        data, kSimEventBatchMessageType, "sim event batch"));
+}
+
+MessageFrames game_flow_event_batch_message_frames(const SimEventBatch& batch)
+{
+    return frame_message(
+        kGameFlowEventBatchMessageType,
+        serialize_event_batch_payload(batch, "game flow event batch"));
 }
 
 std::vector<std::uint8_t> serialize_game_flow_event_batch(
     const SimEventBatch& batch)
 {
-    return serialize_event_batch_message(batch, kGameFlowEventBatchMessageType,
-                                         "game flow event batch");
+    return one_message(game_flow_event_batch_message_frames(batch),
+                       "game flow event batch");
+}
+
+SimEventBatch deserialize_game_flow_event_batch_message_payload(
+    std::span<const std::uint8_t> payload)
+{
+    return deserialize_event_batch_payload(payload, "game flow event batch");
 }
 
 SimEventBatch deserialize_game_flow_event_batch(std::span<const std::uint8_t> data)
 {
-    return deserialize_event_batch_message(
-        data, kGameFlowEventBatchMessageType, "game flow event batch");
+    return deserialize_game_flow_event_batch_message_payload(classic_message_payload(
+        data, kGameFlowEventBatchMessageType, "game flow event batch"));
 }
 
 bool is_game_flow_event(EventKind kind) noexcept

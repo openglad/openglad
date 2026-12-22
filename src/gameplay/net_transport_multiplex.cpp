@@ -372,10 +372,9 @@ std::vector<TypedReceivedMessage> MultiplexTransport::poll_typed()
             if (message.peer_id == 0)
                 continue;
 
-            TypedReceivedMessage typed_message = decode_received_message(message);
-            typed_message.peer_id =
-                ensure_public_peer(endpoint, typed_message.peer_id);
-            messages.push_back(std::move(typed_message));
+            message.peer_id = ensure_public_peer(endpoint, message.peer_id);
+            if (std::optional<TypedReceivedMessage> typed = decode_incoming(message))
+                messages.push_back(std::move(*typed));
         }
         sync_endpoint_peers(endpoint);
     }
