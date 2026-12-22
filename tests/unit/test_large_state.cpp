@@ -796,6 +796,42 @@ Healing lose_the_forced_keyframe(Loss loss)
     return heal(link, host, mirror);
 }
 
+// What losing the keyframe client 0 asked for cost it.
+struct RequestedKeyframeLost
+{
+    Healing healing;
+    // The steps from the lost keyframe to the server's next periodic one.
+    int steps_to_the_next_periodic_keyframe = 0;
+};
+
+// The large level, started a few ticks before a periodic keyframe, played
+// over a raw wire; client 0 asks for a keyframe, and the keyframe that
+// answers goes in parts and is lost on its way.
+RequestedKeyframeLost lose_a_requested_keyframe(Loss loss)
+{
+    Side host;
+    build_large_level(host, 29u);
+    host.root().tick_count_ = og::sim::KEYFRAME_INTERVAL_TICKS - 10;
+    Side mirror;
+    mirror.root().resize_grid(kLargeSide, kLargeSide);
+    Link link(host, {&mirror}, Wire::Raw);
+    link.sync();
+    EXPECT_TRUE(mirror_matches(host, mirror));
+
+    link.client(0).send_keyframe_request();
+    link.client_wire(0).lose_next(og::sim::kSnapshotMessageType, loss);
+    link.step();
+    EXPECT_EQ("keyframe", link.broadcast()) << "the server answered the request";
+    EXPECT_GE(link.client_wire(0).lost_frames(), 1u) << "a keyframe in parts was lost";
+    EXPECT_FALSE(mirror_matches(host, mirror)) << "the client is behind";
+    RequestedKeyframeLost lost;
+    lost.steps_to_the_next_periodic_keyframe =
+        og::sim::KEYFRAME_INTERVAL_TICKS -
+        static_cast<int>(host.root().tick_count_ % og::sim::KEYFRAME_INTERVAL_TICKS);
+    lost.healing = heal(link, host, mirror);
+    return lost;
+}
+
 // What a client whose first keyframe of the level is lost meets.
 struct FirstKeyframeLost
 {
@@ -880,6 +916,31 @@ TEST(LargeState, a_forced_keyframe_that_loses_its_tail_heals_as_a_lost_delta_doe
     EXPECT_EQ(whole.steps, tail.steps);
     EXPECT_EQ(1u, tail.keyframe_requests);
     EXPECT_EQ(0u, tail.hash_mismatches);
+}
+
+// A keyframe the client asked for, lost whole or by its tail, is waited for
+// as a requested keyframe never delivered: the client keeps waiting for it
+// and lets the deltas pass, asks for nothing more, and its mirror is the
+// server's world again at the server's next periodic keyframe (every
+// KEYFRAME_INTERVAL_TICKS ticks), more than a lost delta costs but the same
+// whether the keyframe was lost whole or by its tail. The client stays
+// connected.
+// Break: MessagePartReceiver::take answering Malformed to any new message
+// while it holds parts, as before (the client drops the server).
+TEST(LargeState, a_requested_keyframe_that_loses_its_tail_is_waited_for_as_one_never_delivered)
+{
+    const RequestedKeyframeLost whole = lose_a_requested_keyframe(Loss::Whole);
+    const RequestedKeyframeLost tail = lose_a_requested_keyframe(Loss::Tail);
+    EXPECT_TRUE(whole.healing.connected);
+    EXPECT_GT(whole.steps_to_the_next_periodic_keyframe, kStepsToHealALostMessage);
+    EXPECT_EQ(whole.steps_to_the_next_periodic_keyframe, whole.healing.steps);
+    EXPECT_EQ(1u, whole.healing.keyframe_requests) << "nothing asks again";
+    EXPECT_TRUE(tail.healing.connected) << "a lost sequence is no offence";
+    EXPECT_EQ(whole.steps_to_the_next_periodic_keyframe,
+              tail.steps_to_the_next_periodic_keyframe);
+    EXPECT_EQ(whole.healing.steps, tail.healing.steps);
+    EXPECT_EQ(1u, tail.healing.keyframe_requests);
+    EXPECT_EQ(0u, tail.healing.hash_mismatches);
 }
 
 // A client whose first keyframe of the level loses its tail is where a client
