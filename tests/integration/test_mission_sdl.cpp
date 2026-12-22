@@ -62,6 +62,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1001,6 +1002,99 @@ TEST_F(SdlMission, a_fall_nudged_under_a_stair_glides_as_a_fall)
         << "the pane glides down with the fall\n" << glide_traces();
     EXPECT_EQ(2, pane->floor_glide_cause()) << "a fall";
     EXPECT_GT(effects_fall_cue_frames_left(hero->entity_id()), 0u) << "the fall cue plays";
+
+    end_game();
+}
+
+// A pad, a script's move and a move nothing tells of (a hero's respawn at
+// home is one) between two levels of one stack cut: the pane shows the level
+// the hero came to at once, with no glide and no fall cue, whatever lies
+// beside the cell it left (the entry level's hole, its up stair). A move
+// nothing tells of holds the pane's level for the frame that shows it, until
+// the mission's next tick shows no word came.
+// Break: a pad or a script's move read as a stair step or a fall (the pane
+// glides), or a move nothing tells of read as one.
+TEST_F(SdlMission, a_pad_a_scripts_move_and_an_untold_move_between_stack_neighbours_cut)
+{
+    write_company(scr());
+    DrawSettings draw_settings;
+    DustOn dust;
+    glad_init();
+    ASSERT_TRUE(og::runtime::current_game_session != nullptr);
+    og::runtime::GameSession& session = *og::runtime::current_game_session;
+    screen* const server = og::runtime::local_transport_shadow_testing_server_screen(session);
+    ASSERT_NE(nullptr, server);
+    GameWorld& authority = server->world();
+    ASSERT_EQ(4, og::mission::level_count(authority));
+    viewscreen* const pane = scr().viewob[0].get();
+
+    GameLoopFrameState st;
+    for (int i = 0; i < 4; ++i)
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
+    walker* const hero = seat_hero(authority, 0);
+    ASSERT_NE(nullptr, hero);
+
+    struct Case
+    {
+        const char* name;
+        int cell_x; // the entry level's cell it leaves from
+        int cell_y;
+        int to;     // the level it goes to
+        int place;  // that level's place in the stack
+        std::optional<og::mission::TransferKind> told;
+    };
+    const Case cases[] = {
+        {"a pad down beside the hole", kHoleX - 1, kHoleY, kBelow, 0,
+         og::mission::TransferKind::Pad},
+        {"a script's move up beside the up stair", kStairUpX - 1, kStairUpY, kAbove, 2,
+         og::mission::TransferKind::Script},
+        {"a move nothing tells of, down beside the hole", kHoleX - 1, kHoleY, kBelow, 0,
+         std::nullopt},
+    };
+    for (const Case& c : cases)
+    {
+        SCOPED_TRACE(c.name);
+        if (og::mission::level_of(*hero) != &authority)
+        {
+            ScopedServerWorldContext in_server(*server);
+            ASSERT_TRUE(og::mission::move_now(*hero, authority, hero->xpos(), hero->ypos()));
+        }
+        put_on_cell(*server, authority, *hero, c.cell_x, c.cell_y);
+        for (int i = 0; i < 20; ++i)
+            ASSERT_NO_FATAL_FAILURE(play_frame(st)) << "the pane settles in the entry level";
+        ASSERT_EQ(1, pane->current_floor_) << "the entry level, between the two others";
+        ASSERT_EQ(0, pane->floor_glide_frames_left());
+
+        GameWorld& target = *og::mission::level_by_id(authority, c.to);
+        trace_clear();
+        {
+            ScopedServerWorldContext in_server(*server);
+            if (c.told.has_value())
+                ASSERT_TRUE(og::mission::request_transfer(*hero, target, hero->xpos(),
+                                                          hero->ypos(), *c.told));
+            else
+                ASSERT_TRUE(og::mission::move_now(*hero, target, hero->xpos(), hero->ypos()));
+        }
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
+        ASSERT_EQ(&target, og::mission::level_of(*hero));
+        if (!c.told.has_value())
+        {
+            EXPECT_EQ(1, pane->current_floor_) << "the pane holds its level for word";
+            EXPECT_TRUE(trace_contains("effects", "floor_glide wait from=1 to=0"))
+                << glide_traces();
+            ASSERT_NO_FATAL_FAILURE(play_frame(st));
+        }
+        else
+        {
+            EXPECT_FALSE(trace_contains("effects", "floor_glide wait"))
+                << "the local game takes a tick's snapshot and its events in one frame";
+        }
+        EXPECT_EQ(c.place, pane->current_floor_) << glide_traces();
+        EXPECT_EQ(0, pane->floor_glide_frames_left());
+        EXPECT_TRUE(trace_contains("effects", "floor_glide snap kind=2")) << glide_traces();
+        EXPECT_FALSE(trace_contains("effects", "floor_glide start")) << glide_traces();
+        EXPECT_EQ(0u, effects_fall_cue_frames_left(hero->entity_id()));
+    }
 
     end_game();
 }

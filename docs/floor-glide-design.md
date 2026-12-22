@@ -184,6 +184,20 @@ Radar rebuild, entity floor selection, occlusion, `draw_upper_floor_shadows` (vi
 
 Re-trigger: newest event wins; `from_eff` = live fractional z; span clamp ±3.
 
+**Update (2026-12-22, PR #626):** the Detect column no longer holds. The
+display does not read the kind of a move from the tiles (the departure-cell
+stair probe, the air beside the cell left, the `kFallCueMaxNudgePx` nudge
+test are gone): a stair step nudged by its landing search beside a hole read
+as a fall, and a fall nudged under a stair as a stair step. The
+mission tells it instead: every queued move it applies pushes a `LevelMove`
+sim event with the move's kind (docs/multi-level-design.md 6.2, 10), the
+screen notes it (`effects_note_level_move`), and the tracker classifies by
+the note: one stair step to the next level is Stairs; falls only, down, a
+Fall of their height; a pad, a script's move, two stair steps or a move with
+no note, Teleport. A change seen before its note holds the camera's plane
+while the mission's clock stands still (`effects_level_move_waiting`, the
+`floor_glide wait` trace), and snaps when the clock moves on with none.
+
 ---
 
 ## 4. State layout
@@ -240,6 +254,8 @@ enum class FloorChangeKind : Sint8 { Stairs, Fall, Teleport };
 struct FloorChange { std::uint32_t tick; short from; short to; FloorChangeKind kind; };
 static std::unordered_map<std::uint32_t, FloorChange> floor_change_store;
 ```
+
+**Update (2026-12-22, PR #626):** the probe and the table below are replaced: the kind comes from the move's `LevelMove` event, noted per walker and read at its next sighting (see the update under §3); the store, its record and the glide trigger are unchanged.
 
 Inside the per-entity loop, where a fresh (`frame_tick − prev.tick <= 2`) floor diff is seen (**both directions** — today only `f < prev.floor` is examined; add the rise branch), record:
 

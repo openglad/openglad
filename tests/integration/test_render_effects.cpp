@@ -35,6 +35,8 @@
 #include <openglad/interface/game_context.h>
 #include <openglad/interface/render/pal32.h>
 #include <openglad/interface/game_loop_state.h>
+#include <openglad/gameplay/game_client.h>
+#include <openglad/gameplay/game_server.h>
 #include <openglad/gameplay/net_constants.h>
 #include <openglad/gameplay/net_transport.h>
 #include <openglad/gameplay/net_transport_inprocess.h>
@@ -59,6 +61,7 @@
 #include <utility>
 #include <vector>
 
+#include "test_game_world_fixture.h"
 #include "test_live_game.h"
 
 extern cfg_store cfg;
@@ -9745,6 +9748,290 @@ TEST_F(RenderEffects, on_an_edge_beside_a_stair_the_move_told_decides_stair_or_f
             "floor_glide start cause=" + std::to_string(c.cause) + " from=1 to=0";
         EXPECT_TRUE(any_trace({frames[2]}, start));
         EXPECT_EQ(c.cause == 2, any_trace({frames[2]}, "fall_cue start"));
+    }
+}
+
+// What the mission tells of a move is read at the mover's next sighting and
+// dropped there, used or not. Told of a stair step up and one back down
+// between two frames, the display sees the walker where it was; a later move
+// up that nothing tells of is not taken for that old stair step: the camera
+// holds its level for word, and cuts when the mission's clock moves on
+// without it.
+// Break: a told move kept past the mover's next sighting (the later move
+// glides as a stair step).
+TEST_F(RenderEffects, a_move_told_before_the_last_sighting_does_not_classify_a_later_one)
+{
+    viewscreen* vs = view0();
+    ASSERT_NE(nullptr, vs);
+    RenderSceneGuard scene(vs);
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "floor_glide", "on");
+    GameWorld& world = scr()->world();
+
+    walker* control = setup_glide_world(vs, 2, 0);
+    ASSERT_NE(nullptr, control);
+    settle_glide_baseline(vs);
+    take_to_story(control, TransferKind::Stair, 1);
+    take_to_story(control, TransferKind::Stair, 0);
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_EQ(0, vs->current_floor_);
+    EXPECT_FALSE(trace_contains("effects", "floor_glide"));
+    EXPECT_EQ(0u, effects_noted_moves_size()) << "read at the sighting and dropped";
+
+    effects_advance_frame();
+    move_to_story(control, 1);
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_TRUE(trace_contains("effects", "floor_glide wait from=0 to=1"));
+    EXPECT_FALSE(trace_contains("effects", "floor_glide start"));
+    EXPECT_EQ(0, vs->current_floor_) << "the camera holds its level";
+
+    effects_advance_frame();
+    ++world.tick_count_;
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_TRUE(trace_contains("effects", "floor_glide snap kind=2"));
+    EXPECT_FALSE(trace_contains("effects", "floor_glide start"));
+    EXPECT_EQ(1, vs->current_floor_);
+    EXPECT_EQ(0, vs->floor_glide_frames_left());
+    effects_reset_for_testing();
+}
+
+// A move told of a walker the tracker never sights (one that died as it
+// arrived, or while nothing that tracks moves is on) is dropped once it is
+// as old as anything the render store keeps.
+// Break: told moves never dropped (the store grows without bound).
+TEST_F(RenderEffects, a_move_told_of_a_walker_never_sighted_is_dropped_in_time)
+{
+    effects_reset_for_testing();
+    effects_note_level_move(0xFFFFFF00u, TransferKind::Fall, 1, 0);
+    ASSERT_EQ(1u, effects_noted_moves_size());
+    for (int f = 0; f < 120; ++f)
+        effects_advance_frame();
+    EXPECT_EQ(1u, effects_noted_moves_size()) << "kept for 120 frames";
+    effects_advance_frame();
+    EXPECT_EQ(0u, effects_noted_moves_size()) << "dropped on the 121st";
+    effects_reset_for_testing();
+}
+
+namespace
+{
+
+// One side of a networked mission for the remote pane: a world that is the
+// root of a mission of two levels, the second stacked over the first (the
+// server's world, or a client's mirror built as the same mission).
+class NetStack
+{
+public:
+    NetStack()
+    {
+        root().id = kStoryLevelId;
+        root().my_team = 0;
+        auto level = std::make_unique<GameWorld>(977u);
+        level->clear();
+        level->create_new_grid();
+        level->id = static_cast<short>(kStoryLevelId + 1);
+        GameWorld* const upper = og::mission::make_root(root()).add_level(std::move(level));
+        EXPECT_NE(nullptr, upper);
+        if (upper != nullptr)
+        {
+            root().above_link = GameWorld::StackLink{static_cast<short>(upper->id), 0, 0};
+            upper->below_link = GameWorld::StackLink{kStoryLevelId, 0, 0};
+        }
+    }
+
+    GameWorld& root() { return tw_.world(); }
+    GameWorld& level(int index) { return *og::mission::level_at(root(), index); }
+    og::sim::SimEventLog& events() { return tw_.events; }
+
+    // Runs fn with this side's gameplay context installed.
+    template <typename Fn>
+    decltype(auto) run(Fn&& fn)
+    {
+        ScopedGameplayContext context(tw_.level, tw_.save, tw_.events, cfg);
+        return fn();
+    }
+
+private:
+    TestGameWorld tw_{kStoryLevelId};
+};
+
+// What a pane drew of one frame of the remote game.
+struct RemoteFrame
+{
+    Sint32 camera_floor = 0;
+    Sint32 glide_left = 0;
+    Sint32 glide_cause = 0;
+    float camera_z = 0.0f;
+    std::vector<std::string> traces;
+};
+
+// A remote player's pane over one move of its hero between the two levels:
+// a server over the host's mission and a client over its mirror, linked in
+// process with every message round-tripped through the wire. Each frame the
+// server ticks and broadcasts (the tick's snapshot, then its events, two
+// messages), the client takes at most `budget` of what came, and the pane
+// draws the mirror's hero. The hero stands on level `from` until the frame
+// after the second, when the server is asked to move it to level `to` as a
+// move of `kind`.
+std::vector<RemoteFrame> remote_glide(int budget, int from, int to, TransferKind kind)
+{
+    viewscreen* const vs = view0();
+    vs->current_floor_ = 0;
+    vs->glide_frames_left_ = 0;
+    vs->glide_total_ = 0;
+    vs->glide_cause_ = viewscreen::FloorGlideCause::None;
+    vs->glide_prev_control_id_ = 0;
+    vs->glide_last_seen_frame_ = 0;
+    vs->glide_world_key_ = nullptr;
+    vs->glide_world_tick_ = 0;
+    effects_reset_for_testing();
+
+    NetStack host;
+    NetStack mirror;
+    walker* const hero = host.run([&] {
+        GameWorld& in = host.level(from);
+        og::mission::MissionLevelScope in_level(in);
+        walker* const w = in.add_ob(Order::Living, FAMILY_SOLDIER);
+        EXPECT_NE(nullptr, w);
+        if (w != nullptr)
+        {
+            w->set_team_num(0);
+            w->set_act_type(ACT_CONTROL);
+            w->setxy(160, 120);
+        }
+        return w;
+    });
+    EXPECT_NE(nullptr, hero);
+    if (hero == nullptr)
+        return {};
+
+    og::sim::InProcessTransport::Options options;
+    options.validate_serialization = true;
+    const auto server_transport = og::sim::InProcessTransport::create_server(options);
+    server_transport->accept_connections();
+    const auto client_transport = server_transport->create_client_transport();
+    const og::sim::PeerId peer = client_transport->local_peer_id();
+    og::sim::GameServer server(host.root(), host.events(), *server_transport);
+    og::sim::GameClient client(*client_transport, peer, &mirror.root());
+    client.set_sim_event_batch_callback(
+        [](const og::sim::SimEventBatch& batch) { scr()->dispatch_sim_event_batch(batch); });
+    host.run([&] {
+        server.connect_client(peer);
+        server.bind_player(peer, 0u, 0, hero);
+    });
+    for (int i = 0; i < 4; ++i)
+    {
+        host.run([&] { server.step(); });
+        mirror.run([&] { client.poll_messages(1.0f, og::sim::MAX_INBOUND_MESSAGES_PER_TICK); });
+    }
+    EXPECT_TRUE(client.baseline().has_value()) << "the client holds the server's world";
+
+    std::vector<RemoteFrame> frames;
+    for (int f = 0; f < 8; ++f)
+    {
+        if (f == 2)
+        {
+            host.run([&] {
+                EXPECT_TRUE(og::mission::request_transfer(*hero, host.level(to), hero->xpos(),
+                                                          hero->ypos(), kind));
+            });
+        }
+        host.run([&] { server.step(); });
+        trace_clear();
+        mirror.run([&] {
+            client.poll_messages(1.0f, budget);
+            effects_advance_frame();
+            walker* const shown = og::mission::find_by_id(mirror.root(), hero->entity_id());
+            EXPECT_NE(nullptr, shown);
+            if (shown != nullptr)
+                vs->update_floor_glide(og::mission::level_holding(mirror.root(), shown), shown);
+        });
+        RemoteFrame frame;
+        frame.camera_floor = vs->current_floor_;
+        frame.glide_left = vs->floor_glide_frames_left();
+        frame.glide_cause = vs->floor_glide_cause();
+        frame.camera_z = vs->floor_glide_camera_z();
+        {
+            std::lock_guard<std::mutex> lock(g_trace_mutex);
+            for (const TraceEntry& entry : g_trace_buffer)
+            {
+                if (entry.category == "effects" && entry.message.rfind("floor_glide", 0) == 0)
+                    frame.traces.push_back(entry.message);
+            }
+        }
+        frames.push_back(frame);
+    }
+    EXPECT_EQ(&host.level(to), &og::mission::level_holding(host.root(), hero));
+    effects_reset_for_testing();
+    vs->current_floor_ = 0;
+    vs->glide_frames_left_ = 0;
+    vs->glide_total_ = 0;
+    vs->glide_cause_ = viewscreen::FloorGlideCause::None;
+    vs->glide_world_key_ = nullptr;
+    return frames;
+}
+
+bool any_remote_trace(const RemoteFrame& frame, std::string_view text)
+{
+    return std::any_of(frame.traces.begin(), frame.traces.end(), [text](const std::string& t) {
+        return t.find(text) != std::string::npos;
+    });
+}
+
+} // namespace
+
+// A remote player sees the glide the local game shows. The server sends a
+// tick's snapshot and then its events, as two messages: a client that takes
+// both in one frame, as the local game does, glides on the frame the move
+// shows; one that takes only the snapshot that frame holds the pane's level
+// a frame for the events, then glides exactly the same way, a stair step as
+// a stair step and a fall as a fall.
+// Break: the display not waiting for the move's events (the client that
+// takes the snapshot alone cuts).
+TEST_F(RenderEffects, a_remote_client_glides_as_the_local_game_does_when_the_events_come_a_frame_late)
+{
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "floor_glide", "on");
+    struct Case
+    {
+        const char* name;
+        int from;
+        int to;
+        TransferKind kind;
+        const char* start;
+    };
+    const Case cases[] = {
+        {"a stair step up", 0, 1, TransferKind::Stair, "floor_glide start cause=1 from=0 to=1 n=16"},
+        {"a fall", 1, 0, TransferKind::Fall, "floor_glide start cause=2 from=1 to=0 n=9"},
+    };
+    for (const Case& c : cases)
+    {
+        SCOPED_TRACE(c.name);
+        const std::vector<RemoteFrame> local =
+            remote_glide(og::sim::MAX_INBOUND_MESSAGES_PER_TICK, c.from, c.to, c.kind);
+        const std::vector<RemoteFrame> late = remote_glide(1, c.from, c.to, c.kind);
+        ASSERT_EQ(8u, local.size());
+        ASSERT_EQ(8u, late.size());
+        // Frame 2 shows the move.
+        EXPECT_EQ(c.from, local[1].camera_floor);
+        EXPECT_TRUE(any_remote_trace(local[2], c.start)) << "both messages in one frame";
+        EXPECT_EQ(c.to, local[2].camera_floor);
+        EXPECT_EQ(c.from, late[2].camera_floor) << "the snapshot alone: the pane holds";
+        EXPECT_TRUE(any_remote_trace(late[2], "floor_glide wait"));
+        EXPECT_FALSE(any_remote_trace(late[2], "floor_glide snap"));
+        EXPECT_TRUE(any_remote_trace(late[3], c.start)) << "the events a frame late";
+        for (std::size_t f = 2; f + 1 < late.size(); ++f)
+        {
+            SCOPED_TRACE(testing::Message() << "glide frame " << f - 2);
+            EXPECT_EQ(local[f].camera_floor, late[f + 1].camera_floor);
+            EXPECT_EQ(local[f].glide_left, late[f + 1].glide_left);
+            EXPECT_EQ(local[f].glide_cause, late[f + 1].glide_cause);
+            EXPECT_EQ(local[f].camera_z, late[f + 1].camera_z);
+        }
     }
 }
 
