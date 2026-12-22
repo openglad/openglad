@@ -816,7 +816,11 @@ set(OG_DEV_CAMPAIGN_IDS
 # make_glad.py leaves a byte-identical archive untouched, so an edit that
 # does not change composed bytes never re-triggers the consumers that
 # depend on the archive file (the emscripten preload link, packaging).
-file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/campaign_stamps")
+# Whether to compose at all is decided by each archive's input list, made on
+# every build and rewritten only when a member was deleted, added, renamed
+# or changed in any byte (og_add_glad_archive), so a build with nothing
+# changed composes nothing and re-triggers nothing.
+include(${CMAKE_SOURCE_DIR}/cmake/OpenGladGladArchive.cmake)
 set(OG_BUILTIN_CAMPAIGN_STAMPS "")
 # Shipped only: feeds the play target's LINK_DEPENDS.
 set(OG_BUILTIN_CAMPAIGN_ARCHIVES "")
@@ -831,28 +835,18 @@ foreach(og_campaign IN LISTS OG_SHIPPED_CAMPAIGN_IDS OG_DEV_CAMPAIGN_IDS)
         # what ships. Evict the stale copy on every compose so an
         # incremental tree packages the same seven campaigns a fresh one does.
         set(og_campaign_evict
-            COMMAND ${CMAKE_COMMAND} -E rm -f
-                    "${CMAKE_BINARY_DIR}/builtin/${og_campaign}.glad")
+            EVICT "${CMAKE_BINARY_DIR}/builtin/${og_campaign}.glad")
     endif()
     set(og_campaign_glad
         "${CMAKE_BINARY_DIR}/${og_campaign_dir}/${og_campaign}.glad")
     set(og_campaign_stamp
         "${CMAKE_BINARY_DIR}/campaign_stamps/${og_campaign}.stamp")
-    set(og_campaign_root "${CMAKE_SOURCE_DIR}/campaigns/${og_campaign}")
-    file(GLOB_RECURSE og_campaign_inputs CONFIGURE_DEPENDS
-        "${og_campaign_root}/*")
-    add_custom_command(
-        OUTPUT "${og_campaign_stamp}"
-        BYPRODUCTS "${og_campaign_glad}"
-        COMMAND ${Python3_EXECUTABLE} "${CMAKE_SOURCE_DIR}/scripts/make_glad.py"
-                "${og_campaign_glad}" --root "${og_campaign_root}"
+    og_add_glad_archive(${og_campaign}
+        ARCHIVE "${og_campaign_glad}"
+        ROOT "${CMAKE_SOURCE_DIR}/campaigns/${og_campaign}"
+        STAMP "${og_campaign_stamp}"
+        INPUTS "${CMAKE_BINARY_DIR}/campaign_stamps/${og_campaign}.inputs"
         ${og_campaign_evict}
-        COMMAND ${CMAKE_COMMAND} -E touch "${og_campaign_stamp}"
-        DEPENDS "${CMAKE_SOURCE_DIR}/scripts/make_glad.py"
-                ${og_campaign_inputs}
-        COMMENT
-            "Composing ${og_campaign_dir}/${og_campaign}.glad from campaign sources"
-        VERBATIM
     )
     list(APPEND OG_BUILTIN_CAMPAIGN_STAMPS "${og_campaign_stamp}")
     if(og_campaign IN_LIST OG_SHIPPED_CAMPAIGN_IDS)
@@ -1828,21 +1822,36 @@ endif()
         -lidbfs.js
         "SHELL:-sEXPORTED_RUNTIME_METHODS=[\"ccall\",\"cwrap\"]"
         "SHELL:--shell-file ${CMAKE_SOURCE_DIR}/web/shell.html"
-        "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/cfg@/cfg"
-        "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/pix@/pix"
-        "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/sound@/sound"
         # Build output, not a repository dir: composed by og_builtin_campaigns.
         "SHELL:--preload-file ${CMAKE_BINARY_DIR}/builtin@/builtin"
-        "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/packs@/packs"
+    )
+
+    # The preload step packs these repository dirs, whole, at link time, so
+    # the link must run again when any file under them changes. Their input
+    # list (every file, as the packager takes them) is a link dependency
+    # for that: a file deleted, added, renamed, changed, or put back with an
+    # older modification time relinks, and a build with nothing changed
+    # does not (og_add_input_list).
+    set(og_web_preload_roots "")
+    foreach(og_dir IN ITEMS cfg pix sound packs)
+        target_link_options(play PRIVATE
+            "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/${og_dir}@/${og_dir}")
+        list(APPEND og_web_preload_roots "${CMAKE_SOURCE_DIR}/${og_dir}@${og_dir}")
+    endforeach()
+    og_add_input_list(og_web_preload_inputs
+        LIST "${CMAKE_BINARY_DIR}/web_preload.inputs"
+        FOR "the web preload package"
+        ROOTS ${og_web_preload_roots}
+        EVERY_FILE
     )
 
     # The preload step packs ${CMAKE_BINARY_DIR}/builtin at link time, so the
     # archives must exist first, and a changed archive must relink.
-    add_dependencies(play og_builtin_campaigns)
+    add_dependencies(play og_builtin_campaigns og_web_preload_inputs)
     list(JOIN OG_BUILTIN_CAMPAIGN_ARCHIVES ";" OG_PLAY_CAMPAIGN_LINK_DEPENDS)
     set_target_properties(play PROPERTIES
         LINK_DEPENDS
-            "${CMAKE_SOURCE_DIR}/web/shell.html;${CMAKE_SOURCE_DIR}/web/manifest.webmanifest;${CMAKE_SOURCE_DIR}/web/icon.svg;${CMAKE_SOURCE_DIR}/web/icon-192.png;${CMAKE_SOURCE_DIR}/web/icon-512.png;${CMAKE_SOURCE_DIR}/web/apple-touch-icon.png;${OG_PLAY_CAMPAIGN_LINK_DEPENDS}"
+            "${CMAKE_SOURCE_DIR}/web/shell.html;${CMAKE_SOURCE_DIR}/web/manifest.webmanifest;${CMAKE_SOURCE_DIR}/web/icon.svg;${CMAKE_SOURCE_DIR}/web/icon-192.png;${CMAKE_SOURCE_DIR}/web/icon-512.png;${CMAKE_SOURCE_DIR}/web/apple-touch-icon.png;${OG_PLAY_CAMPAIGN_LINK_DEPENDS};${CMAKE_BINARY_DIR}/web_preload.inputs"
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/dist"
         SUFFIX ".html"
     )

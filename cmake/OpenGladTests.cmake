@@ -2311,6 +2311,31 @@ set_tests_properties(og_version_stamp_selftest PROPERTIES
     TIMEOUT 60
 )
 
+# When a campaign archive is composed again (#625): a file deleted, added,
+# renamed, changed, or put back with an older modification time composes it
+# again, and a build with nothing changed composes nothing and re-runs
+# nothing that reads the archive; a step that packs whole directories (the
+# web build's preload link) runs again on the same changes. The script
+# drives the real functions, og_add_glad_archive and og_add_input_list
+# (cmake/OpenGladGladArchive.cmake), in a project of its own over a scratch
+# tree in a temporary directory, with this build's cmake and generator, and
+# lists the archive's members after every build.
+# Unconditional: Python is a FATAL_ERROR requirement at configure.
+add_test(NAME campaign_archive_rebuild
+    COMMAND ${CMAKE_COMMAND} -E env
+        PYTHONDONTWRITEBYTECODE=1
+        ${Python3_EXECUTABLE}
+        ${CMAKE_SOURCE_DIR}/scripts/test_glad_archive_rebuild.py
+        --cmake ${CMAKE_COMMAND}
+        --generator ${CMAKE_GENERATOR}
+        --make-program ${CMAKE_MAKE_PROGRAM}
+        --source-root ${CMAKE_SOURCE_DIR}
+)
+set_tests_properties(campaign_archive_rebuild PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    TIMEOUT 120
+)
+
 # The heritage-comment audit (scripts/heritage_audit.py, run before every merge
 # per the openglad-heritage-comments skill) reports which pre-2020 comment lines
 # a branch deleted, and a silently degraded pass makes it under-report rather

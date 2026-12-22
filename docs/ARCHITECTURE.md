@@ -787,7 +787,7 @@ tags carried on the snapshot wire), advanced as if it had played solo — see
 
 ### Structure
 
-- **Campaign** — A collection of levels with a progression order. Shipped as `.glad` packages (zip archives). The seven shipped campaigns are committed as plain source trees under `campaigns/<id>/` (campaign.yaml, scen/, pix/, icon.png); the build composes each tree into `build/<preset>/builtin/<id>.glad` with `scripts/make_glad.py` — a deterministic writer (stored members, bytewise-sorted paths, fixed timestamps), so identical trees always produce byte-identical archives. Pack-bearing campaigns (modes, concept) keep their pack Lua single-sourced under `tools/<tool>/pack/`, mapped to `packs/<pack-id>/` in the archive at composition time. The dev-only `concept` playground composes into `build/<preset>/builtin-dev/concept.glad` instead — tests, tooling and media capture load it from a build tree, but nothing installs, packages or preloads it, so it never reaches players. `tests/unit/test_builtin_archives.cpp` pins the staged archives against the source trees byte-for-byte.
+- **Campaign** — A collection of levels with a progression order. Shipped as `.glad` packages (zip archives). The seven shipped campaigns are committed as plain source trees under `campaigns/<id>/` (campaign.yaml, scen/, pix/, icon.png); the build composes each tree into `build/<preset>/builtin/<id>.glad` with `scripts/make_glad.py` — a deterministic writer (stored members, bytewise-sorted paths, fixed timestamps), so identical trees always produce byte-identical archives. Pack-bearing campaigns (modes, concept) keep their pack Lua in the same tree, under `campaigns/<id>/packs/<pack-id>/`, which the archive holds at the same path. The build composes an archive again when its tree changes in any way, a file deleted or put back with an older modification time included: each archive's input list (every file's SHA-256, size and path) is made on every build and decides, never the files' times (`cmake/OpenGladGladArchive.cmake`). The dev-only `concept` playground composes into `build/<preset>/builtin-dev/concept.glad` instead — tests, tooling and media capture load it from a build tree, but nothing installs, packages or preloads it, so it never reaches players. `tests/unit/test_builtin_archives.cpp` pins the staged archives against the source trees byte-for-byte.
 - **Level** — A single scenario file defining a tile grid, entity placements, objectives, and intro text.
 - **Scenario** — The in-game term for a level. Each has a numeric ID; the player progresses through them sequentially.
 
@@ -929,7 +929,7 @@ Loaders record the `og::resources::sprite_source_generation()` they last rebuilt
 
 The project uses CMake 3.25+ with preset-based configuration. The root
 `CMakeLists.txt` holds the options, the shared helper functions, and the
-component/executable/install rules; four modules under `cmake/` carry the bulk
+component/executable/install rules; five modules under `cmake/` carry the bulk
 and are `include()`d from it, so they run in the same scope:
 
 | Module | Contents |
@@ -938,6 +938,7 @@ and are `include()`d from it, so they run in the same scope:
 | `cmake/OpenGladDependencies.cmake` | External packages, with FetchContent as the fallback |
 | `cmake/OpenGladTests.cmake` | Test executables, groups, and CTest registrations |
 | `cmake/OpenGladCoverage.cmake` | The combined C++ + Lua coverage gate and the API stub drift check |
+| `cmake/OpenGladGladArchive.cmake` | `og_add_glad_archive`: composes a campaign archive from its tree, again whenever the tree's input list changes; `og_add_input_list`: that list, made on every build, which the web build's preload link also depends on |
 
 `GAME_SOURCES_NO_MAIN` is derived from the component lists rather than
 maintained beside them, so a file added to a component reaches every target
@@ -1067,6 +1068,8 @@ cd dist && python3 -m http.server 8080
 ```
 
 Key flags: `--use-port=sdl3`, `-sASYNCIFY`, `-sALLOW_MEMORY_GROWTH=1`, `-sINITIAL_MEMORY=67108864` (64MB).
+
+`play.data` is packed at link time from `cfg/`, `pix/`, `sound/`, `packs/` and the composed `builtin/` archives. The link depends on the archives and on an input list of every file under the four repository directories (`og_add_input_list`), so an incremental web build packs them again when any of those files is deleted, added, renamed or changed, and does not relink when none is.
 
 ---
 
