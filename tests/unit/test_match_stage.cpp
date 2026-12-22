@@ -1864,10 +1864,11 @@ TEST_F(MatchStageTest, a_staged_keyframe_in_parts_reaches_the_preview_mirror_who
 namespace {
 
 // The level the stage's sending in parts is shown with: a 255 x 255 grid of
-// varied tiles, one team-0 start marker, a few foes, and 4000 treasures
-// (food, bars and potions, which never act) of varied amounts in varied
-// places, written as level kLargeStageLevel of the mounted campaign by the
-// production writer.
+// varied tiles, one team-0 start marker with a foe beside it, and 4000
+// treasures (food, bars and potions, which never act) of varied amounts in
+// varied places, written as level kLargeStageLevel of the mounted campaign by
+// the production writer. (The foe finds the crew at once: a foe search
+// walking a pile of treasures is slow.)
 inline constexpr int kLargeStageLevel = 9880;
 
 bool write_large_stage_level()
@@ -1891,14 +1892,11 @@ bool write_large_stage_level()
         return false;
     marker->set_team_num(0);
     marker->setxy(96, 128);
-    for (int i = 0; i < 4; ++i)
-    {
-        walker* const foe = world.add_ob(Order::Living, FAMILY_SOLDIER);
-        if (foe == nullptr)
-            return false;
-        foe->set_team_num(1);
-        foe->setxy(static_cast<short>(4000 + 64 * i), 4000);
-    }
+    walker* const foe = world.add_ob(Order::Living, FAMILY_SOLDIER);
+    if (foe == nullptr)
+        return false;
+    foe->set_team_num(1);
+    foe->setxy(128, 128);
     constexpr std::array<int, 8> kTreasures = {
         FAMILY_DRUMSTICK,     FAMILY_GOLD_BAR,          FAMILY_SILVER_BAR,
         FAMILY_MAGIC_POTION,  FAMILY_INVIS_POTION,      FAMILY_INVULNERABLE_POTION,
