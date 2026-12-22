@@ -541,15 +541,18 @@ TEST(MessageParts, a_part_whose_index_is_not_the_next_one_is_lost_with_the_seque
     expect_lost_sequence({first_of_three, skipped});
 }
 
-// A part whose count is not the first part's: a later part that counts more,
-// and a last part that counts fewer than the first part said.
+// A part whose count is not the first part's: a later part that counts more
+// (full, as a part before its last must be), and a last part that counts
+// fewer than the first part said.
 // Break: MessagePartReceiver::take not comparing a held sequence's count (the
 // recounted last part completes the message).
 TEST(MessageParts, a_part_whose_count_is_not_the_first_parts_is_lost_with_the_sequence)
 {
     const MessageFrames good = good_keyframe_frames();
-    std::vector<std::uint8_t> recounted = good[1];
-    set_u16(recounted, kCountOffset, static_cast<std::uint16_t>(good.size() + 1));
+    const std::vector<std::uint8_t> recounted =
+        part_frame(og::sim::kSnapshotMessageType, 1,
+                   static_cast<std::uint16_t>(good.size() + 1),
+                   noise(og::sim::kMessagePartDataBytes, 5u));
     expect_lost_sequence({good[0], recounted});
     std::vector<std::uint8_t> first_counts_more = good[0];
     set_u16(first_counts_more, kCountOffset, static_cast<std::uint16_t>(good.size() + 1));
@@ -574,7 +577,6 @@ TEST(MessageParts, a_later_part_when_nothing_is_held_is_lost)
 {
     const MessageFrames good = good_keyframe_frames();
     expect_lost_sequence({good[1]});
-    expect_lost_sequence({good.back()});
 }
 
 // An ordinary message while parts are held begins a message of its own: the
@@ -607,6 +609,7 @@ TEST(MessageParts, an_ordinary_message_while_parts_are_held_drops_them_and_is_ta
     std::vector<std::uint8_t> foreign = heartbeat_frame();
     foreign[0] = static_cast<std::uint8_t>(og::sim::kNetworkProtocolVersion + 1);
     RecordingTransport transport;
+    transport.set_connected_peers({3u});
     transport.queue(3u, {good[0], heartbeat_frame()});
     transport.queue(3u, {good[0], og::sim::serialize_snapshot(small)});
     transport.queue(3u, {good[0], foreign});

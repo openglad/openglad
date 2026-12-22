@@ -298,8 +298,8 @@ private:
         {
             return false;
         }
-        const std::size_t index = frame[5] | (frame[6] << 8);
-        const std::size_t count = frame[7] | (frame[8] << 8);
+        const auto index = static_cast<std::size_t>(frame[5] | (frame[6] << 8));
+        const auto count = static_cast<std::size_t>(frame[7] | (frame[8] << 8));
         const bool lose = index > 0 || *loss_ == Loss::Whole;
         if (index + 1 == count)
             loss_.reset();
