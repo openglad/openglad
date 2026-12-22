@@ -374,12 +374,27 @@ struct WholeMessage {
 // The one receiving rule, one per connection: takes each incoming message
 // and says whether it is an ordinary message (read it as it is), a part held
 // until the rest arrives, the last part of a whole message (its type and
-// re-assembled payload), or a broken sequence. Broken drops every held part:
-// a part whose index is not the next one, whose count or carried type is not
-// the first part's, whose carried type may not travel in parts, whose count
-// is below 2 or above kMaxMessageParts, a part other than the last that is
-// not full, a re-assembled payload above kMaxMessagePayloadBytes, or any
-// other message while parts are held.
+// re-assembled payload), a part lost with the sequence it does not continue,
+// or a malformed part.
+//
+// A sequence that cannot be completed is lost, not an offence: one link can
+// lose the rest of a message without either end doing anything wrong (the
+// relay replaces a host's socket without telling its guests). A new message
+// that begins while parts are held (an ordinary message, or a part of index
+// 0) drops the held parts and is taken as it would be with nothing held. A
+// later part that does not continue the held sequence (an index that is not
+// the next one, a count or carried type other than the first part's, or any
+// later part when nothing is held) is Lost: it is dropped with the held
+// parts, nothing is handed on, and the receiver waits for the next message
+// to begin. The game heals the loss as it heals any lost message (a delta
+// that does not follow its baseline asks for a keyframe).
+//
+// A part wrong in itself is Malformed, an offence from its peer, and drops
+// the held parts too: a frame too short for the part's fields or whose
+// header states another length, a carried type that may not travel in
+// parts, a count below 2 or above kMaxMessageParts, an index not below its
+// count, a part other than the last that is not full, or a re-assembled
+// payload above kMaxMessagePayloadBytes.
 class MessagePartReceiver
 {
 public:
@@ -387,19 +402,26 @@ public:
         Ordinary,
         Held,
         Whole,
-        Broken,
+        Lost,
+        Malformed,
     };
 
     struct Taken {
         Step step = Step::Ordinary;
         WholeMessage message;
+        // This frame dropped parts held before it: their sequence was lost.
+        bool dropped_held = false;
     };
 
     [[nodiscard]] Taken take(std::span<const std::uint8_t> frame);
     [[nodiscard]] bool holding() const noexcept { return count_ != 0; }
+    // The payload bytes of the parts held now: never more than one
+    // sequence's, and never above kMaxMessagePayloadBytes.
+    [[nodiscard]] std::size_t held_bytes() const noexcept { return payload_.size(); }
 
 private:
-    Taken broken();
+    // Drops every held part; whether any was held.
+    bool drop_held();
 
     std::uint8_t type_ = 0;
     std::uint16_t count_ = 0;
@@ -409,7 +431,8 @@ private:
 
 // Reads stored frames (one classic message, or the parts of one message
 // back to back) through a fresh MessagePartReceiver. nullopt unless they
-// hold exactly one whole message and nothing more.
+// hold exactly one whole message and nothing more: parts of a sequence that
+// another message cut off, or that is lost, make no stored message.
 [[nodiscard]] std::optional<WholeMessage> read_one_message(
     std::span<const std::uint8_t> frames);
 
@@ -1040,10 +1063,11 @@ protected:
     // peer's MessagePartReceiver: an ordinary message decodes as
     // decode_received_message does; a part held until the rest of its
     // message arrives gives nullopt; the last part gives the whole message;
-    // a broken sequence gives Malformed for the peer (its held parts
-    // dropped). Parts held from an earlier link of the peer (another
-    // ReceivedMessage::link) are dropped first: the new link starts clean.
-    // Called on the poll() thread only.
+    // a part lost with the sequence it does not continue gives nullopt (the
+    // peer goes on, as if the message had never been sent); a malformed part
+    // gives Malformed for the peer. Parts held from an earlier link of the
+    // peer (another ReceivedMessage::link) are dropped first: the new link
+    // starts clean. Called on the poll() thread only.
     [[nodiscard]] std::optional<TypedReceivedMessage> decode_incoming(
         const ReceivedMessage& message);
 
@@ -1066,9 +1090,10 @@ private:
 // One poll, decoded once: poll_typed() on a typed transport, otherwise every
 // raw poll() frame through its peer's part receiver and
 // decode_received_message (a frame that fails to decode — bad envelope,
-// unknown type, short payload, a throwing reader, a broken sequence of parts
-// — arrives as a Malformed message for its peer; a part held until the rest
-// of its message arrives gives nothing yet). Arrival order is kept.
+// unknown type, short payload, a throwing reader, a malformed part —
+// arrives as a Malformed message for its peer; a part held until the rest
+// of its message arrives gives nothing yet, and a part lost with its
+// sequence gives nothing at all). Arrival order is kept.
 [[nodiscard]] std::vector<TypedReceivedMessage> poll_decoded_messages(
     ITransport& transport);
 // The lobby clients' one poll (SDL host/joiner, curses): poll_decoded_messages

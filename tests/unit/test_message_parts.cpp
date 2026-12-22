@@ -2,7 +2,8 @@
 // "Messages in parts"): the one sending rule (frame_message and the
 // *_message_frames forms), the one receiving rule (MessagePartReceiver), the
 // per-connection receivers inside the transports, and what each receiver of
-// the game does with a broken sequence of parts.
+// the game does with a sequence of parts that is lost (it goes on) and with a
+// part that is malformed (an offence).
 
 #include <openglad/core/constants.h>
 #include <openglad/gameplay/game_client.h>
@@ -17,6 +18,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -202,7 +204,7 @@ std::vector<std::uint8_t> heartbeat_frame()
     return og::sim::serialize_heartbeat_message(og::sim::HeartbeatMessage{});
 }
 
-// The good keyframe in parts every malformed case is followed by.
+// The good keyframe in parts every lost or malformed case is followed by.
 MessageFrames good_keyframe_frames()
 {
     MessageFrames frames = og::sim::snapshot_message_frames(large_snapshot());
@@ -210,45 +212,72 @@ MessageFrames good_keyframe_frames()
     return frames;
 }
 
-// What every receiver of a broken sequence must show, given the frames that
-// break at their last one:
-//   - the part receiver holds every frame before the last and answers Broken
-//     to the last, holding nothing after it (the held parts are dropped);
-//   - the next whole message is handled normally: an ordinary message passes
-//     straight through, and a good keyframe in parts re-assembles;
-//   - the game client treats the sequence as a malformed message from its
-//     server (it drops the connection and keeps no baseline), and takes the
-//     good keyframe that follows normally.
-void expect_broken_sequence(const MessageFrames& broken)
+// Another keyframe in parts, as many as the good one's, of other guys.
+og::sim::WorldSnapshot other_large_snapshot()
 {
-    ASSERT_FALSE(broken.empty());
+    return snapshot_of_random_guys(90, 23u);
+}
+
+MessageFrames other_keyframe_frames()
+{
+    MessageFrames frames = og::sim::snapshot_message_frames(other_large_snapshot());
+    EXPECT_EQ(good_keyframe_frames().size(), frames.size());
+    return frames;
+}
+
+// A copy of a part frame carrying another type.
+std::vector<std::uint8_t> retyped(std::vector<std::uint8_t> frame, std::uint8_t carried_type)
+{
+    frame[kCarriedTypeOffset] = carried_type;
+    return frame;
+}
+
+// The receiver takes the next whole message normally: an ordinary message
+// passes straight through, and the good keyframe in parts re-assembles.
+void expect_next_whole_message_taken(MessagePartReceiver& receiver)
+{
+    EXPECT_EQ(Step::Ordinary, receiver.take(heartbeat_frame()).step);
+    const MessageFrames good = good_keyframe_frames();
+    for (std::size_t i = 0; i + 1 < good.size(); ++i)
+        EXPECT_EQ(Step::Held, receiver.take(good[i]).step);
+    MessagePartReceiver::Taken whole = receiver.take(good.back());
+    ASSERT_EQ(Step::Whole, whole.step);
+    EXPECT_EQ(og::sim::kSnapshotMessageType, whole.message.type);
+    EXPECT_EQ(names(large_snapshot()),
+              names(og::sim::deserialize_snapshot_message_payload(whole.message.payload)));
+}
+
+// What every receiver of a malformed part must show, given frames whose last
+// is malformed in itself:
+//   - the part receiver holds every frame before the last and answers
+//     Malformed to the last, holding nothing after it (the held parts are
+//     dropped);
+//   - the next whole message is handled normally;
+//   - the game client treats the part as a malformed message from its server
+//     (it drops the connection and keeps no baseline), and takes the good
+//     keyframe that follows normally.
+void expect_malformed_part(const MessageFrames& frames)
+{
+    ASSERT_FALSE(frames.empty());
     {
         MessagePartReceiver receiver;
-        for (std::size_t i = 0; i + 1 < broken.size(); ++i)
+        for (std::size_t i = 0; i + 1 < frames.size(); ++i)
         {
-            EXPECT_EQ(Step::Held, receiver.take(broken[i]).step) << "frame " << i;
+            EXPECT_EQ(Step::Held, receiver.take(frames[i]).step) << "frame " << i;
         }
-        EXPECT_EQ(Step::Broken, receiver.take(broken.back()).step);
-        EXPECT_FALSE(receiver.holding()) << "a broken sequence drops the held parts";
-
-        EXPECT_EQ(Step::Ordinary, receiver.take(heartbeat_frame()).step);
-        const MessageFrames good = good_keyframe_frames();
-        for (std::size_t i = 0; i + 1 < good.size(); ++i)
-            EXPECT_EQ(Step::Held, receiver.take(good[i]).step);
-        MessagePartReceiver::Taken whole = receiver.take(good.back());
-        ASSERT_EQ(Step::Whole, whole.step);
-        EXPECT_EQ(og::sim::kSnapshotMessageType, whole.message.type);
-        EXPECT_EQ(names(large_snapshot()),
-                  names(og::sim::deserialize_snapshot_message_payload(whole.message.payload)));
+        EXPECT_EQ(Step::Malformed, receiver.take(frames.back()).step);
+        EXPECT_FALSE(receiver.holding()) << "a malformed part drops the held parts";
+        EXPECT_EQ(0u, receiver.held_bytes());
+        expect_next_whole_message_taken(receiver);
     }
 
     RecordingTransport transport;
     transport.set_connected_peers({7u});
     og::sim::GameClient client(transport, 7u);
-    transport.queue(7u, broken);
+    transport.queue(7u, frames);
     client.poll_messages();
     EXPECT_EQ((std::vector<og::sim::PeerId>{7u}), transport.disconnected())
-        << "the client treats a broken sequence as a malformed message";
+        << "the client treats a malformed part as a malformed message";
     EXPECT_FALSE(client.baseline().has_value());
 
     transport.queue(7u, good_keyframe_frames());
@@ -259,6 +288,54 @@ void expect_broken_sequence(const MessageFrames& broken)
     EXPECT_EQ(names(large_snapshot()),
               names(*client.baseline()));
     EXPECT_EQ((std::vector<og::sim::PeerId>{7u}), transport.disconnected());
+}
+
+// What every receiver of a lost sequence must show, given frames whose last
+// is a later part that does not continue the sequence the ones before it
+// began (or that continues none):
+//   - the part receiver holds every frame before the last and answers Lost
+//     to the last: it hands nothing on, drops what it held, and holds nothing
+//     after it;
+//   - the next whole message is handled normally;
+//   - the game client stays connected to its server: it takes nothing from
+//     the lost sequence, holds nothing of it, and takes the good keyframe
+//     that follows.
+void expect_lost_sequence(const MessageFrames& frames)
+{
+    ASSERT_FALSE(frames.empty());
+    {
+        MessagePartReceiver receiver;
+        for (std::size_t i = 0; i + 1 < frames.size(); ++i)
+        {
+            EXPECT_EQ(Step::Held, receiver.take(frames[i]).step) << "frame " << i;
+        }
+        const bool held_before = receiver.holding();
+        const MessagePartReceiver::Taken lost = receiver.take(frames.back());
+        EXPECT_EQ(Step::Lost, lost.step);
+        EXPECT_EQ(0u, lost.message.type) << "nothing is handed on";
+        EXPECT_TRUE(lost.message.payload.empty()) << "nothing is handed on";
+        EXPECT_EQ(held_before, lost.dropped_held);
+        EXPECT_FALSE(receiver.holding()) << "a lost sequence drops the held parts";
+        EXPECT_EQ(0u, receiver.held_bytes());
+        expect_next_whole_message_taken(receiver);
+    }
+
+    RecordingTransport transport;
+    transport.set_connected_peers({7u});
+    og::sim::GameClient client(transport, 7u);
+    transport.queue(7u, frames);
+    client.poll_messages();
+    EXPECT_TRUE(transport.disconnected().empty())
+        << "a lost sequence is no offence: the client stays connected";
+    EXPECT_FALSE(client.baseline().has_value()) << "nothing of it is taken";
+    EXPECT_EQ(0u, transport.peers_in_mid_message());
+
+    transport.queue(7u, good_keyframe_frames());
+    client.poll_messages();
+    ASSERT_TRUE(client.baseline().has_value())
+        << "the next whole message is handled normally";
+    EXPECT_EQ(names(large_snapshot()), names(*client.baseline()));
+    EXPECT_TRUE(transport.disconnected().empty());
 }
 
 } // namespace
@@ -387,9 +464,12 @@ TEST(MessageParts, a_payload_above_the_bound_or_of_a_type_that_cannot_travel_in_
 // read back as one whole message, classic or in parts, and as nothing when
 // they hold anything else: more than one message, a cut-off sequence, a frame
 // whose header states more bytes than follow, a foreign protocol byte, a
-// broken sequence, or nothing at all.
+// sequence another message cut off (where a stream reader would go on to that
+// message), a lost sequence, a malformed part, or nothing at all.
 // Break: read_one_message returning the first whole message without checking
 // that it ends the bytes.
+// Break: read_one_message without its check of the parts a frame dropped (the
+// message after a cut-off sequence reads as the stored one).
 TEST(MessageParts, stored_frames_read_back_as_one_whole_message_and_nothing_more)
 {
     const std::vector<std::uint8_t> classic = heartbeat_frame();
@@ -427,68 +507,225 @@ TEST(MessageParts, stored_frames_read_back_as_one_whole_message_and_nothing_more
     const std::vector<std::uint8_t> restart =
         og::sim::join_frames(MessageFrames{parts[0], parts[0]});
     EXPECT_FALSE(og::sim::read_one_message(restart).has_value());
+    const std::vector<std::uint8_t> cut_by_classic =
+        og::sim::join_frames(MessageFrames{parts[0], classic});
+    EXPECT_FALSE(og::sim::read_one_message(cut_by_classic).has_value());
+    MessageFrames cut_by_parts{parts[0]};
+    for (const std::vector<std::uint8_t>& frame : other_keyframe_frames())
+        cut_by_parts.push_back(frame);
+    EXPECT_FALSE(og::sim::read_one_message(og::sim::join_frames(cut_by_parts)).has_value());
+    EXPECT_FALSE(og::sim::read_one_message(parts[1]).has_value()) << "a lost sequence";
+    EXPECT_FALSE(og::sim::read_one_message(og::sim::join_frames(
+                     MessageFrames{retyped(parts[0], og::sim::kInitialSetupMessageType),
+                                   parts[1]}))
+                     .has_value())
+        << "a malformed part";
     EXPECT_FALSE(og::sim::read_one_message({}).has_value());
     EXPECT_THROW((void)og::sim::deserialize_snapshot_frames(classic), std::runtime_error)
         << "a whole message that is no keyframe is no stored keyframe";
 }
 
-// --- The receiving rule: each broken sequence ------------------------------
+// --- The receiving rule: a sequence that is lost ---------------------------
 
-// A part whose index is not the next one.
+// A part whose index is not the next one is lost with the sequence it does
+// not continue.
 // Break: MessagePartReceiver::take not comparing a held sequence's index.
-TEST(MessageParts, a_part_whose_index_is_not_the_next_one_breaks_the_sequence)
+TEST(MessageParts, a_part_whose_index_is_not_the_next_one_is_lost_with_the_sequence)
 {
     const MessageFrames good = good_keyframe_frames();
     std::vector<std::uint8_t> skipped = good[1];
     set_u16(skipped, kIndexOffset, 2);
-    expect_broken_sequence({good[0], skipped});
-    expect_broken_sequence({good[1]}); // a sequence that starts past index 0
+    set_u16(skipped, kCountOffset, 3);
+    std::vector<std::uint8_t> first_of_three = good[0];
+    set_u16(first_of_three, kCountOffset, 3);
+    expect_lost_sequence({first_of_three, skipped});
 }
 
 // A part whose count is not the first part's: a later part that counts more,
 // and a last part that counts fewer than the first part said.
 // Break: MessagePartReceiver::take not comparing a held sequence's count (the
 // recounted last part completes the message).
-TEST(MessageParts, a_part_whose_count_is_not_the_first_parts_breaks_the_sequence)
+TEST(MessageParts, a_part_whose_count_is_not_the_first_parts_is_lost_with_the_sequence)
 {
     const MessageFrames good = good_keyframe_frames();
     std::vector<std::uint8_t> recounted = good[1];
     set_u16(recounted, kCountOffset, static_cast<std::uint16_t>(good.size() + 1));
-    expect_broken_sequence({good[0], recounted});
+    expect_lost_sequence({good[0], recounted});
     std::vector<std::uint8_t> first_counts_more = good[0];
     set_u16(first_counts_more, kCountOffset, static_cast<std::uint16_t>(good.size() + 1));
-    expect_broken_sequence({first_counts_more, good[1]});
+    expect_lost_sequence({first_counts_more, good[1]});
 }
 
 // A part whose carried type is not the first part's.
 // Break: MessagePartReceiver::take not comparing a held sequence's carried
 // type.
-TEST(MessageParts, a_part_whose_carried_type_is_not_the_first_parts_breaks_the_sequence)
+TEST(MessageParts, a_part_whose_carried_type_is_not_the_first_parts_is_lost_with_the_sequence)
 {
     const MessageFrames good = good_keyframe_frames();
-    std::vector<std::uint8_t> retyped = good[1];
-    retyped[kCarriedTypeOffset] = og::sim::kDeltaSnapshotMessageType;
-    expect_broken_sequence({good[0], retyped});
+    expect_lost_sequence({good[0], retyped(good[1], og::sim::kDeltaSnapshotMessageType)});
 }
+
+// A later part when nothing is held continues no sequence: it is lost, and
+// the receiver waits for the next message to begin.
+// Break: MessagePartReceiver::take taking a later part with nothing held as
+// the start of a sequence (it is held, and the next message is taken after
+// it).
+TEST(MessageParts, a_later_part_when_nothing_is_held_is_lost)
+{
+    const MessageFrames good = good_keyframe_frames();
+    expect_lost_sequence({good[1]});
+    expect_lost_sequence({good.back()});
+}
+
+// An ordinary message while parts are held begins a message of its own: the
+// held parts are dropped (their sequence is lost) and the message is taken as
+// it would be with nothing held, so the peer goes on. A message whose header
+// is not this protocol's is ordinary too: taken as it is, it reads as
+// malformed, as it does with nothing held.
+// Break: MessagePartReceiver::take answering Malformed to an ordinary message
+// while it holds parts (the client drops its server).
+// Break: MessagePartReceiver::take passing an ordinary message through
+// without dropping the held parts (they are still held after it).
+TEST(MessageParts, an_ordinary_message_while_parts_are_held_drops_them_and_is_taken)
+{
+    const MessageFrames good = good_keyframe_frames();
+    {
+        MessagePartReceiver receiver;
+        EXPECT_EQ(Step::Held, receiver.take(good[0]).step);
+        EXPECT_EQ(og::sim::kMessagePartDataBytes, receiver.held_bytes());
+        const MessagePartReceiver::Taken taken = receiver.take(heartbeat_frame());
+        EXPECT_EQ(Step::Ordinary, taken.step);
+        EXPECT_TRUE(taken.dropped_held);
+        EXPECT_FALSE(receiver.holding()) << "the held parts are dropped";
+        EXPECT_EQ(0u, receiver.held_bytes());
+        expect_next_whole_message_taken(receiver);
+    }
+
+    // What the transport hands on: the ordinary message, read as it is.
+    og::sim::WorldSnapshot small;
+    small.tick_count = 31u;
+    std::vector<std::uint8_t> foreign = heartbeat_frame();
+    foreign[0] = static_cast<std::uint8_t>(og::sim::kNetworkProtocolVersion + 1);
+    RecordingTransport transport;
+    transport.queue(3u, {good[0], heartbeat_frame()});
+    transport.queue(3u, {good[0], og::sim::serialize_snapshot(small)});
+    transport.queue(3u, {good[0], foreign});
+    const std::vector<og::sim::TypedReceivedMessage> messages =
+        og::sim::poll_decoded_messages(transport);
+    ASSERT_EQ(3u, messages.size());
+    EXPECT_EQ(og::sim::TypedReceivedMessageKind::Heartbeat, messages[0].kind);
+    EXPECT_EQ(og::sim::TypedReceivedMessageKind::Snapshot, messages[1].kind);
+    ASSERT_NE(nullptr, messages[1].snapshot);
+    EXPECT_EQ(31u, messages[1].snapshot->tick_count);
+    EXPECT_EQ(og::sim::TypedReceivedMessageKind::Malformed, messages[2].kind)
+        << "a message of another protocol is malformed in itself";
+    EXPECT_EQ(0u, transport.peers_in_mid_message());
+
+    // The game client stays connected and takes the ordinary keyframe.
+    RecordingTransport link;
+    link.set_connected_peers({7u});
+    og::sim::GameClient client(link, 7u);
+    link.queue(7u, {good[0], og::sim::serialize_snapshot(small)});
+    client.poll_messages();
+    EXPECT_TRUE(link.disconnected().empty());
+    ASSERT_TRUE(client.baseline().has_value());
+    EXPECT_EQ(31u, client.baseline()->tick_count);
+    EXPECT_EQ(0u, link.peers_in_mid_message());
+}
+
+// A first part while parts are held begins a message of its own: the held
+// parts are dropped (their sequence is lost) and the first part begins a new
+// held sequence, which arrives whole.
+// Break: MessagePartReceiver::take answering Malformed to a first part while
+// it holds parts (the client drops its server).
+TEST(MessageParts, a_first_part_while_parts_are_held_drops_them_and_begins_its_own_message)
+{
+    const MessageFrames good = good_keyframe_frames();
+    const MessageFrames other = other_keyframe_frames();
+    {
+        MessagePartReceiver receiver;
+        EXPECT_EQ(Step::Held, receiver.take(good[0]).step);
+        const MessagePartReceiver::Taken restart = receiver.take(other[0]);
+        EXPECT_EQ(Step::Held, restart.step);
+        EXPECT_TRUE(restart.dropped_held);
+        EXPECT_EQ(og::sim::kMessagePartDataBytes, receiver.held_bytes())
+            << "only the new first part is held";
+        for (std::size_t i = 1; i + 1 < other.size(); ++i)
+            EXPECT_EQ(Step::Held, receiver.take(other[i]).step);
+        MessagePartReceiver::Taken whole = receiver.take(other.back());
+        ASSERT_EQ(Step::Whole, whole.step);
+        EXPECT_FALSE(whole.dropped_held);
+        EXPECT_EQ(names(other_large_snapshot()),
+                  names(og::sim::deserialize_snapshot_message_payload(whole.message.payload)));
+        EXPECT_FALSE(receiver.holding());
+    }
+
+    RecordingTransport transport;
+    transport.set_connected_peers({7u});
+    og::sim::GameClient client(transport, 7u);
+    transport.queue(7u, {good[0]});
+    transport.queue(7u, other);
+    client.poll_messages();
+    EXPECT_TRUE(transport.disconnected().empty());
+    ASSERT_TRUE(client.baseline().has_value());
+    EXPECT_EQ(names(other_large_snapshot()), names(*client.baseline()));
+    EXPECT_EQ(0u, transport.peers_in_mid_message());
+}
+
+// A peer that sends first parts for ever, each time starting again with index
+// 0, never makes a receiver hold more than the one part it sent last; one that
+// sends a long run of parts before it starts again never more than one
+// sequence's, and never more than the payload bound. Neither is an offence:
+// each first part only begins a new message.
+// Break: MessagePartReceiver::take keeping the held parts when a first part
+// arrives (the first parts pile up).
+TEST(MessageParts, a_peer_that_starts_again_for_ever_never_makes_a_receiver_hold_more_than_one_sequence)
+{
+    const std::vector<std::uint8_t> data = noise(og::sim::kMessagePartDataBytes, 14u);
+    const auto count = static_cast<std::uint16_t>(og::sim::kMaxMessageParts);
+    MessageFrames run;
+    for (std::uint16_t index = 0; index + 1 < count; ++index)
+        run.push_back(part_frame(og::sim::kSnapshotMessageType, index, count, data));
+
+    MessagePartReceiver receiver;
+    for (int i = 0; i < 1000; ++i)
+    {
+        const MessagePartReceiver::Taken taken = receiver.take(run.front());
+        ASSERT_EQ(Step::Held, taken.step) << "first part " << i;
+        ASSERT_EQ(i > 0, taken.dropped_held);
+        ASSERT_EQ(data.size(), receiver.held_bytes()) << "first part " << i;
+    }
+
+    std::size_t most = 0;
+    for (int repeat = 0; repeat < 3; ++repeat)
+    {
+        for (const std::vector<std::uint8_t>& frame : run)
+        {
+            ASSERT_EQ(Step::Held, receiver.take(frame).step);
+            ASSERT_LE(receiver.held_bytes(), og::sim::kMaxMessagePayloadBytes);
+            most = std::max(most, receiver.held_bytes());
+        }
+    }
+    EXPECT_EQ(run.size() * data.size(), most) << "one sequence's bytes at most";
+}
+
+// --- The receiving rule: a part that is malformed ---------------------------
 
 // A part carrying a type that may not travel in parts.
 // Break: MessagePartReceiver::take without can_travel_in_parts.
-TEST(MessageParts, a_part_carrying_a_type_that_may_not_travel_in_parts_breaks_the_sequence)
+TEST(MessageParts, a_part_carrying_a_type_that_may_not_travel_in_parts_is_malformed)
 {
     const MessageFrames good = good_keyframe_frames();
-    std::vector<std::uint8_t> setup = good[0];
-    setup[kCarriedTypeOffset] = og::sim::kInitialSetupMessageType;
-    expect_broken_sequence({setup});
-    std::vector<std::uint8_t> nested = good[0];
-    nested[kCarriedTypeOffset] = og::sim::kMessagePartMessageType;
-    expect_broken_sequence({nested});
+    expect_malformed_part({retyped(good[0], og::sim::kInitialSetupMessageType)});
+    expect_malformed_part({retyped(good[0], og::sim::kMessagePartMessageType)});
+    expect_malformed_part({good[0], retyped(good[1], og::sim::kInitialSetupMessageType)});
 }
 
 // A count of 0 or 1, or above the bound.
 // Break: MessagePartReceiver::take accepting a count of 1 (a one-part message
 // a classic message carries).
 // Break: MessagePartReceiver::take without its kMaxMessageParts bound.
-TEST(MessageParts, a_part_count_below_two_or_above_the_bound_breaks_the_sequence)
+TEST(MessageParts, a_part_count_below_two_or_above_the_bound_is_malformed)
 {
     const std::vector<std::uint8_t> data = noise(og::sim::kMessagePartDataBytes, 4u);
     for (const std::uint16_t count :
@@ -496,39 +733,40 @@ TEST(MessageParts, a_part_count_below_two_or_above_the_bound_breaks_the_sequence
           static_cast<std::uint16_t>(og::sim::kMaxMessageParts + 1)})
     {
         SCOPED_TRACE(count);
-        expect_broken_sequence({part_frame(og::sim::kSnapshotMessageType, 0, count, data)});
+        expect_malformed_part({part_frame(og::sim::kSnapshotMessageType, 0, count, data)});
     }
+}
+
+// An index not below its count, whether or not parts are held (a later part
+// can only be lost when it could belong to some sequence).
+// Break: MessagePartReceiver::take without its index-below-count check (the
+// part reads as lost).
+TEST(MessageParts, a_part_whose_index_is_not_below_its_count_is_malformed)
+{
+    const MessageFrames good = good_keyframe_frames();
+    std::vector<std::uint8_t> past_the_count = good.back();
+    set_u16(past_the_count, kIndexOffset, static_cast<std::uint16_t>(good.size()));
+    expect_malformed_part({past_the_count});
+    expect_malformed_part({good[0], past_the_count});
 }
 
 // A part other than the last that is not full.
 // Break: MessagePartReceiver::take accepting a short part before the last.
-TEST(MessageParts, a_part_before_the_last_that_is_not_full_breaks_the_sequence)
+TEST(MessageParts, a_part_before_the_last_that_is_not_full_is_malformed)
 {
     const MessageFrames good = good_keyframe_frames();
     const std::vector<std::uint8_t> short_data =
         noise(og::sim::kMessagePartDataBytes - 1, 6u);
-    expect_broken_sequence({part_frame(og::sim::kSnapshotMessageType, 0,
-                                       static_cast<std::uint16_t>(good.size()),
-                                       short_data)});
-}
-
-// Any other message while parts are held.
-// Break: MessagePartReceiver::take passing an ordinary message through while
-// it holds parts.
-TEST(MessageParts, another_message_while_parts_are_held_breaks_the_sequence)
-{
-    const MessageFrames good = good_keyframe_frames();
-    expect_broken_sequence({good[0], heartbeat_frame()});
-    std::vector<std::uint8_t> foreign = heartbeat_frame();
-    foreign[0] = static_cast<std::uint8_t>(og::sim::kNetworkProtocolVersion + 1);
-    expect_broken_sequence({good[0], foreign});
+    expect_malformed_part({part_frame(og::sim::kSnapshotMessageType, 0,
+                                      static_cast<std::uint16_t>(good.size()),
+                                      short_data)});
 }
 
 // Re-assembled bytes above the payload bound: kMaxMessageParts full parts
-// hold more than kMaxMessagePayloadBytes, and the part that crosses it breaks
-// the sequence.
+// hold more than kMaxMessagePayloadBytes, and the part that crosses it is
+// malformed.
 // Break: MessagePartReceiver::take without its re-assembled payload bound.
-TEST(MessageParts, reassembled_bytes_above_the_bound_break_the_sequence)
+TEST(MessageParts, reassembled_bytes_above_the_bound_are_malformed)
 {
     const std::vector<std::uint8_t> data = noise(og::sim::kMessagePartDataBytes, 8u);
     const auto count = static_cast<std::uint16_t>(og::sim::kMaxMessageParts);
@@ -541,36 +779,37 @@ TEST(MessageParts, reassembled_bytes_above_the_bound_break_the_sequence)
         frames.push_back(part_frame(og::sim::kSnapshotMessageType,
                                     static_cast<std::uint16_t>(index), count, data));
     }
-    expect_broken_sequence(frames);
+    expect_malformed_part(frames);
 }
 
 // A part too short for its own fields, or whose header states another length
 // than the frame holds (a last part, which may be short, cut by a byte).
 // Break: MessagePartReceiver::take not comparing a part's length with its
 // header's (the cut last part completes a short payload).
-TEST(MessageParts, a_part_too_short_for_its_fields_breaks_the_sequence)
+TEST(MessageParts, a_part_too_short_for_its_fields_is_malformed)
 {
     const MessageFrames good = good_keyframe_frames();
     std::vector<std::uint8_t> stub;
     og::sim::append_transport_header(stub, og::sim::kMessagePartMessageType, 4);
     stub.insert(stub.end(), {og::sim::kSnapshotMessageType, 1, 0, 2});
-    expect_broken_sequence({good[0], stub});
+    expect_malformed_part({good[0], stub});
     std::vector<std::uint8_t> long_header = good[0];
     long_header.pop_back();
-    expect_broken_sequence({long_header});
+    expect_malformed_part({long_header});
     std::vector<std::uint8_t> cut_last = good.back();
     cut_last.pop_back();
-    expect_broken_sequence({good[0], cut_last});
+    expect_malformed_part({good[0], cut_last});
 }
 
 // --- The other receivers ----------------------------------------------------
 
-// The game server treats a client's broken sequence as it treats any
-// malformed message: it disconnects that peer, and another peer's ordinary
-// message is handled.
+// The game server goes on with a peer whose parts are lost (it takes that
+// peer's next message) and treats a malformed part as it treats any malformed
+// message: it disconnects that peer.
+// Break: ITransport::decode_incoming answering Malformed for a lost sequence.
 // Break: ITransport::decode_incoming answering nothing (instead of Malformed)
-// for a broken sequence.
-TEST(MessageParts, the_server_disconnects_a_peer_whose_parts_break)
+// for a malformed part.
+TEST(MessageParts, the_server_goes_on_with_a_peer_whose_parts_are_lost_and_disconnects_one_whose_part_is_malformed)
 {
     TestGameWorld fixture;
     RecordingTransport transport;
@@ -579,26 +818,29 @@ TEST(MessageParts, the_server_disconnects_a_peer_whose_parts_break)
     server.poll_incoming_messages();
 
     const MessageFrames good = good_keyframe_frames();
-    transport.queue(7u, {good[0], heartbeat_frame()});
-    transport.queue(8u, {heartbeat_frame()});
+    transport.queue(7u, {good[0], good[0], heartbeat_frame(), good[1]});
+    transport.queue(8u, {good[0], retyped(good[1], og::sim::kInitialSetupMessageType)});
     server.poll_incoming_messages();
-    EXPECT_EQ((std::vector<og::sim::PeerId>{7u}), transport.disconnected());
+    EXPECT_EQ((std::vector<og::sim::PeerId>{8u}), transport.disconnected());
     ASSERT_EQ(1u, server.last_polled_messages().size());
-    EXPECT_EQ(8u, server.last_polled_messages().front().peer_id);
+    EXPECT_EQ(7u, server.last_polled_messages().front().peer_id);
     EXPECT_EQ(og::sim::TypedReceivedMessageKind::Heartbeat,
               server.last_polled_messages().front().kind);
+    EXPECT_EQ(0u, transport.peers_in_mid_message());
 }
 
-// The lobby server treats a broken sequence as a malformed message: it
-// disconnects that peer, and another peer's join is handled.
+// The lobby server treats a malformed part as a malformed message: it
+// disconnects that peer; another peer's join is handled, and a peer whose
+// parts are lost stays.
 // Break: LobbyServer's poll dropping Malformed messages without marking
 // their peer.
-TEST(MessageParts, the_lobby_server_disconnects_a_peer_whose_parts_break)
+TEST(MessageParts, the_lobby_server_disconnects_a_peer_whose_part_is_malformed)
 {
     RecordingTransport transport;
     og::sim::LobbyServer server(transport);
     server.connect_client(11u);
     server.connect_client(22u);
+    server.connect_client(33u);
 
     og::sim::LobbyCharacterData character;
     character.guy_id = 200;
@@ -617,18 +859,23 @@ TEST(MessageParts, the_lobby_server_disconnects_a_peer_whose_parts_break)
     join.payload = og::sim::LobbyJoinMessage{.player = std::move(player), .request_id = 0};
 
     const MessageFrames good = good_keyframe_frames();
-    transport.queue(11u, {good[0], good[0]});
+    transport.queue(11u, {good[0], retyped(good[1], og::sim::kMessagePartMessageType)});
     transport.queue(22u, {og::sim::serialize_lobby_message(join)});
+    transport.queue(33u, {good[0], retyped(good[1], og::sim::kDeltaSnapshotMessageType),
+                          good[1]});
     server.poll_incoming_messages();
     EXPECT_EQ((std::vector<og::sim::PeerId>{11u}), transport.disconnected());
     ASSERT_EQ(1u, server.state().players.size());
     EXPECT_EQ("Kept", server.state().players.front().name);
+    EXPECT_EQ(0u, transport.peers_in_mid_message());
 }
 
-// A lobby client drops a broken sequence (as it drops every malformed
-// message) and takes the staged keyframe in parts that follows it whole.
+// A lobby client drops a malformed part (as it drops every malformed
+// message) and takes the staged keyframe in parts that follows it whole;
+// a staged keyframe whose sequence another one cut off is lost, and the one
+// that cut it off arrives whole.
 // Break: poll_lobby_bound_messages keeping Malformed messages.
-TEST(MessageParts, a_lobby_client_drops_broken_parts_and_takes_the_next_staged_keyframe)
+TEST(MessageParts, a_lobby_client_drops_a_malformed_part_and_takes_the_next_staged_keyframe)
 {
     og::sim::StagedMatchKeyframeMessage staged;
     staged.stage_generation = 4u;
@@ -640,7 +887,9 @@ TEST(MessageParts, a_lobby_client_drops_broken_parts_and_takes_the_next_staged_k
         << "the single-message form refuses a keyframe that needs parts";
 
     RecordingTransport transport;
-    transport.queue(1u, {staged_frames[0], staged_frames[0]});
+    transport.queue(1u, {staged_frames[0],
+                         retyped(staged_frames[1], og::sim::kInitialSetupMessageType)});
+    transport.queue(1u, {staged_frames[0]});
     transport.queue(1u, staged_frames);
     const std::vector<og::sim::TypedReceivedMessage> messages =
         og::sim::poll_lobby_bound_messages(transport);
@@ -676,25 +925,35 @@ TEST(MessageParts, a_multiplex_reassembles_parts_from_a_raw_endpoint)
 
 // Parts cut off by a lost link are dropped and the next link starts clean: the
 // client holds the first part of a keyframe, its link to the server drops and
-// is made again within one poll (the server keeps its peer id), and the
-// keyframe sent again on the new link reaches the client whole. The client
+// is made again within one poll (the server keeps its peer id), and a later
+// part of another keyframe on the new link, which would fit the old sequence
+// (same type, same count, the next index), continues nothing: it is lost. The
+// keyframe sent whole on the new link reaches the client whole. The client
 // keeps its connection and holds nothing afterwards.
 // Break: ITransport::decode_incoming continuing held parts whatever link a
-// frame came on (the new first part breaks the old sequence: Malformed, and
-// the client drops the connection).
+// frame came on (the two links' parts make one message, which does not read:
+// Malformed, and the client drops the connection).
 TEST(MessageParts, parts_cut_off_by_a_lost_link_are_dropped_and_the_next_link_starts_clean)
 {
     const MessageFrames good = good_keyframe_frames();
+    const MessageFrames other = other_keyframe_frames();
+    ASSERT_EQ(2u, other.size());
     RecordingTransport transport;
     transport.set_connected_peers({7u});
     og::sim::GameClient client(transport, 7u);
     transport.queue(7u, {good[0]}, 1u);
-    transport.queue(7u, good, 2u);
+    transport.queue(7u, {other[1]}, 2u);
     client.poll_messages();
     EXPECT_TRUE(transport.disconnected().empty())
-        << "the first part on the new link is no broken sequence";
+        << "no part of the old link meets a part of the new one";
+    EXPECT_FALSE(client.baseline().has_value());
+    EXPECT_EQ(0u, transport.peers_in_mid_message());
+
+    transport.queue(7u, other, 2u);
+    client.poll_messages();
+    EXPECT_TRUE(transport.disconnected().empty());
     ASSERT_TRUE(client.baseline().has_value());
-    EXPECT_EQ(names(large_snapshot()), names(*client.baseline()));
+    EXPECT_EQ(names(other_large_snapshot()), names(*client.baseline()));
     EXPECT_EQ(0u, transport.peers_in_mid_message());
 }
 
