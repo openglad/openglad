@@ -21,8 +21,22 @@ The output file is left untouched (mtime preserved) when the composed
 bytes already match, so downstream steps that depend on the archive file
 (the emscripten preload link, staged-asset consumers) do not churn.
 
+The archive is always composed afresh from the files the roots hold now,
+never updated in place: a file that left the tree leaves the archive.
+
 Usage:
   make_glad.py OUTPUT.glad --root DIR [--root DIR@ARCPREFIX ...]
+  make_glad.py --list-inputs LIST --root DIR [--root DIR@ARCPREFIX ...]
+
+The second form composes nothing. It writes LIST: one line per member the
+first form would compose, in archive order, giving the SHA-256 of its
+bytes, its size and its archive path. Like the archive, LIST is left
+untouched when its content is unchanged. The build runs this form on every
+build and composes the archive only when LIST changed
+(cmake/OpenGladGladArchive.cmake), so a file deleted, added, renamed or
+changed in any byte composes the archive again, whatever its modification
+time says: a backup moved back over a newer file has other bytes, so the
+list changes although the file is older than the archive.
 
 Each --root contributes every regular file under DIR at its DIR-relative
 path, prefixed with ARCPREFIX/ when given. Files named .gitkeep are
@@ -38,9 +52,11 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import zipfile
 
 DOS_EPOCH = (1980, 1, 1, 0, 0, 0)
+# The first line of an input list. A change to the list's layout changes
+# this line, so a build tree's old list never reads as current.
+INPUT_LIST_HEADER = "make_glad input list 1: sha256 size path"
 
 
 def collect_members(roots: list[tuple[str, str]]) -> dict[str, str]:
@@ -78,13 +94,21 @@ def collect_members(roots: list[tuple[str, str]]) -> dict[str, str]:
     return members
 
 
+def archive_order(members: dict[str, str]) -> list[str]:
+    """The archive paths in member order: the bytewise sort."""
+    return sorted(members, key=lambda n: n.encode("utf-8"))
+
+
 def compose(members: dict[str, str]) -> bytes:
     """Build the deterministic archive bytes in memory."""
+    # Imported here: the input list, which the build makes on every build,
+    # needs neither, and zipfile alone is a third of the start-up time.
     import io
+    import zipfile
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", allowZip64=False) as zf:
-        for arcname in sorted(members, key=lambda n: n.encode("utf-8")):
+        for arcname in archive_order(members):
             with open(members[arcname], "rb") as fh:
                 data = fh.read()
             zi = zipfile.ZipInfo(arcname, date_time=DOS_EPOCH)
@@ -93,6 +117,35 @@ def compose(members: dict[str, str]) -> bytes:
             zi.external_attr = 0o100644 << 16
             zf.writestr(zi, data)
     return buf.getvalue()
+
+
+def input_list(members: dict[str, str]) -> bytes:
+    """The input list: SHA-256, size and archive path of every member."""
+    import hashlib
+
+    lines = [INPUT_LIST_HEADER]
+    for arcname in archive_order(members):
+        with open(members[arcname], "rb") as fh:
+            data = fh.read()
+        lines.append(f"{hashlib.sha256(data).hexdigest()} {len(data)} {arcname}")
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def write_if_changed(path: str, data: bytes) -> None:
+    """Write data to path, leaving the file (and its mtime) alone when it
+    already holds exactly these bytes."""
+    try:
+        with open(path, "rb") as fh:
+            if fh.read() == data:
+                return
+    except OSError:
+        pass
+
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+    os.replace(tmp, path)
 
 
 def parse_root(spec: str) -> tuple[str, str]:
@@ -104,7 +157,12 @@ def parse_root(spec: str) -> tuple[str, str]:
 
 def main() -> None:
     ap = argparse.ArgumentParser(allow_abbrev=False)
-    ap.add_argument("output")
+    ap.add_argument("output", nargs="?", help="the archive to compose")
+    ap.add_argument(
+        "--list-inputs",
+        metavar="LIST",
+        help="write the input list to LIST instead of composing",
+    )
     ap.add_argument(
         "--root",
         action="append",
@@ -113,23 +171,15 @@ def main() -> None:
         help="source dir to compose (optionally mapped under ARCPREFIX/)",
     )
     args = ap.parse_args()
+    if (args.output is None) == (args.list_inputs is None):
+        ap.error("give either OUTPUT.glad or --list-inputs LIST")
 
     roots = [parse_root(spec) for spec in args.root]
-    data = compose(collect_members(roots))
-
-    out = args.output
-    try:
-        with open(out, "rb") as fh:
-            if fh.read() == data:
-                return  # byte-identical: keep the existing file's mtime
-    except OSError:
-        pass
-
-    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
-    tmp = f"{out}.tmp.{os.getpid()}"
-    with open(tmp, "wb") as fh:
-        fh.write(data)
-    os.replace(tmp, out)
+    members = collect_members(roots)
+    if args.list_inputs is not None:
+        write_if_changed(args.list_inputs, input_list(members))
+    else:
+        write_if_changed(args.output, compose(members))
 
 
 if __name__ == "__main__":
