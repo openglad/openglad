@@ -1435,10 +1435,18 @@ int level_editor_test_an_old_file_of_several_floors_does_not_load()
     LevelEditorData data;
     check(data.loadCampaign(helper_id));
     check(data.loadLevel(1));
+    backgrounds().assign(
+        kDefaultBackgrounds.begin(), kDefaultBackgrounds.end());
+    eds().maxrows = static_cast<std::int32_t>(backgrounds().size() / 4);
+    eds().rowsdown = 0;
+    eds().decor_mode = false;
+    object_pane().clear();
+    object_pane().push_back({Order::Living, FAMILY_SOLDIER});
     data.level->set_draw_pos(0, 0);
     data.mode = Mode::Terrain;
     data.reset_mode_buttons();
     data.update_menu_buttons();
+    data.restart_minimap();
 
     MouseState& menu_mouse = query_mouse_no_poll();
     menu_mouse.left = false;
