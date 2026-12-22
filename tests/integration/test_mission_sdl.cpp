@@ -691,15 +691,15 @@ TEST_F(SdlMission, a_tile_damaged_in_an_interior_level_is_damaged_there_on_the_d
 // second pane, whose hero stayed,
 // draws the entry level. A wounded foe sent up the stair after the hero is
 // drawn on the pane that shows the level above and not on the other, and on
-// both once the second hero, set on the stair, has been carried up after it.
-// The foe strikes a hero there. No guy goes missing and no damage number
-// loses its owner on the way.
+// both once the second hero, set on the stair, has been carried up after it,
+// its pane gliding up the stair too. The foe strikes a hero there. No guy
+// goes missing and no damage number loses its owner on the way.
 // Breaks: the root's tick running the entry level alone (the move the stair
 // asks for is never applied); a pane drawing the entry level whatever level
-// holds its character (viewscreen::shown_level); the display reading a stair
-// step between levels only from the cell the walker was last seen on (the
-// pane cuts); the display attaching a damage number to an owner of its entry
-// level only (the hit's number is dropped as having no owner).
+// holds its character (viewscreen::shown_level); the display reading the
+// kind of a move from the tiles around the cell the walker was last seen on
+// (the second pane cuts); the display attaching a damage number to an owner
+// of its entry level only (the hit's number is dropped as having no owner).
 TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
 {
     live_game::build_save(&scr(), "gladiator", kEntry, 2,
@@ -800,6 +800,8 @@ TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
 
     put_on_cell(*server, authority, *other, kStairUpX, kStairUpY);
     frames = 0;
+    owner_lost = owner_lost || trace_contains("damage_numbers", "drop unknown owner");
+    trace_clear();
     while (og::mission::level_of(*other) != &above && frames < 10)
     {
         ASSERT_NO_FATAL_FAILURE(play_frame(st));
@@ -807,6 +809,16 @@ TEST_F(SdlMission, the_local_game_loop_carries_a_hero_up_the_stair)
     }
     ASSERT_EQ(&above, og::mission::level_of(*other)) << "after " << frames << " frames";
     EXPECT_LE(frames, 2) << "a seated hero set on the stair is carried at once";
+    EXPECT_TRUE(trace_contains("effects", "floor_glide start cause=1 from=1 to=2"))
+        << "the second pane glides up the stair\n" << glide_traces();
+    // The glide over, the second pane draws the level above as its own.
+    frames = 0;
+    while (second->floor_glide_frames_left() > 0 && frames < 20)
+    {
+        ASSERT_NO_FATAL_FAILURE(play_frame(st));
+        ++frames;
+    }
+    ASSERT_EQ(0, second->floor_glide_frames_left()) << "after " << frames << " frames";
     ASSERT_NO_FATAL_FAILURE(play_frame(st));
     EXPECT_EQ(og::mission::index_of(*shown_above), second->shown_level_);
     EXPECT_EQ(1, bars_drawn(*first));

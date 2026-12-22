@@ -9861,6 +9861,7 @@ private:
 // What a pane drew of one frame of the remote game.
 struct RemoteFrame
 {
+    int hero_level = -1; // the mission index of the mirror's level holding the hero
     Sint32 camera_floor = 0;
     Sint32 glide_left = 0;
     Sint32 glide_cause = 0;
@@ -9872,11 +9873,11 @@ struct RemoteFrame
 // a server over the host's mission and a client over its mirror, linked in
 // process with every message round-tripped through the wire. Each frame the
 // server ticks and broadcasts (the tick's snapshot, then its events, two
-// messages), the client takes at most `budget` of what came, and the pane
-// draws the mirror's hero. The hero stands on level `from` until the frame
-// after the second, when the server is asked to move it to level `to` as a
-// move of `kind`.
-std::vector<RemoteFrame> remote_glide(int budget, int from, int to, TransferKind kind)
+// messages), the client takes what came, and the pane draws the mirror's
+// hero. The hero stands on level `from` until the third frame, whose tick
+// moves it to level `to` by a move of `kind`; with `split`, the client takes
+// only one message that frame (the snapshot), and the events the next.
+std::vector<RemoteFrame> remote_glide(bool split, int from, int to, TransferKind kind)
 {
     viewscreen* const vs = view0();
     vs->current_floor_ = 0;
@@ -9941,15 +9942,18 @@ std::vector<RemoteFrame> remote_glide(int budget, int from, int to, TransferKind
         }
         host.run([&] { server.step(); });
         trace_clear();
+        RemoteFrame frame;
         mirror.run([&] {
-            client.poll_messages(1.0f, budget);
+            client.poll_messages(1.0f, split && f == 2 ? 1 : og::sim::MAX_INBOUND_MESSAGES_PER_TICK);
             effects_advance_frame();
             walker* const shown = og::mission::find_by_id(mirror.root(), hero->entity_id());
             EXPECT_NE(nullptr, shown);
-            if (shown != nullptr)
-                vs->update_floor_glide(og::mission::level_holding(mirror.root(), shown), shown);
+            if (shown == nullptr)
+                return;
+            GameWorld& holder = og::mission::level_holding(mirror.root(), shown);
+            frame.hero_level = og::mission::index_of(holder);
+            vs->update_floor_glide(holder, shown);
         });
-        RemoteFrame frame;
         frame.camera_floor = vs->current_floor_;
         frame.glide_left = vs->floor_glide_frames_left();
         frame.glide_cause = vs->floor_glide_cause();
@@ -10011,12 +10015,14 @@ TEST_F(RenderEffects, a_remote_client_glides_as_the_local_game_does_when_the_eve
     for (const Case& c : cases)
     {
         SCOPED_TRACE(c.name);
-        const std::vector<RemoteFrame> local =
-            remote_glide(og::sim::MAX_INBOUND_MESSAGES_PER_TICK, c.from, c.to, c.kind);
-        const std::vector<RemoteFrame> late = remote_glide(1, c.from, c.to, c.kind);
+        const std::vector<RemoteFrame> local = remote_glide(false, c.from, c.to, c.kind);
+        const std::vector<RemoteFrame> late = remote_glide(true, c.from, c.to, c.kind);
         ASSERT_EQ(8u, local.size());
         ASSERT_EQ(8u, late.size());
         // Frame 2 shows the move.
+        EXPECT_EQ(c.from, local[1].hero_level);
+        EXPECT_EQ(c.to, local[2].hero_level);
+        EXPECT_EQ(c.to, late[2].hero_level) << "the snapshot came: the mirror's hero moved";
         EXPECT_EQ(c.from, local[1].camera_floor);
         EXPECT_TRUE(any_remote_trace(local[2], c.start)) << "both messages in one frame";
         EXPECT_EQ(c.to, local[2].camera_floor);
