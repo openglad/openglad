@@ -9870,8 +9870,8 @@ TEST_F(RenderEffects, a_change_waiting_for_word_waits_afresh_when_the_walker_mov
 // A walker seen in another level, then back on the level it left before any
 // word of either move came, made no change: nothing waits, nothing is
 // recorded, and the camera neither glides nor cuts when the clock moves on.
-// Break: a change back to the level it left read as a move (it waits on, and
-// the clock's next tick records a teleport of no levels).
+// Break: a change back to the level it left read as a move (a teleport of no
+// levels is recorded for it).
 TEST_F(RenderEffects, a_walker_back_on_the_level_it_left_before_any_word_made_no_change)
 {
     viewscreen* vs = view0();
