@@ -929,7 +929,7 @@ Loaders record the `og::resources::sprite_source_generation()` they last rebuilt
 
 The project uses CMake 3.25+ with preset-based configuration. The root
 `CMakeLists.txt` holds the options, the shared helper functions, and the
-component/executable/install rules; four modules under `cmake/` carry the bulk
+component/executable/install rules; five modules under `cmake/` carry the bulk
 and are `include()`d from it, so they run in the same scope:
 
 | Module | Contents |
@@ -938,6 +938,7 @@ and are `include()`d from it, so they run in the same scope:
 | `cmake/OpenGladDependencies.cmake` | External packages, with FetchContent as the fallback |
 | `cmake/OpenGladTests.cmake` | Test executables, groups, and CTest registrations |
 | `cmake/OpenGladCoverage.cmake` | The combined C++ + Lua coverage gate and the API stub drift check |
+| `cmake/OpenGladGladArchive.cmake` | `og_add_glad_archive`: composes a campaign archive from its tree, again whenever the tree's input list changes |
 
 `GAME_SOURCES_NO_MAIN` is derived from the component lists rather than
 maintained beside them, so a file added to a component reaches every target
