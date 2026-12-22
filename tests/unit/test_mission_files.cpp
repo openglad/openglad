@@ -52,6 +52,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
@@ -489,33 +490,25 @@ TEST_F(MissionFiles, a_shipped_level_with_no_link_saves_to_the_bytes_it_shipped_
     }
 }
 
-TEST_F(MissionFiles, a_link_into_the_imported_interior_band_is_written_as_no_link)
+// The numbers 32000 to 32015 are ordinary level numbers: a link to one is
+// written as it stands, as a link to any number a link can hold is.
+// Break: the writer writing a link to 32000-32015 as no link (the links read
+// -1 and the file is version 9).
+TEST_F(MissionFiles, a_link_to_any_number_up_to_32767_is_written_as_it_stands)
 {
     TestGameWorld tw(9709);
     GameWorld& w = tw.world();
-    const std::vector<std::uint8_t> plain = save_bytes(w, "scen9709.fss", "mf9709");
-    ASSERT_FALSE(plain.empty());
-
-    for (const short band : {short{32000}, short{32015}})
+    for (const short number : {short{31999}, short{32000}, short{32015}, short{32016},
+                               short{kMaxLinkedLevelNumber}})
     {
-        w.below_link = {band, 1, 1};
-        w.above_link = {band, 2, 2};
-        EXPECT_EQ(plain, save_bytes(w, "scen9710.fss", "mf9709")) << band;
-    }
-    for (const short outside : {short{31999}, short{32016}})
-    {
-        w.below_link = {outside, 1, 1};
-        w.above_link = {};
+        w.below_link = {number, 1, 1};
+        w.above_link = {number, 2, 2};
         const std::vector<std::uint8_t> bytes = save_bytes(w, "scen9710.fss", "mf9709");
-        ASSERT_FALSE(bytes.empty());
-        EXPECT_EQ(12, bytes[3]) << outside;
+        ASSERT_FALSE(bytes.empty()) << number;
+        EXPECT_EQ(12, bytes[3]) << number;
+        EXPECT_EQ((std::array<short, 6>{number, 1, 1, number, 2, 2}), trailing_links(bytes))
+            << number;
     }
-
-    w.below_link = {32000, 1, 1};
-    w.above_link = {9711, 2, 2};
-    const std::vector<std::uint8_t> mixed = save_bytes(w, "scen9710.fss", "mf9709");
-    ASSERT_FALSE(mixed.empty());
-    EXPECT_EQ((std::array<short, 6>{-1, 0, 0, 9711, 2, 2}), trailing_links(mixed));
 }
 
 TEST_F(MissionFiles, a_link_to_level_zero_or_below_reads_as_no_link)
@@ -602,48 +595,455 @@ TEST_F(MissionFiles, a_version_12_level_round_trips_and_its_objects_have_no_floo
     EXPECT_EQ(once, save_bytes(second.world(), "mf_twice.fss", metadata.grid_file));
 }
 
-// An old file of two floors (a version-10 file whose floor count is 2, with
-// its "{grid}_f1" plane) loads as a mission of two levels; its entry level
-// saves as one level: a floor count of 1, no "_f1" plane, and its stack link
-// to the other floor's level (a number of the import band) written as none.
-TEST_F(MissionFiles, a_level_that_was_several_floors_is_saved_as_one_level_without_them)
+// --- Old files of several floors --------------------------------------------
+
+namespace {
+
+// A level file as tests/fixtures/old_floors holds it: the old writer's own
+// files of several floors. scen9661 is a version-10 file of two floors and
+// scen9662 a version-11 file of three; their grid planes are gone, since the
+// loader opens none of them.
+std::vector<std::uint8_t> old_floors_file(const std::string& name)
 {
-    std::vector<std::uint8_t> old_file;
+    std::ifstream in(std::string(OG_OLD_FLOORS_DIR) + "/" + name, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+// A seed of the scenario fuzzer's corpus (tests/fuzz/corpus/scenario).
+std::vector<std::uint8_t> fuzz_seed(const std::string& name)
+{
+    std::ifstream in(std::string(OG_FUZZ_SCENARIO_CORPUS_DIR) + "/" + name, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+// The one error the loader gives for a file of several floors.
+std::string stacked_floors_refusal(int level_id, int floors)
+{
+    return std::format("Level {} was saved with {} stacked floors. This version of the game "
+                       "reads one level per file.",
+                       level_id, floors);
+}
+
+bool holds_nothing(const GameWorld& world)
+{
+    return world.mission() == nullptr && world.oblist.empty() && world.fxlist.empty() &&
+           world.weaplist.empty();
+}
+
+// A 12 x 12 grid of grass with `tile` at (x, y).
+PixieData grass_grid(int x, int y, unsigned char tile)
+{
+    auto* cells = new unsigned char[12 * 12];
+    std::fill_n(cells, 12 * 12, static_cast<unsigned char>(PIX_GRASS1));
+    cells[y * 12 + x] = tile;
+    return PixieData(1, 12, 12, cells);
+}
+
+walker* named_living(GameWorld& level, int family, const char* name, short x, short y)
+{
+    walker* ob = level.add_ob(Order::Living, family);
+    if (ob == nullptr)
+        return nullptr;
+    ob->set_team_num(1);
+    ob->setxy(x, y);
+    ob->stats()->name = name;
+    return ob;
+}
+
+// The mission the old file scen9661 held on its two floors, as two
+// version-12 level files: entry level `entry`, 12 x 12 grass with a stair up
+// at (4, 4), a team-0 start marker at (32, 32), "Stray", a soldier at
+// (144, 32), and "Downstairs", an archer at (32, 144); and above it interior
+// level `upper`, the same grass with a stair down at (4, 4) and "Upstairs",
+// a soldier at (144, 144). The three are of team 1.
+bool write_two_storeys(int entry, int upper)
+{
     {
-        TestGameWorld tw(9721);
-        walker* guard = tw.world().add_ob(Order::Living, FAMILY_SOLDIER);
-        ASSERT_NE(nullptr, guard);
-        guard->set_team_num(1);
-        guard->setxy(64, 64);
-        guard->set_guard_hold_post(true);
-        old_file = save_bytes(tw.world(), "scen9721.fss", "mf9721");
+        TestGameWorld tw(entry);
+        GameWorld& w = tw.world();
+        w.grid = grass_grid(4, 4, PIX_ZSTAIR_UP);
+        w.above_link = Link{static_cast<short>(upper), 0, 0};
+        walker* marker = w.add_ob(Order::Special, FAMILY_RESERVED_TEAM);
+        if (marker == nullptr || named_living(w, FAMILY_SOLDIER, "Stray", 144, 32) == nullptr ||
+            named_living(w, FAMILY_ARCHER, "Downstairs", 32, 144) == nullptr)
+            return false;
+        marker->set_team_num(0);
+        marker->setxy(32, 32);
+        if (save_bytes(w, std::format("scen{}.fss", entry), std::format("mf{}", entry)).empty())
+            return false;
     }
-    ASSERT_GT(old_file.size(), 4u);
-    ASSERT_EQ(10, old_file[3]);
-    ASSERT_EQ(1, old_file.back());
-    old_file.back() = 2;
-    ASSERT_TRUE(write_bytes("scen9721.fss", old_file));
-    const std::vector<std::uint8_t> grid = og::resources::read_file("temp/pix/mf9721.png");
+    TestGameWorld tw(upper);
+    GameWorld& w = tw.world();
+    w.grid = grass_grid(4, 4, PIX_ZSTAIR_DOWN);
+    w.type = SCEN_TYPE_INTERIOR;
+    w.below_link = Link{static_cast<short>(entry), 0, 0};
+    if (named_living(w, FAMILY_SOLDIER, "Upstairs", 144, 144) == nullptr)
+        return false;
+    return !save_bytes(w, std::format("scen{}.fss", upper), std::format("mf{}", upper)).empty();
+}
+
+std::vector<std::string> names(const GameWorld::EntityList& list)
+{
+    std::vector<std::string> out;
+    for (const auto& ob : list)
+        out.push_back(ob->stats()->name);
+    return out;
+}
+
+} // namespace
+
+// A level file holds one level. The old writer's files of two and three
+// floors, and the fuzzer's seed of two, are refused at their floor count with
+// one error that names the level and the floors, before the loader makes
+// anything from them or opens a grid: by the file reader, and by the mission
+// loader as play loads a mission (strict) and as the editor opens one
+// (lenient). The world they were read into holds no mission and no object.
+// Break: drop the refusal of a floor count above one in read_level_body (the
+// file is read as one floor: its objects are made and its grid is missing).
+TEST_F(MissionFiles, an_old_file_of_several_floors_is_refused_with_its_level_and_floors_named)
+{
+    struct OldFile
+    {
+        int id;
+        std::vector<std::uint8_t> bytes;
+        int floors;
+    };
+    const std::vector<OldFile> files = {
+        {9661, old_floors_file("scen9661.fss"), 2},
+        {9662, old_floors_file("scen9662.fss"), 3},
+        {9671, fuzz_seed("v10_two_floors.fss"), 2},
+    };
+    for (const OldFile& file : files)
+    {
+        SCOPED_TRACE(file.id);
+        ASSERT_GT(file.bytes.size(), 4u);
+        ASSERT_TRUE(write_bytes(std::format("scen{}.fss", file.id), file.bytes));
+        const std::string refusal = stacked_floors_refusal(file.id, file.floors);
+
+        TestGameWorld tw(file.id);
+        LevelFileMetadata metadata;
+        LevelFileIoError err = LevelFileIoError::None;
+        testing::internal::CaptureStderr();
+        const bool loaded =
+            og::data::load_level(std::format("scen{}.fss", file.id), tw.world(), metadata, &err);
+        std::string log = testing::internal::GetCapturedStderr();
+        EXPECT_FALSE(loaded);
+        EXPECT_EQ(LevelFileIoError::ParseFailed, err);
+        EXPECT_NE(std::string::npos, log.find(refusal)) << log;
+        EXPECT_EQ(std::string::npos, log.find("grid file")) << "no grid is opened: " << log;
+        EXPECT_TRUE(holds_nothing(tw.world()));
+
+        for (const MissionLoadMode mode : {MissionLoadMode::Strict, MissionLoadMode::Lenient})
+        {
+            TestGameWorld root(1);
+            MissionLoadReport report;
+            testing::internal::CaptureStderr();
+            EXPECT_FALSE(og::data::load_mission(file.id, root.world(), metadata, &report, mode));
+            log = testing::internal::GetCapturedStderr();
+            EXPECT_EQ(MissionLoadError::LevelFile, report.error);
+            EXPECT_EQ(file.id, report.level_id);
+            EXPECT_EQ(LevelFileIoError::ParseFailed, report.file_error);
+            EXPECT_NE(std::string::npos, log.find(refusal)) << log;
+            EXPECT_TRUE(holds_nothing(root.world()));
+        }
+    }
+}
+
+// Play loads a level through the level runtime: an old file of several floors
+// does not load there either, says why, and leaves its world with nothing of
+// the file.
+// Break: drop the refusal of a floor count above one in read_level_body.
+TEST_F(MissionFiles, the_play_loader_refuses_an_old_file_of_several_floors)
+{
+    for (const auto& [id, floors] : {std::pair{9661, 2}, std::pair{9662, 3}})
+    {
+        SCOPED_TRACE(id);
+        ASSERT_TRUE(write_bytes(std::format("scen{}.fss", id),
+                                old_floors_file(std::format("scen{}.fss", id))));
+        testing::internal::CaptureStderr();
+        LoadedMission mission(id);
+        const std::string log = testing::internal::GetCapturedStderr();
+        EXPECT_FALSE(mission.loaded);
+        EXPECT_EQ(LevelRuntimeData::IoError::ParseFailed, mission.level.last_io_error());
+        EXPECT_NE(std::string::npos, log.find(stacked_floors_refusal(id, floors))) << log;
+        EXPECT_TRUE(holds_nothing(mission.level.world()));
+    }
+}
+
+// An old file of several floors marked interior, reached by a pad of another
+// level, is refused as that mission's level: the mission does not load.
+TEST_F(MissionFiles, an_old_file_of_several_floors_reached_by_a_pad_fails_the_mission)
+{
+    std::vector<std::uint8_t> bytes = old_floors_file("scen9661.fss");
+    ASSERT_GT(bytes.size(), 42u);
+    bytes[42] = static_cast<std::uint8_t>(SCEN_TYPE_INTERIOR); // the type byte
+    ASSERT_TRUE(write_bytes("scen9665.fss", bytes));
+    ASSERT_TRUE(write_levels({{.id = 9664, .pads = {9665}, .soldiers = 1}}));
+
+    for (const MissionLoadMode mode : {MissionLoadMode::Strict, MissionLoadMode::Lenient})
+    {
+        TestGameWorld tw(9664);
+        LevelFileMetadata metadata;
+        MissionLoadReport report;
+        testing::internal::CaptureStderr();
+        EXPECT_FALSE(og::data::load_mission(9664, tw.world(), metadata, &report, mode));
+        const std::string log = testing::internal::GetCapturedStderr();
+        EXPECT_EQ(MissionLoadError::LevelFile, report.error);
+        EXPECT_EQ(9665, report.level_id);
+        EXPECT_EQ(LevelFileIoError::ParseFailed, report.file_error);
+        EXPECT_NE(std::string::npos, log.find(stacked_floors_refusal(9665, 2))) << log;
+        EXPECT_TRUE(holds_nothing(tw.world()));
+    }
+}
+
+// A version-10 file the writer wrote (its guard holds its post) says it has
+// two floors, and its second floor's grid plane lies beside it: it is
+// refused. The same file saying one floor loads, and saves back to the bytes
+// it was read from.
+// Break: drop the refusal of a floor count above one in read_level_body.
+TEST_F(MissionFiles, a_version_10_file_of_two_floors_is_refused_and_of_one_floor_loads)
+{
+    std::vector<std::uint8_t> one_floor;
+    {
+        TestGameWorld tw(9761);
+        walker* guard = named_living(tw.world(), FAMILY_SOLDIER, "Guard", 64, 64);
+        ASSERT_NE(nullptr, guard);
+        guard->set_guard_hold_post(true);
+        one_floor = save_bytes(tw.world(), "scen9761.fss", "mf9761");
+    }
+    ASSERT_GT(one_floor.size(), 4u);
+    ASSERT_EQ(10, one_floor[3]);
+    ASSERT_EQ(1, one_floor.back()) << "the floor count";
+    std::vector<std::uint8_t> two_floors = one_floor;
+    two_floors.back() = 2;
+    ASSERT_TRUE(write_bytes("scen9762.fss", two_floors));
+    const std::vector<std::uint8_t> grid = og::resources::read_file("temp/pix/mf9761.png");
     ASSERT_FALSE(grid.empty());
-    ASSERT_TRUE(og::resources::write_file("temp/pix/mf9721_f1.png", grid.data(), grid.size()));
+    ASSERT_TRUE(og::resources::write_file("temp/pix/mf9761_f1.png", grid.data(), grid.size()));
 
-    TestGameWorld loaded(9721);
+    TestGameWorld refused(9762);
     LevelFileMetadata metadata;
-    ASSERT_TRUE(og::data::load_level("scen9721.fss", loaded.world(), metadata));
-    ASSERT_EQ(2, og::mission::level_count(loaded.world()));
-    EXPECT_EQ("32000:0:0", text(loaded.world().above_link));
+    LevelFileIoError err = LevelFileIoError::None;
+    testing::internal::CaptureStderr();
+    EXPECT_FALSE(og::data::load_level("scen9762.fss", refused.world(), metadata, &err));
+    const std::string log = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(LevelFileIoError::ParseFailed, err);
+    EXPECT_NE(std::string::npos, log.find(stacked_floors_refusal(9762, 2))) << log;
+    EXPECT_TRUE(holds_nothing(refused.world()));
 
-    remove_saved_grids("mf9722");
-    const std::vector<std::uint8_t> bytes = save_bytes(loaded.world(), "scen9722.fss", "mf9722");
-    ASSERT_FALSE(bytes.empty());
-    EXPECT_EQ(10, bytes[3]) << "its guard's hold-post bit, and no link";
-    EXPECT_EQ(1, bytes.back()) << "a floor count of 1";
-    EXPECT_TRUE(og::resources::exists("temp/pix/mf9722.png"));
-    EXPECT_FALSE(og::resources::exists("temp/pix/mf9722_f1.png"));
-    TestGameWorld again(9722);
-    ASSERT_TRUE(og::data::load_level("scen9722.fss", again.world(), metadata));
-    EXPECT_EQ(nullptr, again.world().mission());
-    EXPECT_EQ(1u, again.world().oblist.size());
+    TestGameWorld loaded(9761);
+    ASSERT_TRUE(og::data::load_level("scen9761.fss", loaded.world(), metadata));
+    EXPECT_EQ(nullptr, loaded.world().mission());
+    ASSERT_EQ(1u, loaded.world().oblist.size());
+    EXPECT_TRUE(loaded.world().oblist.front()->guard_hold_post());
+    EXPECT_EQ(one_floor, save_bytes(loaded.world(), "scen9763.fss", "mf9761"));
+    remove_saved_grids("mf9761");
+}
+
+// A version 10 or 11 file of one floor loads as it did: the floor byte of
+// each object is read and not used (an object whose byte names floor 7 is
+// made on the one floor, at its place), a floor count of 0 reads as one
+// floor, and a version-11 file's one decor plane, "{grid}_d0", is its
+// level's decor.
+// Break: read_level_planes reading the decor plane "{grid}_d1" (the decor
+// plane is missing).
+TEST_F(MissionFiles, a_version_10_or_11_file_of_one_floor_loads_its_objects_grid_and_decor)
+{
+    TestGameWorld tw(9765);
+    GameWorld& w = tw.world();
+    w.grid = grass_grid(2, 3, PIX_WATER1);
+    walker* guard = named_living(w, FAMILY_SOLDIER, "Guard", 96, 64);
+    ASSERT_NE(nullptr, guard);
+    guard->set_guard_hold_post(true);
+    const std::vector<std::uint8_t> v10 = save_bytes(w, "scen9765.fss", "mf9765");
+    ASSERT_GT(v10.size(), 73u);
+    ASSERT_EQ(10, v10[3]);
+    auto* decor = new unsigned char[12 * 12];
+    std::fill_n(decor, 12 * 12, static_cast<unsigned char>(DECOR_NONE));
+    decor[1 * 12 + 1] = DECOR_SHRUB;
+    w.decor = PixieData(1, 12, 12, decor);
+    const std::vector<std::uint8_t> v11 = save_bytes(w, "scen9766.fss", "mf9766");
+    ASSERT_GT(v11.size(), 73u);
+    ASSERT_EQ(11, v11[3]);
+    ASSERT_EQ(1, v11[v11.size() - 2]) << "the floor count";
+    ASSERT_EQ(1, v11.back()) << "the decor flag";
+
+    // The one object's record starts after the 49-byte header; its floor
+    // byte is the first of its reserved bytes, 23 bytes in.
+    std::vector<std::uint8_t> floor_seven = v10;
+    floor_seven[72] = 7;
+    std::vector<std::uint8_t> no_floor_count = v10;
+    no_floor_count.back() = 0;
+    std::vector<std::uint8_t> v11_floor_seven = v11;
+    v11_floor_seven[72] = 7;
+    struct Variant
+    {
+        const char* what;
+        const std::vector<std::uint8_t>* bytes;
+        int id;
+        bool decor;
+    };
+    const Variant variants[] = {
+        {"version 10", &v10, 9767, false},
+        {"version 10, its object's floor byte 7", &floor_seven, 9768, false},
+        {"version 10, a floor count of 0", &no_floor_count, 9769, false},
+        {"version 11", &v11, 9770, true},
+        {"version 11, its object's floor byte 7", &v11_floor_seven, 9771, true},
+    };
+    for (const Variant& variant : variants)
+    {
+        SCOPED_TRACE(variant.what);
+        ASSERT_TRUE(write_bytes(std::format("scen{}.fss", variant.id), *variant.bytes));
+        TestGameWorld loaded(variant.id);
+        LevelFileMetadata metadata;
+        ASSERT_TRUE(og::data::load_level(std::format("scen{}.fss", variant.id), loaded.world(),
+                                         metadata));
+        const GameWorld& level = loaded.world();
+        EXPECT_EQ(nullptr, level.mission());
+        ASSERT_EQ((std::vector<std::string>{"Guard"}), names(level.oblist));
+        EXPECT_EQ(96, level.oblist.front()->xpos());
+        EXPECT_EQ(64, level.oblist.front()->ypos());
+        EXPECT_TRUE(level.oblist.front()->guard_hold_post());
+        EXPECT_TRUE(on_map(level, level.oblist.front().get()));
+        ASSERT_TRUE(level.grid.valid());
+        EXPECT_EQ(12, level.grid.w);
+        EXPECT_EQ(12, level.grid.h);
+        EXPECT_EQ(PIX_WATER1, level.grid.data[3 * 12 + 2]);
+        EXPECT_EQ(PIX_GRASS1, level.grid.data[0]);
+        EXPECT_EQ(variant.decor, level.decor.valid());
+        if (variant.decor)
+        {
+            EXPECT_EQ(DECOR_SHRUB, level.decor.data[1 * 12 + 1]);
+            EXPECT_EQ(DECOR_NONE, level.decor.data[0]);
+        }
+    }
+    remove_saved_grids("mf9765");
+    remove_saved_grids("mf9766");
+}
+
+// The mission the old file scen9661 held, from two version-12 files: a hero
+// on the entry level's stair up takes it to the level above, onto the same
+// tile.
+// Break: og::mission::stair_link (or the exit-tile check) not moving a
+// walker on PIX_ZSTAIR_UP of a level with a link above.
+TEST_F(MissionFiles, a_hero_takes_the_stair_of_a_loaded_mission_to_the_level_above)
+{
+    ASSERT_TRUE(write_two_storeys(9881, 9882));
+    LoadedMission loaded(9881);
+    ASSERT_TRUE(loaded.loaded);
+    GameWorld& root = loaded.level.world();
+    ASSERT_EQ(2, og::mission::level_count(root));
+    GameWorld* upper = og::mission::level_by_id(root, 9882);
+    ASSERT_NE(nullptr, upper);
+
+    walker* hero = nullptr;
+    {
+        og::mission::MissionLevelScope in_root(root);
+        hero = root.add_ob(Order::Living, FAMILY_SOLDIER);
+        ASSERT_NE(nullptr, hero);
+        hero->set_team_num(0);
+        hero->set_sizex(16);
+        hero->set_sizey(16);
+        hero->set_act_type(ACT_CONTROL);
+        hero->setxy(4 * GRID_SIZE, 4 * GRID_SIZE);
+    }
+
+    root.tick();
+    EXPECT_EQ(upper, og::mission::level_of(*hero)) << "the stair up of the entry level leads up";
+    EXPECT_EQ(4 * GRID_SIZE, hero->xpos());
+    EXPECT_EQ(4 * GRID_SIZE, hero->ypos());
+}
+
+// The mission loader names every walker's level in its spawn point once the
+// mission is in (design 7.4): "Upstairs", placed in the interior level above
+// the entry level, has a spawn point in that level, and the entry level's
+// walkers keep the entry level. With respawns on Everyone, Upstairs shot dead
+// by a sentry in its level comes back there, at its post.
+// Break: MissionLoader::run without og::mission::note_spawn_levels (the spawn
+// point names the entry level, and Upstairs comes back in the entry level).
+TEST_F(MissionFiles, a_foe_placed_in_an_interior_level_respawns_in_that_level)
+{
+    ASSERT_TRUE(write_two_storeys(9883, 9884));
+    LoadedMission loaded(9883);
+    ASSERT_TRUE(loaded.loaded);
+    GameWorld& root = loaded.level.world();
+    ASSERT_EQ(2, og::mission::level_count(root));
+    ASSERT_NE(nullptr, og::mission::level_by_id(root, 9884));
+    GameWorld& upper = *og::mission::level_by_id(root, 9884);
+    ASSERT_EQ(1, og::mission::index_of(upper));
+    ASSERT_EQ((std::vector<std::string>{"Upstairs"}), names(upper.oblist));
+    const std::vector<std::string> entry_names = names(root.oblist);
+    EXPECT_EQ(1, std::ranges::count(entry_names, "Stray"));
+    EXPECT_EQ(1, std::ranges::count(entry_names, "Downstairs"));
+    EXPECT_EQ(0, std::ranges::count(entry_names, "Upstairs"));
+    walker* upstairs = upper.oblist.front().get();
+    EXPECT_EQ(1, upstairs->spawn_level());
+    EXPECT_EQ(144, upstairs->spawn_x());
+    EXPECT_EQ(144, upstairs->spawn_y());
+    for (const auto& ob : root.oblist)
+        EXPECT_EQ(0, ob->spawn_level()) << ob->stats()->name;
+
+    root.respawn_mode = og::sim::kRespawnModeEveryone;
+    root.ctf_requested_respawn_ticks = 12;
+    const int family = upstairs->family();
+    upstairs->stats()->set_hitpoints(1.0f);
+    for (GameWorld* posted : {&root, &upper})
+    {
+        og::mission::MissionLevelScope in_level(*posted);
+        walker* sentry = posted->add_ob(Order::Living, FAMILY_ARCHER);
+        ASSERT_NE(nullptr, sentry);
+        sentry->set_team_num(0);
+        sentry->set_act_type(ACT_GUARD);
+        sentry->set_guard_hold_post(true);
+        sentry->stats()->set_hitpoints(5000.0f);
+        sentry->setxy(16, 144);
+    }
+
+    for (int t = 0; t < 600 && !upstairs->dead(); ++t)
+        root.tick();
+    ASSERT_TRUE(upstairs->dead()) << "the sentry in its level shoots Upstairs";
+    walker* back = nullptr;
+    for (int t = 0; t < 40 && back == nullptr; ++t)
+    {
+        root.tick();
+        for (const auto& ob : upper.oblist)
+        {
+            if (ob.get() != upstairs && !ob->dead() && ob->team_num() == 1 && ob->family() == family)
+                back = ob.get();
+        }
+    }
+    ASSERT_NE(nullptr, back) << "Upstairs comes back in its level";
+    EXPECT_EQ(144, back->xpos());
+    EXPECT_EQ(144, back->ypos());
+    EXPECT_EQ(1, back->spawn_level());
+}
+
+// The numbers 32000 to 32015 are ordinary level numbers: a stack link and an
+// exit pad to interior levels so numbered bring them into the mission.
+// Break: the mission loader opening no file for a number from 32000 to
+// 32015 (the link names a missing level).
+TEST_F(MissionFiles, interior_levels_numbered_32000_and_32015_join_a_mission_like_any_other)
+{
+    ASSERT_TRUE(write_levels({
+        {.id = 9866, .below = {32000, 0, 0}, .pads = {32015}, .soldiers = 1},
+        {.id = 32000, .interior = true, .above = {9866, 0, 0}},
+        {.id = 32015, .interior = true},
+    }));
+    for (const MissionLoadMode mode : {MissionLoadMode::Strict, MissionLoadMode::Lenient})
+    {
+        TestGameWorld tw(9866);
+        LevelFileMetadata metadata;
+        MissionLoadReport report;
+        ASSERT_TRUE(og::data::load_mission(9866, tw.world(), metadata, &report, mode));
+        EXPECT_TRUE(report.dropped.empty());
+        ASSERT_EQ(3, og::mission::level_count(tw.world()));
+        EXPECT_EQ(32000, og::mission::level_at(tw.world(), 1)->id);
+        EXPECT_EQ(32015, og::mission::level_at(tw.world(), 2)->id);
+        EXPECT_EQ("32000:0:0", text(tw.world().below_link));
+        ASSERT_EQ(2u, report.member_metadata.size());
+        EXPECT_EQ("mf32000", report.member_metadata[0].grid_file);
+        EXPECT_EQ("mf32015", report.member_metadata[1].grid_file);
+    }
 }
 
 TEST_F(MissionFiles, the_grid_name_of_a_level_is_scen_and_four_digits_then_lv_and_five)

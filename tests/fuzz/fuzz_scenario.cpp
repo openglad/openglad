@@ -33,8 +33,8 @@ void seeds(const std::filesystem::path& directory)
         auto& world = *input.world;
         // A level file holds one level: the writer writes no other.
         // Version 12 adds its stack links and the interior mark. (An old
-        // file of two floors, corpus/scenario/v10_two_floors.fss, loads as
-        // a mission of two levels.)
+        // file of two floors, corpus/scenario/v10_two_floors.fss, is
+        // refused by the reader.)
         world.grid = plane(PIX_GRASS1);
         world.title = "Fuzz scenario";
         if (version >= 11)

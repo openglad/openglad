@@ -16,7 +16,6 @@
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mission_routes.h>
-#include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/pixie_data.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/game_world.h>
@@ -77,16 +76,12 @@ using og::data::LevelFileMetadata;
 // a stack link and otherwise keeps the v11/v10/v9 cascade, so every level
 // without one saves to the same bytes as before.
 //
-// A level holds no floors now. A v10 or v11 file of several floors still loads:
-// as a mission of one level per floor (docs/multi-level-design.md 3.4, see
-// import_floors below). Nothing writes several floors any more: the floor
-// count byte is always 1 and no "{grid}_fN" plane is written.
+// A level holds no floors now. A v10 or v11 file of several floors does not
+// load (docs/multi-level-design.md 3.4): nothing is made from it. Nothing
+// writes several floors any more: the floor count byte is always 1 and no
+// "{grid}_fN" plane is written.
 constexpr char kScenarioVersion = 12;
 constexpr short kMaxScenarioObjects = 4096;
-// An old file of several floors becomes its entry level and one interior level
-// for each number of the reserved band: at most 17 floors.
-constexpr int kMaxImportedFloors =
-    1 + (kImportedInteriorLevelLast - kImportedInteriorLevelFirst + 1);
 
 bool rw_read_exact_or_log(og::io::OgFile& file, void* dst, size_t size,
                           size_t count)
@@ -155,18 +150,11 @@ GameWorld::StackLink read_stack_link(short level_id, short dx, short dy)
     return GameWorld::StackLink{level_id, dx, dy};
 }
 
-// A number of the reserved import band: an interior level made from a floor of
-// an old file of several floors. No file has one.
-bool in_import_band(int level_id)
-{
-    return level_id >= kImportedInteriorLevelFirst && level_id <= kImportedInteriorLevelLast;
-}
-
-// A stack link as the writer writes it: a link to a number of the reserved
-// import band (no file has one) is written as no link.
+// A stack link as the writer writes it: one that is not present is written as
+// no link, with no offset.
 GameWorld::StackLink written_stack_link(const GameWorld::StackLink& link)
 {
-    if (!link.present() || in_import_band(link.level_id))
+    if (!link.present())
         return GameWorld::StackLink{};
     return link;
 }
@@ -218,8 +206,9 @@ struct ObjectRecord
 };
 
 // Makes `object` in `level` (the 2002 reader made each object as it read it;
-// the file's floor count, which says which level an object belongs to, comes
-// after the objects, so they are read first and made here).
+// the file's floor count comes after the objects, and a file of several
+// floors is refused before anything is made from it, so they are read first
+// and made here).
 bool make_object(GameWorld& level, const ObjectRecord& object, short version,
                  LevelFileIoError& err)
 {
@@ -253,10 +242,10 @@ bool make_object(GameWorld& level, const ObjectRecord& object, short version,
 
     // v10 repurposes the first 3 reserved/filler bytes for the object's
     // floor + sub-floor z. v2-9 leave these as legacy filler, so z defaults
-    // to 0 (legacy flat behavior). The floor byte names the level of an old
-    // file of several floors the object is made in (import_floors); the
-    // height is applied BEFORE setxy, as it always was. A v12 file is one
-    // level: its objects' floor and height bytes are not read.
+    // to 0 (legacy flat behavior). The floor byte is not read: a file that
+    // loads holds one floor, and every object is made on it. The height is
+    // applied BEFORE setxy, as it always was. A v12 file is one level: its
+    // objects' floor and height bytes are not read.
     if (version >= 10 && version < 12)
     {
         short obj_z = 0;
@@ -327,25 +316,21 @@ bool make_object(GameWorld& level, const ObjectRecord& object, short version,
     return true;
 }
 
-// Reads one floor's planes into `level`: its grid ("{grid}.png" for floor 0,
-// "{grid}_fN.png" for floor N of an old file of several floors), the doors'
-// frames against it, and its decor plane "{grid}_dN.png" when the file flags
+// Reads the level's planes into `level`: its grid "{grid}.png", the doors'
+// frames against it, and its decor plane "{grid}_d0.png" when the file flags
 // one.
 bool read_level_planes(GameWorld& level, short version, const std::string& grid_name,
-                       int floor, bool decor_flagged, LevelFileIoError& err,
-                       bool require_valid_grid)
+                       bool decor_flagged, LevelFileIoError& err, bool require_valid_grid)
 {
-    const std::string gridpix = ensure_png_extension(
-        (floor == 0) ? grid_name : std::format("{}_f{}", grid_name, floor));
+    const std::string gridpix = ensure_png_extension(grid_name);
     level.grid = read_pixie_file(gridpix.c_str());
     if (!level.grid.valid())
     {
-        // A declared floor plane that fails to load is corruption (the old
-        // writer always emitted every plane the floor_count implies):
-        // shipping the level with a void story strands gameplay on an
-        // impassable floor. Hard-fail so the caller (or the tower heal path)
-        // can regenerate/report instead. The editor bridge
-        // (require_valid_grid == false) keeps its fix-it-up leniency.
+        // A level whose grid fails to load is corruption: shipping it with a
+        // void map strands gameplay on an impassable level. Hard-fail so the
+        // caller (or the tower heal path) can regenerate/report instead. The
+        // editor bridge (require_valid_grid == false) keeps its fix-it-up
+        // leniency.
         LogError("Failed to load scenario grid file: {}\n", gridpix);
         if (require_valid_grid)
         {
@@ -380,17 +365,16 @@ bool read_level_planes(GameWorld& level, short version, const std::string& grid_
         }
     }
 
-    // v11: decor planes. The file carries uint8 decor_present[floor_count]
+    // v11: the decor plane. The file carries one uint8 decor flag
     // immediately after the floor_count byte (read with the rest of the
-    // tail), then each flagged floor loads "{grid}_dN.png". Hostile-file
+    // tail), and a flagged level loads "{grid}_d0.png". Hostile-file
     // hardening (mirrors the editor's out-of-range grid clamp / ani_count
-    // posture): planes whose dims mismatch the floor's grid are dropped with a
+    // posture): a plane whose dims mismatch the level's grid is dropped with a
     // log, and any byte >= DECOR_MAX clamps to DECOR_NONE. v2..v10 files never
     // flag one, so their decor planes stay invalid — byte-identical behavior.
     if (!decor_flagged)
         return true;
-    const std::string dpix =
-        ensure_png_extension(std::format("{}_d{}", grid_name, floor));
+    const std::string dpix = ensure_png_extension(grid_name + "_d0");
     PixieData dp = read_pixie_file(dpix.c_str());
     if (!dp.valid() || dp.w != level.grid.w || dp.h != level.grid.h)
     {
@@ -405,71 +389,6 @@ bool read_level_planes(GameWorld& level, short version, const std::string& grid_
             dp.data[c] = DECOR_NONE;
     }
     level.decor = std::move(dp);
-    return true;
-}
-
-// An old file of several floors (version 10 or 11) loads as a mission built in
-// `world` (docs/multi-level-design.md 3.4). Each floor is read into a level of
-// its own, its objects are made in it (an object goes to the floor its floor
-// byte names, a byte not below the floor count to floor 0, in the file's
-// order), and og::mission::assemble_stack makes the stack a mission: the floor
-// with the most team-0 start markers (the lowest on a tie, floor 0 with none)
-// is the entry level and keeps `world`'s number; the k-th other floor, bottom
-// to top, is interior level 32000 + k - 1; neighbours are linked with offset 0.
-// `world` then takes the entry level's place (GameWorld::take_level_content_from).
-bool import_floors(GameWorld& world, short version, const std::vector<ObjectRecord>& objects,
-                   int floor_count, const std::vector<unsigned char>& decor_present,
-                   const std::string& grid_name, LevelFileIoError& err,
-                   bool require_valid_grid)
-{
-    std::vector<std::unique_ptr<GameWorld>> storeys;
-    for (int floor = 0; floor < floor_count; ++floor)
-    {
-        auto storey = std::make_unique<GameWorld>(0u);
-        storey->clear();
-        storey->id = world.id;
-        // A floor's objects are made with the services of the world given and
-        // read its settings as they are made (a door's hit points read
-        // Gameplay Fixes); the levels take the mission's own when the stack
-        // is assembled.
-        storey->entity_factory = world.entity_factory;
-        storey->entity_configurator = world.entity_configurator;
-        storey->entity_derived_stats = world.entity_derived_stats;
-        storey->scenario_title_provider = world.scenario_title_provider;
-        og::mission::hand_settings(world, *storey);
-        storey->title = world.title;
-        storey->type = world.type;
-        storey->par_value = world.par_value;
-        storey->time_bonus_limit = world.time_bonus_limit;
-        storeys.push_back(std::move(storey));
-    }
-
-    LevelReadBinding binding;
-    for (const ObjectRecord& object : objects)
-    {
-        const int floor = static_cast<unsigned char>(object.reserved[0]);
-        GameWorld& storey = *storeys[static_cast<std::size_t>((floor < floor_count) ? floor : 0)];
-        binding.bind(storey);
-        if (!make_object(storey, object, version, err))
-            return false;
-    }
-    binding.restore();
-
-    for (int floor = 0; floor < floor_count; ++floor)
-    {
-        const bool decor_flagged =
-            version >= 11 && decor_present[static_cast<std::size_t>(floor)] != 0;
-        if (!read_level_planes(*storeys[static_cast<std::size_t>(floor)], version, grid_name,
-                               floor, decor_flagged, err, require_valid_grid))
-            return false;
-    }
-
-    // `world` takes the entry level's place: its level content, then the
-    // mission it is the root of.
-    std::unique_ptr<GameWorld> entry = og::mission::assemble_stack(
-        std::move(storeys), world.id,
-        [](int k) { return kImportedInteriorLevelFirst + k - 1; });
-    world.take_level_content_from(*entry);
     return true;
 }
 
@@ -682,7 +601,6 @@ bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
         }
     }
 
-    short loaded_floor_count = 1;
     if (version >= 10)
     {
         unsigned char fc = 1;
@@ -695,56 +613,27 @@ bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
             err = LevelFileIoError::ParseFailed;
             return false;
         }
-        loaded_floor_count = (fc < 1) ? 1 : static_cast<short>(fc);
-        // An old file of several floors becomes a mission of one level per
-        // floor, numbered from the reserved band: one with more floors than
-        // the band has numbers does not load, nor does one whose own number is
-        // of the band (its entry level would share a number with an interior
-        // level), nor one read as a level of another world's mission.
-        if (loaded_floor_count > kMaxImportedFloors)
+        // A version 10 or 11 file of several floors held the storeys of a
+        // place in one level. This version reads one level per file: such a
+        // file is refused before anything is made from it. (A floor count of
+        // 0 reads as one floor.)
+        if (fc > 1)
         {
-            Log("A level file of {} floors cannot be read: at most {}\n",
-                static_cast<int>(loaded_floor_count), kMaxImportedFloors);
-            err = LevelFileIoError::ParseFailed;
-            return false;
-        }
-        if (loaded_floor_count > 1 && in_import_band(world.id))
-        {
-            Log("A level file of {} floors cannot be level {}, a number kept for its floors\n",
-                static_cast<int>(loaded_floor_count), world.id);
-            err = LevelFileIoError::ParseFailed;
-            return false;
-        }
-        // Its entry level is linked to the level above or below it, and a
-        // link cannot hold a number above kMaxLinkedLevelNumber.
-        if (loaded_floor_count > 1 && world.id > kMaxLinkedLevelNumber)
-        {
-            Log("A level file of {} floors cannot be level {}: a level joined to other "
-                "levels needs a number of at most {}\n",
-                static_cast<int>(loaded_floor_count), world.id, kMaxLinkedLevelNumber);
-            err = LevelFileIoError::ParseFailed;
-            return false;
-        }
-        if (loaded_floor_count > 1 && world.mission_root() != nullptr)
-        {
-            Log("A level file of {} floors cannot be a level of another mission\n",
-                static_cast<int>(loaded_floor_count));
+            LogError("Level {} was saved with {} stacked floors. This version of the game "
+                     "reads one level per file.\n",
+                     world.id, static_cast<int>(fc));
             err = LevelFileIoError::ParseFailed;
             return false;
         }
     }
 
-    // v11: uint8 decor_present[floor_count] right after the floor_count byte.
-    // The rest of the file's tail is read here too, before the grid planes
-    // (which come from separate PNGs), so a level whose grid is missing in
-    // the editor's lenient load still keeps its stack links.
-    std::vector<unsigned char> decor_present;
+    // v11: the one decor flag right after the floor_count byte. The rest of
+    // the file's tail is read here too, before the grid planes (which come
+    // from separate PNGs), so a level whose grid is missing in the editor's
+    // lenient load still keeps its stack links.
+    unsigned char decor_present = 0;
     if (version >= 11)
-    {
-        decor_present.assign(static_cast<std::size_t>(loaded_floor_count), 0);
-        READ_OR_FAIL(decor_present.data(), 1,
-                     static_cast<std::size_t>(loaded_floor_count));
-    }
+        READ_OR_FAIL(&decor_present, 1, 1);
 
     // v12: the stack links. Older files have none.
     world.below_link = GameWorld::StackLink{};
@@ -759,20 +648,14 @@ bool read_level_body(og::io::OgFile& infile, short version, GameWorld& world,
 
 #undef READ_OR_FAIL
 
-    // Now read the grid file...
-    // One floor is the level itself; an old file of several floors is a
-    // mission of one level per floor.
-    const std::string grid_name(newgrid.data());
-    if (loaded_floor_count > 1)
-        return import_floors(world, version, objects, loaded_floor_count, decor_present,
-                             grid_name, err, require_valid_grid);
     for (const ObjectRecord& object : objects)
     {
         if (!make_object(world, object, version, err))
             return false;
     }
-    return read_level_planes(world, version, grid_name, 0,
-                             version >= 11 && decor_present[0] != 0, err,
+
+    // Now read the grid file...
+    return read_level_planes(world, version, newgrid.data(), decor_present != 0, err,
                              require_valid_grid);
 }
 
@@ -947,8 +830,7 @@ bool write_scenario_payload(og::io::OgFile& outfile,
     // v10/v9 downgrade above keeps decor-free levels emitting today's exact
     // bytes (protects the parity scenarios and every editor round-trip).
     const bool has_decor = decor_nonempty(world);
-    // One more rung on top: v12 for a level with a stack link (a link to the
-    // reserved import band is written as none, so it does not count).
+    // One more rung on top: v12 for a level with a stack link.
     const GameWorld::StackLink below_link = written_stack_link(world.below_link);
     const GameWorld::StackLink above_link = written_stack_link(world.above_link);
     const bool has_link = below_link.present() || above_link.present();
@@ -1247,22 +1129,21 @@ std::string level_grid_name(int level_id)
 
 namespace {
 
-// What the tower's file walk reads of a level file's tail: its floor count
-// (an old multi-floor file's extra floors live in "{grid}_fN" planes) and the
-// two stack links a version-12 file carries.
+// What the tower's file walk reads of a level file's tail: the two stack
+// links a version-12 file carries.
 struct SkimmedLevel
 {
-    int floor_count = 1;
     GameWorld::StackLink below;
     GameWorld::StackLink above;
 };
 
 // Skim a .fss for its tail without building a world. Follows
 // read_level_body's exact stream layout (grid name, versioned header fields,
-// object records, description lines, floor_count, the decor flags, the stack
+// object records, description lines, floor_count, the decor flag, the stack
 // links) but only seeks; any short read = a torn/truncated file = nullopt,
-// and so is a version-12 file whose floor count is not 1 (the loader refuses
-// it). Kept next to the writer/loader so the three stay in lockstep.
+// and so is a file the loader refuses for its floor count: a version 10 or
+// 11 file of several floors, or a version-12 file whose floor count is not 1.
+// Kept next to the writer/loader so the three stay in lockstep.
 std::optional<SkimmedLevel> skim_level_tail(const std::filesystem::path& fss_path)
 {
     std::ifstream in(fss_path, std::ios::binary);
@@ -1328,19 +1209,12 @@ std::optional<SkimmedLevel> skim_level_tail(const std::filesystem::path& fss_pat
     const auto floor_count = read_u8();
     if (!floor_count.has_value())
         return std::nullopt;
-    if (version >= 12 && *floor_count != 1)
+    if (*floor_count > 1 || (version >= 12 && *floor_count != 1))
         return std::nullopt;
-    level.floor_count = std::max(1, static_cast<int>(*floor_count));
 
-    // v11: one decor flag per floor.
-    if (version >= 11)
-    {
-        for (int f = 0; f < level.floor_count; ++f)
-        {
-            if (!read_u8().has_value())
-                return std::nullopt;
-        }
-    }
+    // v11: the one decor flag.
+    if (version >= 11 && !read_u8().has_value())
+        return std::nullopt;
 
     // v12: the stack links, below then above, three i16s each.
     if (version >= 12)
@@ -1369,14 +1243,14 @@ bool file_present_nonempty(const std::filesystem::path& path)
 // floor's entry level and every level a stack link of a level of the set
 // names, each once, in the order found. `complete` holds when every one of
 // them has its whole required file set in user_path: a non-empty .fss that
-// skims whole, its non-empty grid PNG, and a "{grid}_fN" plane for every
-// extra floor an old multi-floor file declares. A torn set (truncated .fss,
+// skims whole and its non-empty grid PNG. A torn set (truncated .fss,
 // missing or zero-byte member — e.g. interrupted IDBFS persistence) is not
-// complete, so the caller regenerates the whole floor from (seed, N) instead
-// of the loader refusing it or shipping an impassable void story. Decor
-// ("_dN") planes are deliberately NOT required: the writer skips empty
-// planes, so absence is ambiguous — the loader treats decor loss as cosmetic
-// and drops it with a log.
+// complete, and neither is a floor an earlier version wrote as one file of
+// several floors (the loader refuses it), so the caller regenerates the
+// whole floor from (seed, N) instead of the loader refusing it or shipping
+// an impassable void story. The decor ("_d0") plane is deliberately NOT
+// required: the writer skips an empty plane, so absence is ambiguous — the
+// loader treats decor loss as cosmetic and drops it with a log.
 struct TowerFloorSet
 {
     std::vector<int> levels;
@@ -1403,12 +1277,6 @@ TowerFloorSet tower_floor_set(int id)
             set.complete = false;
             continue;
         }
-        for (int f = 1; f < skimmed->floor_count; ++f)
-        {
-            if (!file_present_nonempty(user / "pix" /
-                                       std::format("{}_f{}.png", grid, f)))
-                set.complete = false;
-        }
         for (const GameWorld::StackLink& link : {skimmed->below, skimmed->above})
         {
             if (link.present() &&
@@ -1421,8 +1289,10 @@ TowerFloorSet tower_floor_set(int id)
 }
 
 // Removes scen{level}.fss and its grid PNG with every plane derived from it
-// ("{grid}_fN" floor grids, "{grid}_dN" decor) from user_path. True when
-// anything was removed.
+// from user_path: its "{grid}_d0" decor, and the "{grid}_fN" grids and
+// "{grid}_dN" decor of the other floors an earlier version wrote for a tower
+// floor of several storeys, so that a floor made again over such a file
+// leaves none of them behind. True when anything was removed.
 bool remove_level_files(int level)
 {
     namespace fs = std::filesystem;
@@ -1433,7 +1303,7 @@ bool remove_level_files(int level)
     if (fs::remove(fs::path(user) / "scen" / std::format("scen{}.fss", level), ec))
         removed_any = true;
 
-    // A directory scan handles any floor count without baking a cap in here.
+    // A directory scan finds every derived plane, whatever number it carries.
     const std::string grid = level_grid_name(level);
     const fs::path pix_dir = fs::path(user) / "pix";
     std::error_code iter_ec;
@@ -1705,16 +1575,6 @@ public:
         // Build up the file name (scen#.fss)
         if (!load_level(std::format("scen{}.fss", entry_id), root_, metadata, &io_error))
             return fail(MissionLoadError::LevelFile, entry_id, 0, io_error);
-        // An old file of several floors arrives as a mission already built
-        // (import_floors): its other levels have no files of their own, and
-        // their metadata names each grid by its level's number.
-        for (int index = 1; index < og::mission::level_count(root_); ++index)
-        {
-            LevelFileMetadata imported;
-            imported.grid_file = level_grid_name(og::mission::level_at(root_, index)->id);
-            imported.generated = metadata.generated;
-            report_.member_metadata.push_back(std::move(imported));
-        }
 
         // Breadth first: a level's index is the order it was found in, so the
         // walk over the indexes is the queue.
@@ -1780,11 +1640,8 @@ private:
             return true;
         const int target_id = link.level_id;
         unsigned char type = 0;
-        // A number of the import band has no file: none is opened for it.
         const LevelFileIoError peek =
-            in_import_band(target_id)
-                ? LevelFileIoError::OpenReadFailed
-                : load_scenario_type_with_error(std::format("scen{}", target_id), type);
+            load_scenario_type_with_error(std::format("scen{}", target_id), type);
         MissionLoadError why = MissionLoadError::None;
         if (peek != LevelFileIoError::None)
             why = MissionLoadError::MissingLevel;
@@ -1801,12 +1658,11 @@ private:
     }
 
     // A pad pulls in the level it leads to only when that level is interior;
-    // any other pad leads out of the mission, as does a pad to a number of
-    // the import band that is not in it (no file is opened for one).
+    // any other pad leads out of the mission.
     bool follow_pad(const GameWorld& level, int destination)
     {
         if (og::mission::level_by_id(root_, destination) != nullptr ||
-            in_import_band(destination) || !level_is_interior(destination))
+            !level_is_interior(destination))
             return true;
         if (og::mission::level_count(root_) >= og::mission::kMaxLevels)
             return refuse(level, MissionLinkKind::Pad, destination,

@@ -219,7 +219,7 @@ Mission& make_root(GameWorld& world);
 // bits of the root's type, and give every entity a new id from the root's
 // counter. A stack of one storey comes back a lone world with its number.
 // The storeys' walkers hold no link to one another (a foe, a leader, an
-// owner): as a generator places them, or as a level file is read.
+// owner): as a generator places them.
 [[nodiscard]] std::unique_ptr<GameWorld> assemble_stack(
     std::vector<std::unique_ptr<GameWorld>> storeys, int entry_number,
     const std::function<int(int)>& interior_number);
@@ -315,10 +315,9 @@ void scale_placed_walkers(GameWorld& world);
 // of a level of `world`'s mission names that level, by its index, so that a
 // foe that follows the crew into another level and dies there respawns at its
 // post in its own level. A level file is read with the byte at 0 (the file
-// does not know the level's place in the mission: an old file of several
-// floors orders its levels only once its stack is assembled), which is the
-// entry level's index, so only the other levels' walkers change. A lone world
-// changes nothing.
+// does not know the level's place in the mission), which is the entry level's
+// index, so only the other levels' walkers change. A lone world changes
+// nothing.
 void note_spawn_levels(GameWorld& world);
 
 // Gives every other level of `root`'s mission the root's entity services,
