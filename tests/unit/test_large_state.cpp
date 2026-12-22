@@ -703,6 +703,11 @@ TEST(LargeState, a_level_reloaded_by_the_withdraw_streams_again)
     (void)testing::internal::GetCapturedStderr();
     EXPECT_EQ(1, withdrawals);
     EXPECT_EQ(1u, level_ends(game.link->flows(0)).size());
+    game.link->step();
+    // Each display has loaded the level again (what its setup callback does
+    // in the game).
+    game.link->client(0).send_client_ready();
+    game.link->client(1).send_client_ready();
     for (int i = 0; i < 4; ++i)
         game.link->step();
     ASSERT_TRUE(game.link->client(0).initial_setup().has_value());
