@@ -31,8 +31,9 @@ inline constexpr std::pair<og::sim::EventKind, std::string_view>
         {og::sim::EventKind::WithdrawToLevel,         "withdraw_to_level"},
         {og::sim::EventKind::ScoreChange,             "score_change"},
         {og::sim::EventKind::DamageNumber,            "damage_number"},
+        {og::sim::EventKind::LevelMove,               "level_move"},
 };
 
-static_assert(std::size(kEventKindSymbolPins) == 12,
+static_assert(std::size(kEventKindSymbolPins) == 13,
               "a new EventKind first fails -Werror=switch in state_dump.cpp, "
               "then needs a row here");
