@@ -284,7 +284,8 @@ std::vector<std::uint8_t> carried_types(const og::sim::MessageFrames& frames)
     return types;
 }
 
-// A server over `host` and one client per mirror, linked in process.
+// A server over `host` and one client per mirror, linked in process, each
+// client's seat bound to a hero of its own.
 class Link
 {
 public:
@@ -324,10 +325,16 @@ public:
                 });
             clients_.push_back(std::move(client));
         }
-        host.run([&] {
-            for (const std::unique_ptr<Client>& client : clients_)
-                server_->connect_client(client->peer);
-        });
+        // Each client's seat drives a hero of its own.
+        for (std::size_t i = 0; i < clients_.size(); ++i)
+        {
+            walker* const hero =
+                host.add(FAMILY_SOLDIER, 0, static_cast<short>(200 + 32 * i), 200);
+            host.run([&] {
+                server_->connect_client(clients_[i]->peer);
+                server_->bind_player(clients_[i]->peer, i, 0, hero);
+            });
+        }
     }
 
     ~Link()
