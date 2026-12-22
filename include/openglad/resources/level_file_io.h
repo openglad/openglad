@@ -46,16 +46,10 @@ enum class LevelFileIoError {
 
 // Reads one level file into `world` (cleared first) and never opens another
 // level's file. A version-12 file carries the level's two stack links
-// (docs/multi-level-design.md 3.1). An old file of several floors (version 10
-// or 11) is read as a mission of one level per floor, built in `world`
-// (docs/multi-level-design.md 3.4): the entry level is the floor with the
-// most team-0 start markers (the lowest on a tie, floor 0 with none) and
-// keeps `world`'s number; the others, bottom to top, are interior levels
-// 32000, 32001, ... (kImportedInteriorLevelFirst), each joined to its
-// neighbours with offset 0. Such a file with more than 17 floors does not
-// load, nor does one read into a level of another world's mission, nor one
-// whose own number is of the band or above kMaxLinkedLevelNumber (a link
-// could not name its entry level).
+// (docs/multi-level-design.md 3.1). A version 10 or 11 file of several floors
+// does not load (docs/multi-level-design.md 3.4): the loader logs that the
+// level was saved with stacked floors, makes no object from it and reports
+// ParseFailed. A file of one floor loads whatever its version.
 bool load_level(const std::string& path,
                 GameWorld& world,
                 LevelFileMetadata& metadata,
@@ -99,9 +93,7 @@ struct MissionLoadReport {
     int level_id = 0;
     int target_id = 0;
     // The file metadata of every level but the entry, in mission index order:
-    // level i's is at [i - 1]. A level made from a floor of an old file of
-    // several floors has no file of its own: its metadata names only its
-    // grid, by its level number (level_grid_name), and the file's provenance.
+    // level i's is at [i - 1].
     std::vector<LevelFileMetadata> member_metadata;
     std::vector<DroppedMissionLink> dropped;
 };
@@ -117,11 +109,7 @@ struct MissionLoadReport {
 // Then every stack link must agree with its other end, and the arrival spot
 // of every level is noted (og::mission::note_arrival_spots: its first team-0
 // start marker, before any team takes it). A level with no link and no pad
-// into a mission stays a lone world (no mission object). An entry file of
-// several floors arrives as a mission already (load_level), whose levels are
-// walked like any other. No file is opened for a number of the import band
-// (32000-32015): a stack link to one that is not in the mission names a
-// missing level, and a pad to one leads out of the mission.
+// into a mission stays a lone world (no mission object).
 // While a level's file is read, the installed gameplay context (if any)
 // points at that level; it is restored on return. On failure `root` is
 // cleared (no mission, no content) and `report` says why.
@@ -183,19 +171,21 @@ bool save_level_to_user_dir(GameWorld& world,
 // A tower floor's files are its mission (docs/multi-level-design.md 3.5): the
 // entry level `id` and every level its stack links reach, following the links
 // of each level found in turn. True when every one of them has its COMPLETE
-// required file set non-empty in user_path: the .fss, its grid PNG, and every
-// "{grid}_fN" extra floor plane an old multi-floor .fss's floor_count
-// implies. A torn set (a truncated .fss, a missing or zero-byte member file —
-// e.g. interrupted IDBFS persistence) reads as absent, so the caller
-// regenerates the whole floor from (seed, N). Decor ("_dN") planes are not
-// required: the writer skips empty ones, so absence is ambiguous and the
-// loader treats decor loss as cosmetic.
+// required file set non-empty in user_path: the .fss and its grid PNG. A torn
+// set (a truncated .fss, a missing or zero-byte member file — e.g.
+// interrupted IDBFS persistence) reads as absent, and so does a .fss the
+// loader refuses for its floor count (a floor an earlier version wrote as one
+// file of several floors), so the caller regenerates the whole floor from
+// (seed, N). The decor ("_d0") plane is not required: the writer skips an
+// empty one, so absence is ambiguous and the loader treats decor loss as
+// cosmetic.
 bool tower_floor_files_exist(int id);
 
 // Removes the tower floor's files from user_path: for the entry level `id` and
 // every level its stack links reach (read before anything is removed),
 // scen<level>.fss plus every derived grid/decor PNG (level_grid_name(level)
-// and its "_f"/"_d" planes). Returns true when anything was removed — the
+// and its "_d" planes, and the "_f" planes of the other floors an earlier
+// version wrote). Returns true when anything was removed — the
 // run-start prune (tower_progression.cpp) stops at the first floor that left
 // nothing (floors are contiguous). A level the links cannot reach because the
 // entry level's file is gone or torn stays; the prune removes a floor's upper

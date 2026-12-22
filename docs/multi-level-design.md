@@ -122,29 +122,25 @@ more than 32 levels. The editor instead drops such a link and says so.
 
 ### 3.4 Old files
 
-A version 10 or 11 file with more than one floor still loads. `load_level`
-returns it as a mission already built in the world it was given: the floor that
-holds the most team-0 start markers (the lowest such floor on a tie; floor 0
-when there are none) becomes the entry level and keeps the file's number; every
-other floor becomes an interior level with a number from the reserved band
-32000-32015, stack links between neighbours, offset 0. Objects keep the file's
-order within their level. An object whose floor byte is not below the floor
-count goes to floor 0. A file with more than 17 floors does not load.
-
-The one-file writer never writes a band number: a link to 32000-32015 is
-written as no link. Saving an imported mission from the editor gives its
-interior levels real numbers first. Nothing writes a multi-floor file any more.
+A version 10 or 11 file with more than one floor does not load: the loader
+says the level was saved with stacked floors and makes nothing from it. A file
+of one floor loads whatever its version, and its objects' floor bytes are not
+read.
 
 ### 3.5 Numbers for interior levels
 
 A number is free only if no level file in the package has it, interior levels
-included. Shipped content uses `1000 + 10 * entry + k` (k = 1, 2, ...).
+included, and a stack link can hold it (1 to 32767). Shipped content uses
+`1000 + 10 * entry + k` (k = 1, 2, ...).
 
 The tower: a tower floor's files are its mission. Interior storeys are numbered
 `10000 + 2 * floor + (storey - 1)` (storey 1 or 2 above the entry). The
 presence check follows the entry file's stack links and requires every
-member's level file and grid; the delete removes the members with the entry,
-so the fresh-run prune removes them too.
+member's level file and grid; a floor an earlier version saved as one file of
+several storeys does not load, so it reads as absent and is made again. The
+delete removes the members with the entry, each with every plane of its grid
+name (the `_fN` planes such an earlier floor left too), so the fresh-run prune
+removes them too.
 
 ## 4. The running mission
 
@@ -181,11 +177,9 @@ arrival spots. The census and exits it made for the old root are thrown away
 and made afresh on the next question. Every member is then re-pointed at the
 new root and given the context bindings, entity services and settings the root
 gets, by the same function that binds a member when it joins. The source is
-left a lone world. The import of an old file of several floors (3.4) is a
-fourth such step: the world being loaded takes the entry level's place by
-`GameWorld::take_level_content_from`, the one list of a level's own content
-that the level runtime's load also takes it by, and the mission the import
-assembled comes with it.
+left a lone world. The level runtime's load carries the level it read into
+the world that keeps it by `GameWorld::take_level_content_from`, the one list
+of a level's own content, and the mission comes with it.
 `GameWorld::clear()` drops the mission. `GameWorld::move_entities_from` is
 never used on a world that has one.
 
@@ -610,8 +604,8 @@ The fallbacks:
   level byte 0; the file does not know its level's place in the mission. Once
   every level's file is in, before the team is placed, the mission loader
   stamps every walker of every level with its level's index
-  (`og::mission::note_spawn_levels`), old files of several floors included. A
-  lone level keeps byte 0, so its bytes on the wire do not move.
+  (`og::mission::note_spawn_levels`). A lone level keeps byte 0, so its bytes
+  on the wire do not move.
 * Respawn homes. A hero's home is its spawn point: the spot in the level its
   spawn point names (the level of the marker it was placed on). A hero who died
   in another level is moved home at once, inside the respawn step, by steps 2
@@ -678,9 +672,9 @@ API (`og.api.version` becomes 6):
 
 `og.level_id()` gives the number of the level being run. `w:worldz()` stays: it
 is the height of a thrown weapon's arc and nothing else. The weapon keys
-`sizez` and `can_drop_floors` are still accepted, so old packs load, and are
-ignored. `og.body_spot_near` takes five arguments; a call with six is a script
-error that names the removed floor argument.
+`sizez` and `can_drop_floors` are gone: a weapon declaration that carries one
+is refused as an unknown key. `og.body_spot_near` takes five arguments; a call
+with six is a script error that names the removed floor argument.
 
 ## 10. Network
 
@@ -766,13 +760,17 @@ Saving writes every level of the mission. The object-height brush is gone.
   in play). Deleting an entry level deletes its interior levels.
 * A mission whose links disagree or name a missing level opens with that link
   dropped and a message; only play refuses it.
+* A level file of several floors (3.4) does not open: the editor says "Failed
+  to load level." as for any level it cannot read and keeps the level it
+  holds.
 
 ## 13. Shipped content
 
 All 23 multi-floor levels (Westlands 13, Long Season 4, Concept 5, Imaginations
 1) and the tower's multi-storey floors come out of the generators as missions.
-The entry level is chosen by the rule of 3.4; the other floors become interior
-levels. Campaign scripts that named a floor name a level. The balance tables
+The entry level is the storey that holds the most team-0 start markers (the
+lowest such storey on a tie, the bottom one when none holds any:
+`og::mission::entry_storey`); the other floors become interior levels. Campaign scripts that named a floor name a level. The balance tables
 for these missions are measured again, because a mission now wakes one level at
 a time. In four of the 23 the foes come at the crew from a level where nobody
 of the crew's side stands at the start. A foe travels through awake levels
@@ -810,7 +808,12 @@ someone of the crew's side reaches its level. The campaign pack's README
 and smoother accessors, floor-keyed collision buckets, the floor in reach cells
 and path states, stair edges in A*, `walker::floor`, `sizez`, `change_floor`,
 `apply_z_motion`, the cross-floor foe rules, the per-floor Lua API, the editor's
-floor and height tools, and the floor loop of the renderer.
+floor and height tools, and the floor loop of the renderer. Then the import of
+old files of several floors: a version 10 or 11 file of several floors loaded
+as a mission whose interior levels took numbers from a band kept for them,
+32000-32015, and the editor and the writer kept that band apart. It is gone
+with the band, and so are the weapon keys `sizez` and `can_drop_floors`, which
+were accepted and ignored so that old packs loaded.
 
 The same change marks `docs/z-axis-design.md` and `docs/floor-glide-design.md`
 as superseded, rewrites the floor statements in the modding reference, the

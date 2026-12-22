@@ -6,24 +6,32 @@
  * (at your option) any later version.
  */
 // A stack of levels made into a mission (og::mission::entry_storey
-// and og::mission::assemble_stack, docs/multi-level-design.md 3.4 and 13):
+// and og::mission::assemble_stack, docs/multi-level-design.md 3.5 and 13):
 // the entry storey, the numbers, the INTERIOR marks, the links, the order the
-// levels join in, the ids and the arrival spots.
+// levels join in, the ids, the arrival spots and the script VM a storey built
+// alone gives up.
 
 #include "../test_game_world_fixture.h"
+#include "unit_pack_store_guard.h"
 
 #include <gtest/gtest.h>
 
 #include <openglad/core/constants.h>
 #include <openglad/core/order.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/script/family_hooks.h>
+#include <openglad/gameplay/script/pack_scripts.h>
+#include <openglad/gameplay/script/script_host.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 
 #include <cstdint>
+#include <format>
 #include <memory>
 #include <set>
+#include <string>
 #include <vector>
 
 namespace {
@@ -282,4 +290,50 @@ TEST_F(MissionStack, a_stack_of_one_storey_comes_back_a_lone_level)
     EXPECT_FALSE(root->below_link.present());
     EXPECT_FALSE(root->above_link.present());
     EXPECT_EQ(id, soldier->entity_id()) << "a lone level's entities keep their ids";
+}
+
+// A storey a generator builds alone runs the level's spawn hook for each
+// Living placed in it, in a script VM of its own. A level of a mission runs
+// its scripts in the root's VM, so the storey's own VM is dropped as the stack
+// becomes a mission rather than kept, unreachable, for as long as the mission
+// lasts: taken out of the mission again, the level builds a new VM, which has
+// heard only the spawn made after.
+// Break: drop `member.scripts_.reset()` from Mission::bind_member (the level
+// taken out still has its first VM, whose log holds the first spawn too).
+TEST_F(MissionStack, a_storey_built_alone_drops_its_own_script_vm_as_it_joins_the_mission)
+{
+    og::test::ScopedPackStoreState pack_store_restore;
+    og::script::register_pack_script(
+        {"test.stack", "stack.lua",
+         "local function spawned(ent) og.log('spawn', og.entity_id(ent)) end\n"
+         "og.register_level_hooks(77, { on_entity_spawn = spawned })\n"
+         "og.register_level_hooks(901, { on_entity_spawn = spawned })\n"});
+    GameWorld* const was = current_game->world;
+    const auto spawn_in = [was](GameWorld& level) {
+        current_game->world = &level;
+        walker* spawned = level.add_ob(Order::Living, FAMILY_SOLDIER);
+        current_game->world = was;
+        return spawned;
+    };
+
+    Stack storeys = stack(2);
+    marker(*storeys[0], 0);
+    GameWorld* const upper = storeys[1].get();
+    upper->id = 77;
+    walker* placed = spawn_in(*upper);
+    ASSERT_NE(nullptr, placed);
+    ASSERT_EQ((std::vector<std::string>{std::format("spawn\t{}", placed->entity_id())}),
+              upper->scripts().host().log())
+        << "the storey built alone heard its Living in a VM of its own";
+
+    std::unique_ptr<GameWorld> root = assemble_stack(std::move(storeys), 640, interior);
+    ASSERT_NE(nullptr, root->mission());
+    ASSERT_EQ(901, upper->id);
+    std::unique_ptr<GameWorld> taken = root->mission()->remove_level(*upper);
+    ASSERT_EQ(upper, taken.get());
+    walker* spawned = spawn_in(*taken);
+    ASSERT_NE(nullptr, spawned);
+
+    EXPECT_EQ((std::vector<std::string>{std::format("spawn\t{}", spawned->entity_id())}),
+              taken->scripts().host().log());
 }

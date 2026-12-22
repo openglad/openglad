@@ -345,8 +345,9 @@ void Mission::bind_member(GameWorld& member)
     member.gameplay_config_ = root_->gameplay_config_;
     hand_settings(*root_, member);
     // A level of a mission runs its scripts in the root's VM (GameWorld::scripts). A VM of its
-    // own, built before it joined (a floor of an old file whose objects were made alone), would
-    // never be reached again: it is dropped.
+    // own, built before it joined (a storey a generator built alone, whose Livings ran the level's
+    // spawn hook as they were placed, then assemble_stack), would never be reached again: it is
+    // dropped.
     member.scripts_.reset();
 }
 
@@ -1120,7 +1121,7 @@ void note_spawn_levels(GameWorld& world)
     // rule: Once a mission is loaded the spawn point of every walker its levels' files placed names
     //   the level it was placed in, by its index; the entry level's walkers keep the 0 their file
     //   gave them, and a lone level's every walker keeps it.
-    // tests: MissionImport.an_old_files_foe_on_its_upper_floor_respawns_on_that_level
+    // tests: MissionFiles.a_foe_placed_in_an_interior_level_respawns_in_that_level
     // tests: MissionTeam.a_foe_authored_below_that_dies_above_respawns_below
     for (int index = 1; index < level_count(world); ++index)
     {

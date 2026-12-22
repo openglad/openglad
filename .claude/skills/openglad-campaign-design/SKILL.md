@@ -57,7 +57,10 @@ fully deterministic too — scripts/make_glad.py pins order, mtimes, method).
   keeps the mission's number and links to its interior levels by a stack link
   (above/below) or by an exit pad that names a level of the same mission.
   Shipped interior levels are numbered `1000 + 10 * entry + k` (k = 1, 2,
-  ...); a number is free only if no level file of the package has it.
+  ...); a number is free only if no level file of the package has it and a
+  stack link can hold it (1 to 32767). A level file of several floors that
+  an earlier version saved (version 10 or 11) does not load in play, the
+  editor or the level browser: make the place again as a mission.
 - A level SLEEPS until one of the company stands in it: no foe moves, no
   generator musters, no delayed wave counts down. Once awake it stays awake
   until the mission ends, and a foe travels through awake levels only. So a

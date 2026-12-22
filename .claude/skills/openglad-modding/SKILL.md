@@ -469,7 +469,8 @@ ships them in an embedded pack that mounts and unmounts with it.
   terrain/placement probes take no floor argument: a call that passes one is
   a script error. Another level of the mission is probed through
   `og.in_level(id, fn, ...)`, and `w:send_to_level(id, x, y)` moves a walker
-  there.
+  there. A weapon declaration that carries `sizez` or `can_drop_floors` is
+  refused as an unknown key.
 - Registering an empty hook table is a load error by design; a family with
   no family-specific hooks gets a comment-only chunk (see tower1.lua).
 - Instruction budget 5M per host entry, memory 32 MiB per VM — a runaway loop

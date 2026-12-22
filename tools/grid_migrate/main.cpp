@@ -51,7 +51,6 @@
 #include <openglad/core/util.h>
 #include <openglad/gameplay/families/family_registries.h>
 #include <openglad/gameplay/game_world.h>
-#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/smooth.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
@@ -829,7 +828,7 @@ void check_equivalence(int id, GameWorld& old_world, GameWorld& new_world,
 // (LevelRuntimeData::load would, and its save writes only the entry level).
 // The level's world is "the world" while its objects are made, so each one
 // enters that world's collision map, as a game load does. An old file with
-// several floors is refused.
+// several floors does not load (og::data::load_level says why).
 bool load_one_level(LevelRuntimeData& level)
 {
     og::data::LevelFileMetadata metadata;
@@ -841,14 +840,6 @@ bool load_one_level(LevelRuntimeData& level)
     current_game->world = previous;
     if (!loaded)
         return false;
-    // An old file with several floors loads as a whole mission in this one
-    // world, and the one-file save would keep its entry level only.
-    if (og::mission::level_count(world) > 1)
-    {
-        fail(std::format("scen{} is an old multi-floor file: convert it with "
-                         "the level generators, not this tool", world.id));
-        return false;
-    }
     level.grid_file = std::move(metadata.grid_file);
     level.description = std::move(metadata.description);
     level.generated = metadata.generated;

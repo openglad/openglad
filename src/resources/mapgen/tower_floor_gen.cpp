@@ -1356,14 +1356,13 @@ int lap_for_floor(int floor_number)
 }
 
 // The numbers of the floors up to the last stay apart: no entry level number
-// is an interior level's, and no interior level of a floor runs into the band
-// reserved for the interior levels of imported files.
+// is an interior level's, and every interior level of a floor has a number a
+// stack link can hold.
 static_assert(og::kTowerGateLevel + kTowerLastFloor == 9999 &&
                   og::kTowerGateLevel + kTowerLastFloor < storey_level(1, 1),
               "a tower entry level number runs into the interior levels");
-static_assert(storey_level(kTowerLastFloor, kTowerUpperStoreys) <
-                  kImportedInteriorLevelFirst,
-              "a tower interior level number runs into the reserved band");
+static_assert(storey_level(kTowerLastFloor, kTowerUpperStoreys) <= kMaxLinkedLevelNumber,
+              "a tower interior level number cannot be linked");
 
 bool delete_upper_storey_files(int floor_number)
 {

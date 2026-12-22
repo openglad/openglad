@@ -237,12 +237,6 @@ inline constexpr char SCEN_TYPE_GENERATED = 64;
 // listed or completed on its own. The only bit of the type byte that is a
 // level's own; the others are the mission's rules, read from its entry level.
 inline constexpr char SCEN_TYPE_INTERIOR = static_cast<char>(0x80);
-// Level numbers 32000-32015 are reserved for the interior levels of a mission
-// built in memory from an old file that held several storeys of one level
-// (docs/multi-level-design.md 3.4). No level file has such a number, and the
-// writer writes a stack link to one as no link.
-inline constexpr int kImportedInteriorLevelFirst = 32000;
-inline constexpr int kImportedInteriorLevelLast = 32015;
 // A stack link holds a level number in 16 bits (an i16 in the level file), so
 // a level numbered above this cannot be linked to another level.
 inline constexpr int kMaxLinkedLevelNumber = 32767;

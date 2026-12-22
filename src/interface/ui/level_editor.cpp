@@ -946,11 +946,6 @@ const char* dropped_link_reason(og::data::MissionLoadError why)
 // once written, or the copy would replace a level a mission needs.
 std::string save_as_refusal(GameWorld& root, int id)
 {
-    // The band holds the levels made in memory from an old file: no file
-    // has such a number, and a link to one is written as none.
-    if (id >= kImportedInteriorLevelFirst && id <= kImportedInteriorLevelLast)
-        return std::format("Level numbers {} to {} are kept for the levels of old files.",
-                           kImportedInteriorLevelFirst, kImportedInteriorLevelLast);
     // The links of the other levels would name the copy's entry level, and a
     // link cannot hold a number above 32767.
     if (id > kMaxLinkedLevelNumber && og::mission::level_count(root) > 1)
@@ -1047,10 +1042,9 @@ void LevelEditorData::go_to_level(GameWorld& target)
 
 std::optional<int> free_interior_level_number(int entry, const std::set<int>& taken)
 {
-    // A link holds the number in a short, and 32000-32015 are the band of
-    // levels imported from old multi-floor files.
+    // A link holds the number in a short.
     const auto free = [&taken](int number) {
-        return number > 0 && number < kImportedInteriorLevelFirst && !taken.contains(number);
+        return number > 0 && number <= kMaxLinkedLevelNumber && !taken.contains(number);
     };
     // The shipped style first: 1000 + 10 * entry + k.
     for (int k = 1; k <= 9; ++k)
@@ -1058,7 +1052,7 @@ std::optional<int> free_interior_level_number(int entry, const std::set<int>& ta
         if (free(1000 + 10 * entry + k))
             return 1000 + 10 * entry + k;
     }
-    for (int number = 1000; number < kImportedInteriorLevelFirst; ++number)
+    for (int number = 1000; number <= kMaxLinkedLevelNumber; ++number)
     {
         if (free(number))
             return number;
@@ -1086,19 +1080,14 @@ bool LevelEditorData::add_level_above()
         return false;
     }
     GameWorld& top = edited_level();
-    // The level under the new one is named by the new one's link. A link
-    // cannot hold a number above 32767, and an entry level numbered in the
-    // import band could not keep its number once linked (the writer writes a
-    // link to that band as no link).
-    if (top.id > kMaxLinkedLevelNumber ||
-        (&top == &root && top.id >= kImportedInteriorLevelFirst &&
-         top.id <= kImportedInteriorLevelLast))
+    // The level under the new one is named by the new one's link, and a link
+    // cannot hold a number above 32767.
+    if (top.id > kMaxLinkedLevelNumber)
     {
         const std::string why = std::format(
             "Level {} cannot have a level above it: give it a number from 1 to {} "
-            "outside {} to {} first (Save As).",
-            top.id, kMaxLinkedLevelNumber, kImportedInteriorLevelFirst,
-            kImportedInteriorLevelLast);
+            "first (Save As).",
+            top.id, kMaxLinkedLevelNumber);
         popup_dialog("Add Level", why.c_str());
         return false;
     }
@@ -1187,35 +1176,8 @@ void LevelEditorData::renumber_levels(const std::map<int, int>& numbers)
 
 bool LevelEditorData::write_mission()
 {
-    const auto in_import_band = [](int number) {
-        return number >= kImportedInteriorLevelFirst && number <= kImportedInteriorLevelLast;
-    };
     for (const auto& [number, grid] : removed_levels)
-    {
-        // A level numbered in the import band was made in memory from an old
-        // file: it never had a file, and a file of that number is another
-        // level's.
-        if (!in_import_band(number))
-            remove_unpacked_level_files(number, grid);
-    }
-    // An interior level numbered in the import band takes a real number
-    // first. The entry level keeps its own: a lone level is written as it
-    // is (no link names it), and saveLevel refuses an entry level of the
-    // band that has other levels.
-    std::set<int> taken = taken_level_numbers();
-    std::map<int, int> numbers;
-    for (int index = 1; index < og::mission::level_count(level->world()); ++index)
-    {
-        const GameWorld* member = og::mission::level_at(level->world(), index);
-        if (!in_import_band(member->id))
-            continue;
-        const std::optional<int> number = free_interior_level_number(level->world().id, taken);
-        if (!number)
-            return false;
-        numbers[member->id] = *number;
-        taken.insert(*number);
-    }
-    renumber_levels(numbers);
+        remove_unpacked_level_files(number, grid);
     for (int index = 1; index < og::mission::level_count(level->world()); ++index)
     {
         GameWorld& member = *og::mission::level_at(level->world(), index);
@@ -1886,24 +1848,6 @@ void get_connected_level_exits(int current_level, const std::list<int>& levels, 
 
 bool LevelEditorData::saveLevel()
 {
-    // An entry level numbered in the import band keeps that number only as a
-    // lone level: in a mission of several levels the band holds the levels
-    // made in memory from an old file, and the writer writes a link to one
-    // as no link. Such an entry level has other levels when an exit pad of
-    // it names an interior level, which joins that level on the next load.
-    // The user gives it a number with Save As; the save does not pick one
-    // without a word.
-    const GameWorld& root = level->world();
-    if (root.id >= kImportedInteriorLevelFirst && root.id <= kImportedInteriorLevelLast &&
-        og::mission::level_count(root) > 1)
-    {
-        const std::string why = std::format(
-            "Level {} is joined to other levels, and numbers {} to {} are kept for the "
-            "levels of old files: give it another number with Save As.",
-            root.id, kImportedInteriorLevelFirst, kImportedInteriorLevelLast);
-        popup_dialog("Save Level", why.c_str());
-        return false;
-    }
     // A mission brought over from another campaign is copied in under the
     // same entry number: its interior levels take numbers free here (one
     // of this campaign's own may hold theirs), and the levels taken out of

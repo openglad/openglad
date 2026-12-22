@@ -71,8 +71,8 @@ inline constexpr int kTowerUpperStoreys = 2;
 // The last floor a run can climb to. Its entry level, kTowerGateLevel + 9299
 // = 9999, is the last four-digit level number and lies below the first
 // interior level number (storey_level(1, 1) = 10002), and the interior
-// levels of every floor up to it lie below the band reserved for the
-// interior levels of imported files (kImportedInteriorLevelFirst). A floor
+// levels of every floor up to it have numbers a stack link can hold
+// (kMaxLinkedLevelNumber). A floor
 // above it is never generated: generate_tower_floor_to_user_dir reports it
 // not written, and the progression holds the cursor on the floor below.
 inline constexpr int kTowerLastFloor = 9299;

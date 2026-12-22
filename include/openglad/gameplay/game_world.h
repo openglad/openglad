@@ -385,10 +385,9 @@ public:
     // with the collision map they stand in and its living count, and last
     // the mission it is the root of (og::mission::carry_mission, once this
     // world holds its services, bindings and settings). The one list of a
-    // level's own content for every step that carries a loaded level into
-    // the world that keeps it (the level runtime's load, the import of an
-    // old file of several floors); the mission's state and the session's
-    // settings each such step carries on its own, before this. `source` is
+    // level's own content that the level runtime's load carries from the
+    // world it loaded into the world that keeps it; the mission's state and
+    // the session's settings it carries on its own, before this. `source` is
     // left a lone world with no entities.
     void take_level_content_from(GameWorld& source);
     const PixieData* configure_existing_entity(walker& entity, Order order, std::int32_t family);
