@@ -12,6 +12,7 @@
 // mission; and the classic lineup stage counts and strips every level of a
 // mission.
 
+#include "../level_move_events.h"
 #include "../test_family_hook_dispatch.h"
 #include "../test_game_world_fixture.h"
 #include "../test_save_state_guard.h"
@@ -582,6 +583,30 @@ TEST_F(MissionScripts, send_to_level_outside_a_tick_waits_for_the_next_ticks_mov
     EXPECT_EQ(&second, og::mission::level_of(*hero));
     EXPECT_EQ(96, hero->xpos());
     EXPECT_EQ(112, hero->ypos());
+}
+
+// A script's move tells the display one move: the walker's, a script's, from
+// the entry level to the level it was sent to, stamped with it.
+// Break: the event telling the move's kind as a stair (every move a stair).
+TEST_F(MissionScripts, send_to_level_tells_the_display_one_script_move)
+{
+    walker* hero = spawn(root(), 0, 64, 64);
+    GameWorld& second = add_level(2);
+    spawn(second, 1, 400, 400);
+    lua("og.register_level_hooks(1, {\n"
+        "  on_tick = function(level, tick)\n"
+        "    if tick == 1 then\n"
+        "      og.log('sent', og.oblist()[1]:send_to_level(2, 96, 112))\n"
+        "    end\n"
+        "  end,\n"
+        "})\n");
+
+    tw.events.clear();
+    tick();
+    ASSERT_EQ(&second, og::mission::level_of(*hero)) << join(vm_log());
+    og::test::expect_one_told_move(tw.events, hero->entity_id(),
+                                   og::mission::TransferKind::Script, 0,
+                                   og::mission::index_of(second), root().tick_count_);
 }
 
 TEST_F(MissionScripts, send_to_level_refuses_weapons_effects_and_treasure)

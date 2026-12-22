@@ -11,6 +11,7 @@
 // behind, the setters that never point into another level, and the exit pads
 // that lead to another level of the mission.
 
+#include "../level_move_events.h"
 #include "../test_game_world_fixture.h"
 #include "unit_pack_store_guard.h"
 
@@ -1334,6 +1335,28 @@ TEST_F(MissionRoutes, a_hero_on_a_pad_into_the_mission_moves_with_no_prompt_and_
     EXPECT_TRUE(in_list(root().oblist, hero));
     EXPECT_TRUE(hero->exit_latched()) << "latched on the pad it came through";
     EXPECT_EQ(0, exit_prompts());
+}
+
+// A pad into the mission tells the display one move: the hero's, a pad's,
+// from the entry level to the level the pad leads to, stamped with it.
+// Break: the event telling the move's kind as a stair (every move a stair).
+TEST_F(MissionRoutes, a_pad_into_the_mission_tells_the_display_one_pad_move)
+{
+    GameWorld& other = add_level(2);
+    GameWorld& sleeping = add_level(3);
+    spawn(sleeping, 1, 300, 300);  // a foe remains
+    walker* door = pad(root(), 120, 120, 2);
+    pad(other, 300, 200, 1);
+    walker* hero = hero_on(root(), *door);
+    tick();
+
+    probe(root(), *hero);
+    ASSERT_TRUE(queued(*hero));
+    tw.events.clear();
+    tick();
+    ASSERT_TRUE(in_list(other.oblist, hero));
+    og::test::expect_one_told_move(tw.events, hero->entity_id(), TransferKind::Pad, 0,
+                                   og::mission::index_of(other), root().tick_count_);
 }
 
 TEST_F(MissionRoutes, a_bot_crosses_a_pad_only_on_its_way)

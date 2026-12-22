@@ -17,6 +17,7 @@
 // outside the tick. A seat's input, through the real server, is how a hero
 // acts in another level.
 
+#include "../level_move_events.h"
 #include "../test_family_hook_dispatch.h"
 #include "../test_game_world_fixture.h"
 #include "unit_pack_store_guard.h"
@@ -450,6 +451,41 @@ TEST_F(MissionBelongings, a_ghost_riding_its_host_up_a_stair_takes_its_ring_and_
     EXPECT_EQ(nullptr, root().find_by_id(ring_id));
     for (GameWorld* level : {&root(), &upper})
         EXPECT_EQ(nullptr, live_by_id(*level, scare_id)) << "the scare ended at the move";
+}
+
+// The same ride up the stair tells the display one move: the host's. The
+// ghost riding hidden in it and the ring that goes up with the ghost tell
+// nothing; they went with the host, and the host's move is the one shown.
+// Break: Mission::move pushing the event for every walker it carries.
+TEST_F(MissionBelongings, a_hosts_rider_and_the_things_he_takes_along_tell_the_display_nothing)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* ghost = body(root(), FAMILY_GHOST, 0, 8, 8, 7, 400.0f);
+    walker* druid = body(root(), FAMILY_DRUID, 0, 8, 11, 10, 400.0f);
+    walker* host = body(root(), FAMILY_ORC, 1, 8, 8, 1, 0.0f, ACT_GUARD);  // no seat drives it
+    host->setxy(static_cast<short>(ghost->xpos() + 20), ghost->ypos());
+    host->stats()->set_hitpoints(20.0f);
+    const Cast ringed = cast(druid, 4, false);
+    ASSERT_TRUE(ringed.ok) << ringed.reason;
+    walker* ring = nullptr;
+    for (walker* r : live_in(root(), Order::Weapon, FAMILY_CIRCLE_PROTECTION))
+        if (r->owner() == ghost)
+            ring = r;
+    ASSERT_NE(nullptr, ring) << "the druid rings the ghost";
+    const Cast rode = cast(ghost, 3, false);
+    ASSERT_TRUE(rode.ok) << rode.reason;
+    ASSERT_EQ(host->entity_id(), ghost->possess_link()) << "the ghost rides the foe";
+
+    paint_under(root(), host, PIX_ZSTAIR_UP);
+    tw.events.clear();
+    tick();
+    ASSERT_EQ(&upper, where(host));
+    ASSERT_EQ(&upper, where(ghost)) << "the rider went with its host";
+    ASSERT_EQ(ring, live_by_id(upper, ring->entity_id())) << "the ring went up with the ghost";
+    og::test::expect_one_told_move(tw.events, host->entity_id(), og::mission::TransferKind::Stair,
+                                   0, og::mission::index_of(upper), root().tick_count_);
 }
 
 // An elemental lights IMMOLATE and takes a stair: the fire goes with it. A

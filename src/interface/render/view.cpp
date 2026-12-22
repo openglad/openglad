@@ -599,6 +599,19 @@ void viewscreen::update_floor_glide(GameWorld& vworld, walker* controlob,
 		return;
 	}
 
+	// Floor changed, but the mission has not yet told what kind of move it
+	// was: its word comes after the snapshot that shows the change, before
+	// any later tick's (effects_level_move_waiting). Hold the plane the
+	// camera shows, neither gliding nor cutting, until it comes or the clock
+	// moves on without it.
+	if (effects_level_move_waiting(control_id))
+	{
+		TRACE("effects", "floor_glide wait from=%d to=%d", static_cast<int>(prev_floor),
+		      static_cast<int>(new_floor));
+		rebaseline();
+		return;
+	}
+
 	// Floor changed: only a fresh classification matching exactly this
 	// transition animates; anything else (Unknown) snaps.
 	FloorChange rec{};

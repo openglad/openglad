@@ -15,6 +15,7 @@
 // moves them is the exit tile under them. A level holding a foe and joined to
 // nothing keeps every mission open.
 
+#include "../level_move_events.h"
 #include "../test_game_world_fixture.h"
 
 #include <gtest/gtest.h>
@@ -866,6 +867,81 @@ TEST_F(MissionExits, a_fall_onto_the_air_of_a_level_with_no_stack_link_lands_the
         << "the fall of two levels settles there: 15% of full health";
     ASSERT_EQ(1u, a->damage_numbers.size());
     EXPECT_EQ(0, a->fall_stories_for_test()) << "the fall is over";
+}
+
+// --- What the display is told ------------------------------------------------------
+
+// A stair up tells the display one move: the walker's, a stair step from the
+// entry level to the level above, stamped with the level above.
+// Break: Mission::apply without the LevelMove event (no word at all).
+TEST_F(MissionExits, a_stair_up_tells_the_display_one_stair_move)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* a = hero(root(), 8, 8);
+    paint(root(), 8, 8, PIX_ZSTAIR_UP);
+
+    tw.events.clear();
+    tick();
+    ASSERT_EQ(&upper, where(a));
+    og::test::expect_one_told_move(tw.events, a->entity_id(), TransferKind::Stair, 0,
+                                   og::mission::index_of(upper), root().tick_count_);
+}
+
+// A stair down from an interior level tells one stair step from that level to
+// the one below, even where the landing was blocked and the walker nudged.
+// Break: the event telling the level the walker came to as the level it left.
+TEST_F(MissionExits, a_stair_down_tells_the_display_one_stair_move)
+{
+    GameWorld& upper = add_level(2);
+    stack(upper, root());
+    hold_open();
+    walker* a = hero(upper, 8, 8);
+    paint(upper, 8, 8, PIX_ZSTAIR_DOWN);
+    stander(root(), 1, 8, 8);
+
+    // The level above takes its turn once it wakes; the last tick's events
+    // are the move's.
+    for (int ticks = 0; where(a) != &root() && ticks < 4; ++ticks)
+    {
+        tw.events.clear();
+        tick();
+    }
+    ASSERT_EQ(&root(), where(a));
+    EXPECT_TRUE(on_cell(a, 7, 7)) << "nudged off the blocked landing";
+    og::test::expect_one_told_move(tw.events, a->entity_id(), TransferKind::Stair,
+                                   og::mission::index_of(upper), 0, root().tick_count_);
+}
+
+// A fall of two levels is two moves, each told on its own tick: a fall from
+// the entry level to the middle level, then from there to the bottom one.
+// Break: the event telling the move's kind as a stair (every move a stair).
+TEST_F(MissionExits, a_fall_tells_the_display_one_fall_move)
+{
+    const auto levels = shaft(3, 7, 7);
+    hold_open();
+    walker* a = hero(root(), 7, 7);
+
+    tw.events.clear();
+    tick();
+    ASSERT_EQ(levels[1], where(a));
+    og::test::expect_one_told_move(tw.events, a->entity_id(), TransferKind::Fall, 0,
+                                   og::mission::index_of(*levels[1]), root().tick_count_);
+
+    tw.events.clear();
+    int ticks = 0;
+    while (where(a) == levels[1] && ticks < 6)
+    {
+        EXPECT_TRUE(og::test::level_moves(tw.events).empty()) << "nothing told while it hovers";
+        tw.events.clear();
+        tick();
+        ++ticks;
+    }
+    ASSERT_EQ(levels[2], where(a));
+    og::test::expect_one_told_move(tw.events, a->entity_id(), TransferKind::Fall,
+                                   og::mission::index_of(*levels[1]),
+                                   og::mission::index_of(*levels[2]), root().tick_count_);
 }
 
 // --- Links and offsets -------------------------------------------------------------------

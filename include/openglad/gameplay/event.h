@@ -23,7 +23,37 @@ enum class EventKind : std::uint32_t {
     // sim): a=owner entity id, b=(x<<16)|y world px,
     // c=(colour<<24)|value_q8, tick=created_tick.
     DamageNumber = 19,
+    // A walker changed level by a queued move of the mission
+    // (og::mission::Mission::apply): a=the mover's entity id,
+    // b=pack_level_move(kind, source level index, target level index),
+    // level=the target level's index. One per move applied, the mover's only.
+    LevelMove = 20,
 };
+
+// The parts of a LevelMove event's b: the move's kind (an
+// og::mission::TransferKind value) and the mission indexes of the level it
+// left and the level it came to.
+struct LevelMovePayload final {
+    std::uint8_t kind = 0;
+    std::uint8_t from = 0;
+    std::uint8_t to = 0;
+
+    bool operator==(const LevelMovePayload& o) const = default;
+};
+
+[[nodiscard]] constexpr std::uint32_t pack_level_move(LevelMovePayload move) noexcept
+{
+    return static_cast<std::uint32_t>(move.kind) |
+           (static_cast<std::uint32_t>(move.from) << 8) |
+           (static_cast<std::uint32_t>(move.to) << 16);
+}
+
+[[nodiscard]] constexpr LevelMovePayload unpack_level_move(std::uint32_t b) noexcept
+{
+    return LevelMovePayload{static_cast<std::uint8_t>(b & 0xFFu),
+                            static_cast<std::uint8_t>((b >> 8) & 0xFFu),
+                            static_cast<std::uint8_t>((b >> 16) & 0xFFu)};
+}
 
 // Simulation event record, pushed into SimEventLog during a tick.
 struct Event final {
