@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -46,6 +47,7 @@ enum class NetMessageType : std::uint8_t {
     StagedMatchSetup = 23,
     StagedMatchKeyframe = 24,
     BeltChange = 25,
+    MessagePart = 26,
 };
 
 constexpr std::uint8_t net_message_type_value(NetMessageType message_type) noexcept
@@ -232,7 +234,12 @@ constexpr std::uint8_t net_message_type_value(NetMessageType message_type) noexc
 // format v19, replay format v26. A lone world's keyframe differs from v18's
 // by the format byte, each entity record (three bytes fewer for sizez and
 // floor, one more at its end for the level byte), one byte per respawn
-// anchor (none on a classic level) and a zero member count.
+// anchor (none on a classic level) and a zero member count. A new message,
+// MessagePart (26: u8 carried type, u16 part index, u16 part count, then the
+// part's bytes), carries a keyframe, delta, event batch or staged keyframe
+// whose payload does not fit one header in several ordinary-sized messages
+// (see "Messages in parts" below); a message that fits is sent as before,
+// byte for byte.
 inline constexpr std::uint8_t kNetworkProtocolVersion = 24;
 
 // Global networked player-index cap (seats across ALL peers). Distinct from
@@ -305,6 +312,106 @@ inline constexpr std::uint8_t kStagedMatchKeyframeMessageType =
     net_message_type_value(NetMessageType::StagedMatchKeyframe);
 inline constexpr std::uint8_t kBeltChangeMessageType =
     net_message_type_value(NetMessageType::BeltChange);
+inline constexpr std::uint8_t kMessagePartMessageType =
+    net_message_type_value(NetMessageType::MessagePart);
+
+// --- Messages in parts (protocol v24) ---------------------------------------
+// A message's header states its payload length in 16 bits, so one message
+// carries at most kMaxFramePayloadBytes after its header. A keyframe, delta,
+// sim or game-flow event batch or staged keyframe whose payload is larger
+// travels as MessagePart messages, in order and back to back: each carries
+// the type of the whole message, its index (from 0) and the count of parts
+// (at least 2), then the next stretch of the payload the whole message would
+// have had after its header (compressed where that message compresses).
+// Every part but the last is full. A payload that fits one header is always
+// the one classic message, byte for byte as before parts existed.
+inline constexpr std::size_t kMaxFramePayloadBytes = 0xFFFF;
+inline constexpr std::size_t kMessagePartFieldBytes = 5;
+inline constexpr std::size_t kMessagePartDataBytes =
+    kMaxFramePayloadBytes - kMessagePartFieldBytes;
+// The largest payload a message may have, on both ends: before compression
+// (the sender refuses a state whose serialized payload is larger, and the
+// receiver's decompression stops there) and as carried (re-assembled parts).
+inline constexpr std::size_t kMaxMessagePayloadBytes = 4u * 1024u * 1024u;
+// The most parts a message can need under that bound.
+inline constexpr std::size_t kMaxMessageParts =
+    (kMaxMessagePayloadBytes + kMessagePartDataBytes - 1) /
+    kMessagePartDataBytes;
+static_assert(kMaxMessageParts <= 0xFFFF,
+              "a part count must fit the part's u16 count field");
+
+// What a game says when its state has grown past kMaxMessagePayloadBytes and
+// cannot be sent: the server ends the mission with it, and the staging path
+// refuses a level with it.
+inline constexpr const char* kLevelTooLargeText =
+    "This level has grown too large to continue.";
+
+// The messages that carry one message: one classic message, or its parts.
+using MessageFrames = std::vector<std::vector<std::uint8_t>>;
+
+// Whether a message of this type may travel in parts: the snapshot, delta,
+// sim event batch, game-flow event batch and staged keyframe messages.
+[[nodiscard]] bool can_travel_in_parts(std::uint8_t message_type) noexcept;
+
+// The one sending rule: the classic message when `payload` fits one header,
+// else its parts, in order. Empty when `payload` is larger than
+// kMaxMessagePayloadBytes, or needs parts and its type may not travel in
+// them: such a message cannot be sent.
+[[nodiscard]] MessageFrames frame_message(std::uint8_t message_type,
+                                          std::span<const std::uint8_t> payload);
+
+// The frames back to back, the way a store keeps them (a staged keyframe's
+// inner message, a replay's first keyframe).
+[[nodiscard]] std::vector<std::uint8_t> join_frames(const MessageFrames& frames);
+
+// A whole message: its type and its payload, re-assembled when it came in
+// parts.
+struct WholeMessage {
+    std::uint8_t type = 0;
+    std::vector<std::uint8_t> payload;
+};
+
+// The one receiving rule, one per connection: takes each incoming message
+// and says whether it is an ordinary message (read it as it is), a part held
+// until the rest arrives, the last part of a whole message (its type and
+// re-assembled payload), or a broken sequence. Broken drops every held part:
+// a part whose index is not the next one, whose count or carried type is not
+// the first part's, whose carried type may not travel in parts, whose count
+// is below 2 or above kMaxMessageParts, a part other than the last that is
+// not full, a re-assembled payload above kMaxMessagePayloadBytes, or any
+// other message while parts are held.
+class MessagePartReceiver
+{
+public:
+    enum class Step : std::uint8_t {
+        Ordinary,
+        Held,
+        Whole,
+        Broken,
+    };
+
+    struct Taken {
+        Step step = Step::Ordinary;
+        WholeMessage message;
+    };
+
+    [[nodiscard]] Taken take(std::span<const std::uint8_t> frame);
+    [[nodiscard]] bool holding() const noexcept { return count_ != 0; }
+
+private:
+    Taken broken();
+
+    std::uint8_t type_ = 0;
+    std::uint16_t count_ = 0;
+    std::uint16_t next_index_ = 0;
+    std::vector<std::uint8_t> payload_;
+};
+
+// Reads stored frames (one classic message, or the parts of one message
+// back to back) through a fresh MessagePartReceiver. nullopt unless they
+// hold exactly one whole message and nothing more.
+[[nodiscard]] std::optional<WholeMessage> read_one_message(
+    std::span<const std::uint8_t> frames);
 
 // Hello payload wire format:
 // - byte 0: current protocol version
@@ -553,11 +660,17 @@ struct PackTransferDoneMessage {
 // deserializers verbatim and the payloads never fork from the launch wire.
 
 // The wrapper payload is u32 generation + u32 inner length + inner bytes;
-// the inner message may occupy at most the u16 transport cap minus those
-// eight bytes. The staged serializers REFUSE (empty result) beyond this so
-// an oversize staged world can never throw out of the owner's poll loop —
-// the owner reports StageStatus::Failed instead.
+// the inner setup message may occupy at most the u16 transport cap minus
+// those eight bytes (the setup is always one message). The staged
+// serializers REFUSE (empty result) beyond this so an oversize staged world
+// can never throw out of the owner's poll loop — the owner reports
+// StageStatus::Failed instead.
 inline constexpr std::size_t kMaxStagedInnerMessageBytes = 65527;
+// The staged keyframe goes in parts when it does not fit one message, so its
+// inner bytes (the keyframe's own message, or its parts back to back) may
+// fill a message's whole payload bound but the wrapper's eight bytes.
+inline constexpr std::size_t kMaxStagedKeyframeInnerBytes =
+    kMaxMessagePayloadBytes - 8;
 
 // Owner → client: the staged world's level identity/metadata (the fields a
 // snapshot cannot carry). `setup_bytes` is a complete serialized
@@ -570,8 +683,9 @@ struct StagedMatchSetupMessage {
 };
 
 // Owner → client: the staged world itself. `snapshot_bytes` is a complete
-// serialized keyframe SnapshotMessage of the dormant tick-0 staged world
-// (deserialize_snapshot applies).
+// serialized keyframe SnapshotMessage of the dormant tick-0 staged world, or
+// its parts back to back when it does not fit one message
+// (deserialize_snapshot_frames applies).
 struct StagedMatchKeyframeMessage {
     std::uint32_t stage_generation = 0;
     std::vector<std::uint8_t> snapshot_bytes;
@@ -582,6 +696,12 @@ struct StagedMatchKeyframeMessage {
 struct ReceivedMessage {
     PeerId peer_id = 0;
     std::vector<std::uint8_t> data;
+    // Which link of the peer the frame came on. A transport that keeps a
+    // peer's id across a lost and re-made link (a client's one server, a
+    // relay's peers) counts the links here, so the parts of a message cut off
+    // by the old link are dropped instead of breaking the first message of
+    // the new one. Stays 0 where a peer id is never used for a second link.
+    std::uint32_t link = 0;
 };
 
 enum class TypedReceivedMessageKind : std::uint8_t {
@@ -764,10 +884,22 @@ std::vector<std::uint8_t> serialize_staged_match_setup_message(
     const StagedMatchSetupMessage& message);
 std::optional<StagedMatchSetupMessage> deserialize_staged_match_setup_message(
     std::span<const std::uint8_t> bytes);
+// The staged keyframe as one message: empty when it needs parts or is
+// refused.
 std::vector<std::uint8_t> serialize_staged_match_keyframe_message(
+    const StagedMatchKeyframeMessage& message);
+// The staged keyframe as it is sent: one message, or its parts when its
+// payload does not fit one header. Empty (refused, never a throw) when the
+// inner keyframe is empty or longer than kMaxStagedKeyframeInnerBytes.
+MessageFrames staged_match_keyframe_message_frames(
     const StagedMatchKeyframeMessage& message);
 std::optional<StagedMatchKeyframeMessage>
 deserialize_staged_match_keyframe_message(std::span<const std::uint8_t> bytes);
+// The same reader over a payload without its header (re-assembled parts).
+std::optional<StagedMatchKeyframeMessage>
+deserialize_staged_match_keyframe_payload(std::span<const std::uint8_t> payload);
+// Decodes one classic message (stateless: a part is Malformed here; a
+// connection's frames go through ITransport's per-peer receivers).
 TypedReceivedMessage decode_received_message(const ReceivedMessage& message);
 
 // Coarse health of a transport's upstream link, for client-side status UI.
@@ -867,9 +999,10 @@ public:
     // Staged-lobby sends (v13): like the pack-transfer sends, deliberately no
     // typed fast path — they always serialize and go through send(), so every
     // transport (including the in-process pair) exercises the real wire
-    // encoding. An oversize inner message serializes to nothing and is
-    // silently skipped here; the OWNER detects that shape before sending
-    // (stage status Failed), never mid-broadcast.
+    // encoding. A keyframe that does not fit one message goes in parts. An
+    // oversize inner message serializes to nothing and is skipped here; the
+    // OWNER detects that shape before sending (stage status Failed), never
+    // mid-broadcast.
     virtual void send_staged_match_setup(
         PeerId peer_id,
         std::shared_ptr<StagedMatchSetupMessage> message);
@@ -888,12 +1021,54 @@ public:
     {
         return TransportLinkState::Connected;
     }
+
+    // How many peers are in the middle of a message in parts: whose parts
+    // this transport holds until the rest arrives. Poll thread only.
+    [[nodiscard]] std::size_t peers_in_mid_message() const noexcept
+    {
+        return held_parts_.size();
+    }
+
+protected:
+    // Hands each frame of a message to send(), back to back. A message that
+    // cannot be sent (no frames: above kMaxMessagePayloadBytes) is logged and
+    // skipped.
+    void send_frames(PeerId peer_id, const MessageFrames& frames,
+                     const char* what);
+
+    // The one decode of a frame that arrived from a peer, through that
+    // peer's MessagePartReceiver: an ordinary message decodes as
+    // decode_received_message does; a part held until the rest of its
+    // message arrives gives nullopt; the last part gives the whole message;
+    // a broken sequence gives Malformed for the peer (its held parts
+    // dropped). Parts held from an earlier link of the peer (another
+    // ReceivedMessage::link) are dropped first: the new link starts clean.
+    // Called on the poll() thread only.
+    [[nodiscard]] std::optional<TypedReceivedMessage> decode_incoming(
+        const ReceivedMessage& message);
+
+    // Drops the held parts of every peer connected_peers() no longer lists,
+    // so a peer that left in the middle of a message leaves no bytes behind.
+    // Called after each pass of decode_incoming over one poll, on the poll()
+    // thread, never under a lock connected_peers() takes.
+    void drop_parts_of_departed_peers();
+
+private:
+    // Only peers in the middle of a message are here, with the link their
+    // parts came on.
+    struct HeldParts {
+        std::uint32_t link = 0;
+        MessagePartReceiver receiver;
+    };
+    std::map<PeerId, HeldParts> held_parts_;
 };
 
 // One poll, decoded once: poll_typed() on a typed transport, otherwise every
-// raw poll() frame through decode_received_message (a frame that fails to
-// decode — bad envelope, unknown type, short payload, a throwing reader —
-// arrives as a Malformed message for its peer). Arrival order is kept.
+// raw poll() frame through its peer's part receiver and
+// decode_received_message (a frame that fails to decode — bad envelope,
+// unknown type, short payload, a throwing reader, a broken sequence of parts
+// — arrives as a Malformed message for its peer; a part held until the rest
+// of its message arrives gives nothing yet). Arrival order is kept.
 [[nodiscard]] std::vector<TypedReceivedMessage> poll_decoded_messages(
     ITransport& transport);
 // The lobby clients' one poll (SDL host/joiner, curses): poll_decoded_messages

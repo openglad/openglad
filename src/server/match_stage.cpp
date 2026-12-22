@@ -438,30 +438,42 @@ bool MatchStage::build_staged_wire_bytes(GameWorld& staged_world)
     try
     {
         staged_setup_bytes_ = og::sim::serialize_initial_setup_message(setup);
-        staged_keyframe_bytes_ = og::sim::serialize_snapshot(
-            og::sim::peek_keyframe_snapshot(staged_world));
     }
     catch (const std::exception&)
     {
-        // serialize_snapshot throws when the COMPRESSED keyframe exceeds the
+        // serialize_initial_setup_message throws when the setup exceeds the
         // u16 wire length — fold it into the size refusal below.
         staged_setup_bytes_.clear();
-        staged_keyframe_bytes_.clear();
     }
 
-    if (staged_setup_bytes_.empty() || staged_keyframe_bytes_.empty() ||
-        staged_setup_bytes_.size() > og::sim::kMaxStagedInnerMessageBytes ||
-        staged_keyframe_bytes_.size() > og::sim::kMaxStagedInnerMessageBytes)
+    if (staged_setup_bytes_.empty() ||
+        staged_setup_bytes_.size() > og::sim::kMaxStagedInnerMessageBytes)
     {
-        staged_setup_bytes_.clear();
-        staged_keyframe_bytes_.clear();
-        status_ = StageStatus::Failed;
-        error_ = "staged world exceeds the wire message size cap";
-        LogError("match_stage_failed error={}\n", error_);
-        return false;
+        return refuse_staged_wire("staged world exceeds the wire message size cap");
     }
 
+    // The keyframe goes in parts when it does not fit one message; only a
+    // world above the payload bound cannot be sent at all.
+    const og::sim::MeasuredKeyframe keyframe =
+        og::sim::peek_measured_keyframe(staged_world);
+    const og::sim::MessageFrames frames =
+        keyframe.payload_bytes > config_.max_message_payload_bytes
+        ? og::sim::MessageFrames{}
+        : og::sim::snapshot_message_frames(keyframe.snapshot);
+    if (frames.empty())
+        return refuse_staged_wire(og::sim::kLevelTooLargeText);
+    staged_keyframe_bytes_ = og::sim::join_frames(frames);
     return true;
+}
+
+bool MatchStage::refuse_staged_wire(std::string error)
+{
+    staged_setup_bytes_.clear();
+    staged_keyframe_bytes_.clear();
+    status_ = StageStatus::Failed;
+    error_ = std::move(error);
+    LogError("match_stage_failed error={}\n", error_);
+    return false;
 }
 
 bool adopt_staged_world(LevelRuntimeData& dst_level,
@@ -702,7 +714,7 @@ void StagedPreviewMirror::apply_retained_pair(std::string_view current_campaign,
     og::sim::WorldSnapshot snapshot;
     try
     {
-        snapshot = og::sim::deserialize_snapshot(pending_keyframe_bytes_);
+        snapshot = og::sim::deserialize_snapshot_frames(pending_keyframe_bytes_);
     }
     catch (const std::exception&)
     {
@@ -849,13 +861,17 @@ void deliver_staged_pair(MatchStage& stage,
             og::sim::serialize_staged_match_setup_message(
                 {.stage_generation = stage.stage_generation(),
                  .setup_bytes = stage.staged_setup_bytes()});
-        const std::vector<std::uint8_t> keyframe_wire =
-            og::sim::serialize_staged_match_keyframe_message(
+        // The keyframe goes in parts when it does not fit one message; the
+        // parts of it go back to back.
+        const og::sim::MessageFrames keyframe_frames =
+            og::sim::staged_match_keyframe_message_frames(
                 {.stage_generation = stage.stage_generation(),
                  .snapshot_bytes = stage.staged_keyframe_bytes()});
-        // The wrapper serializers refuse oversize (they cannot here — the
-        // stage already enforced the inner cap), but stay defensive.
-        if (!setup_wire.empty() && !keyframe_wire.empty())
+        // The wrapper serializers refuse oversize (the stage already enforced
+        // the setup's cap and the keyframe's payload bound; only a keyframe
+        // that does not compress at all, near that bound, could pass the
+        // wrapper's), so stay defensive.
+        if (!setup_wire.empty() && !keyframe_frames.empty())
         {
             if (generation_moved)
             {
@@ -863,7 +879,8 @@ void deliver_staged_pair(MatchStage& stage,
                 // pair, setup first (clients pair a keyframe with the last
                 // received setup's generation).
                 transport->broadcast(setup_wire);
-                transport->broadcast(keyframe_wire);
+                for (const std::vector<std::uint8_t>& frame : keyframe_frames)
+                    transport->broadcast(frame);
                 TRACE("stage", "broadcast gen=%u",
                       static_cast<unsigned>(stage.stage_generation()));
             }
@@ -881,7 +898,8 @@ void deliver_staged_pair(MatchStage& stage,
                     if (known)
                         continue;
                     transport->send(peer, setup_wire);
-                    transport->send(peer, keyframe_wire);
+                    for (const std::vector<std::uint8_t>& frame : keyframe_frames)
+                        transport->send(peer, frame);
                     TRACE("stage", "catchup peer=%u gen=%u",
                           static_cast<unsigned>(peer),
                           static_cast<unsigned>(stage.stage_generation()));

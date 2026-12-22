@@ -744,7 +744,7 @@ static void view_scenario_heal_render_copy(ViewScenarioEngineState& state)
     og::sim::WorldSnapshot snapshot;
     try
     {
-        snapshot = og::sim::deserialize_snapshot(*keyframe_bytes);
+        snapshot = og::sim::deserialize_snapshot_frames(*keyframe_bytes);
     }
     catch (const std::exception&)
     {

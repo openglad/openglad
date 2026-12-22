@@ -216,13 +216,16 @@ struct WebSocketClientTransport::Impl
                 connected = true;
                 ever_connected = true;
                 link_closed = false;
+                // The server keeps its peer id across links: each link is
+                // counted, so parts cut off by the last one are dropped.
+                ++link;
                 break;
 
             case QueueEntryKind::Message:
                 if (connected)
                 {
                     drained_messages.push_back(
-                        {options.remote_peer_id, std::move(entry.payload)});
+                        {options.remote_peer_id, std::move(entry.payload), link});
                 }
                 break;
 
@@ -401,6 +404,8 @@ private:
     bool connected = false;
     bool ever_connected = false;
     bool link_closed = false;
+    // The links made so far (ReceivedMessage::link); game thread only.
+    std::uint32_t link = 0;
 
     mutable std::mutex queue_mutex;
     mutable std::deque<QueueEntry> queue;

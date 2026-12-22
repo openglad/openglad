@@ -1800,8 +1800,11 @@ TEST_F(MissionFiles, a_keyframe_of_a_loaded_mission_makes_another_machines_loade
 }
 
 // Every shipped mission's first keyframe fits one snapshot message: the
-// transport header's 16-bit length must hold its compressed payload, which
-// now carries a level byte per walker and a tail per interior level. Each
+// transport header's 16-bit length holds its compressed payload, which now
+// carries a level byte per walker and a tail per interior level. A larger
+// keyframe now goes in parts (net_transport.h, "Messages in parts"), so this
+// is no longer what lets a mission be played: it measures that every shipped
+// mission still sends its first keyframe the way it always did. Each
 // campaign's playable levels are loaded as play loads them, as missions, and
 // each mission's keyframe is written as a message. All 144 playable levels
 // are measured, each from its campaign's package, and the 23 missions of

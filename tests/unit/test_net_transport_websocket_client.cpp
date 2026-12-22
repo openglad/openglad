@@ -1280,4 +1280,102 @@ TEST(NetTransportWebSocketClient,
     EXPECT_EQ(og::sim::TransportLinkState::Lost, link.client.link_state());
 }
 
+// A keyframe too large for one message: 90 guys, each named with 1000 random
+// characters (about 90 KB compressed).
+og::sim::WorldSnapshot keyframe_too_large_for_one_message()
+{
+    og::sim::WorldSnapshot snapshot;
+    snapshot.tick_count = 31u;
+    std::uint32_t state = 0x2545f491u;
+    for (std::int32_t guy_id = 0; guy_id < 90; ++guy_id)
+    {
+        og::sim::GuySnapshot guy;
+        guy.guy_id = guy_id;
+        guy.name.resize(1000);
+        for (char& character : guy.name)
+        {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            character = static_cast<char>(state >> 24);
+        }
+        snapshot.guy_snapshots.push_back(std::move(guy));
+    }
+    return snapshot;
+}
+
+// Rule (net_transport_websocket_client.cpp poll): the server keeps its peer id
+// across the client's links, so the client counts them. The game client holds
+// the first part of a keyframe when the server drops the link; the client
+// re-dials on its own, and the keyframe the server sends on the new link
+// reaches the game client whole, which keeps its connection. The game client
+// does not poll while the link drops and comes back, so the drop, the new
+// link and the new parts are read in one poll.
+// Break: the Connect arm not counting the link (the new first part continues
+// the old sequence: Malformed, and the game client drops the connection).
+TEST(NetTransportWebSocketClient,
+     parts_cut_off_by_a_dropped_link_are_dropped_after_the_client_redials)
+{
+    const int port = ix::getFreePort();
+    og::sim::WebSocketServerTransport::Options server_options;
+    server_options.host = "127.0.0.1";
+    og::sim::WebSocketServerTransport server(port, server_options);
+    server.accept_connections();
+
+    og::sim::WebSocketClientTransport::Options client_options;
+    client_options.remote_peer_id = 9u;
+    client_options.automatic_reconnection = true;
+    client_options.min_reconnect_wait_ms = 1u;
+    client_options.max_reconnect_wait_ms = 20u;
+    og::sim::WebSocketClientTransport transport(
+        std::format("ws://127.0.0.1:{}", port), client_options);
+    transport.accept_connections();
+    ASSERT_TRUE(poll_until_peer_count(transport, 1u));
+    ASSERT_TRUE(poll_until_peer_count(server, 1u));
+    og::sim::GameClient client(transport, client_options.remote_peer_id);
+
+    const og::sim::WorldSnapshot keyframe = keyframe_too_large_for_one_message();
+    const og::sim::MessageFrames parts = og::sim::snapshot_message_frames(keyframe);
+    ASSERT_GE(parts.size(), 2u);
+    const og::sim::PeerId first_peer = server.connected_peers().front();
+    server.send(first_peer, parts[0].data(), parts[0].size());
+    ASSERT_TRUE(wait_until([&] {
+        client.poll_messages();
+        return transport.peers_in_mid_message() == 1u;
+    })) << "the first part is held";
+
+    server.disconnect(first_peer);
+    og::sim::PeerId second_peer = 0;
+    ASSERT_TRUE(wait_until(
+        [&] {
+            (void)server.poll();
+            const std::vector<og::sim::PeerId> peers = server.connected_peers();
+            if (peers.size() != 1u || peers.front() == first_peer)
+                return false;
+            second_peer = peers.front();
+            return true;
+        },
+        10s))
+        << "the client re-dials the server on its own";
+    server.send_snapshot(second_peer, std::make_shared<og::sim::WorldSnapshot>(keyframe));
+
+    ASSERT_TRUE(wait_until(
+        [&] {
+            client.poll_messages();
+            return client.baseline().has_value();
+        },
+        10s))
+        << "the keyframe on the new link arrives whole";
+    EXPECT_EQ(keyframe.tick_count, client.baseline()->tick_count);
+    ASSERT_EQ(keyframe.guy_snapshots.size(), client.baseline()->guy_snapshots.size());
+    EXPECT_EQ(keyframe.guy_snapshots.back().name,
+              client.baseline()->guy_snapshots.back().name);
+    EXPECT_EQ(0u, transport.peers_in_mid_message());
+    EXPECT_EQ((std::vector<og::sim::PeerId>{client_options.remote_peer_id}),
+              transport.connected_peers());
+
+    transport.disconnect(client_options.remote_peer_id);
+    ASSERT_TRUE(poll_until_peer_count(server, 0u));
+}
+
 } // namespace

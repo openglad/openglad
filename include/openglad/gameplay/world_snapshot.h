@@ -244,6 +244,12 @@ struct SimEventBatch {
     std::vector<Event> events;
 };
 
+// The most events one sim or game-flow event batch carries, on both ends: the
+// server sends a tick's events in batches of at most this many, the
+// *_event_batch_message_frames forms send no larger batch, and a reader
+// refuses a larger count.
+inline constexpr std::size_t kMaxEventBatchEvents = 4096;
+
 using GameFlowEventBatch = SimEventBatch;
 
 struct WorldSnapshot {
@@ -626,6 +632,18 @@ WorldSnapshot capture_keyframe_snapshot(GameWorld& world);
 // preserve entity dirty masks and transient bookkeeping in the live world.
 WorldSnapshot peek_snapshot(GameWorld& world);
 WorldSnapshot peek_keyframe_snapshot(GameWorld& world);
+// A keyframe (as capture_keyframe_snapshot or peek_keyframe_snapshot takes
+// it) with the size of its payload before compression, snapshot_payload_size:
+// what the bound kMaxMessagePayloadBytes is measured against. The size comes
+// from the serialization the keyframe's hash is computed over, which is the
+// keyframe's payload without its removed ids and its grids' dirty tiles, so
+// measuring costs no second serialization.
+struct MeasuredKeyframe {
+    WorldSnapshot snapshot;
+    std::size_t payload_bytes = 0;
+};
+MeasuredKeyframe capture_measured_keyframe(GameWorld& world);
+MeasuredKeyframe peek_measured_keyframe(GameWorld& world);
 // Returns false when the snapshot could not be faithfully applied — a
 // full-grid resend whose payload size mismatches the target world's grid
 // (the world is running a DIFFERENT map than the sender: the unrecoverable
@@ -634,6 +652,11 @@ WorldSnapshot peek_keyframe_snapshot(GameWorld& world);
 // signal instead of rubber-banding forever.
 bool apply_snapshot(GameWorld& world, const WorldSnapshot& snapshot);
 std::uint32_t compute_snapshot_hash(const WorldSnapshot& snapshot);
+// The size of a keyframe's payload before compression: what the bound
+// kMaxMessagePayloadBytes is measured against.
+std::size_t snapshot_payload_size(const WorldSnapshot& snapshot);
+// The single-message forms: they throw when the payload does not fit one
+// header (a larger state goes in parts through the *_message_frames forms).
 std::vector<std::uint8_t> serialize_snapshot(const WorldSnapshot& snapshot);
 WorldSnapshot deserialize_snapshot(std::span<const std::uint8_t> data);
 std::vector<std::uint8_t> serialize_delta(const WorldSnapshot& delta);
@@ -642,6 +665,29 @@ std::vector<std::uint8_t> serialize_sim_event_batch(const SimEventBatch& batch);
 SimEventBatch deserialize_sim_event_batch(std::span<const std::uint8_t> data);
 std::vector<std::uint8_t> serialize_game_flow_event_batch(const SimEventBatch& batch);
 SimEventBatch deserialize_game_flow_event_batch(std::span<const std::uint8_t> data);
+// The forms that are sent: the one classic message, or its parts when the
+// payload does not fit one header (frame_message, net_transport.h). Empty
+// when the payload before compression is above kMaxMessagePayloadBytes, or a
+// batch holds more than kMaxEventBatchEvents events: such a message cannot be
+// sent.
+MessageFrames snapshot_message_frames(const WorldSnapshot& snapshot);
+MessageFrames delta_message_frames(const WorldSnapshot& delta);
+MessageFrames sim_event_batch_message_frames(const SimEventBatch& batch);
+MessageFrames game_flow_event_batch_message_frames(const SimEventBatch& batch);
+// The readers of a payload without its header (a re-assembled message); the
+// deserialize_* forms above check the header and read the payload through
+// these.
+WorldSnapshot deserialize_snapshot_message_payload(
+    std::span<const std::uint8_t> payload);
+WorldSnapshot deserialize_delta_message_payload(std::span<const std::uint8_t> payload);
+SimEventBatch deserialize_sim_event_batch_message_payload(
+    std::span<const std::uint8_t> payload);
+SimEventBatch deserialize_game_flow_event_batch_message_payload(
+    std::span<const std::uint8_t> payload);
+// A stored keyframe: its one message, or its parts back to back (a staged
+// keyframe's inner bytes, a replay's first keyframe). Throws
+// std::runtime_error when they are not one whole keyframe.
+WorldSnapshot deserialize_snapshot_frames(std::span<const std::uint8_t> frames);
 bool is_game_flow_event(EventKind kind) noexcept;
 void normalize_endgame_event_order(GameFlowEventBatch& batch);
 void split_event_batches(const SimEventBatch& source,
