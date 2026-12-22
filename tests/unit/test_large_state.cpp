@@ -307,26 +307,26 @@ public:
                                                         *server_transport);
         for (Side* mirror : mirrors_)
         {
-            Client client;
-            client.inner = server_inner_->create_client_transport();
-            client.peer = client.inner->local_peer_id();
-            og::sim::ITransport* client_transport = client.inner.get();
+            auto client = std::make_unique<Client>();
+            client->inner = server_inner_->create_client_transport();
+            client->peer = client->inner->local_peer_id();
+            og::sim::ITransport* client_transport = client->inner.get();
             if (wire == Wire::Raw)
             {
-                client.wire = std::make_unique<RawWire>(client.inner);
-                client_transport = client.wire.get();
+                client->wire = std::make_unique<RawWire>(client->inner);
+                client_transport = client->wire.get();
             }
-            client.client = std::make_unique<og::sim::GameClient>(
-                *client_transport, client.peer, &mirror->root());
-            client.client->set_game_flow_event_batch_callback(
-                [flows = &client.flows](const og::sim::SimEventBatch& batch) {
+            client->client = std::make_unique<og::sim::GameClient>(
+                *client_transport, client->peer, &mirror->root());
+            client->client->set_game_flow_event_batch_callback(
+                [flows = &client->flows](const og::sim::SimEventBatch& batch) {
                     flows->push_back(batch);
                 });
             clients_.push_back(std::move(client));
         }
         host.run([&] {
-            for (Client& client : clients_)
-                server_->connect_client(client.peer);
+            for (const std::unique_ptr<Client>& client : clients_)
+                server_->connect_client(client->peer);
         });
     }
 
@@ -354,17 +354,17 @@ public:
                 broadcast_ = "keyframe";
         }
         for (std::size_t i = 0; i < clients_.size(); ++i)
-            mirrors_[i]->run([&] { clients_[i].client->poll_messages(1.0f); });
+            mirrors_[i]->run([&] { clients_[i]->client->poll_messages(1.0f); });
     }
 
     void sync()
     {
         for (int i = 0; i < 4; ++i)
             step();
-        for (Client& client : clients_)
+        for (const std::unique_ptr<Client>& client : clients_)
         {
-            ASSERT_TRUE(client.client->baseline().has_value());
-            ASSERT_EQ(host_.root().tick_count_, client.client->last_seen_server_tick());
+            ASSERT_TRUE(client->client->baseline().has_value());
+            ASSERT_EQ(host_.root().tick_count_, client->client->last_seen_server_tick());
         }
     }
 
@@ -386,10 +386,10 @@ public:
     }
 
     og::sim::GameServer& server() { return *server_; }
-    og::sim::GameClient& client(std::size_t i) { return *clients_[i].client; }
+    og::sim::GameClient& client(std::size_t i) { return *clients_[i]->client; }
     const std::vector<og::sim::SimEventBatch>& flows(std::size_t i) const
     {
-        return clients_[i].flows;
+        return clients_[i]->flows;
     }
     // Everything the server sent as bytes (Wire::Raw only).
     RawWire& server_wire() { return *server_wire_; }
@@ -410,7 +410,7 @@ private:
     std::shared_ptr<og::sim::InProcessTransport> server_inner_;
     std::unique_ptr<RawWire> server_wire_;
     std::unique_ptr<og::sim::GameServer> server_;
-    std::vector<Client> clients_;
+    std::vector<std::unique_ptr<Client>> clients_;
     std::string broadcast_;
 };
 
