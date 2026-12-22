@@ -298,8 +298,8 @@ TEST(MessageParts, a_payload_that_fits_one_header_is_the_one_classic_message)
 // the whole message's type, its index and the count, every part but the
 // last full (65,530 bytes of data, the largest payload one header states),
 // and the parts re-assemble into the payload.
-// Break: MessagePartReceiver::take appending a part's data before checking
-// its index (a payload re-assembled out of order).
+// Break: frame_message leaving the payload's last byte out of the last part
+// (the re-assembled payload is short).
 TEST(MessageParts, a_larger_payload_travels_in_full_parts_that_reassemble)
 {
     for (const std::size_t size :
@@ -538,9 +538,9 @@ TEST(MessageParts, reassembled_bytes_above_the_bound_break_the_sequence)
 }
 
 // A part too short for its own fields, or whose header states another length
-// than the frame holds.
-// Break: MessagePartReceiver::take reading the part fields of a frame
-// shorter than them.
+// than the frame holds (a last part, which may be short, cut by a byte).
+// Break: MessagePartReceiver::take not comparing a part's length with its
+// header's (the cut last part completes a short payload).
 TEST(MessageParts, a_part_too_short_for_its_fields_breaks_the_sequence)
 {
     const MessageFrames good = good_keyframe_frames();
@@ -551,6 +551,9 @@ TEST(MessageParts, a_part_too_short_for_its_fields_breaks_the_sequence)
     std::vector<std::uint8_t> long_header = good[0];
     long_header.pop_back();
     expect_broken_sequence({long_header});
+    std::vector<std::uint8_t> cut_last = good.back();
+    cut_last.pop_back();
+    expect_broken_sequence({good[0], cut_last});
 }
 
 // --- The other receivers ----------------------------------------------------
@@ -665,8 +668,8 @@ TEST(MessageParts, a_multiplex_reassembles_parts_from_a_raw_endpoint)
 // A re-assembled message that does not read (here a staged keyframe whose
 // inner length is short, and a keyframe whose compressed bytes are noise) is
 // a malformed message, as its classic form would be.
-// Break: decode_whole_message without its catch (a throwing reader escapes
-// the poll).
+// Break: decode_whole_message letting a reader's error escape (a throwing
+// reader escapes the poll).
 TEST(MessageParts, a_reassembled_message_that_does_not_read_is_malformed)
 {
     for (const std::uint8_t type :
@@ -750,8 +753,8 @@ TEST(MessageParts, the_default_sends_hand_a_large_message_over_in_parts_back_to_
 // default sends log it and send nothing, the in-process transport's validator
 // delivers nothing (as the wire would), and a replay refuses to store such a
 // first keyframe.
-// Break: ITransport::send_frames sending when there are no frames (and the
-// in-process validator delivering the unchecked message).
+// Break: the in-process validator delivering a keyframe it could not frame
+// (the typed path hands over what the wire refuses).
 TEST(MessageParts, a_message_above_the_bound_is_sent_by_no_send_path)
 {
     const og::sim::WorldSnapshot huge = snapshot_of_random_guys(4300, 31u);

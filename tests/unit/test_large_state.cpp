@@ -586,7 +586,8 @@ TEST(LargeState, a_delta_above_the_limit_arrives_in_parts_and_applies)
 
 // A game whose messages all fit sends no part message at all: every frame
 // of an ordinary game is a classic message.
-// Break: frame_message sending parts for every message of a carriable type.
+// Break: frame_message sending parts from 65 bytes on (every message of a
+// game would go in parts).
 TEST(LargeState, an_ordinary_game_sends_no_part_message)
 {
     Side host;
@@ -803,8 +804,8 @@ TEST(LargeState, a_replay_whose_first_keyframe_needs_parts_records_and_plays_bac
 // The large level's first keyframe crosses the real WebSocket server and
 // client transports in parts (each frame within both ends' frame limits) and
 // arrives whole: the mirror is the server's world.
-// Break: kMessagePartDataBytes raised past what one header states (the
-// parts no longer frame and the keyframe never arrives).
+// Break: the WebSocket client's inbound frame limit lowered to 65,536 bytes,
+// below a full part's 65,539 (the keyframe never arrives).
 TEST(NetTransportWebSocketServer, a_keyframe_in_parts_crosses_the_real_websocket_pair_whole)
 {
     const int port = ix::getFreePort();
