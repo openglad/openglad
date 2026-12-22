@@ -667,9 +667,8 @@ TEST_F(TowerProgressionTest, advance_holds_cursor_when_write_fails)
 }
 
 // The tower ends at its last floor: the floor above it is never written (its
-// level numbers would run into the interior levels' and then into the band
-// reserved for imported levels), so the win on the last floor holds the
-// cursor there.
+// level numbers would run into the interior levels' numbers), so the win on
+// the last floor holds the cursor there.
 TEST_F(TowerProgressionTest, the_win_on_the_last_floor_holds_the_cursor)
 {
     constexpr int kLast = og::tower::kTowerLastFloor;

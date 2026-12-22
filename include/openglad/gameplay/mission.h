@@ -201,7 +201,7 @@ private:
 // `world` must not be a level of another world's mission.
 Mission& make_root(GameWorld& world);
 
-// --- A stack made into a mission (docs/multi-level-design.md 3.4 and 13) ----
+// --- A stack made into a mission (docs/multi-level-design.md 3.5 and 13) ----
 
 // Which storey of a stack, given bottom (0) to top, is its entry level: the
 // one that holds the most team-0 start markers, the lowest such storey on a

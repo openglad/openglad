@@ -757,8 +757,8 @@ TEST_F(LevelFileIoCoverage, tower_delete_takes_every_level_the_stack_links_reach
 
 // A floor an earlier version wrote holds its storeys in one version-11 file
 // with a "{grid}_fN" grid and a "{grid}_dN" decor plane per extra floor. Such
-// a file is no floor now (the loader refuses it), and the delete that makes
-// way for the floor made again takes every one of those planes with the file.
+// a file is no floor now (the loader refuses it), and the delete of the prune
+// at the start of a fresh run takes every one of those planes with the file.
 // Break: remove_level_files removing only the grid and its "_d" planes (the
 // "_f1" plane stays).
 TEST_F(LevelFileIoCoverage, tower_delete_takes_every_plane_of_an_old_floor_of_several_storeys)

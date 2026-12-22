@@ -6,7 +6,7 @@
  * (at your option) any later version.
  */
 // A stack of levels made into a mission (og::mission::entry_storey
-// and og::mission::assemble_stack, docs/multi-level-design.md 3.4 and 13):
+// and og::mission::assemble_stack, docs/multi-level-design.md 3.5 and 13):
 // the entry storey, the numbers, the INTERIOR marks, the links, the order the
 // levels join in, the ids, the arrival spots and the script VM a storey built
 // alone gives up.

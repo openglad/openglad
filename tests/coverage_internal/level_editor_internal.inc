@@ -1304,6 +1304,16 @@ int level_editor_test_mission_save_flows()
     check(!data.add_level_above());
     check(trace_contains("popup", "No level number is free."));
     check(og::mission::level_count(data.level->world()) == 1);
+    // Every number a link can hold is free for a new level: with 1 to 31999
+    // held, the level added above takes 32000.
+    data.removed_levels.clear();
+    for (int number = 1; number < 32000; ++number)
+        data.removed_levels.emplace_back(number, og::data::level_grid_name(number));
+    check(data.add_level_above());
+    check(data.edited_level().id == 32000);
+    check(og::mission::level_count(data.level->world()) == 2);
+    check(data.remove_top_level());
+    check(og::mission::level_count(data.level->world()) == 1);
     data.removed_levels.clear();
     check(free_interior_level_number(1, std::set<int>{}) == 1011);
     check(free_interior_level_number(1, std::set<int>{1011, 1012}) == 1013);
@@ -1313,6 +1323,18 @@ int level_editor_test_mission_save_flows()
             crowded.insert(1000 + 10 * 2 + k);
         crowded.insert(1000);
         check(free_interior_level_number(2, crowded) == 1001);
+    }
+    {
+        // The search runs up to the highest number a link can hold, 32767.
+        std::set<int> taken;
+        for (int number = 1; number < 32000; ++number)
+            taken.insert(number);
+        check(free_interior_level_number(1, taken) == 32000);
+        for (int number = 32000; number < kMaxLinkedLevelNumber; ++number)
+            taken.insert(number);
+        check(free_interior_level_number(1, taken) == kMaxLinkedLevelNumber);
+        taken.insert(kMaxLinkedLevelNumber);
+        check(!free_interior_level_number(1, taken).has_value());
     }
 
     // A new level in place of a mission's entry level replaces the mission:

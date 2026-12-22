@@ -1291,7 +1291,7 @@ TowerFloorSet tower_floor_set(int id)
 // Removes scen{level}.fss and its grid PNG with every plane derived from it
 // from user_path: its "{grid}_d0" decor, and the "{grid}_fN" grids and
 // "{grid}_dN" decor of the other floors an earlier version wrote for a tower
-// floor of several storeys, so that a floor made again over such a file
+// floor of several storeys, so that the prune at the start of a fresh run
 // leaves none of them behind. True when anything was removed.
 bool remove_level_files(int level)
 {
