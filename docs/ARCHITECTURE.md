@@ -938,7 +938,7 @@ and are `include()`d from it, so they run in the same scope:
 | `cmake/OpenGladDependencies.cmake` | External packages, with FetchContent as the fallback |
 | `cmake/OpenGladTests.cmake` | Test executables, groups, and CTest registrations |
 | `cmake/OpenGladCoverage.cmake` | The combined C++ + Lua coverage gate and the API stub drift check |
-| `cmake/OpenGladGladArchive.cmake` | `og_add_glad_archive`: composes a campaign archive from its tree, again whenever the tree's input list changes |
+| `cmake/OpenGladGladArchive.cmake` | `og_add_glad_archive`: composes a campaign archive from its tree, again whenever the tree's input list changes; `og_add_input_list`: that list, made on every build, which the web build's preload link also depends on |
 
 `GAME_SOURCES_NO_MAIN` is derived from the component lists rather than
 maintained beside them, so a file added to a component reaches every target
@@ -1068,6 +1068,8 @@ cd dist && python3 -m http.server 8080
 ```
 
 Key flags: `--use-port=sdl3`, `-sASYNCIFY`, `-sALLOW_MEMORY_GROWTH=1`, `-sINITIAL_MEMORY=67108864` (64MB).
+
+`play.data` is packed at link time from `cfg/`, `pix/`, `sound/`, `packs/` and the composed `builtin/` archives. The link depends on the archives and on an input list of every file under the four repository directories (`og_add_input_list`), so an incremental web build packs them again when any of those files is deleted, added, renamed or changed, and does not relink when none is.
 
 ---
 

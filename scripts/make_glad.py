@@ -26,7 +26,8 @@ never updated in place: a file that left the tree leaves the archive.
 
 Usage:
   make_glad.py OUTPUT.glad --root DIR [--root DIR@ARCPREFIX ...]
-  make_glad.py --list-inputs LIST --root DIR [--root DIR@ARCPREFIX ...]
+  make_glad.py --list-inputs LIST [--every-file]
+               --root DIR [--root DIR@ARCPREFIX ...]
 
 The second form composes nothing. It writes LIST: one line per member the
 first form would compose, in archive order, giving the SHA-256 of its
@@ -37,6 +38,12 @@ build and composes the archive only when LIST changed
 changed in any byte composes the archive again, whatever its modification
 time says: a backup moved back over a newer file has other bytes, so the
 list changes although the file is older than the archive.
+
+With --every-file, LIST names every file under the roots instead of the
+archive's members, .gitkeep, dotfiles and a root-level README.md
+included: what a package that takes whole directories holds. The web
+build's preload package is one (CMakeLists.txt, the play target), and its
+link depends on such a list.
 
 Each --root contributes every regular file under DIR at its DIR-relative
 path, prefixed with ARCPREFIX/ when given. Files named .gitkeep are
@@ -59,8 +66,13 @@ DOS_EPOCH = (1980, 1, 1, 0, 0, 0)
 INPUT_LIST_HEADER = "make_glad input list 1: sha256 size path"
 
 
-def collect_members(roots: list[tuple[str, str]]) -> dict[str, str]:
-    """Map archive path -> filesystem path for every file under the roots."""
+def collect_members(
+    roots: list[tuple[str, str]], every_file: bool = False
+) -> dict[str, str]:
+    """Map archive path -> filesystem path for every file under the roots.
+
+    Unless every_file is set, only the files an archive holds (the rules
+    in the header above)."""
     members: dict[str, str] = {}
     for root, prefix in roots:
         if not os.path.isdir(root):
@@ -68,9 +80,9 @@ def collect_members(roots: list[tuple[str, str]]) -> dict[str, str]:
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames.sort()
             for name in sorted(filenames):
-                if name == ".gitkeep":
+                if name == ".gitkeep" and not every_file:
                     continue
-                if name.startswith("."):
+                if name.startswith(".") and not every_file:
                     sys.exit(
                         f"make_glad: refusing hidden file "
                         f"{os.path.join(dirpath, name)} (only .gitkeep is "
@@ -79,7 +91,7 @@ def collect_members(roots: list[tuple[str, str]]) -> dict[str, str]:
                 fs_path = os.path.join(dirpath, name)
                 rel = os.path.relpath(fs_path, root)
                 arcname = rel.replace(os.sep, "/")
-                if arcname == "README.md":
+                if arcname == "README.md" and not every_file:
                     continue  # the provenance note never ships
                 if prefix:
                     arcname = f"{prefix}/{arcname}"
@@ -164,6 +176,12 @@ def main() -> None:
         help="write the input list to LIST instead of composing",
     )
     ap.add_argument(
+        "--every-file",
+        action="store_true",
+        help="with --list-inputs: list every file under the roots, not "
+        "only the archive's members",
+    )
+    ap.add_argument(
         "--root",
         action="append",
         required=True,
@@ -173,9 +191,11 @@ def main() -> None:
     args = ap.parse_args()
     if (args.output is None) == (args.list_inputs is None):
         ap.error("give either OUTPUT.glad or --list-inputs LIST")
+    if args.every_file and args.list_inputs is None:
+        ap.error("--every-file goes only with --list-inputs")
 
     roots = [parse_root(spec) for spec in args.root]
-    members = collect_members(roots)
+    members = collect_members(roots, args.every_file)
     if args.list_inputs is not None:
         write_if_changed(args.list_inputs, input_list(members))
     else:

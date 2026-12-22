@@ -1822,21 +1822,36 @@ endif()
         -lidbfs.js
         "SHELL:-sEXPORTED_RUNTIME_METHODS=[\"ccall\",\"cwrap\"]"
         "SHELL:--shell-file ${CMAKE_SOURCE_DIR}/web/shell.html"
-        "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/cfg@/cfg"
-        "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/pix@/pix"
-        "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/sound@/sound"
         # Build output, not a repository dir: composed by og_builtin_campaigns.
         "SHELL:--preload-file ${CMAKE_BINARY_DIR}/builtin@/builtin"
-        "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/packs@/packs"
+    )
+
+    # The preload step packs these repository dirs, whole, at link time, so
+    # the link must run again when any file under them changes. Their input
+    # list (every file, as the packager takes them) is a link dependency
+    # for that: a file deleted, added, renamed, changed, or put back with an
+    # older modification time relinks, and a build with nothing changed
+    # does not (og_add_input_list).
+    set(og_web_preload_roots "")
+    foreach(og_dir IN ITEMS cfg pix sound packs)
+        target_link_options(play PRIVATE
+            "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/${og_dir}@/${og_dir}")
+        list(APPEND og_web_preload_roots "${CMAKE_SOURCE_DIR}/${og_dir}@${og_dir}")
+    endforeach()
+    og_add_input_list(og_web_preload_inputs
+        LIST "${CMAKE_BINARY_DIR}/web_preload.inputs"
+        FOR "the web preload package"
+        ROOTS ${og_web_preload_roots}
+        EVERY_FILE
     )
 
     # The preload step packs ${CMAKE_BINARY_DIR}/builtin at link time, so the
     # archives must exist first, and a changed archive must relink.
-    add_dependencies(play og_builtin_campaigns)
+    add_dependencies(play og_builtin_campaigns og_web_preload_inputs)
     list(JOIN OG_BUILTIN_CAMPAIGN_ARCHIVES ";" OG_PLAY_CAMPAIGN_LINK_DEPENDS)
     set_target_properties(play PROPERTIES
         LINK_DEPENDS
-            "${CMAKE_SOURCE_DIR}/web/shell.html;${CMAKE_SOURCE_DIR}/web/manifest.webmanifest;${CMAKE_SOURCE_DIR}/web/icon.svg;${CMAKE_SOURCE_DIR}/web/icon-192.png;${CMAKE_SOURCE_DIR}/web/icon-512.png;${CMAKE_SOURCE_DIR}/web/apple-touch-icon.png;${OG_PLAY_CAMPAIGN_LINK_DEPENDS}"
+            "${CMAKE_SOURCE_DIR}/web/shell.html;${CMAKE_SOURCE_DIR}/web/manifest.webmanifest;${CMAKE_SOURCE_DIR}/web/icon.svg;${CMAKE_SOURCE_DIR}/web/icon-192.png;${CMAKE_SOURCE_DIR}/web/icon-512.png;${CMAKE_SOURCE_DIR}/web/apple-touch-icon.png;${OG_PLAY_CAMPAIGN_LINK_DEPENDS};${CMAKE_BINARY_DIR}/web_preload.inputs"
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/dist"
         SUFFIX ".html"
     )
