@@ -910,7 +910,7 @@ TEST_F(MissionFiles, a_version_10_or_11_file_of_one_floor_loads_its_objects_grid
         EXPECT_EQ(12, level.grid.h);
         EXPECT_EQ(PIX_WATER1, level.grid.data[3 * 12 + 2]);
         EXPECT_EQ(PIX_GRASS1, level.grid.data[0]);
-        EXPECT_EQ(variant.decor, level.decor.valid());
+        ASSERT_EQ(variant.decor, level.decor.valid());
         if (variant.decor)
         {
             EXPECT_EQ(DECOR_SHRUB, level.decor.data[1 * 12 + 1]);
