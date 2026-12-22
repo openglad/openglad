@@ -501,6 +501,20 @@ struct NotedMove
 	std::uint32_t tick = 0;
 };
 
+struct FallCue
+{
+	std::uint32_t start_tick = 0;
+	// The level it landed in (identity only, like FloorTrack::level); the
+	// hole and landing spots below are in that level's pixels.
+	const GameWorld* to_level = nullptr;
+	float hole_x = 0.0f;  // entity top-left when it fell through (world px)
+	float hole_y = 0.0f;
+	float land_x = 0.0f;  // entity top-left where it landed (world px)
+	float land_y = 0.0f;
+	Sint32 size_x = 0;
+	Sint32 size_y = 0;
+};
+
 std::unordered_map<std::uint32_t, FloorTrack> floor_track_store;
 std::unordered_map<std::uint32_t, FallCue> fall_cues;
 // The moves told, in the order they came (effects_note_level_move).
