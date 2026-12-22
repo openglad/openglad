@@ -454,12 +454,12 @@ bool MatchStage::build_staged_wire_bytes(GameWorld& staged_world)
 
     // The keyframe goes in parts when it does not fit one message; only a
     // world above the payload bound cannot be sent at all.
-    const og::sim::WorldSnapshot keyframe =
-        og::sim::peek_keyframe_snapshot(staged_world);
+    const og::sim::MeasuredKeyframe keyframe =
+        og::sim::peek_measured_keyframe(staged_world);
     const og::sim::MessageFrames frames =
-        og::sim::snapshot_payload_size(keyframe) > config_.max_message_payload_bytes
+        keyframe.payload_bytes > config_.max_message_payload_bytes
         ? og::sim::MessageFrames{}
-        : og::sim::snapshot_message_frames(keyframe);
+        : og::sim::snapshot_message_frames(keyframe.snapshot);
     if (frames.empty())
         return refuse_staged_wire(og::sim::kLevelTooLargeText);
     staged_keyframe_bytes_ = og::sim::join_frames(frames);

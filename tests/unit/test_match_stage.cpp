@@ -12,6 +12,8 @@
 #include <openglad/core/constants.h>
 #include <openglad/core/weather.h>
 #include <openglad/gameplay/families/family_registries.h>
+#include <openglad/gameplay/game_client.h>
+#include <openglad/gameplay/game_server.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
@@ -19,6 +21,8 @@
 #include <openglad/gameplay/lobby_state.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/net_transport.h>
+#include <openglad/gameplay/net_transport_inprocess.h>
+#include <openglad/gameplay/replay.h>
 #include <openglad/gameplay/script/family_hooks.h>
 #include <openglad/gameplay/script/pack_scripts.h>
 #include <openglad/gameplay/script/script_host.h>
@@ -35,12 +39,18 @@
 #include <openglad/resources/save_data.h>
 #include <openglad/server/match_stage.h>
 
+#include "../mission_play_files.h"
 #include "../test_game_world_fixture.h"
 #include "../test_save_state_guard.h"
 #include "unit_pack_store_guard.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <format>
+#include <iostream>
+#include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -1849,6 +1859,239 @@ TEST_F(MatchStageTest, a_staged_keyframe_in_parts_reaches_the_preview_mirror_who
               og::sim::join_frames(og::sim::snapshot_message_frames(
                   og::sim::peek_keyframe_snapshot(*mirror.world()))))
         << "the mirror world must re-serialize byte-identical to the parts";
+}
+
+namespace {
+
+// The level the stage's sending in parts is shown with: a 255 x 255 grid of
+// varied plain tiles, one team-0 start marker and 4000 soldiers, archers,
+// mages and the like of varied teams and levels in varied places, written as
+// level kLargeStageLevel of the mounted campaign by the production writer.
+inline constexpr int kLargeStageLevel = 9880;
+
+bool write_large_stage_level()
+{
+    LevelRuntimeData level(kLargeStageLevel, /*headless=*/true);
+    level.create_new_grid();
+    GameWorld& world = level.world();
+    world.resize_grid(255, 255);
+    std::uint32_t noise = 0x2545f491u;
+    const auto next = [&noise](std::uint32_t bound) {
+        noise ^= noise << 13;
+        noise ^= noise >> 17;
+        noise ^= noise << 5;
+        return noise % bound;
+    };
+    // Tiles below PIX_AIR: no stair, hole or air, which link levels.
+    for (std::size_t i = 0; i < std::size_t{255} * 255; ++i)
+        world.grid.data[i] = static_cast<unsigned char>(next(PIX_AIR));
+    walker* const marker = world.add_ob(Order::Special, FAMILY_RESERVED_TEAM);
+    if (marker == nullptr)
+        return false;
+    marker->set_team_num(0);
+    marker->setxy(96, 128);
+    constexpr std::array<int, 6> kFamilies = {FAMILY_SOLDIER, FAMILY_ELF, FAMILY_ARCHER,
+                                              FAMILY_MAGE, FAMILY_SKELETON, FAMILY_CLERIC};
+    for (int i = 0; i < 4000; ++i)
+    {
+        walker* const foe = world.add_ob(Order::Living, kFamilies[next(kFamilies.size())]);
+        if (foe == nullptr)
+            return false;
+        foe->set_team_num(static_cast<unsigned char>(1 + next(7)));
+        foe->setxy(static_cast<short>(32 + next(255 * GRID_SIZE - 96)),
+                   static_cast<short>(32 + next(255 * GRID_SIZE - 96)));
+        foe->stats()->set_level(static_cast<short>(1 + next(20)));
+    }
+    og::data::LevelFileMetadata metadata;
+    metadata.grid_file = std::format("mp{}", kLargeStageLevel);
+    return og::data::save_level(world, std::format("scen{}.fss", kLargeStageLevel), metadata);
+}
+
+// A headless level runtime with its own save, events and gameplay context:
+// the shape of the server's session and of a joiner's own load of a level.
+struct HeadlessLevel
+{
+    explicit HeadlessLevel(short level_id)
+        : level(level_id, /*headless=*/true, &headless_level_data_hooks())
+    {
+        rng = &level.world().rng_;
+        level.set_sim_context(&save, &events, &cfg);
+        ctx.world = &level.world();
+        ctx.save = &save;
+        ctx.sim_events = &events;
+        ctx.config = &cfg;
+        ctx.session_rng_ref = &rng;
+        ctx.gameplay_active_ref = &active;
+    }
+
+    LevelRuntimeData level;
+    SaveData save;
+    og::sim::SimEventLog events;
+    IRandom* rng = nullptr;
+    bool active = false;
+    GameplayContext ctx;
+};
+
+} // namespace
+
+// A real level whose staged keyframe does not fit one message is staged and
+// sent in parts by the stage itself: the staged keyframe needs parts, and so
+// does the staged keyframe message carrying it; the stage's broadcast sends
+// every part to the first joiner and its catch-up every part to a joiner that
+// came later; each joiner's lobby poll reads the pair back whole and its
+// preview mirror holds the staged world, re-serializing to the very bytes.
+// The adopted world then plays: a server over it and a client over a joiner's
+// own load of the level, the client's world the server's after every tick.
+// Break: deliver_staged_pair broadcasting only the first part of the keyframe.
+// Break: deliver_staged_pair's catch-up sending only the first part.
+// Break: build_staged_wire_bytes keeping only the first frame of the keyframe.
+TEST_F(MatchStageTest, a_large_level_is_staged_in_parts_to_every_joiner_and_plays_as_staged)
+{
+    ASSERT_EQ(CampaignPackageIoError::None,
+              mount_campaign_package_with_error("gladiator"));
+    og::test::mission_play::ScopedPlayMount mount;
+    ASSERT_TRUE(mount.mounted());
+    ASSERT_TRUE(write_large_stage_level());
+
+    og::server::MatchStageInputs inputs;
+    inputs.equivalent.current_campaign = "gladiator";
+    inputs.equivalent.scen_num = kLargeStageLevel;
+    inputs.equivalent.numplayers = 1;
+    inputs.equivalent.team_list = {make_slot(0u, 100, "Striker", FAMILY_SOLDIER, 0)};
+    inputs.difficulty = 1;
+    inputs.match_seed = 4242u;
+
+    og::server::MatchStage stage({.networked = true});
+    og::server::StageBroadcastState broadcast;
+    RecordingTransport owner;
+    owner.set_peers({7u});
+    og::server::drive_lobby_stage(stage, inputs, /*now_ms=*/0, &owner, broadcast);
+    ASSERT_EQ(og::server::StageStatus::Staged, stage.status()) << stage.error();
+    ASSERT_NE(nullptr, stage.world());
+    EXPECT_GT(stage.world()->oblist.size(), 4000u);
+
+    const og::sim::WorldSnapshot staged =
+        og::sim::deserialize_snapshot_frames(stage.staged_keyframe_bytes());
+    const std::size_t keyframe_parts = og::sim::snapshot_message_frames(staged).size();
+    const og::sim::MessageFrames staged_frames = og::sim::staged_match_keyframe_message_frames(
+        {.stage_generation = stage.stage_generation(),
+         .snapshot_bytes = stage.staged_keyframe_bytes()});
+    std::cout << "large staged level keyframe: " << og::sim::snapshot_payload_size(staged)
+              << " bytes before compression, " << stage.staged_keyframe_bytes().size()
+              << " bytes as " << keyframe_parts << " messages, the staged keyframe message "
+              << staged_frames.size() << " parts\n";
+    ASSERT_GE(keyframe_parts, 2u) << "the staged keyframe must need parts";
+    ASSERT_GE(staged_frames.size(), 2u);
+
+    owner.set_peers({7u, 9u});
+    og::server::drive_lobby_stage(stage, inputs, /*now_ms=*/10, &owner, broadcast);
+
+    for (const og::sim::PeerId peer : {og::sim::PeerId{7u}, og::sim::PeerId{9u}})
+    {
+        SCOPED_TRACE(peer);
+        RecordingTransport joiner;
+        std::size_t frames_to_peer = 0;
+        for (const og::sim::ReceivedMessage& sent : owner.sent())
+        {
+            if (sent.peer_id != peer)
+                continue;
+            ++frames_to_peer;
+            joiner.queue(1u, og::sim::MessageFrames{sent.data});
+        }
+        EXPECT_EQ(1u + staged_frames.size(), frames_to_peer)
+            << "the setup, then every part of the keyframe";
+        const std::vector<og::sim::TypedReceivedMessage> messages =
+            og::sim::poll_lobby_bound_messages(joiner);
+        ASSERT_EQ(2u, messages.size());
+        ASSERT_NE(nullptr, messages[0].staged_match_setup);
+        ASSERT_NE(nullptr, messages[1].staged_match_keyframe);
+        EXPECT_EQ(stage.staged_keyframe_bytes(), messages[1].staged_match_keyframe->snapshot_bytes);
+
+        og::server::StagedPreviewMirror mirror;
+        mirror.receive_setup(*messages[0].staged_match_setup);
+        mirror.receive_keyframe(*messages[1].staged_match_keyframe);
+        mirror.ensure_applied("gladiator", /*difficulty=*/1, /*now_ms=*/0);
+        ASSERT_EQ(og::server::MirrorStatus::Staged, mirror.status()) << mirror.error();
+        EXPECT_EQ(stage.staged_keyframe_bytes(),
+                  og::sim::join_frames(og::sim::snapshot_message_frames(
+                      og::sim::peek_keyframe_snapshot(*mirror.world()))))
+            << "the preview is the staged world";
+    }
+
+    // The game starts: the server's session adopts the staged world.
+    HeadlessLevel server_side(kLargeStageLevel);
+    GameWorld& world = server_side.level.world();
+    {
+        ScopedCurrentGame current(server_side.ctx);
+        world.tick_count_ = 0;
+        world.reset_level_progress();
+        ASSERT_TRUE(og::server::adopt_staged_world(server_side.level, server_side.save, stage));
+        server_side.events.append(stage.take_events());
+    }
+    stage.dispose();
+
+    // A joiner's display loads the level itself and takes the server's state.
+    HeadlessLevel joiner_side(kLargeStageLevel);
+    {
+        ScopedCurrentGame current(joiner_side.ctx);
+        og::sim::LobbySaveDataEquivalent equivalent;
+        equivalent.current_campaign = "gladiator";
+        equivalent.scen_num = kLargeStageLevel;
+        equivalent.numplayers = 1;
+        og::server::apply_headless_lobby_game_start_config(joiner_side.save, equivalent);
+        ASSERT_TRUE(og::server::load_headless_level_from_save(
+            joiner_side.level, joiner_side.save, /*difficulty_setting=*/1, joiner_side.events,
+            /*authoritative=*/false));
+    }
+
+    og::sim::InProcessTransport::Options options;
+    options.validate_serialization = true;
+    const std::shared_ptr<og::sim::InProcessTransport> server_transport =
+        og::sim::InProcessTransport::create_server(options);
+    server_transport->accept_connections();
+    const std::shared_ptr<og::sim::InProcessTransport> client_transport =
+        server_transport->create_client_transport();
+    const og::sim::PeerId peer = client_transport->local_peer_id();
+    og::sim::GameServer server(world, server_side.events, *server_transport);
+    og::sim::GameClient client(*client_transport, peer, &joiner_side.level.world());
+    const auto server_runs = [&](auto&& fn) {
+        ScopedCurrentGame current(server_side.ctx);
+        fn();
+    };
+    const auto client_polls = [&] {
+        ScopedCurrentGame current(joiner_side.ctx);
+        client.poll_messages(1.0f);
+    };
+    server_runs([&] {
+        server.connect_client(peer);
+        server.bind_player(peer, 0u, 0, nullptr, 0u);
+        server.send_initial_snapshots(og::sim::SnapshotCaptureMode::Peek);
+    });
+    client_polls();
+    ASSERT_TRUE(client.baseline().has_value()) << "the first keyframe arrived whole";
+    client.send_client_ready();
+    for (int i = 0; i < 6; ++i)
+    {
+        server_runs([&] { server.step(); });
+        client_polls();
+    }
+
+    ASSERT_GT(world.tick_count_, 0u) << "the adopted world played";
+    EXPECT_EQ(world.tick_count_, client.last_seen_server_tick());
+    og::sim::WorldSnapshot on_server;
+    server_runs([&] { on_server = og::sim::peek_keyframe_snapshot(world); });
+    og::sim::WorldSnapshot on_client;
+    {
+        ScopedCurrentGame current(joiner_side.ctx);
+        on_client = og::sim::peek_keyframe_snapshot(joiner_side.level.world());
+    }
+    const std::optional<og::sim::ReplayVerificationFailure> failure =
+        og::sim::find_first_snapshot_difference(on_server.tick_count, on_server, on_client);
+    EXPECT_FALSE(failure.has_value())
+        << failure->field << ": " << failure->expected_value << " vs " << failure->actual_value;
+    EXPECT_EQ(on_server.snapshot_hash, on_client.snapshot_hash);
+    EXPECT_EQ(on_server.oblist.size(), on_client.oblist.size());
+    EXPECT_EQ(0u, server.snapshot_hash_mismatch_count());
 }
 
 // Adoption refuses an unstaged stage: Empty and Failed stages hand nothing
