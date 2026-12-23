@@ -1704,8 +1704,11 @@ The parity goldens are captures from the old game (branch
   table mirror `f6876735`, the table after several levels began to run
   as one mission in place of the stacked floors (its three stacked-floor
   rows, which never had a golden, and a row's floor fields are gone, and
-  pins follow their lines; nothing moved).
-  `f6876735` is the commit the goldens are captured from: 452 of 452
+  pins follow their lines; nothing moved). Then the table mirror
+  `54028cc0`, the table after the measure of every first keyframe
+  against the payload bound (one mutation pin follows its line, its
+  text unchanged; nothing moved).
+  `54028cc0` is the commit the goldens are captured from: 452 of 452
   goldens `cmp` equal to a full capture there, and every capture there
   `cmp`s equal to this game's run of the same row.
   `tests/parity/golden/DRIFT_LEDGER.md` records each one.
