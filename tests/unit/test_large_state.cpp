@@ -860,6 +860,14 @@ FirstKeyframeLost lose_the_first_keyframe(Loss loss)
     Link link(host, {&mirror}, Wire::Raw);
     link.server().set_wall_clock_ms_source([&now_ms] { return now_ms; });
     const auto connected = [&link] { return !link.client_wire(0).connected_peers().empty(); };
+    // The client sends its seat's input every step, as a display sends it
+    // every frame, so the server hears from it all along.
+    InputState idle;
+    idle.clear();
+    const auto step = [&] {
+        link.client(0).send_input(idle, host.root().tick_count_ + 1u);
+        link.step();
+    };
 
     // The level starts as the game starts one: every client is sent its
     // setup and first keyframe before the first step.
@@ -870,16 +878,16 @@ FirstKeyframeLost lose_the_first_keyframe(Loss loss)
     link.poll_clients();
     EXPECT_GE(link.client_wire(0).lost_frames(), 1u) << "the first keyframe was lost";
     for (int i = 0; i < 3; ++i)
-        link.step();
+        step();
     FirstKeyframeLost lost;
     lost.connected_while_waiting = connected();
     lost.baseline_while_waiting = link.client(0).baseline().has_value();
     lost.tick_while_waiting = host.root().tick_count_;
     now_ms += og::sim::DISCONNECT_TIMEOUT_MS - 1;
-    link.step();
+    step();
     lost.connected_before_the_deadline = connected();
     now_ms += 1;
-    link.step();
+    step();
     lost.cut_at_the_deadline = !connected();
     lost.disconnected_players = link.server().disconnected_players().size();
     return lost;
