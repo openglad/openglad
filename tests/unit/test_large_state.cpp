@@ -835,9 +835,12 @@ RequestedKeyframeLost lose_a_requested_keyframe(Loss loss)
 // What a client whose first keyframe of the level is lost meets.
 struct FirstKeyframeLost
 {
-    // Three steps on: still connected, with no baseline, and the level still
-    // waits at its start for the client to confirm it.
-    bool waits_connected = false;
+    // Three steps on: whether the client is still connected and has a
+    // baseline, and the server's tick (the level waits at its start, at 0,
+    // for the client to confirm it).
+    bool connected_while_waiting = false;
+    bool baseline_while_waiting = false;
+    std::uint32_t tick_while_waiting = 0;
     // Still connected one millisecond before the ready deadline.
     bool connected_before_the_deadline = false;
     // Cut by the server at the deadline, its seat among the disconnected.
@@ -864,8 +867,9 @@ FirstKeyframeLost lose_the_first_keyframe(Loss loss)
     for (int i = 0; i < 3; ++i)
         link.step();
     FirstKeyframeLost lost;
-    lost.waits_connected = connected() && !link.client(0).baseline().has_value() &&
-        host.root().tick_count_ == 0;
+    lost.connected_while_waiting = connected();
+    lost.baseline_while_waiting = link.client(0).baseline().has_value();
+    lost.tick_while_waiting = host.root().tick_count_;
     now_ms += og::sim::DISCONNECT_TIMEOUT_MS - 1;
     link.step();
     lost.connected_before_the_deadline = connected();
@@ -955,7 +959,9 @@ TEST(LargeState, a_first_keyframe_that_loses_its_tail_ends_as_one_never_delivere
 {
     const FirstKeyframeLost whole = lose_the_first_keyframe(Loss::Whole);
     const FirstKeyframeLost tail = lose_the_first_keyframe(Loss::Tail);
-    EXPECT_TRUE(whole.waits_connected);
+    EXPECT_TRUE(whole.connected_while_waiting);
+    EXPECT_FALSE(whole.baseline_while_waiting);
+    EXPECT_EQ(0u, whole.tick_while_waiting) << "the level waits at its start";
     EXPECT_TRUE(whole.connected_before_the_deadline);
     EXPECT_TRUE(whole.cut_at_the_deadline);
     EXPECT_EQ(1u, whole.disconnected_players);
