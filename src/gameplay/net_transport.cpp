@@ -653,14 +653,15 @@ std::vector<std::uint8_t> join_frames(const MessageFrames& frames)
     return bytes;
 }
 
-MessagePartReceiver::Taken MessagePartReceiver::broken()
+bool MessagePartReceiver::drop_held()
 {
+    const bool held = holding();
     type_ = 0;
     count_ = 0;
     next_index_ = 0;
     payload_.clear();
     payload_.shrink_to_fit();
-    return {.step = Step::Broken, .message = {}};
+    return held;
 }
 
 MessagePartReceiver::Taken MessagePartReceiver::take(
@@ -669,36 +670,52 @@ MessagePartReceiver::Taken MessagePartReceiver::take(
     TransportEnvelope envelope;
     const bool part = decode_transport_envelope(frame, envelope) &&
         envelope.message_type == kMessagePartMessageType;
+    // An ordinary message begins a message of its own: parts still held have
+    // lost their sequence.
     if (!part)
-        return holding() ? broken() : Taken{};
+        return {.step = Step::Ordinary, .message = {}, .dropped_held = drop_held()};
 
+    // A part wrong in itself is an offence, whatever is held.
     if (frame.size() != kTransportHeaderSize + envelope.payload_length ||
         envelope.payload_length < kMessagePartFieldBytes)
     {
-        return broken();
+        return {.step = Step::Malformed, .message = {}, .dropped_held = drop_held()};
     }
     const std::uint8_t carried_type = frame[kTransportHeaderSize];
     const std::uint16_t index = read_u16_at(frame, kTransportHeaderSize + 1);
     const std::uint16_t count = read_u16_at(frame, kTransportHeaderSize + 3);
     const std::span<const std::uint8_t> data =
         frame.subspan(kTransportHeaderSize + kMessagePartFieldBytes);
-    const std::uint16_t expected_index = holding() ? next_index_ : 0;
     if (!can_travel_in_parts(carried_type) || count < 2 ||
-        count > kMaxMessageParts || index != expected_index ||
-        (holding() && (count != count_ || carried_type != type_)) ||
-        (index + 1 < count && data.size() != kMessagePartDataBytes) ||
-        payload_.size() + data.size() > kMaxMessagePayloadBytes)
+        count > kMaxMessageParts || index >= count ||
+        (index + 1 < count && data.size() != kMessagePartDataBytes))
     {
-        return broken();
+        return {.step = Step::Malformed, .message = {}, .dropped_held = drop_held()};
     }
+
+    // A first part begins a new message: parts still held have lost their
+    // sequence. A later part that does not continue the held sequence is
+    // lost with it, and nothing is handed on.
+    bool dropped_held = false;
+    if (index == 0)
+        dropped_held = drop_held();
+    else if (!holding() || index != next_index_ || count != count_ ||
+             carried_type != type_)
+    {
+        return {.step = Step::Lost, .message = {}, .dropped_held = drop_held()};
+    }
+    if (payload_.size() + data.size() > kMaxMessagePayloadBytes)
+        return {.step = Step::Malformed, .message = {}, .dropped_held = drop_held()};
 
     type_ = carried_type;
     count_ = count;
     payload_.insert(payload_.end(), data.begin(), data.end());
     ++next_index_;
     if (next_index_ < count_)
-        return {.step = Step::Held, .message = {}};
+        return {.step = Step::Held, .message = {}, .dropped_held = dropped_held};
 
+    // The last part is never a first part (a count is at least 2), so it
+    // drops nothing.
     Taken whole{.step = Step::Whole,
                 .message = {.type = type_, .payload = std::move(payload_)}};
     type_ = 0;
@@ -726,6 +743,10 @@ std::optional<WholeMessage> read_one_message(std::span<const std::uint8_t> frame
         const std::span<const std::uint8_t> frame = rest.first(frame_size);
         offset += frame_size;
         MessagePartReceiver::Taken taken = receiver.take(frame);
+        // Stored frames hold one message: parts that another message cut off
+        // make no stored message, even though a stream reader goes on.
+        if (taken.dropped_held)
+            return std::nullopt;
         switch (taken.step)
         {
         case MessagePartReceiver::Step::Held:
@@ -739,7 +760,8 @@ std::optional<WholeMessage> read_one_message(std::span<const std::uint8_t> frame
             if (offset != frames.size())
                 return std::nullopt;
             return std::move(taken.message);
-        case MessagePartReceiver::Step::Broken:
+        case MessagePartReceiver::Step::Lost:
+        case MessagePartReceiver::Step::Malformed:
             return std::nullopt;
         }
     }
@@ -2175,10 +2197,13 @@ std::optional<TypedReceivedMessage> ITransport::decode_incoming(
     case MessagePartReceiver::Step::Ordinary:
         return decode_received_message(message);
     case MessagePartReceiver::Step::Held:
+    // A lost sequence is no offence: the peer goes on, as if the message had
+    // never been sent.
+    case MessagePartReceiver::Step::Lost:
         return std::nullopt;
     case MessagePartReceiver::Step::Whole:
         return decode_whole_message(message.peer_id, taken.message);
-    case MessagePartReceiver::Step::Broken:
+    case MessagePartReceiver::Step::Malformed:
         break;
     }
     return malformed_typed_message(message.peer_id);

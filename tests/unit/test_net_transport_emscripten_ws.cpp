@@ -1545,13 +1545,14 @@ TEST_F(EmscriptenWebSocketTransportTest,
     EXPECT_EQ(1, backend_.create_calls);
 }
 
-// A keyframe too large for one message: 90 guys, each named with 1000 random
-// characters (about 90 KB compressed).
-og::sim::WorldSnapshot keyframe_too_large_for_one_message()
+// A keyframe of tick `tick` too large for one message: 90 guys, each named
+// with 1000 characters drawn from `seed` (about 90 KB compressed).
+og::sim::WorldSnapshot keyframe_too_large_for_one_message(
+    std::uint32_t tick = 31u, std::uint32_t seed = 0x2545f491u)
 {
     og::sim::WorldSnapshot snapshot;
-    snapshot.tick_count = 31u;
-    std::uint32_t state = 0x2545f491u;
+    snapshot.tick_count = tick;
+    std::uint32_t state = seed;
     for (std::int32_t guy_id = 0; guy_id < 90; ++guy_id)
     {
         og::sim::GuySnapshot guy;
@@ -1570,11 +1571,14 @@ og::sim::WorldSnapshot keyframe_too_large_for_one_message()
 }
 
 // Rule (emscripten relay link_of): a peer keeps its id when it leaves the room
-// and comes back, so its frames are counted by link. The first part of a
-// keyframe peer 9 sent before it left is dropped, and the keyframe it sends
-// after it is back arrives whole, all read in one poll.
-// Break: the relay's BinaryMessage arm not stamping the frame's link (the new
-// first part breaks the old sequence: one Malformed message, no keyframe).
+// and comes back, so its frames are counted by link. Peer 9 sent the first
+// part of a keyframe before it left. After it is back, the rest of another
+// keyframe, which would fit that sequence (same type, same count, the next
+// index), continues nothing and is lost, and the keyframe it sends next
+// arrives whole: one Snapshot and nothing else, all read in one poll.
+// Break: the relay's BinaryMessage arm not stamping the frame's link (the
+// other keyframe's rest continues the old first part, the joined bytes do not
+// read: a Malformed message before the keyframe).
 TEST_F(EmscriptenWebSocketTransportTest,
        relay_drops_the_parts_a_peer_left_behind_when_it_comes_back)
 {
@@ -1584,12 +1588,18 @@ TEST_F(EmscriptenWebSocketTransportTest,
     const og::sim::WorldSnapshot keyframe = keyframe_too_large_for_one_message();
     const og::sim::MessageFrames parts = og::sim::snapshot_message_frames(keyframe);
     ASSERT_GE(parts.size(), 2u);
+    const og::sim::MessageFrames other = og::sim::snapshot_message_frames(
+        keyframe_too_large_for_one_message(47u, 0x9e3779b9u));
+    ASSERT_EQ(parts.size(), other.size())
+        << "the other keyframe's rest fits the held sequence";
 
     ASSERT_TRUE(backend_.emit_message(socket, relay_frame_from(9u, parts[0])));
     ASSERT_TRUE(backend_.emit_message(
         socket, as_bytes(R"({"type":"peer_left","peer_id":9})"), true));
     ASSERT_TRUE(backend_.emit_message(
         socket, as_bytes(R"({"type":"peer_joined","peer_id":9,"is_host":false})"), true));
+    for (std::size_t index = 1; index < other.size(); ++index)
+        ASSERT_TRUE(backend_.emit_message(socket, relay_frame_from(9u, other[index])));
     for (const std::vector<std::uint8_t>& part : parts)
         ASSERT_TRUE(backend_.emit_message(socket, relay_frame_from(9u, part)));
 

@@ -683,16 +683,32 @@ the last full; a message that fits goes as before, byte for byte.
 the one receiving rule (`include/openglad/gameplay/net_transport.h`). Every
 transport keeps a receiver per connection inside `ITransport`, so the game
 client, the game server, the lobby server and the lobby clients all read a
-re-assembled message as they read a classic one, and a broken sequence (an
-index that is not the next, a count or carried type that changes, a count
-of 0, 1 or above the bound, a short part before the last, any other message
-while parts are held, or re-assembled bytes above the bound) is a malformed
-message from that peer. A receiver lives only while its peer is in the
-middle of a message. The parts of a peer that left are dropped after the
-poll that saw it go, and a transport that keeps a peer's id across a lost
-and re-made link (the WebSocket clients' one server, the relay's peers)
-counts the links on each frame (`ReceivedMessage::link`), so parts the old
-link cut off are dropped instead of breaking the new link's first message.
+re-assembled message as they read a classic one. A sequence that cannot be
+completed is lost, not an offence, because one link can lose the rest of a
+message with neither end at fault (the relay replaces a host's socket
+without telling its guests when the host comes back before the relay saw the
+old socket die): a new message that begins while parts are held (an
+ordinary message or a part of index 0) drops them and is taken as usual,
+and a later part that does not continue the held sequence (an index that is
+not the next, a count or carried type that changes, or nothing held) is
+dropped with it and nothing is handed on (`MessagePartReceiver::Step::Lost`).
+The game heals the loss as it heals any lost message: the client's next
+delta does not follow its baseline, so it asks for a keyframe. A keyframe
+the client asked for and lost is made good by the server's next periodic
+keyframe (at most `KEYFRAME_INTERVAL_TICKS`), and a client whose first
+keyframe of a level is lost never confirms the level, which waits for it
+until the server cuts it at its ready deadline (`DISCONNECT_TIMEOUT_MS`),
+both exactly as when the keyframe is lost whole. A part wrong
+in itself is a malformed message from that peer: too short for its fields
+or not the length its header states, a carried type that may not travel in
+parts, a count of 0, 1 or above the bound, an index not below its count, a
+short part before the last, or re-assembled bytes above the bound. A
+receiver lives only while its peer is in the middle of a message. The parts
+of a peer that left are dropped after the poll that saw it go, and a
+transport that keeps a peer's id across a lost and re-made link (the
+WebSocket clients' one server, the relay's peers) counts the links on each
+frame (`ReceivedMessage::link`), so parts the old link cut off are never
+continued by the new link's frames.
 A payload is at most 4 MiB (`kMaxMessagePayloadBytes`). A state above it is
 never sent: the server measures every broadcast, every client's first
 keyframe of a level and every level it loads in-session, and above the
