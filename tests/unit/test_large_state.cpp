@@ -861,8 +861,13 @@ FirstKeyframeLost lose_the_first_keyframe(Loss loss)
     link.server().set_wall_clock_ms_source([&now_ms] { return now_ms; });
     const auto connected = [&link] { return !link.client_wire(0).connected_peers().empty(); };
 
+    // The level starts as the game starts one: every client is sent its
+    // setup and first keyframe before the first step.
     link.client_wire(0).lose_next(og::sim::kSnapshotMessageType, loss);
-    link.step();
+    host.run([&] {
+        link.server().send_initial_snapshots(og::sim::SnapshotCaptureMode::Peek);
+    });
+    link.poll_clients();
     EXPECT_GE(link.client_wire(0).lost_frames(), 1u) << "the first keyframe was lost";
     for (int i = 0; i < 3; ++i)
         link.step();
@@ -949,10 +954,11 @@ TEST(LargeState, a_requested_keyframe_that_loses_its_tail_is_waited_for_as_one_n
 
 // A client whose first keyframe of the level loses its tail is where a client
 // is whose first keyframe never arrives: with no baseline it never confirms
-// the level and asks for nothing, the level waits at its start, and the
-// server cuts the client at its ready deadline, DISCONNECT_TIMEOUT_MS after
-// the keyframe went out, as it cuts a client whose first keyframe was lost
-// whole. The client's own receiver never drops the connection.
+// the level and asks for nothing, the level waits at its start for every
+// player, and the server cuts the client at its ready deadline,
+// DISCONNECT_TIMEOUT_MS after the keyframe went out, as it cuts a client
+// whose first keyframe was lost whole. The client's own receiver never drops
+// the connection.
 // Break: GameServer::update_timeouts without its ready-deadline cut (neither
 // client is ever cut).
 TEST(LargeState, a_first_keyframe_that_loses_its_tail_ends_as_one_never_delivered)
