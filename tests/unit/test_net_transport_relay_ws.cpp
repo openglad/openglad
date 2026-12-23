@@ -505,7 +505,7 @@ private:
         bool binary = false;
         // A close of the socket instead of a frame, with this code and the
         // payload as its reason.
-        std::optional<std::uint16_t> close_code;
+        std::optional<std::uint16_t> close_code = std::nullopt;
     };
 
     // Closes `socket` from the sender thread, after every frame enqueued
