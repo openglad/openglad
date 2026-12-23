@@ -630,8 +630,9 @@ TEST(LargeState, a_level_whose_keyframe_needs_parts_plays_over_the_in_process_tr
 // messages carrying it, every keyframe arrived whole (no client had to ask
 // for one), and the mirror is the server's world.
 // Break: the server's shared keyframe broadcast sending only the first part
-// (each client's next delta then drops the held part and asks for a
-// keyframe, which heals the mirror).
+// (each client drops the held part at the next delta and asks for a
+// keyframe; both ask at once, so the answer is a shared keyframe again, cut
+// short again, and both mirrors fall behind).
 TEST(LargeState, a_level_whose_keyframe_needs_parts_plays_over_a_raw_wire)
 {
     Side host;
