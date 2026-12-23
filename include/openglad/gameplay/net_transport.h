@@ -721,9 +721,9 @@ struct ReceivedMessage {
     std::vector<std::uint8_t> data;
     // Which link of the peer the frame came on. A transport that keeps a
     // peer's id across a lost and re-made link (a client's one server, a
-    // relay's peers) counts the links here, so the parts of a message cut off
-    // by the old link are dropped instead of breaking the first message of
-    // the new one. Stays 0 where a peer id is never used for a second link.
+    // relay's peers) counts the links here, so a frame of the new link never
+    // continues the parts of a message the old link cut off (a later part
+    // that fits them is lost). Stays 0 where a peer id has no second link.
     std::uint32_t link = 0;
 };
 

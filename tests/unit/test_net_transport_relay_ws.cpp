@@ -1033,9 +1033,9 @@ TEST(NetTransportRelayWs, relay_broadcast_reaches_all_other_connected_peers)
 // A relay peer keeps its id when it leaves the room and comes back (the owner
 // always does), so the relay transport counts each peer's links: two frames
 // from the host between membership changes carry the same link number, and a
-// frame after the host left and came back another. That is what drops the
-// parts of a message the host's old link cut off instead of letting them
-// break its next message.
+// frame after the host left and came back another. That is what keeps the
+// host's frames on its new link from continuing the parts of a message its
+// old link cut off.
 // Break: the relay's BinaryMessage arm not stamping the frame's link.
 TEST(NetTransportRelayWs, a_peer_that_leaves_and_comes_back_starts_a_new_link)
 {

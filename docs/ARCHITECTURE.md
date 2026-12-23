@@ -693,7 +693,12 @@ and a later part that does not continue the held sequence (an index that is
 not the next, a count or carried type that changes, or nothing held) is
 dropped with it and nothing is handed on (`MessagePartReceiver::Step::Lost`).
 The game heals the loss as it heals any lost message: the client's next
-delta does not follow its baseline, so it asks for a keyframe. A part wrong
+delta does not follow its baseline, so it asks for a keyframe. A keyframe
+the client asked for and lost is made good by the server's next periodic
+keyframe (at most `KEYFRAME_INTERVAL_TICKS`), and a client whose first
+keyframe of a level is lost never confirms the level, which waits for it
+until the server cuts it at its ready deadline (`DISCONNECT_TIMEOUT_MS`),
+both exactly as when the keyframe is lost whole. A part wrong
 in itself is a malformed message from that peer: too short for its fields
 or not the length its header states, a carried type that may not travel in
 parts, a count of 0, 1 or above the bound, an index not below its count, a

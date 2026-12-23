@@ -140,10 +140,17 @@ seed calls `reset_level_progress()`. Rules:
   a later part that does not continue the held sequence (index, count,
   carried type, or nothing held) is `Step::Lost` and hands nothing on. The
   game heals it like any lost message (delta gap, keyframe request: two
-  ticks). Only a part wrong in itself (length, carried type, count, index
-  not below count, short non-last part, re-assembled bytes above the
-  bound) is `Step::Malformed`, which each receiver treats as any malformed
-  message. Never make a lost sequence disconnect a peer. Stored
+  ticks). Two losses take longer, exactly as when the message is lost
+  whole: a lost keyframe the client ASKED for is not asked for again and
+  waits for the next periodic keyframe (`KEYFRAME_INTERVAL_TICKS`, at most
+  60 ticks), and a lost FIRST keyframe of a level leaves the client
+  without a baseline, so it never sends ClientReady, the launch gate holds
+  the level for every player, and the server cuts that client at its
+  ready deadline (`DISCONNECT_TIMEOUT_MS`, 10 s). Neither is a new defect
+  of the parts rule. Only a part wrong in itself (length, carried type,
+  count, index not below count, short non-last part, re-assembled bytes
+  above the bound) is `Step::Malformed`, which each receiver treats as any
+  malformed message. Never make a lost sequence disconnect a peer. Stored
   frames (a staged keyframe's bytes, a replay's first keyframe) read with
   `deserialize_snapshot_frames`. A payload above `kMaxMessagePayloadBytes`
   (4 MiB) is never sent; the server ends the mission with

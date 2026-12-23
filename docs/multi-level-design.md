@@ -745,7 +745,13 @@ One server, one mirror, one snapshot stream. Version bump, one commit:
   nothing held) is dropped with it. The receiver goes on as if the message
   had never been sent, and the game heals the loss as it heals any lost
   message: a delta that does not follow the client's baseline makes it ask
-  for a keyframe, two ticks in all. A part wrong in itself stays an offence
+  for a keyframe, two ticks in all. A keyframe the client asked for is not
+  asked for again when it is lost: the server's next periodic keyframe makes
+  it good, at most 60 ticks (5 s) later. A client whose first keyframe of a
+  level is lost ends as one that never received it: it never confirms the
+  level, the level waits at its start for every player, and the server cuts
+  that client at its ready deadline, 10 s after the keyframe went out. A
+  part wrong in itself stays an offence
   from its peer (malformed): too short for its fields or not the length its
   header states, a carried type that may not travel in parts, a count below 2
   or above the bound, an index not below its count, a part before the last

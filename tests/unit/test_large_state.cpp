@@ -627,8 +627,11 @@ TEST(LargeState, a_level_whose_keyframe_needs_parts_plays_over_the_in_process_tr
 
 // The same over a raw wire, as over a socket: every frame either side sends
 // states at most 65,535 bytes of payload, the keyframe went as MessagePart
-// messages carrying it, and the mirror is the server's world.
-// Break: the server's shared keyframe broadcast sending only the first part.
+// messages carrying it, every keyframe arrived whole (no client had to ask
+// for one), and the mirror is the server's world.
+// Break: the server's shared keyframe broadcast sending only the first part
+// (each client's next delta then drops the held part and asks for a
+// keyframe, which heals the mirror).
 TEST(LargeState, a_level_whose_keyframe_needs_parts_plays_over_a_raw_wire)
 {
     Side host;
@@ -643,6 +646,12 @@ TEST(LargeState, a_level_whose_keyframe_needs_parts_plays_over_a_raw_wire)
     for (int i = 0; i < 4; ++i)
         link.step();
     link.expect_mirrors_match();
+    for (std::size_t i = 0; i < 2; ++i)
+    {
+        SCOPED_TRACE(i);
+        EXPECT_EQ(0u, link.client(i).keyframe_request_count())
+            << "every keyframe arrived whole";
+    }
 
     const og::sim::MessageFrames& sent = link.server_wire().sent();
     for (const std::vector<std::uint8_t>& frame : sent)
