@@ -9878,6 +9878,63 @@ TEST_F(RenderEffects, a_move_told_before_the_last_sighting_does_not_classify_a_l
     effects_reset_for_testing();
 }
 
+// The tracker looks at the mission only while a pane shows a stack of more
+// than one level, so a walker in a stack can move while it looks at nothing:
+// a bot that falls a level and climbs back by the stair while the only pane
+// shows a level of its own, until the seat switches to it. What the mission
+// told of those moves is dropped at the walker's first sighting: a later
+// change of level that nothing tells of is not taken for the old fall. The
+// camera holds its level for word and cuts when the mission's clock moves on
+// without it, and no fall cue starts.
+// Break: the moves told before the first sighting kept (the later change
+// glides as a fall and plays a fall cue).
+TEST_F(RenderEffects, a_move_told_before_the_first_sighting_does_not_classify_a_later_one)
+{
+    viewscreen* vs = view0();
+    ASSERT_NE(nullptr, vs);
+    RenderSceneGuard scene(vs);
+    EffectsCfgGuard guard;
+    all_effects_off();
+    cfg.apply_setting("effects", "dust", "on");
+    cfg.apply_setting("effects", "floor_glide", "on");
+    GameWorld& world = scr()->world();
+
+    walker* control = setup_glide_world(vs, 2, 1);
+    ASSERT_NE(nullptr, control);
+    const std::uint32_t id = control->entity_id();
+    effects_reset_for_testing();
+    take_to_story(control, TransferKind::Fall, 0);
+    take_to_story(control, TransferKind::Stair, 1);
+    ASSERT_EQ(2u, effects_noted_moves_size()) << "told while nothing tracked moves";
+
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_EQ(1, vs->current_floor_) << "first seen back on the level it fell from";
+    EXPECT_FALSE(trace_contains("effects", "floor_glide start"));
+    EXPECT_EQ(0u, effects_noted_moves_size()) << "dropped at the first sighting";
+
+    effects_advance_frame();
+    move_to_story(control, 0);
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_TRUE(trace_contains("effects", "floor_glide wait from=1 to=0"));
+    EXPECT_FALSE(trace_contains("effects", "floor_glide start"));
+    EXPECT_FALSE(trace_contains("effects", "fall_cue start"));
+    EXPECT_EQ(1, vs->current_floor_) << "the camera holds its level";
+
+    effects_advance_frame();
+    ++world.tick_count_;
+    trace_clear();
+    ASSERT_TRUE(do_redraw(vs));
+    EXPECT_TRUE(trace_contains("effects", "floor_glide snap kind=2"));
+    EXPECT_FALSE(trace_contains("effects", "floor_glide start"));
+    EXPECT_FALSE(trace_contains("effects", "fall_cue start"));
+    EXPECT_EQ(0, vs->current_floor_);
+    EXPECT_EQ(0, vs->floor_glide_frames_left());
+    EXPECT_EQ(0u, effects_fall_cue_frames_left(id)) << "no fall cue plays";
+    effects_reset_for_testing();
+}
+
 // A move told of a walker the tracker never sights (one that died as it
 // arrived, or while nothing that tracks moves is on) is dropped once it is
 // as old as anything the render store keeps.
