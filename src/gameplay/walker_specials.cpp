@@ -22,6 +22,7 @@
 #include <openglad/gameplay/families/specials_view.h>
 #include <openglad/gameplay/families/family_registry.h>
 #include <openglad/gameplay/script/family_hooks.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/placement.h>
 #include <openglad/gameplay/obmap.h>
@@ -52,16 +53,16 @@ namespace
 // Blocking-entity shape matches the CTF spawn probe (spawn_spot_clear,
 // src/gameplay/ctf/ctf.cpp): livings, generators, and solid weapon-order
 // scenery (doors/trees/boulders) block; treasures and FX do not. The A2-A4
-// stair-landing fix is expected to promote a shared floor-aware helper onto
-// GameWorld; fold this local copy into it once that exists.
+// stair-landing fix is expected to promote a shared helper onto GameWorld;
+// fold this local copy into it once that exists.
 bool teleport_spot_blocked_by(const walker* other, const walker* self,
-                              std::int32_t x, std::int32_t y, float self_z)
+                              std::int32_t x, std::int32_t y)
 {
 	// rule: A blink lands only where no solid body stands: a live visible living, a generator, or
 	//   solid scenery (door, tree, boulder, any weapon that declares it blocks placement) blocks
 	//   the landing; treasure, FX, corpses, hidden walkers and the caster itself never do.
 	// tests: WalkerSpecialsUnit.teleport_blocked_marker_denied_without_probe_eat
-	// tests: WalkerSpecialsUnit.teleport_probe_keeps_no_collide_and_height_gate
+	// tests: WalkerSpecialsUnit.teleport_probe_keeps_no_collide
 	// tests: Blink.a_blink_lands_only_where_no_solid_body_stands
 	if (other == nullptr || other == self || other->dead() || other->hidden())
 		return false;
@@ -74,25 +75,6 @@ bool teleport_spot_blocked_by(const walker* other, const walker* self,
 		  og::sim::declares_blocks_placement(*other)));
 	if (!blocking)
 		return false;
-	// Cylinder z-overlap gate, mirroring ob_pass_check: height-disjoint pairs
-	// (e.g. a flyer hovering above the landing spot) never collide.
-	// sizez()==0 is the full-height sentinel.
-	// rule: Bodies separated in height never block a landing: a hoverer above the landing spot does
-	//   not stop a grounded blink; a height of 0 means full height and always overlaps.
-	// tests: WalkerSpecialsUnit.teleport_probe_keeps_no_collide_and_height_gate
-	// tests: Blink.a_height_overlapping_body_blocks_a_blink
-	if (self->sizez() > 0 && other->sizez() > 0)
-	{
-		const float sz2 = self_z + static_cast<float>(self->sizez());
-		const float oz1 = other->worldz();
-		const float oz2 = oz1 + static_cast<float>(other->sizez());
-		// rule: Bodies separated in height never block a landing: a hoverer above the landing spot
-		//   does not stop a grounded blink; a height of 0 means full height and always overlaps.
-		// tests: WalkerSpecialsUnit.teleport_probe_keeps_no_collide_and_height_gate
-		// tests: Blink.a_height_overlapping_body_blocks_a_blink
-		if (sz2 <= oz1 || oz2 <= self_z)
-			return false;
-	}
 	return x + self->sizex() > other->xpos() &&
 	       x < other->xpos() + other->sizex() &&
 	       y + self->sizey() > other->ypos() &&
@@ -100,14 +82,14 @@ bool teleport_spot_blocked_by(const walker* other, const walker* self,
 }
 
 bool teleport_landing_clear(GameWorld& world, walker* self,
-                            std::int32_t x, std::int32_t y, int target_floor)
+                            std::int32_t x, std::int32_t y)
 {
 	// Ground-rules grid probe: mask the transient flight ticks for the
 	// duration of the query so the flight bypass cannot bless the landing.
 	const short saved_flight = self->flight_left();
 	self->set_flight_left(0);
 	const bool grid_ok = world.query_grid_passable(
-		static_cast<float>(x), static_cast<float>(y), self, target_floor);
+		static_cast<float>(x), static_cast<float>(y), self);
 	self->set_flight_left(saved_flight);
 	// rule: A blink lands only on ground the caster could stand on without transient flight: a
 	//   flight potion or stuck-rule flight never blesses trees, boulders, water or lava as a
@@ -127,16 +109,11 @@ bool teleport_landing_clear(GameWorld& world, walker* self,
 	// that: they may blink onto occupied ground exactly as before.
 	// rule: A walker that collides with nothing (BIT_NO_COLLIDE) may blink onto occupied ground, as
 	//   it may walk through bodies.
-	// tests: WalkerSpecialsUnit.teleport_probe_keeps_no_collide_and_height_gate
+	// tests: WalkerSpecialsUnit.teleport_probe_keeps_no_collide
 	// tests: WalkerSpecialsUnit.teleport_blocked_marker_denied_without_probe_eat
 	if (self->stats() != nullptr &&
 	    self->stats()->query_bit_flags(BIT_NO_COLLIDE))
 		return true;
-	// rule: A landing on the caster's own floor is probed at the caster's current height; a landing
-	//   on another floor is probed at ground height of that floor.
-	// tests: Blink.a_landing_is_probed_at_the_casters_height_on_its_floor_and_at_ground_elsewhere
-	const float self_z =
-		(target_floor == self->floor()) ? self->worldz() : 0.0f;
 	// Walkers register in every 32px obmap bucket their bbox spans; scan all
 	// buckets the landing bbox touches (a boolean check needs no dedup).
 	constexpr std::int32_t kBucket = 32;
@@ -149,7 +126,7 @@ bool teleport_landing_clear(GameWorld& world, walker* self,
 		//   empty-bucket skip
 		for (std::int32_t by = y; by < y + self->sizey() + kBucket; by += kBucket)
 		{
-			const std::list<walker*>* pile = world.myobmap->find_list(static_cast<short>(bx), static_cast<short>(by), target_floor);
+			const std::list<walker*>* pile = world.myobmap->find_list(static_cast<short>(bx), static_cast<short>(by));
 			// plumbing: obmap bucket scan over every 32 px bucket the landing box spans;
 			//   per-candidate test is the rule above; pile==nullptr
 			//   is an empty-bucket skip
@@ -162,7 +139,7 @@ bool teleport_landing_clear(GameWorld& world, walker* self,
 				// plumbing: obmap bucket scan over every 32 px bucket the landing box spans;
 				//   per-candidate test is the rule above; pile==nullptr
 				//   is an empty-bucket skip
-				if (teleport_spot_blocked_by(other, self, x, y, self_z))
+				if (teleport_spot_blocked_by(other, self, x, y))
 					return false;
 			}
 		}
@@ -346,9 +323,9 @@ bool walker::special(SpecialFailure* why, std::string* reason)
 		return fail(SpecialFailure::ScriptDeclined,
 		            decline_reason.empty() ? "NO SPECIAL AVAILABLE" : decline_reason);
 	// A charged cast: the census the level-play test reads.
-	TRACE("special", "cast id=%u family=%d slot=%d shift=%d team=%d x=%d y=%d floor=%d price=%u",
+	TRACE("special", "cast id=%u family=%d slot=%d shift=%d team=%d x=%d y=%d price=%u",
 	      static_cast<unsigned>(entity_id()), family(), special_index, shifter_down(), team_num(),
-	      static_cast<int>(xpos()), static_cast<int>(ypos()), static_cast<int>(floor()),
+	      static_cast<int>(xpos()), static_cast<int>(ypos()),
 	      static_cast<unsigned>(cast_price));
 	return did_special;
 }
@@ -377,6 +354,7 @@ bool walker::teleport()
 	// tests: WalkerSpecials.teleport_marker_lands_centered_and_spends_a_use
 	// tests: WalkerSpecialsUnit.walker_specials_r11_special_and_teleport_paths
 	// tests: Blink.a_blink_ignores_another_casters_marker
+	// tests: MissionExits.a_marker_left_in_another_level_stays_there_and_a_fresh_one_is_laid
 	for(auto& uptr : current_game->world->oblist)
 	{
 	    walker* ob = uptr.get();
@@ -393,29 +371,21 @@ bool walker::teleport()
 		   )
 		{
 			// Found our marker! We land centered on it (same math as
-			// center_on), on the MARKER's floor, provided the landing spot
-			// is genuinely clear: ground-rules grid + eat-free occupancy
-			// probe (bug A6), floor-aware for stacked levels (bug A7).
+			// center_on), provided the landing spot is genuinely clear:
+			// ground-rules grid + eat-free occupancy probe (bug A6).
 			distance = distance_to_ob(ob);
 			const std::int32_t landx = ob->xpos() + ob->sizex() / 2 - sizex() / 2;
 			const std::int32_t landy = ob->ypos() + ob->sizey() / 2 - sizey() / 2;
-			const short marker_floor = ob->floor();
 			// rule: A marker more than 64 px away whose spot is clear takes the caster there:
-			//   centred on the marker, onto the marker's floor, ending any fall cascade; a marker
+			//   centred on the marker, ending any fall cascade; a marker
 			//   within 64 px or with a blocked spot is skipped and the random blink runs instead.
 			// tests: WalkerSpecials.teleport_marker_lands_centered_and_spends_a_use
 			// tests: WalkerSpecialsUnit.walker_specials_r11_special_and_teleport_paths
 			// tests: WalkerSpecials.teleport_ignores_a_marker_within_64_px
 			// tests: WalkerSpecialsUnit.teleport_blocked_marker_denied_without_probe_eat
 			if ((distance > 64) &&
-			    teleport_landing_clear(*current_game->world, this,
-			                           landx, landy, marker_floor))
+			    teleport_landing_clear(*current_game->world, this, landx, landy))
 			{
-				// Floor first, then position: change_floor re-buckets the
-				// obmap at the walker's CURRENT coordinates (no-op when
-				// already on the marker's floor), then center_on/setxy
-				// moves it within that floor.
-				change_floor(marker_floor);
 				fall_stories_ = 0; // teleport ends any fall cascade uncharged
 				TRACE("zaxis", "teleport reset fall accumulator");
 				center_on(ob);
@@ -454,43 +424,31 @@ bool walker::teleport()
 		return 0;
 
 	GameWorld& world = *current_game->world;
-	const int floors = world.floor_count();
-	short target_floor = floor();
-	std::int64_t keep_going = std::int64_t{64} * world.grid.w * world.grid.h * floors; // maxtries
-	// rule: With no usable marker the blink draws random grid cells (x then y, and a floor on
-	//   stacked levels) until one is clear, testing every draw, and lands on the cell's pixel
-	//   origin; where the old game would loop forever (no clear cell) this game gives up after 64
-	//   draws per cell per floor and leaves the caster where it was.
-	// tests: WalkerSpecialsUnit.walker_specials_r11_special_and_teleport_paths, WalkerSpecialsUnit.teleport_single_floor_rng_stream_is_legacy_shaped
+	std::int64_t keep_going = std::int64_t{64} * world.grid.w * world.grid.h; // maxtries
+	// rule: With no usable marker the blink draws random grid cells (x then y) in its own level
+	//   until one is clear, testing every draw, and lands on the cell's pixel origin; where the old
+	//   game would loop forever (no clear cell) this game gives up after 64 draws per cell and
+	//   leaves the caster where it was.
+	// tests: WalkerSpecialsUnit.walker_specials_r11_special_and_teleport_paths, WalkerSpecialsUnit.teleport_rng_stream_is_legacy_shaped
 	// tests: WalkerSpecialsUnit.teleport_blocked_marker_denied_without_probe_eat, Blink.a_random_blink_tests_every_draw_and_lands_on_a_cell_first_drawn_after_two_hundred_tries, Blink.a_random_blink_with_no_clear_cell_gives_up_and_stays_put
+	// tests: MissionExits.a_marker_left_in_another_level_stays_there_and_a_fresh_one_is_laid
 	do
 	{
 		newx = static_cast<std::int32_t>(world.rng_.next(static_cast<std::uint32_t>(world.grid.w))) * GRID_SIZE;
 		newy = static_cast<std::int32_t>(world.rng_.next(static_cast<std::uint32_t>(world.grid.h))) * GRID_SIZE;
-		// Stacked-floor levels (bug A7): the blink considers EVERY floor —
-		// one uniform floor draw per attempt; floors with no clear cell at
-		// the drawn spot simply reject and retry. The extra draw is GATED on
-		// floor_count() > 1 so single-floor levels keep a byte-identical
-		// RNG stream (same gating pattern as apply_z_motion).
-		// rule: On stacked-floor levels the random blink also draws a floor uniformly per attempt;
-		//   single-floor levels draw no floor, keeping the classic RNG stream.
-		// tests: WalkerSpecialsUnit.teleport_reaches_all_floors_on_multifloor_levels
-		// tests: WalkerSpecialsUnit.teleport_single_floor_rng_stream_is_legacy_shaped
-		if (floors > 1)
-			target_floor = static_cast<short>(world.rng_.next(static_cast<std::uint32_t>(floors)));
 		// every draw is tested, the last one too
-	} while (!teleport_landing_clear(world, this, newx, newy, target_floor) &&
+	} while (!teleport_landing_clear(world, this, newx, newy) &&
 	         --keep_going > 0);
 
 	// rule: With no usable marker the blink draws random grid cells until one is clear, testing
-	//   every draw; with none after 64 draws per cell per floor it fails and stays put.
-	// tests: WalkerSpecialsUnit.walker_specials_r11_special_and_teleport_paths, WalkerSpecialsUnit.teleport_single_floor_rng_stream_is_legacy_shaped
+	//   every draw; with none after 64 draws per cell it fails and stays put. A blink that lands
+	//   ends a fall in progress, uncharged.
+	// tests: WalkerSpecialsUnit.walker_specials_r11_special_and_teleport_paths, WalkerSpecialsUnit.teleport_rng_stream_is_legacy_shaped
+	// tests: MissionExits.a_blink_mid_fall_ends_the_fall_uncharged
 	// tests: WalkerSpecialsUnit.teleport_blocked_marker_denied_without_probe_eat
 	// tests: Blink.a_random_blink_tests_every_draw_and_lands_on_a_cell_first_drawn_after_two_hundred_tries, Blink.a_random_blink_with_no_clear_cell_gives_up_and_stays_put
 	if (keep_going > 0)
 	{
-		// Floor before position (see the marker path above).
-		change_floor(target_floor);
 		fall_stories_ = 0; // teleport ends any fall cascade uncharged
 		TRACE("zaxis", "teleport reset fall accumulator");
 		setxy(newx, newy);
@@ -515,18 +473,16 @@ bool walker::teleport_ranged(std::int32_t range)
 	newx = static_cast<std::int32_t>(current_game->world->rng_.next(static_cast<std::uint32_t>(2 * range))) - range + xpos();
 	newy = static_cast<std::int32_t>(current_game->world->rng_.next(static_cast<std::uint32_t>(2 * range))) - range + ypos();
 
-	// Same-floor by design: this is a short-range tactical escape hop (the
-	// range is 2D), not the mage's full blink — cross-floor travel stays the
-	// business of walker::teleport. The destination probe is the shared
-	// ground-rules + eat-free one (bug A6).
-	// rule: The escape hop lands within +/-range px of the caster on its own floor at the first
-	//   clear random spot, trying the first draw plus up to 200 more; with none it fails and stays
-	//   put.
-	// tests: WalkerSpecialsUnit.teleport_ranged_stays_on_floor_and_off_obstacles
+	// A short-range tactical escape hop (the range is 2D), not the mage's
+	// full blink. The destination probe is the shared ground-rules +
+	// eat-free one (bug A6).
+	// rule: The escape hop lands within +/-range px of the caster at the first clear random spot,
+	//   trying the first draw plus up to 200 more; with none it fails and stays put.
+	// tests: WalkerSpecialsUnit.teleport_ranged_stays_off_obstacles
 	// tests: WalkerSpecialsUnit.walker_specials_r11_special_and_teleport_paths
 	// tests: WalkerSpecials.unknown_family_and_teleport_ranged_fail_loop
 	// tests: WalkerSpecials.guard_paths_and_teleport_failures
-	while(!teleport_landing_clear(*current_game->world, this, newx, newy, floor()) && keep_going)
+	while(!teleport_landing_clear(*current_game->world, this, newx, newy) && keep_going)
 	{
 		newx = static_cast<std::int32_t>(current_game->world->rng_.next(static_cast<std::uint32_t>(2 * range))) - range + xpos();
 		newy = static_cast<std::int32_t>(current_game->world->rng_.next(static_cast<std::uint32_t>(2 * range))) - range + ypos();
@@ -978,4 +934,27 @@ std::int16_t walker::kill_stamp_team(const walker* credit) const
 	if (og::sim::session_gameplay_fixes() != 0)
 		return static_cast<std::int16_t>(fights_for_team());
 	return credit != nullptr ? static_cast<std::int16_t>(credit->team_num()) : std::int16_t{-1};
+}
+
+// The owner a walker left behind in another level of the mission, while he
+// lives (walker.h; design 6.4). Appended at the end of the file so the parity
+// canary pins above stay where they are.
+walker* walker::owner_left_elsewhere() const
+{
+	// rule: Credit follows the remembered owner (design 6.4): a thing or a summon whose owner left
+	//   its level owns nobody but itself and remembers him by id; while he lives in a level of the
+	//   mission he is the walker its blows pay and whose values the things he left standing read. A
+	//   dead or gone owner pays nobody and is read by nobody (today's rule for a dead thrower), and
+	//   a charmed or possessed head stays its own credit. A lone level remembers nobody.
+	// tests: MissionBelongings.an_arrow_that_kills_after_its_archer_took_a_stair_credits_him
+	// tests: MissionBelongings.a_thiefs_bomb_left_at_a_stair_blows_with_his_reach_while_he_lives_below
+	// tests: MissionBelongings.a_thiefs_bomb_left_behind_blows_with_its_own_reach_when_he_is_dead
+	if ((owner() != nullptr && owner() != this) || remembered_owner_id_ == 0 || charmed_head())
+		return nullptr;
+	walker* const left = og::mission::find_by_id(*current_game->world, remembered_owner_id_);
+	// rule: (the same rule: a dead or gone owner pays nobody and is read by nobody)
+	// tests: MissionBelongings.a_thiefs_bomb_left_behind_blows_with_its_own_reach_when_he_is_dead
+	if (left == nullptr || left->dead() != 0)
+		return nullptr;
+	return left;
 }

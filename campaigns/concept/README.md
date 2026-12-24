@@ -8,6 +8,11 @@ changes into the generator. Every generated scen carries the
 open), and the CI `campaign-drift` job reruns the generator and fails on
 any diff.
 
+The five demos (600-604) are missions of two levels each: the entry level
+keeps the demo's number and the other level is its interior level
+1000 + 10 * number + 1 (7001, 7011, 7021, 7031, 7041), which the level
+picker does not list. The Ninefold Court (605) is a level alone.
+
 `packs/` is hand-authored — edit freely. The generator reads it (staged
 for the self-checks) but never rewrites it. Besides the Ninefold Court's
 fight script it carries `scripts/clinic.lua`, a capture rig on level 600

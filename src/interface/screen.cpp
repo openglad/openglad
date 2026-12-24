@@ -26,6 +26,7 @@
 
 #include <openglad/interface/game_context.h>
 #include <openglad/interface/ability_icons.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/game_client.h>
 #include <openglad/gameplay/lobby_state.h>
@@ -189,6 +190,7 @@ const char* save_data_io_error_string(SaveDataIoError err)
 // From picker.cpp
 extern Sint32 calculate_level(Uint32 temp_exp);
 bool yes_or_no_prompt(const char* title, const char* message, bool default_value);
+void popup_dialog(const char* title, const char* message);
 
 namespace
 {
@@ -267,13 +269,20 @@ void dispatch_cosmetic_screen_events(screen& self,
                     // machine shows its source: the old game's on-screen
                     // test, asked per machine (#468). Seat views only; the
                     // camera pane is not one. An unplaced cue (c == 0)
-                    // plays everywhere.
+                    // plays everywhere. In a mission of several levels a
+                    // view shows one level (docs/multi-level-design.md
+                    // section 11): it shows the sounds placed in that one.
                     if (const auto source = og::sim::unpack_sound_source(ev.c))
                     {
+                        const bool mission = og::mission::level_count(self.world()) > 1;
                         bool shown = false;
                         for (short vi = 0; vi < self.numviews && !shown; vi++)
                         {
                             const viewscreen& v = *self.viewob[vi];
+                            if (mission &&
+                                og::mission::index_of(v.shown_level(self.world())) !=
+                                    static_cast<int>(ev.level))
+                                continue;
                             shown = og::core::box_on_view(
                                 source->x, source->y, source->span,
                                 source->span, v.topx, v.topy, v.xview,
@@ -316,6 +325,15 @@ void dispatch_cosmetic_screen_events(screen& self,
             case og::sim::EventKind::RequestRedraw:
                 self.redrawme = 1;
                 break;
+            case og::sim::EventKind::LevelMove:
+                {
+                    // The move says what kind it was: the glide and the fall
+                    // cue read it (effects.h), never the tiles around it.
+                    const og::sim::LevelMovePayload move = og::sim::unpack_level_move(ev.b);
+                    effects_note_level_move(ev.a, static_cast<og::mission::TransferKind>(move.kind),
+                                            move.from, move.to);
+                }
+                break;
             case og::sim::EventKind::None:
             case og::sim::EventKind::EndGame:
             case og::sim::EventKind::SetEnd:
@@ -346,6 +364,10 @@ bool dispatch_game_flow_screen_events(screen& self,
         {
             case og::sim::EventKind::EndGame:
                 self.sync_save_data_from_world();
+                // The server ended the level and says why (a level grown too
+                // large to send): the players read it before the results.
+                if (!ev.text.empty())
+                    popup_dialog("Mission ended", ev.text.c_str());
                 return self.endgame(static_cast<short>(ev.a),
                                     static_cast<short>(
                                         static_cast<std::int32_t>(ev.b)));
@@ -364,8 +386,15 @@ bool dispatch_game_flow_screen_events(screen& self,
                 self.redrawme = 1;
                 break;
             case og::sim::EventKind::DamageTile:
-                self.damage_tile(static_cast<short>(ev.a),
-                                 static_cast<short>(ev.b));
+                // The tile is damaged in the level of the mission the event
+                // happened in (docs/multi-level-design.md section 10), as the
+                // server damages it; an index the mission lacks is dropped.
+                if (GameWorld* const level =
+                        og::mission::level_at(self.world(), static_cast<int>(ev.level)))
+                {
+                    level->damage_tile(static_cast<short>(ev.a),
+                                       static_cast<short>(ev.b));
+                }
                 break;
             case og::sim::EventKind::None:
             case og::sim::EventKind::PlaySound:
@@ -373,6 +402,7 @@ bool dispatch_game_flow_screen_events(screen& self,
             case og::sim::EventKind::SetPalette:
             case og::sim::EventKind::RequestRedraw:
             case og::sim::EventKind::DamageNumber:
+            case og::sim::EventKind::LevelMove:
             default:
                 break;
         }
@@ -1410,9 +1440,13 @@ CameraPaneRect screen::camera_minimap_block_for_seat(int seat, int ui_w,
 	const og::view_layout::ViewLayout pane =
 	    og::view_layout::compute_view_layout(
 	        layout_pane_count(), seat, mode, ui_w, ui_h);
+	// The seat's radar shows the level its character stands in (a level of
+	// the session's mission, read only here); the camera sits on that block.
+	GameWorld& world = const_cast<GameWorld&>(level_runtime_data_.world());
+	const GameWorld& seat_level =
+	    (seat_view != nullptr) ? seat_view->shown_level(world) : world;
 	const auto [radar_w, radar_h] = radar_block_extents(
-	    level_runtime_data_.world().grid.w,
-	    level_runtime_data_.world().grid.h);
+	    seat_level.grid.w, seat_level.grid.h);
 	const RadarBlock block = radar_block_for_pane(
 	    pane.x + pane.w, pane.y + pane.h, radar_w, radar_h);
 	return CameraPaneRect{block.x, block.y - block.margin - block.h,
@@ -1506,12 +1540,12 @@ void screen::sync_camera_views()
 	// Retarget every frame — the demo-Boss re-aim shape with the standard
 	// triple guard. Target loss keeps the pane AND keeps drawing with
 	// control = nullptr: viewscreen::redraw falls back to the LevelVisuals
-	// free camera (a wide static shot, never a stale/black quadrant). With a
-	// live target, the camera adopts its floor through the normal control->
-	// floor() path in update_floor_glide (the bare set-floor snap is the
-	// accepted multi-floor behavior for a camera pane).
-	walker* target =
-	    world_.find_by_id(static_cast<std::uint32_t>(camera_entity_id_));
+	// free camera (a wide static shot, never a stale/black quadrant).
+	// The target may stand in any level of the mission: the pane then shows
+	// that level, its place in its stack taken by update_floor_glide like
+	// any pane's.
+	walker* target = og::mission::find_by_id(
+	    world_, static_cast<std::uint32_t>(camera_entity_id_));
 	if (target != nullptr &&
 	    (target->dead() || target->dormant() || target->hidden()))
 		target = nullptr;
@@ -1823,6 +1857,8 @@ void screen::sync_world_from_save_data()
 
     world_.withdraw_requested = false;
     world_.withdraw_level = -1;
+    // Every other level of a mission holds the session's settings too.
+    og::mission::share_settings(world_);
 }
 
 void screen::sync_save_data_from_world()
@@ -1890,6 +1926,10 @@ bool screen::redraw()
 	// phases, per-entity position history): exactly once per frame.
 	effects_advance_frame();
 	announce_way_clear_if_needed();
+	// Floating damage numbers drop the render state of owners gone from the
+	// mission once a frame, before any pane draws (nothing dies during a
+	// draw); each drawn character then trims only its own.
+	damage_number_render_context().prune_dead_owners(world_);
 	for (i=0; i < numviews; i++)
 		viewob[i]->redraw();
 	// Docked camera pane: world pixels + its own bevel (no-op unless docked).
@@ -2037,9 +2077,9 @@ short screen::endgame(short ending, short nextlevel)
     }
 	
     // Get guys from the battle
-    for(auto& uptr : world_.oblist)
+    // (in a mission, the heroes of every level)
+    for(walker* ob : og::mission::heroes(world_))
 	{
-	    walker* ob = uptr.get();
 		if (ob && ob->myguy)
 			after.insert(std::make_pair(ob->myguy->id, ob));
 	}

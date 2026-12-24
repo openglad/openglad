@@ -744,7 +744,7 @@ static void view_scenario_heal_render_copy(ViewScenarioEngineState& state)
     og::sim::WorldSnapshot snapshot;
     try
     {
-        snapshot = og::sim::deserialize_snapshot(*keyframe_bytes);
+        snapshot = og::sim::deserialize_snapshot_frames(*keyframe_bytes);
     }
     catch (const std::exception&)
     {
@@ -1616,6 +1616,8 @@ Sint32 create_progress_menu(Sint32 arg1)
             std::list<int> unused_exits;
             getLevelStats(ld, nullptr, nullptr, &num_enemies, nullptr, unused_exits);
             lp.num_enemies = num_enemies;
+            // The foes of every level of the mission the row starts.
+            TRACE("progress", "foes %d %d", level_id, num_enemies);
         } else {
             lp.title = std::format("Level {}", level_id);
             lp.num_enemies = 0;

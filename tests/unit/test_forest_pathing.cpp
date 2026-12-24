@@ -4,7 +4,8 @@
  * (L24) deliberately kept three classic single-floor defects behind
  * `floor_count() > 1` gates. L2 proved the same defect classes wedge
  * single-floor corridor mazes, so the gates were removed and two new fixes
- * landed. These tests pin each fix class WITHOUT floors:
+ * landed. These tests pin each fix class WITHOUT floors (since 2026-12-21
+ * no level holds floors: the floors became the levels of a mission):
  *
  *   1. A* no-corner-cut on single-floor grids (gameplay_context.cpp) — the
  *      graph must not emit diagonal cell hops past blocked flanking cells
@@ -133,16 +134,15 @@ int chase(walker* chaser, walker* target, int max_ticks, int stop_dist,
 } // namespace
 
 // ---------------------------------------------------------------------------
-// Fix class 1: single-floor A* no-corner-cut.
+// Fix class 1: A* no-corner-cut on every level.
 // ---------------------------------------------------------------------------
 
-// Twin of ZAxis.multifloor_astar_never_emits_diagonals_past_blocked_flanks
-// with NO extra floors: the rule must hold on plain single-floor levels now.
-TEST(SingleFloorPathing, astar_never_emits_diagonals_past_blocked_flanks)
+// The route finder never emits a diagonal hop past a blocked flank, on a
+// plain level of one floor (the rule once held only on levels of floors).
+TEST(ForestPathing, astar_never_emits_diagonals_past_blocked_flanks)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    ASSERT_EQ(1, w.floor_count());
     all_grass(w);
 
     // X-pinch at (10,10): west and north are trees, so the NW diagonal to
@@ -177,12 +177,12 @@ TEST(SingleFloorPathing, astar_never_emits_diagonals_past_blocked_flanks)
         {
             EXPECT_TRUE(w.query_grid_passable(
                 static_cast<float>(cx * GRID_SIZE),
-                static_cast<float>(prev_cy * GRID_SIZE), orc, 0))
+                static_cast<float>(prev_cy * GRID_SIZE), orc))
                 << "diagonal hop (" << prev_cx << "," << prev_cy << ")->("
                 << cx << "," << cy << ") cuts a blocked x-flank corner";
             EXPECT_TRUE(w.query_grid_passable(
                 static_cast<float>(prev_cx * GRID_SIZE),
-                static_cast<float>(cy * GRID_SIZE), orc, 0))
+                static_cast<float>(cy * GRID_SIZE), orc))
                 << "diagonal hop (" << prev_cx << "," << prev_cy << ")->("
                 << cx << "," << cy << ") cuts a blocked y-flank corner";
         }
@@ -199,18 +199,17 @@ TEST(SingleFloorPathing, astar_never_emits_diagonals_past_blocked_flanks)
 }
 
 // ---------------------------------------------------------------------------
-// Fix class 2: single-floor follow-path alignment assist.
+// Fix class 2: follow-path alignment assist on every level.
 // ---------------------------------------------------------------------------
 
-// Twin of ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner with NO
-// extra floors, walled in trees. Pre-fix: walkstep's fixed fallback bounced
+// A misaligned walker aligns into a one-lane corner, walled in trees, on a
+// plain level of one floor (the rule once held only on levels of floors). Pre-fix: walkstep's fixed fallback bounced
 // the misaligned body out of alignment every other tick — a deterministic
 // oscillation that pinned the chaser at the corner forever.
-TEST(SingleFloorPathing, misaligned_walker_aligns_into_a_one_lane_tree_gap)
+TEST(ForestPathing, misaligned_walker_aligns_into_a_one_lane_tree_gap)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    ASSERT_EQ(1, w.floor_count());
     all_grass(w);
 
     // A single-file lane along row 10: rows 9 and 11 are solid tree wall,
@@ -256,11 +255,10 @@ TEST(SingleFloorPathing, misaligned_walker_aligns_into_a_one_lane_tree_gap)
 // navigate a two-baffle tree maze (turns, a one-lane gap, and an X-pinch at
 // the second gap) and reach a foe on the far side within budget, without the
 // cell-revisit signature of a corner wedge.
-TEST(SingleFloorPathing, orc_behind_tree_wall_reaches_foe_across_the_maze)
+TEST(ForestPathing, orc_behind_tree_wall_reaches_foe_across_the_maze)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    ASSERT_EQ(1, w.floor_count());
     all_grass(w);
 
     // Corridor box rows 7..21, cols 3..21 (tree border), with two vertical

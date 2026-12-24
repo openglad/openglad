@@ -4,6 +4,7 @@
 #include <openglad/gameplay/sim_input_handler.h>
 #include <openglad/gameplay/world_snapshot.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +12,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -29,6 +31,15 @@ enum class SnapshotCaptureMode : std::uint8_t {
 enum class EventDeliveryMode : std::uint8_t {
     Drain,
     Skip,
+};
+
+// Which clients a forwarded event batch reaches.
+enum class EventReach : std::uint8_t {
+    // Clients seeded with the level's keyframe that confirmed ready.
+    ReadyClients,
+    // Every client sent the level's setup, seeded or not: a level end that
+    // must reach the clients still waiting for their first keyframe.
+    SetUpClients,
 };
 
 enum class SnapshotEntityListKind : std::uint8_t {
@@ -54,6 +65,9 @@ struct PerClientState {
     bool pending_grid_full_resend = false;
     std::vector<std::uint8_t> pending_full_grid_data;
     std::vector<GridTileSnapshot> pending_grid_dirty_tiles;
+    // The same for every level of the mission but the entry level, by index
+    // (entry i is level i + 1); only the grid fields of each are used.
+    std::vector<MemberSnapshot> pending_member_grids;
 };
 
 void reset_client_snapshot_state(PerClientState& client_state) noexcept;
@@ -220,7 +234,10 @@ public:
         SnapshotCaptureMode capture_mode = SnapshotCaptureMode::Consume);
     void send_initial_snapshots(
         SnapshotCaptureMode capture_mode = SnapshotCaptureMode::Consume);
-    void forward_event_batch(const SimEventBatch& batch);
+    // Sends `batch` in batches of at most kMaxEventBatchEvents events each, in
+    // order, to the clients `reach` names.
+    void forward_event_batch(const SimEventBatch& batch,
+                             EventReach reach = EventReach::ReadyClients);
     void broadcast_current_state(
         SnapshotCaptureMode capture_mode = SnapshotCaptureMode::Consume,
         EventDeliveryMode event_mode = EventDeliveryMode::Drain);
@@ -244,6 +261,17 @@ public:
     [[nodiscard]] bool return_to_lobby_mode() const noexcept
     {
         return return_to_lobby_mode_;
+    }
+    // The largest payload a state may have before compression
+    // (kMaxMessagePayloadBytes unless lowered; a test lowers it to reach it).
+    // A keyframe above it cannot be sent, even in parts: the mission ends for
+    // every player with kLevelTooLargeText, the way "Quit this mission" ends
+    // it (no win, nothing saved as cleared). The bound is measured at every
+    // broadcast, at every client's first keyframe of a level and when a level
+    // loads in-session.
+    void set_max_message_payload_bytes(std::size_t bytes) noexcept
+    {
+        max_message_payload_bytes_ = std::min(bytes, kMaxMessagePayloadBytes);
     }
 
     [[nodiscard]] bool pending_exit_prompt() const noexcept
@@ -321,12 +349,40 @@ private:
     void open_exit_prompt(const PendingExitPromptState& prompt);
     // Withdraw ALL players to the current level (any peer's "quit this mission").
     void abort_level_for_all();
+    // The same withdraw when the state has grown past the payload bound: the
+    // last state cannot be sent, and the level end carries kLevelTooLargeText.
+    // Nothing more is broadcast until a level loads.
+    void end_mission_too_large();
+    // Why every player is withdrawn.
+    enum class WithdrawCause : std::uint8_t {
+        // A player chose "Quit this mission": the last state goes out first,
+        // and the level ends only when the withdraw hook took the withdraw.
+        PlayerQuit,
+        // The state has grown past the payload bound: it cannot be sent, and
+        // the level ends regardless, with kLevelTooLargeText, for every
+        // client sent the level's setup. A level too large before its first
+        // tick runs no withdraw hook: nothing was played to undo, and the
+        // level would only load as large again.
+        StateTooLarge,
+    };
+    // The withdraw both share. The level end is terminal unless the hook
+    // loaded a level in-session.
+    void withdraw_every_player(WithdrawCause cause);
     [[nodiscard]] bool handle_level_transition(std::int16_t next_level);
-    // Forward a terminal EndGame (plus palette/redraw) to every display so each
-    // peer shows the results screen and returns to the menu. Used by the
-    // exit-portal / withdraw paths in return-to-lobby mode (the win path's
-    // EndGame is already synthesized by broadcast_current_state).
-    void forward_level_end_to_clients(int ending, int next_level);
+    // Forward an EndGame (plus palette/redraw, and SetEnd when `terminal`) to
+    // the displays `reach` names, so each shows the results screen and,
+    // when terminal, returns to the menu. Used by the exit-portal / withdraw
+    // paths (the win path's EndGame is already synthesized by
+    // broadcast_current_state). `reason` is why the server ended the level,
+    // which the displays say.
+    void forward_level_end_to_clients(int ending, int next_level, bool terminal,
+                                      std::string_view reason = {},
+                                      EventReach reach = EventReach::ReadyClients);
+    // A client's first keyframe of the level, after its setup: false, with
+    // nothing sent and the client left unseeded, when the state is above the
+    // payload bound.
+    [[nodiscard]] bool send_first_keyframe(PeerId peer_id,
+                                           SnapshotCaptureMode capture_mode);
     // Exit acceptance can finalize and load the next world synchronously,
     // outside the normal tick broadcast. Flush one full old-level snapshot
     // first so every EndGame consumer folds the authoritative score/tick.
@@ -412,6 +468,9 @@ private:
     std::vector<PeerId> local_peer_ids_;
     std::function<std::uint64_t()> wall_clock_ms_source_;
     bool return_to_lobby_mode_ = false;
+    std::size_t max_message_payload_bytes_ = kMaxMessagePayloadBytes;
+    // Set when the mission ended for its size; cleared when a level loads.
+    bool ended_too_large_ = false;
 };
 
 } // namespace og::sim

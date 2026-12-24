@@ -7,8 +7,8 @@
  */
 
 // Semantic tests, batch world-1: the rules the review found in game_world.h,
-// damage_number_event.cpp, fearless.cpp and game_world.cpp (the per-floor
-// lookups, the damage-number wire codec, the banner's rally aura, the owner
+// damage_number_event.cpp, fearless.cpp and game_world.cpp (decor
+// concealment, the damage-number wire codec, the banner's rally aura, the owner
 // chain guard, the entity lists, grid passability and sight, and the foe
 // finders). Each test is named after the rule it asserts, and each failure
 // message names the arm.
@@ -172,39 +172,8 @@ bool passable_over(unsigned char tile, Probe kind)
 }  // namespace
 
 // ===========================================================================
-// game_world.h: per-floor lookups and decor concealment
+// game_world.h: decor concealment
 // ===========================================================================
-
-// game_world.h:251. A floor index outside 1..extra floors (a hostile
-// snapshot's -1, a save's 99, plain 0) reads floor 0's grid, decor and
-// smoother; an index inside the stack reads that floor's own buffer.
-TEST(SemWorld, a_floor_index_outside_the_stacked_floors_reads_floor_zero)
-{
-    TestGameWorld tw;
-    GameWorld& world = tw.world();
-    world.set_floor_count(3);  // floors 1 and 2 are stacked
-    const GameWorld& cw = world;
-
-    for (int floor : {0, -1, -7, 3, 99})
-    {
-        EXPECT_EQ(&world.grid, &world.grid_for_floor(floor))
-            << "out-of-range floor " << floor << ": grid falls back to floor 0";
-        EXPECT_EQ(&world.grid, &cw.grid_for_floor(floor))
-            << "out-of-range floor " << floor << ": const grid falls back";
-        EXPECT_EQ(&world.decor, &world.decor_for_floor(floor))
-            << "out-of-range floor " << floor << ": decor falls back";
-        EXPECT_EQ(&world.decor, &cw.decor_for_floor(floor))
-            << "out-of-range floor " << floor << ": const decor falls back";
-        EXPECT_EQ(&world.mysmoother, &world.smoother_for_floor(floor))
-            << "out-of-range floor " << floor << ": smoother falls back";
-    }
-    // Control: inside the stack each floor has its own buffers.
-    EXPECT_EQ(&world.extra_floors_[0].grid, &world.grid_for_floor(1));
-    EXPECT_EQ(&world.extra_floors_[1].grid, &world.grid_for_floor(2));
-    EXPECT_EQ(&world.extra_floors_[1].decor, &world.decor_for_floor(2));
-    EXPECT_EQ(&world.extra_floors_[0].floor_smoother,
-              &world.smoother_for_floor(1));
-}
 
 // game_world.h:282. A decor byte past the registry (a hostile or
 // future-version plane) never conceals, and is never used to subscript the
@@ -223,11 +192,11 @@ TEST(SemWorld, a_decor_id_past_the_registry_never_conceals)
     dp.data[4 + 8 * 3] = 255;
     dp.data[5 + 8 * 3] = DECOR_SHRUB;
 
-    EXPECT_FALSE(world.decor_conceals_at(0, 3, 3))
+    EXPECT_FALSE(world.decor_conceals_at(3, 3))
         << "decor id DECOR_MAX: unknown decor never conceals";
-    EXPECT_FALSE(world.decor_conceals_at(0, 4, 3))
+    EXPECT_FALSE(world.decor_conceals_at(4, 3))
         << "decor id 255: unknown decor never conceals";
-    EXPECT_TRUE(world.decor_conceals_at(0, 5, 3))
+    EXPECT_TRUE(world.decor_conceals_at(5, 3))
         << "control: a shrub on the same plane conceals";
 }
 
@@ -612,7 +581,7 @@ TEST_F(SemAddOb, add_ob_files_weapons_apart_and_only_livings_fire_the_spawn_hook
 
 // game_world.cpp:697. With no grid loaded, an ethereal walker still passes
 // (ethereal is checked first); everyone else is stopped.
-TEST(SemWorld, an_ethereal_walker_passes_a_floor_with_no_grid)
+TEST(SemWorld, an_ethereal_walker_passes_a_level_with_no_grid)
 {
     TestGameWorld tw;
     open_field(tw);
@@ -755,15 +724,16 @@ TEST(SemWorld, low_obstacles_stop_ground_walkers_and_pass_weapons_and_flyers)
     }
 }
 
-// game_world.cpp:919. The multi-floor bytes are walkable at the grid layer.
-TEST(SemWorld, the_multi_floor_tiles_are_walkable_at_the_grid_layer)
+// game_world.cpp:919. The bytes of a stack (air, glass, drop blocks, stairs)
+// are walkable at the grid layer.
+TEST(SemWorld, the_stack_tiles_are_walkable_at_the_grid_layer)
 {
     for (unsigned char tile :
          std::initializer_list<unsigned char>{PIX_AIR, PIX_GLASS, PIX_DROPBLOCK_UP, PIX_DROPBLOCK_RIGHT,
           PIX_DROPBLOCK_DOWN, PIX_DROPBLOCK_LEFT, PIX_ZSTAIR_UP,
           PIX_ZSTAIR_DOWN})
         EXPECT_TRUE(passable_over(tile, Probe::Plain))
-            << "multi-floor byte " << int(tile) << " must be walkable";
+            << "stack byte " << int(tile) << " must be walkable";
 }
 
 // game_world.cpp:960. A decor plane whose size does not match the grid is
@@ -818,7 +788,7 @@ TEST(SemWorld, a_dead_walker_never_collides)
     walker* soldier = add_living(tw, FAMILY_SOLDIER, 0, 100, 100);
     walker* orc = add_living(tw, FAMILY_ORC, 1, 100, 100);
     ASSERT_TRUE(soldier && orc);
-    EXPECT_FALSE(world.query_object_passable(100, 100, soldier, 0, true))
+    EXPECT_FALSE(world.query_object_passable(100, 100, soldier, true))
         << "control: a live walker on the orc's spot is blocked";
 
     soldier->set_dead(1);
@@ -910,43 +880,6 @@ TEST(SemWorld, walkers_in_the_same_or_adjacent_cells_always_see_each_other)
 }
 
 // ===========================================================================
-// game_world.cpp: floors
-// ===========================================================================
-
-// game_world.cpp:1122. Shrinking the floor count drops the upper floors (a
-// later grow brings back empty grids, not the old ones); growing adds floors
-// with empty grids.
-TEST(SemWorld, shrinking_the_floor_count_drops_the_upper_floors)
-{
-    TestGameWorld tw;
-    GameWorld& world = tw.world();
-    world.set_floor_count(3);
-    ASSERT_EQ(3, world.floor_count());
-    PixieData& top = world.grid_for_floor(2);
-    top.frames = 1;
-    top.w = 4;
-    top.h = 4;
-    top.data = std::make_unique<unsigned char[]>(16);
-    ASSERT_TRUE(world.grid_for_floor(2).valid());
-
-    world.set_floor_count(2);
-    EXPECT_EQ(2, world.floor_count()) << "shrink arm: count follows";
-    EXPECT_EQ(&world.grid, &world.grid_for_floor(2))
-        << "shrink arm: floor 2 is gone (falls back to floor 0)";
-    world.set_floor_count(3);
-    EXPECT_EQ(3, world.floor_count());
-    EXPECT_FALSE(world.grid_for_floor(2).valid())
-        << "shrink arm: the dropped floor's grid did not survive";
-
-    world.set_floor_count(1);
-    ASSERT_EQ(1, world.floor_count());
-    world.set_floor_count(3);
-    EXPECT_EQ(3, world.floor_count()) << "grow arm: count follows";
-    EXPECT_FALSE(world.grid_for_floor(1).valid()) << "grow arm: empty floor 1";
-    EXPECT_FALSE(world.grid_for_floor(2).valid()) << "grow arm: empty floor 2";
-}
-
-// ===========================================================================
 // game_world.cpp: the foe finders
 // ===========================================================================
 
@@ -1024,7 +957,7 @@ struct NearFoeStage
     bool in_first_pile(const walker* w)
     {
         const std::list<walker*>& pile =
-            tw.world().myobmap->obmap_get_list(352, 320, 0);
+            tw.world().myobmap->obmap_get_list(352, 320);
         return std::find(pile.begin(), pile.end(), w) != pile.end();
     }
 };
@@ -1181,14 +1114,14 @@ TEST(SemWorld, a_foe_search_forgets_an_untracked_walker_in_both_obmap_maps)
             std::count(pile.begin(), pile.end(), stray.get())
             + std::count(pile.begin(), pile.end(), ghost.get()));
     EXPECT_EQ(0u, holding) << "no pile holds the stray or the ghost";
-    EXPECT_EQ(nullptr, om.find_list(352, 320, 0)) << "the first cell has no pile";
-    EXPECT_EQ(nullptr, om.find_list(352, 352, 0)) << "the second cell has no pile";
+    EXPECT_EQ(nullptr, om.find_list(352, 320)) << "the first cell has no pile";
+    EXPECT_EQ(nullptr, om.find_list(352, 352)) << "the second cell has no pile";
 
     // The index keeps no pointer to an erased pile: a body filed at the first
     // cell afterwards lands in a live pile that find_list answers.
     walker* fresh = add_living(st.tw, FAMILY_ORC, 1, 352, 320);
     ASSERT_NE(nullptr, fresh);
-    const std::list<walker*>* pile = om.find_list(352, 320, 0);
+    const std::list<walker*>* pile = om.find_list(352, 320);
     ASSERT_NE(nullptr, pile);
     EXPECT_EQ(std::list<walker*>({fresh}), *pile);
     EXPECT_EQ(pile, &om.pos_to_walker.at(first));
@@ -1306,51 +1239,13 @@ TEST(SemWorld, the_full_foe_scan_breaks_a_tie_by_list_order)
     }
 }
 
-// GameWorld::find_nearest_foe is floor-blind but for a flyer on a level with
-// floors (#512): this searcher walks, so a foe on another floor is found.
-TEST(SemWorld, the_full_foe_scan_finds_a_foe_on_another_floor)
-{
-    TestGameWorld tw;
-    open_field(tw);
-    GameWorld& world = tw.world();
-    world.set_floor_count(2);
-    walker* searcher = add_living(tw, FAMILY_SOLDIER, 0, 100, 100);
-    walker* orc = add_living(tw, FAMILY_ORC, 1, 160, 100);
-    ASSERT_TRUE(searcher && orc);
-    orc->set_floor(1);
-    ASSERT_EQ(0, searcher->floor());
-    ASSERT_EQ(1, orc->floor());
-    EXPECT_EQ(orc, world.find_nearest_foe(searcher))
-        << "floor arm: the full scan does not filter by floor";
-}
-
 namespace {
 
-// #512's stage: a grass field 64 tiles (1024 px) a side with `floors` floors.
-void floors_field(TestGameWorld& tw, int floors, short fixes)
+// A grass field 64 tiles (1024 px) a side, the setting at `fixes`.
+void wide_field(TestGameWorld& tw, short fixes)
 {
     open_field(tw, 64, 64);
-    tw.world().set_floor_count(floors);
     tw.world().gameplay_fixes = fixes;
-}
-
-// add_living on `floor`: the floor is set before the body is placed, since
-// the obmap files a walker under its floor when it is placed.
-walker* add_living_on(TestGameWorld& tw, int family, unsigned char team,
-                      short x, short y, short floor)
-{
-    walker* w = tw.world().add_ob(Order::Living, family);
-    if (w == nullptr)
-        return nullptr;
-    w->set_team_num(team);
-    w->set_act_type(ACT_GUARD);
-    w->set_sizex(16);
-    w->set_sizey(16);
-    w->stats()->set_max_hitpoints(40.0f);
-    w->stats()->set_hitpoints(40.0f);
-    w->set_floor(floor);
-    w->setxy(x, y);
-    return w;
 }
 
 // The first state of the sim stream whose next two cloak rolls of die 2
@@ -1386,105 +1281,47 @@ std::ptrdiff_t list_index(const GameWorld::EntityList& list, const walker* w)
 
 }  // namespace
 
-// #512 (this game only, both settings), game_world.cpp
-// GameWorld::NearestFoePick. Two floors; a team-1 ghost (it flies) at
-// (320,320) on floor 0; `above`, a team-0 soldier at (320,340) on floor 1,
-// 20 px off by the scan's measure (Manhattan); `distant`, one at (320,620) on
-// floor 0, 300 px off, beyond the quick search's spiral (about five map cells
-// round the searcher). A flyer never leaves its floor, so the full scan
-// answers it the nearest foe on its own floor when there is one, however far:
-// `distant`; the quick search, whose spiral meets nobody on floor 0, falls back
-// to that scan and answers the same. In the same test:
-//  * `distant` moved to floor 1: nobody stands on the ghost's floor, and the
-//    ghost is answered the nearest foe on any floor, `above` (the rule of
-//    floors);
-//  * the ghost on floor 1, `below` on floor 0 at (320,340), 20 px off, and
-//    `distant` on floor 1 at (320,620), 300 px off: its own floor is the one
-//    it stands on, not the ground floor, so both searches answer `distant`;
-//  * two foes on the ghost's floor at different distances, (320,520) 200 px
-//    off and (320,620) 300 px off, `above` still 20 px off on floor 1: the
-//    nearer of the two, whichever of them is earlier in the object list;
-//  * two foes on the ghost's floor at one distance, (320,620) and (620,320),
-//    300 px each: the earlier in the object list, in either order;
-//  * a hostile tent (a generator) in `distant`'s place is taken.
-TEST(SemWorld, the_full_foe_scan_answers_a_flyer_the_nearest_foe_on_its_own_floor)
+// game_world.cpp GameWorld::NearestFoePick, for a flyer. A level holds no
+// floors, so a flyer is answered as any searcher is: #512's preference for a foe on a
+// flyer's own floor went with the floors, and a flyer whose foes are all in
+// another level of a mission takes the stairs to them
+// (MissionRoutes.a_flyer_whose_foes_are_all_in_another_level_flies_the_stair_to_them).
+// A team-1 ghost (it flies) at (320,320), on both settings:
+//  * two foes at different distances, (320,520) 200 px off and (320,620)
+//    300 px off, beyond the quick search's spiral (about five map cells round
+//    the searcher): the nearer, whichever of them is earlier in the object
+//    list; the quick search, whose spiral meets nobody, falls back to the full
+//    scan and answers the same;
+//  * two foes at one distance, (320,620) and (620,320), 300 px each: the
+//    earlier in the object list, in either order;
+//  * a hostile tent (a generator) 300 px off is taken.
+TEST(SemWorld, the_full_foe_scan_answers_a_flyer_the_nearest_foe)
 {
     for (short fixes : {short{0}, short{1}})
     {
         SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
-        for (short distant_floor : {short{0}, short{1}})
-        {
-            SCOPED_TRACE(distant_floor == 0 ? "`distant` on the ghost's floor" : "`distant` on floor 1 too");
-            TestGameWorld tw;
-            floors_field(tw, 2, fixes);
-            GameWorld& world = tw.world();
-            walker* ghost = add_living_on(tw, FAMILY_GHOST, 1, 320, 320, 0);
-            walker* above = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 340, 1);
-            walker* distant = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 620, distant_floor);
-            ASSERT_TRUE(ghost && above && distant);
-            ASSERT_EQ(2, world.floor_count()) << "the staging: a level with two floors";
-            ASSERT_NE(0, ghost->stats()->query_bit_flags(BIT_FLYING)) << "the staging: the ghost flies";
-            ASSERT_EQ(Order::Living, ghost->query_order());
-            ASSERT_EQ(0, ghost->floor());
-            ASSERT_EQ(1, above->floor());
-            ASSERT_EQ(distant_floor, distant->floor());
-            ASSERT_EQ(20, ghost->distance_to_ob(above)) << "the staging: `above` is the nearer";
-            ASSERT_EQ(300, ghost->distance_to_ob(distant)) << "the staging: `distant` is 300 px off";
-            walker* const want = distant_floor == 0 ? distant : above;
-            EXPECT_EQ(want, world.find_nearest_foe(ghost))
-                << (distant_floor == 0 ? "the nearest foe on its own floor, however far"
-                                   : "no foe on its floor: the nearest on any floor");
-            EXPECT_EQ(want, world.find_near_foe(ghost))
-                << "the quick search falls back to the full scan and answers the same";
-        }
-        {
-            SCOPED_TRACE("the ghost on floor 1, `below` on floor 0, `distant` on floor 1");
-            TestGameWorld tw;
-            floors_field(tw, 2, fixes);
-            GameWorld& world = tw.world();
-            walker* ghost = add_living_on(tw, FAMILY_GHOST, 1, 320, 320, 1);
-            walker* below = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 340, 0);
-            walker* distant = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 620, 1);
-            ASSERT_TRUE(ghost && below && distant);
-            ASSERT_EQ(2, world.floor_count()) << "the staging: a level with two floors";
-            ASSERT_NE(0, ghost->stats()->query_bit_flags(BIT_FLYING)) << "the staging: the ghost flies";
-            ASSERT_EQ(1, ghost->floor()) << "the staging: the ghost is on the upper floor";
-            ASSERT_EQ(0, below->floor()) << "the staging: `below` is on the ground floor";
-            ASSERT_EQ(1, distant->floor()) << "the staging: `distant` is on the ghost's floor";
-            ASSERT_EQ(20, ghost->distance_to_ob(below)) << "the staging: `below` is the nearer";
-            ASSERT_EQ(300, ghost->distance_to_ob(distant)) << "the staging: `distant` is 300 px off";
-            EXPECT_EQ(distant, world.find_nearest_foe(ghost))
-                << "its own floor is floor 1: the nearest foe there, not the nearer one on floor 0";
-            EXPECT_EQ(distant, world.find_near_foe(ghost))
-                << "the quick search, whose spiral on floor 1 meets nobody, falls back and answers the same";
-        }
         for (bool farther_first : {true, false})
         {
-            SCOPED_TRACE(farther_first ? "two on the ghost's floor at 200 and 300 px, the farther made first"
-                                       : "two on the ghost's floor at 200 and 300 px, the nearer made first");
+            SCOPED_TRACE(farther_first ? "two at 200 and 300 px, the farther made first"
+                                       : "two at 200 and 300 px, the nearer made first");
             TestGameWorld tw;
-            floors_field(tw, 2, fixes);
+            wide_field(tw, fixes);
             GameWorld& world = tw.world();
-            walker* ghost = add_living_on(tw, FAMILY_GHOST, 1, 320, 320, 0);
-            walker* above = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 340, 1);
+            walker* ghost = add_living(tw, FAMILY_GHOST, 1, 320, 320);
             walker* nearer = nullptr;
             walker* farther = nullptr;
             if (farther_first)
             {
-                farther = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 620, 0);
-                nearer = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 520, 0);
+                farther = add_living(tw, FAMILY_SOLDIER, 0, 320, 620);
+                nearer = add_living(tw, FAMILY_SOLDIER, 0, 320, 520);
             }
             else
             {
-                nearer = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 520, 0);
-                farther = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 620, 0);
+                nearer = add_living(tw, FAMILY_SOLDIER, 0, 320, 520);
+                farther = add_living(tw, FAMILY_SOLDIER, 0, 320, 620);
             }
-            ASSERT_TRUE(ghost && above && nearer && farther);
-            ASSERT_EQ(0, ghost->floor());
-            ASSERT_EQ(1, above->floor());
-            ASSERT_EQ(0, nearer->floor()) << "the staging: both stand on the ghost's floor";
-            ASSERT_EQ(0, farther->floor()) << "the staging: both stand on the ghost's floor";
-            ASSERT_EQ(20, ghost->distance_to_ob(above)) << "the staging: `above` is the nearest of all";
+            ASSERT_TRUE(ghost && nearer && farther);
+            ASSERT_TRUE(ghost->flies()) << "the staging: the ghost flies";
             ASSERT_EQ(200, ghost->distance_to_ob(nearer)) << "the staging";
             ASSERT_EQ(300, ghost->distance_to_ob(farther)) << "the staging";
             const std::ptrdiff_t nearer_at = list_index(world.oblist, nearer);
@@ -1494,7 +1331,7 @@ TEST(SemWorld, the_full_foe_scan_answers_a_flyer_the_nearest_foe_on_its_own_floo
             ASSERT_EQ(farther_first, farther_at < nearer_at)
                 << "the staging: the walker made first is the earlier in the object list";
             EXPECT_EQ(nearer, world.find_nearest_foe(ghost))
-                << "the nearest foe on its own floor, not the first one the scan meets there";
+                << "the nearest foe, not the first one the scan meets";
             EXPECT_EQ(nearer, world.find_near_foe(ghost))
                 << "the quick search, whose spiral meets nobody, falls back and answers the same";
         }
@@ -1503,214 +1340,80 @@ TEST(SemWorld, the_full_foe_scan_answers_a_flyer_the_nearest_foe_on_its_own_floo
             SCOPED_TRACE(a_first ? "two at one distance, (320,620) made first"
                                  : "two at one distance, (620,320) made first");
             TestGameWorld tw;
-            floors_field(tw, 2, fixes);
+            wide_field(tw, fixes);
             GameWorld& world = tw.world();
-            walker* ghost = add_living_on(tw, FAMILY_GHOST, 1, 320, 320, 0);
-            walker* above = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 340, 1);
-            walker* first = add_living_on(tw, FAMILY_SOLDIER, 0, a_first ? 320 : 620, a_first ? 620 : 320, 0);
-            walker* second = add_living_on(tw, FAMILY_SOLDIER, 0, a_first ? 620 : 320, a_first ? 320 : 620, 0);
-            ASSERT_TRUE(ghost && above && first && second);
-            ASSERT_EQ(0, first->floor()) << "the staging: both stand on the ghost's floor";
-            ASSERT_EQ(0, second->floor()) << "the staging: both stand on the ghost's floor";
+            walker* ghost = add_living(tw, FAMILY_GHOST, 1, 320, 320);
+            walker* first = add_living(tw, FAMILY_SOLDIER, 0, a_first ? 320 : 620, a_first ? 620 : 320);
+            walker* second = add_living(tw, FAMILY_SOLDIER, 0, a_first ? 620 : 320, a_first ? 320 : 620);
+            ASSERT_TRUE(ghost && first && second);
             ASSERT_EQ(300, ghost->distance_to_ob(first)) << "the staging";
             ASSERT_EQ(300, ghost->distance_to_ob(second)) << "the staging: a tie";
             EXPECT_EQ(first, world.find_nearest_foe(ghost))
-                << "a tie on the ghost's floor keeps the earlier walker in the object list";
+                << "a tie keeps the earlier walker in the object list";
         }
         {
-            SCOPED_TRACE("a hostile tent on the ghost's floor");
+            SCOPED_TRACE("a hostile tent");
             TestGameWorld tw;
-            floors_field(tw, 2, fixes);
+            wide_field(tw, fixes);
             GameWorld& world = tw.world();
-            walker* ghost = add_living_on(tw, FAMILY_GHOST, 1, 320, 320, 0);
-            walker* above = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 340, 1);
+            walker* ghost = add_living(tw, FAMILY_GHOST, 1, 320, 320);
             walker* tent = world.add_ob(Order::Generator, FAMILY_TENT);
-            ASSERT_TRUE(ghost && above && tent);
+            ASSERT_TRUE(ghost && tent);
             tent->set_team_num(0);
             tent->set_sizex(16);
             tent->set_sizey(16);
             tent->setxy(320, 620);
-            ASSERT_EQ(0, tent->floor()) << "the staging: the tent stands on the ghost's floor";
             ASSERT_EQ(Order::Generator, tent->query_order());
-            EXPECT_EQ(tent, world.find_nearest_foe(ghost)) << "a hostile generator on its floor is taken";
+            EXPECT_EQ(tent, world.find_nearest_foe(ghost)) << "a hostile generator is taken";
         }
     }
 }
 
-// #512, the same three walkers with another searcher in the ghost's place:
-//  * an orc (it does not fly) gets `above`: a ground walker takes a foe
-//    upstairs through this scan and paths to it by the stairs;
-//  * a tower gets `above`: it cannot leave its floor either, but it is not
-//    part of #512 (its foe on another floor is #571);
-//  * a soldier with flight ticks left (a flight potion) gets `distant`: while it
-//    flies it takes no stair;
-//  * a tent (a generator) given flight ticks gets `above`: the preference is
-//    for a living;
-//  * a world with ONE floor, a ghost on it, the nearer hostile carrying floor
-//    number 1 and the farther floor number 0 (no level has that; it is how
-//    the test can see the guard): the ghost gets the nearer one, because on
-//    a level with one floor the scan is floor-blind.
-TEST(SemWorld, the_own_floor_preference_is_for_a_living_that_flies_on_a_level_with_floors)
-{
-    enum class Searcher { Orc, Tower, SoldierWithFlight, TentWithFlight };
-    for (short fixes : {short{0}, short{1}})
-    {
-        SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
-        for (Searcher who : {Searcher::Orc, Searcher::Tower, Searcher::SoldierWithFlight, Searcher::TentWithFlight})
-        {
-            const char* name = who == Searcher::Orc                 ? "an orc"
-                               : who == Searcher::Tower             ? "a tower"
-                               : who == Searcher::SoldierWithFlight ? "a soldier with flight ticks left"
-                                                                    : "a tent given flight ticks";
-            SCOPED_TRACE(name);
-            TestGameWorld tw;
-            floors_field(tw, 2, fixes);
-            GameWorld& world = tw.world();
-            walker* searcher = nullptr;
-            if (who == Searcher::TentWithFlight)
-            {
-                searcher = world.add_ob(Order::Generator, FAMILY_TENT);
-                ASSERT_NE(nullptr, searcher);
-                searcher->set_team_num(1);
-                searcher->set_sizex(16);
-                searcher->set_sizey(16);
-                searcher->setxy(320, 320);
-            }
-            else
-            {
-                const int family = who == Searcher::Orc     ? FAMILY_ORC
-                                   : who == Searcher::Tower ? FAMILY_TOWER1
-                                                            : FAMILY_SOLDIER;
-                searcher = add_living_on(tw, family, 1, 320, 320, 0);
-            }
-            walker* above = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 340, 1);
-            walker* distant = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 620, 0);
-            ASSERT_TRUE(searcher && above && distant);
-            const bool ticks = who == Searcher::SoldierWithFlight || who == Searcher::TentWithFlight;
-            if (ticks)
-                searcher->set_flight_left(5);
-            ASSERT_EQ(0, searcher->floor());
-            ASSERT_EQ(20, searcher->distance_to_ob(above)) << "the staging";
-            ASSERT_EQ(300, searcher->distance_to_ob(distant)) << "the staging";
-            ASSERT_EQ(0, searcher->stats()->query_bit_flags(BIT_FLYING)) << "the staging: no FLYING flag";
-            ASSERT_EQ(ticks ? 5 : 0, searcher->flight_left()) << "the staging: flight ticks or none";
-            if (who == Searcher::Tower) {
-                ASSERT_TRUE(searcher->stationary()) << "the staging: a tower never moves";
-            }
-            if (who == Searcher::TentWithFlight) {
-                ASSERT_EQ(Order::Generator, searcher->query_order()) << "the staging: a generator, not a living";
-            }
-            walker* const want = who == Searcher::SoldierWithFlight ? distant : above;
-            EXPECT_EQ(want, world.find_nearest_foe(searcher))
-                << (who == Searcher::SoldierWithFlight ? "a living that flies prefers a foe on its floor"
-                                                       : "any other searcher gets the nearest on any floor");
-        }
-        {
-            SCOPED_TRACE("a level with one floor");
-            TestGameWorld tw;
-            floors_field(tw, 1, fixes);
-            GameWorld& world = tw.world();
-            walker* ghost = add_living_on(tw, FAMILY_GHOST, 1, 320, 320, 0);
-            walker* nearer = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 340, 1);
-            walker* farther = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 620, 0);
-            ASSERT_TRUE(ghost && nearer && farther);
-            ASSERT_EQ(1, world.floor_count()) << "the staging: one floor";
-            ASSERT_TRUE(ghost->flies()) << "the staging: the ghost flies";
-            ASSERT_EQ(0, ghost->floor());
-            ASSERT_EQ(1, nearer->floor()) << "the staging: the nearer one carries floor number 1";
-            ASSERT_EQ(0, farther->floor());
-            ASSERT_LT(ghost->distance_to_ob(nearer), ghost->distance_to_ob(farther)) << "the staging";
-            EXPECT_EQ(nearer, world.find_nearest_foe(ghost))
-                << "on a level with one floor the scan is floor-blind, for a flyer too";
-        }
-    }
-}
-
-// #512, game_world.cpp GameWorld::NearestFoePick::offer: the pick keeps a
-// foe on the searcher's own floor only for a searcher with a floor of its
-// own. A team-1 orc at (320,320) on floor 0: it does not fly, so the rule is
-// not for it and its pick holds no floor (-1). `farther`, a team-0 soldier
-// at (320,620) that a script set on floor -1 (set_floor does not clamp; the
-// obmap files it as floor 0), 300 px off and made first; `nearer`, one at
-// (320,340) on floor 0, 20 px off. The orc is answered `nearer`, the nearest
-// foe on any floor: floor -1 is no floor, so `farther` is not taken for one
-// on the orc's own. On a level with one floor and with two, both settings.
-TEST(SemWorld, a_foe_on_floor_minus_one_is_not_on_the_floor_of_a_searcher_the_rule_is_not_for)
-{
-    for (short fixes : {short{0}, short{1}})
-    {
-        SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
-        for (int floors : {1, 2})
-        {
-            SCOPED_TRACE(floors == 1 ? "a level with one floor" : "a level with two floors");
-            TestGameWorld tw;
-            floors_field(tw, floors, fixes);
-            GameWorld& world = tw.world();
-            walker* orc = add_living_on(tw, FAMILY_ORC, 1, 320, 320, 0);
-            walker* farther = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 620, -1);
-            walker* nearer = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 340, 0);
-            ASSERT_TRUE(orc && farther && nearer);
-            ASSERT_EQ(floors, world.floor_count()) << "the staging";
-            ASSERT_FALSE(orc->flies()) << "the staging: the orc does not fly, so the rule is not for it";
-            ASSERT_EQ(0, orc->floor());
-            ASSERT_EQ(-1, farther->floor()) << "the staging: a script set it on floor -1";
-            ASSERT_EQ(0, nearer->floor());
-            ASSERT_EQ(20, orc->distance_to_ob(nearer)) << "the staging: `nearer` is the nearer";
-            ASSERT_EQ(300, orc->distance_to_ob(farther)) << "the staging: `farther` is 300 px off";
-            const std::ptrdiff_t farther_at = list_index(world.oblist, farther);
-            ASSERT_GE(farther_at, 0) << "the staging: `farther` is in the object list";
-            ASSERT_LT(farther_at, list_index(world.oblist, nearer))
-                << "the staging: `farther` is the earlier in the object list";
-            EXPECT_EQ(nearer, world.find_nearest_foe(orc))
-                << "floor -1 is no floor: the orc is answered the nearest foe on any floor";
-        }
-    }
-}
-
-// #512: the preference draws nothing. A cloaked hostile on each floor
-// (invisibility 40: the cloak roll is a die of 40 / 20 = 2, and only a 0
-// shows it), `above` (320,340) on floor 1 made before `distant` (320,620) on
-// floor 0. For each of the four ways the two rolls can come out, the stream
-// after a ghost's scan and after an orc's scan has moved by exactly those
-// two rolls, and the answer follows the rolls: the ghost takes `distant` when
-// it is seen, else `above` when it is seen; the orc the nearer one seen.
-TEST(SemWorld, the_own_floor_preference_draws_what_the_scan_always_drew)
+// The full scan's draws, for a flyer as for a walker that does not fly: a
+// cloaked hostile (invisibility 40: the cloak roll is a die of 40 / 20 = 2,
+// and only a 0 shows it) at (320,340), 20 px off and made first, and another
+// at (320,620), 300 px off. For each of the four ways the two rolls can come
+// out, the stream after a ghost's scan and after an orc's scan has moved by
+// exactly those two rolls, and each is answered the nearer of the two that
+// were seen.
+TEST(SemWorld, the_full_foe_scan_draws_one_cloak_roll_per_hostile_for_a_flyer_as_for_a_walker)
 {
     for (short fixes : {short{0}, short{1}})
     {
         SCOPED_TRACE(fixes ? "Gameplay Fixes on" : "Gameplay Fixes off");
         for (const bool flyer : {true, false})
         {
-            for (const std::uint32_t above_roll : {0u, 1u})
+            for (const std::uint32_t near_roll : {0u, 1u})
             {
                 for (const std::uint32_t distant_roll : {0u, 1u})
                 {
-                    SCOPED_TRACE(std::string(flyer ? "a ghost" : "an orc") + ", `above` " +
-                                 (above_roll == 0 ? "seen" : "hidden") + ", `distant` " +
+                    SCOPED_TRACE(std::string(flyer ? "a ghost" : "an orc") + ", the nearer " +
+                                 (near_roll == 0 ? "seen" : "hidden") + ", `distant` " +
                                  (distant_roll == 0 ? "seen" : "hidden"));
                     TestGameWorld tw;
-                    floors_field(tw, 2, fixes);
+                    wide_field(tw, fixes);
                     GameWorld& world = tw.world();
-                    walker* searcher = add_living_on(tw, flyer ? FAMILY_GHOST : FAMILY_ORC, 1, 320, 320, 0);
-                    walker* above = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 340, 1);
-                    walker* distant = add_living_on(tw, FAMILY_SOLDIER, 0, 320, 620, 0);
-                    ASSERT_TRUE(searcher && above && distant);
-                    above->set_invisibility_left(40);
+                    walker* searcher = add_living(tw, flyer ? FAMILY_GHOST : FAMILY_ORC, 1, 320, 320);
+                    walker* nearer = add_living(tw, FAMILY_SOLDIER, 0, 320, 340);
+                    walker* distant = add_living(tw, FAMILY_SOLDIER, 0, 320, 620);
+                    ASSERT_TRUE(searcher && nearer && distant);
+                    nearer->set_invisibility_left(40);
                     distant->set_invisibility_left(40);
                     ASSERT_EQ(flyer, searcher->flies()) << "the staging";
-                    ASSERT_EQ(2, above->invisibility_left() / 20) << "the staging: a die of 2";
+                    ASSERT_EQ(2, nearer->invisibility_left() / 20) << "the staging: a die of 2";
                     ASSERT_EQ(2, distant->invisibility_left() / 20) << "the staging: a die of 2";
-                    const std::uint32_t s = state_for_rolls(above_roll, distant_roll);
+                    ASSERT_LT(list_index(world.oblist, nearer), list_index(world.oblist, distant))
+                        << "the staging: the nearer is rolled first";
+                    const std::uint32_t s = state_for_rolls(near_roll, distant_roll);
                     world.rng_.state_ = s;
 
                     walker* const got = world.find_nearest_foe(searcher);
 
                     EXPECT_EQ(state_after_draws(s, 2, 2), world.rng_.state_)
                         << "two cloak rolls, one per hostile, and nothing more";
-                    walker* const seen_above = above_roll == 0 ? above : nullptr;
+                    walker* const seen_near = near_roll == 0 ? nearer : nullptr;
                     walker* const seen_distant = distant_roll == 0 ? distant : nullptr;
-                    walker* const want = flyer ? (seen_distant != nullptr ? seen_distant : seen_above)
-                                               : (seen_above != nullptr ? seen_above : seen_distant);
+                    walker* const want = seen_near != nullptr ? seen_near : seen_distant;
                     EXPECT_EQ(want, got) << "the answer follows the rolls";
                 }
             }
@@ -1782,47 +1485,6 @@ TEST(SemWorld, the_corpse_finder_reaches_only_under_squared_distance_800)
     stain->setxy(428, 400);
     ASSERT_EQ(784, finder->distance_to_ob_center(stain));
     EXPECT_EQ(stain, world.find_nearest_blood(finder)) << "784: in reach";
-}
-
-// game_world.cpp:2104 (#456). The corpse finder answers only a stain on the
-// finder's own floor: a nearer stain on another floor is never answered and
-// never hides the one on the finder's floor; with that one dead, nothing on
-// the floor answers; on the other floor, the other stain does. Draw-free.
-TEST(SemWorld, the_corpse_finder_reaches_only_a_stain_on_the_finders_floor)
-{
-    TestGameWorld tw;
-    open_field(tw, 60, 60);
-    GameWorld& world = tw.world();
-    world.set_floor_count(2);
-    walker* finder = add_living(tw, FAMILY_SOLDIER, 0, 0, 0);
-    walker* below = world.add_fx_ob(Order::Treasure, FAMILY_STAIN);
-    walker* here = world.add_fx_ob(Order::Treasure, FAMILY_STAIN);
-    ASSERT_TRUE(finder && below && here);
-    finder->change_floor(1);
-    finder->setxy(400, 400);
-    for (walker* s : {below, here})
-    {
-        s->set_sizex(16);
-        s->set_sizey(16);
-    }
-    below->set_floor(0);
-    below->setxy(401, 400);
-    here->set_floor(1);
-    here->setxy(410, 400);
-    ASSERT_EQ(1, static_cast<int>(finder->floor()));
-    ASSERT_EQ(1, finder->distance_to_ob_center(below));
-    ASSERT_EQ(100, finder->distance_to_ob_center(here));
-    const std::uint32_t start = world.rng_.state_;
-
-    EXPECT_EQ(here, world.find_nearest_blood(finder))
-        << "floor 1: the stain below is nearer but on floor 0; the one on floor 1 answers";
-    here->set_dead(1);
-    EXPECT_EQ(nullptr, world.find_nearest_blood(finder))
-        << "floor 1, its stain dead: the stain on floor 0 never answers";
-    finder->change_floor(0);
-    ASSERT_EQ(0, static_cast<int>(finder->floor()));
-    EXPECT_EQ(below, world.find_nearest_blood(finder)) << "floor 0: its own stain answers";
-    EXPECT_EQ(start, world.rng_.state_) << "the finder draws nothing";
 }
 
 // game_world.cpp:1297. Classic quirk (kept): the leader finder has no dead

@@ -309,17 +309,11 @@ local function predicted_power(family, base, level)
   return stat_power(hp, mp, armor, dmg, base.sp, base.ff, level)
 end
 
--- The human census (amendment B3 — D11's mean is retired): per-team
--- f-sums over the live has_guy Livings (the plan's roster predicate —
--- every g_/stat read stays behind the has_guy guard), and the REFERENCE:
--- the weakest human team's f-sum, over every team fielding at least one
--- has_guy Living. Returns (reference, per-team sums); reference = 0 means
--- no human power anywhere (the legacy-formula arm). The headcount half of
--- the census (the D34 min-roster rule) lives in the DECISION alone
--- (the modes' activation fold) — no residual twin survives here.
-local function census_power(obs)
+-- One level's per-team f-sums over the live has_guy Livings of obs
+-- (census_power's walk).
+local function power_sums(obs)
   local sums = { 0, 0, 0, 0 }
-  -- plumbing: census_power oblist scan; rule below
+  -- plumbing: power_sums oblist scan; rule below
   for k = 1, #obs do
     local w = obs[k]
     -- rule: Human power is the per-team sum of f over live roster characters (has_guy livings) on
@@ -353,6 +347,48 @@ local function census_power(obs)
             sums[team + 1] = sums[team + 1] + walker_power(w)
           end
         end
+      end
+    end
+  end
+  return sums
+end
+
+-- power_sums over the level being run (og.in_level's callback).
+local function power_sums_here()
+  return power_sums(og.oblist())
+end
+
+-- The human census (amendment B3 — D11's mean is retired): per-team
+-- f-sums over the live has_guy Livings (the plan's roster predicate —
+-- every g_/stat read stays behind the has_guy guard), and the REFERENCE:
+-- the weakest human team's f-sum, over every team fielding at least one
+-- has_guy Living. Returns (reference, per-team sums); reference = 0 means
+-- no human power anywhere (the legacy-formula arm). The headcount half of
+-- the census (the D34 min-roster rule) lives in the DECISION alone
+-- (the modes' activation fold) — no residual twin survives here.
+-- obs is the list of the level being run, and a lone level reads only it.
+-- A mission of several levels is counted whole: every level's own list,
+-- the entry level first, so a company spread over the levels is measured
+-- at its full strength wherever the squad fields.
+local function census_power(obs)
+  local levels = og.mission_levels()
+  local sums = nil
+  -- rule: The human power census of a mission of several levels adds up every level of it, asleep
+  --   or awake, the entry level first, each level's heroes read in that level; a lone level counts
+  --   the list it is handed.
+  -- tests: MissionScripts.the_fills_power_census_adds_up_every_level
+  -- tests: MissionLineupStage.a_squad_is_solved_against_the_heroes_of_every_level
+  -- tests: SemLineup.the_power_census_counts_only_live_heroes_on_score_teams
+  if #levels == 1 then
+    sums = power_sums(obs)
+  else
+    sums = { 0, 0, 0, 0 }
+    -- plumbing: every level of the mission, in the mission's order
+    for i = 1, #levels do
+      local add = og.in_level(levels[i], power_sums_here)
+      -- plumbing: the four score teams' sums, added up
+      for t = 1, C.SCORE_TEAM_COUNT do
+        sums[t] = sums[t] + add[t]
       end
     end
   end
@@ -679,6 +715,9 @@ end
 -- fallback, same as the CTF port). When every anchor is blocked — a
 -- camped spawn line must never stall respawns — a bounded ring walk
 -- around each anchor in index order takes the first clear tile instead.
+-- In a mission an anchor may stand in another level than the walker: the
+-- walker is sent there with the moves between levels (in a lone level
+-- every anchor is the walker's own, so the calls are those of old).
 local function place_at_anchor(w, team, cursor_slot, allow_teleport)
   local final_x = -1
   local final_y = 0
@@ -695,11 +734,23 @@ local function place_at_anchor(w, team, cursor_slot, allow_teleport)
     -- tests: SemLineup.a_team_off_the_score_range_gets_no_anchor
     if team < C.SCORE_TEAM_COUNT then
       local count = og.respawn_anchor_count(team)
+      local here = w:level_id()
       -- plumbing: rotation and ring-walk loops; rules above and below
       for _ = 1, count do
         local cursor = og.mode_get(cursor_slot)
         og.mode_set(cursor_slot, cursor + 1)
-        local ax, ay = og.respawn_anchor(team, og.mod(cursor, count))
+        local ax, ay, level = og.respawn_anchor(team, og.mod(cursor, count))
+        -- rule: In a mission an anchor whose start marker stands in another level than the walker
+        --   is taken unprobed: the walker is sent there (w:send_to_level, moved with the other
+        --   moves between levels, whose landing search finds the nearest clear spot), and the
+        --   placement answers what the send answers. A move the landing refuses (nothing clear
+        --   within four rings) leaves the walker where it was: no ring walk and no teleport
+        --   follow. An anchor of the walker's own level is probed as in a lone level.
+        -- tests: MissionScripts.lineup_places_a_walker_at_an_anchor_in_another_level
+        -- tests: MissionScripts.a_refused_move_to_an_anchor_in_another_level_leaves_the_walker_where_it_was
+        if level ~= here then
+          return w:send_to_level(level, ax, ay)
+        end
         -- rule: Respawn/fill placement rotates through the team's anchors from the mode-var cursor
         --   (advancing it for every probe) and takes the first clear one. Here:
         --   `spawn_spot_clear(anchor)`.
@@ -722,7 +773,9 @@ local function place_at_anchor(w, team, cursor_slot, allow_teleport)
         -- Ring fallback, RNG-free and probe-eats-safe like the rotation
         -- above. Rings cap at 3 tiles: past that the caller's own
         -- fallback (engine revive-in-place, or the blocked-fire retry
-        -- cadence) is the honest answer.
+        -- cadence) is the honest answer. Every anchor reached here stands
+        -- in the walker's own level: the rotation visits each anchor once
+        -- and takes one of another level.
         -- plumbing: rotation and ring-walk loops; rules above
         for r = 1, 3 do
           -- plumbing: rotation and ring-walk loops; rules above

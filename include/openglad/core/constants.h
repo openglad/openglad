@@ -230,8 +230,16 @@ inline constexpr char SCEN_TYPE_SCRIPTED = 32;
 // LevelFileMetadata::generated BEFORE GameWorld::type is assigned and the
 // writer ORs it back from metadata, so sim state, snapshots, parity dumps
 // and the wire never carry it; classic/hand-authored files keep the bit 0
-// and load byte-identically. 0x80 stays free.
+// and load byte-identically. 0x80 is SCEN_TYPE_INTERIOR below.
 inline constexpr char SCEN_TYPE_GENERATED = 64;
+// Interior level (mirrors GameWorld::TYPE_INTERIOR): a level that belongs to
+// whichever mission reaches it by a stack link or an exit pad. It is never
+// listed or completed on its own. The only bit of the type byte that is a
+// level's own; the others are the mission's rules, read from its entry level.
+inline constexpr char SCEN_TYPE_INTERIOR = static_cast<char>(0x80);
+// A stack link holds a level number in 16 bits (an i16 in the level file), so
+// a level numbered above this cannot be linked to another level.
+inline constexpr int kMaxLinkedLevelNumber = 32767;
 
 // Outline colors
 inline constexpr unsigned char OUTLINE_NAMED         = 7;

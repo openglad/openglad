@@ -14,6 +14,7 @@
 #include <openglad/core/util.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/resources/campaign_metadata.h>
 #include <openglad/resources/company.h>
@@ -64,11 +65,9 @@ std::vector<WinShareContributor> collect_deployed_contributors(
     const GameWorld& world)
 {
     std::vector<WinShareContributor> contributors;
-    for (const auto& uptr : world.oblist)
+    // Every hero of every level of a mission.
+    for (const walker* const entity : og::mission::heroes(world))
     {
-        const walker* const entity = uptr.get();
-        if (entity == nullptr || entity->myguy == nullptr)
-            continue;
         contributors.push_back(WinShareContributor{
             .owner = entity->myguy->owner_player_index,
             .team = static_cast<short>(entity->team_num()),
@@ -194,7 +193,7 @@ bool persist_networked_win(const std::string& slot, const SaveData& session,
         // rule; see progression.cpp).
         const bool versus_no_xp =
             og::data::campaign_matchup(session.current_campaign) == "versus";
-        merged.merge_owned_guys_from(world.oblist, own_player_indices,
+        merged.merge_owned_guys_from(og::mission::heroes(world), own_player_indices,
                                      versus_no_xp);
 
         // §4.6 Edit 2: bank the disk baseline PLUS only this machine's

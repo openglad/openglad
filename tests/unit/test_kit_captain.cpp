@@ -183,7 +183,6 @@ walker* add_stain(TestGameWorld& tw, walker* under, short level = 3)
         return nullptr;
     stain->set_team_num(kThem);
     stain->set_dead(0);
-    stain->set_floor(under->floor());
     stain->center_on(under);
     stain->stats()->set_old_family(FAMILY_SOLDIER);
     stain->stats()->set_level(level);
@@ -941,42 +940,31 @@ TEST(KitCaptain, reel_never_hauls_a_foe_past_the_captain)
     }
 }
 
-// The reel ends, blade and all, when the hooked foe dies on the way in or
-// the captain leaves its floor.
+// The reel ends, blade and all, when the hooked foe dies on the way in.
 //
-// Proof it can fail: `if not foe or foe:floor() ~= owner:floor() then` ->
-// `if not foe then` in the staged effect_hook_blade.lua printed (captain
-// gone upstairs)
-//   Value of: blade->dead() Actual: false Expected: true
-//   Expected equality of these values: 248 foe->xpos() Which is: 240
-// and -> `if foe:floor() ~= owner:floor() then` (no nil test) printed (foe
-// died) the same blade->dead() line and a script error for the guard.
-TEST(KitCaptain, reel_ends_when_the_foe_falls_or_the_captain_leaves_the_floor)
+// Proof it can fail: `if not foe then` -> `if false then` in the staged
+// effect_hook_blade.lua leaves the blade reeling a foe effect::act let go of
+// (blade->dead() false, a script error for the guard).
+TEST(KitCaptain, reel_ends_when_the_foe_falls)
 {
-    for (const bool foe_dies : {true, false}) {
-        og::test::ScopedHookFailureGuard guard;
-        TestGameWorld tw;
-        open_field(tw);
-        tw.world().set_floor_count(2);
-        tw.world().new_specials = 1;
-        walker* captain = add_captain(tw, 200, 200);
-        walker* foe = add_living(tw, FAMILY_SOLDIER, kThem, 256, 200);
-        ASSERT_NE(nullptr, captain);
-        ASSERT_NE(nullptr, foe);
-        ASSERT_TRUE(cast(captain, 3, false).ok);
-        walker* blade = blades(tw).front();
-        ASSERT_GT(act_until_snagged(blade, foe), 0);
-        blade->act();
-        ASSERT_EQ(248, foe->xpos()) << "one reel step";
-        if (foe_dies)
-            foe->set_dead(1);
-        else
-            captain->set_floor(1);
-        blade->act();
-        EXPECT_TRUE(blade->dead()) << (foe_dies ? "foe died" : "captain left");
-        EXPECT_EQ(248, foe->xpos()) << "no further";
-        EXPECT_EQ(0u, guard.count()) << guard.message();
-    }
+    og::test::ScopedHookFailureGuard guard;
+    TestGameWorld tw;
+    open_field(tw);
+    tw.world().new_specials = 1;
+    walker* captain = add_captain(tw, 200, 200);
+    walker* foe = add_living(tw, FAMILY_SOLDIER, kThem, 256, 200);
+    ASSERT_NE(nullptr, captain);
+    ASSERT_NE(nullptr, foe);
+    ASSERT_TRUE(cast(captain, 3, false).ok);
+    walker* blade = blades(tw).front();
+    ASSERT_GT(act_until_snagged(blade, foe), 0);
+    blade->act();
+    ASSERT_EQ(248, foe->xpos()) << "one reel step";
+    foe->set_dead(1);
+    blade->act();
+    EXPECT_TRUE(blade->dead()) << "foe died";
+    EXPECT_EQ(248, foe->xpos()) << "no further";
+    EXPECT_EQ(0u, guard.count()) << guard.message();
 }
 
 // While it spins the blade is a shield: a foe's shot that closes in is cut
@@ -1258,14 +1246,13 @@ TEST(KitCaptain, knife_fan_throws_three)
 
 // ---------------------------------------------- WAR BANNER / WARBAND
 
-// The banner goes up only on a corpse the captain stands on (its floor,
-// within the plant reach) and uses the corpse up.
+// The banner goes up only on a corpse the captain stands on (within the
+// plant reach) and uses the corpse up.
 TEST(KitCaptain, banner_needs_a_corpse_and_consumes_it)
 {
     og::test::ScopedHookFailureGuard guard;
     TestGameWorld tw;
     open_field(tw);
-    tw.world().set_floor_count(2);
     tw.world().new_specials = 1;
     walker* captain = add_captain(tw, 200, 200);
     ASSERT_NE(nullptr, captain);
@@ -1274,10 +1261,6 @@ TEST(KitCaptain, banner_needs_a_corpse_and_consumes_it)
     EXPECT_EQ("NO CORPSE TO PLANT ON", c.reason);
     walker* stain = add_stain(tw, captain);
     ASSERT_NE(nullptr, stain);
-    stain->set_floor(1);
-    c = cast(captain, 4, false);
-    EXPECT_EQ("NO CORPSE TO PLANT ON", c.reason) << "a corpse on another floor";
-    stain->set_floor(0);
     stain->setxy(stain->xpos() + 20, stain->ypos() + 20);
     c = cast(captain, 4, false);
     EXPECT_EQ("NO CORPSE TO PLANT ON", c.reason) << "out of reach";

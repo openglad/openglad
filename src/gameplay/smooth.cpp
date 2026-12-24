@@ -137,7 +137,8 @@ static constexpr auto make_pix_to_genre() {
 	table[PIX_COBBLE_3] = TYPE_COBBLE;
 	table[PIX_COBBLE_4] = TYPE_COBBLE;
 
-	// Z-axis / multi-floor tiles. Mapped for query_genre_x_y consumers but kept
+	// The air, glass, drop-block and stair tiles of stacked levels. Mapped for
+	// query_genre_x_y consumers but kept
 	// out of smooth()'s autotiler switch (inert default branch).
 	table[PIX_AIR] = TYPE_AIR;
 	table[PIX_GLASS] = TYPE_GLASS;
@@ -1059,12 +1060,11 @@ bool smoother::targets(const PixieData& data) const noexcept
 }
 
 // The second half of that invariant: rng_ is borrowed from the GameWorld that
-// owns the smoother (GameWorld's constructor for floor 0, set_floor_count for
-// the stacked floors). Moving a floor between worlds therefore has to rebind
-// it -- LevelRuntimeData::load builds the level in a stack-local GameWorld and
-// moves the floors out of it, and a floor smoother left pointing at that dead
-// world's rng_ crashes on the first grass/carpet stroke, exactly the way the
-// stale grid pointer did in 2013.
+// owns the smoother (GameWorld's constructor). Moving a level's terrain between
+// worlds therefore has to rebind it -- LevelRuntimeData::load builds the level
+// in a stack-local GameWorld and moves its terrain out of it, and a smoother
+// left pointing at that dead world's rng_ crashes on the first grass/carpet
+// stroke, exactly the way the stale grid pointer did in 2013.
 bool smoother::uses_rng(const IRandom* rng) const noexcept
 {
 	return rng_ == rng;

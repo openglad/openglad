@@ -2,24 +2,14 @@
 
 #include <openglad/core/constants.h>
 #include <openglad/core/order.h>
-#include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/families/family_descriptor.h>
 #include <openglad/gameplay/families/family_registry.h>
 #include <openglad/gameplay/game_world.h>
-#include <openglad/gameplay/pixie_data.h>
 #include <openglad/gameplay/sim_input_handler.h>
-#include <openglad/gameplay/smooth.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 
-#include <algorithm>
 #include <string>
-
-// The scenario table mirrors the PIX_* tile ids numerically (it must not
-// include pixdefs.h to stay byte-mirrorable to the master companion). Pin the
-// mirrors to the real macros here, where pixdefs.h is available.
-static_assert(PIX_AIR == 134 && PIX_ZSTAIR_UP == 140 && PIX_GRASS1 == 1,
-              "scenario_table.h kPix* mirrors drifted from core/pixdefs.h");
 
 namespace og::parity {
 
@@ -68,11 +58,6 @@ void apply_post_load_spawns(GameWorld& world, const ScenarioSpec& spec)
         w->setxy(static_cast<short>(s.x), static_cast<short>(s.y));
         w->set_team_num(s.team);
         w->set_real_team_num(s.team);
-        // Z-axis: relocate to a stacked floor (re-buckets in the floor-keyed
-        // obmap). floor_count was already raised by apply_floor_setup, so a
-        // non-zero target floor is valid here. No-op for floor 0 (the default).
-        if (s.floor != 0)
-            w->change_floor(static_cast<short>(s.floor));
         // Leave user_ at the SimEntity default (-1, NPC). The harness never
         // calls sim_process_player_input: claim_control (below) takes
         // ownership on the first apply_inputs_at_tick through the game's
@@ -85,8 +70,8 @@ void apply_post_load_spawns(GameWorld& world, const ScenarioSpec& spec)
             w->set_current_weapon(s.current_weapon);
 
         // Phase 01 (semantic-parity): caster preconditions for special slots
-        // >= 2. Cycling gate: src/gameplay/sim_input_handler.cpp:354 `(control.current_special() - 1) * 3 + 1` must be <= stats()->level().
-        // Firing gate: src/gameplay/living.cpp:914 `stats_->magicpoints() < og::sim::cast_cost` denies the cast when the caster is short of MP.
+        // >= 2. Cycling gate: src/gameplay/sim_input_handler.cpp:445 `(control.current_special() - 1) * 3 + 1` must be <= stats()->level().
+        // Firing gate: src/gameplay/living.cpp:917 `stats_->magicpoints() < og::sim::cast_cost` denies the cast when the caster is short of MP.
         // Zero defaults preserve byte-mirror layout for rows that don't need
         // either; the harness raises level/MP only when the SpawnSpec asks
         // for it.
@@ -99,57 +84,6 @@ void apply_post_load_spawns(GameWorld& world, const ScenarioSpec& spec)
         }
         if (s.precompleted_level != 0)
             world.completed_levels.insert(s.precompleted_level);
-    }
-}
-
-void apply_floor_setup(GameWorld& world, const ScenarioSpec& spec)
-{
-    if (spec.floor_count <= 1)
-        return;
-
-    // scen9301.fss is a 3-byte stub whose load fails, leaving floor 0 with an
-    // empty 0x0 grid (the smoother then reads everything as grass and a paint
-    // would be both out-of-bounds and invisible). Establish a grass field so
-    // the painted Z tiles are in bounds and the smoother reads them live.
-    // Single-floor parity rows never reach here (early-return above), so this
-    // is parity-neutral.
-    if (world.grid.w == 0 || world.grid.h == 0)
-    {
-        constexpr int kDim = 20;
-        auto* buf = new unsigned char[static_cast<std::size_t>(kDim) * kDim];
-        std::fill(buf, buf + static_cast<std::size_t>(kDim) * kDim,
-                  static_cast<unsigned char>(PIX_GRASS1));
-        world.grid = PixieData(1, static_cast<unsigned char>(kDim),
-                               static_cast<unsigned char>(kDim), buf);
-        world.pixmaxx = kDim * GRID_SIZE;
-        world.pixmaxy = kDim * GRID_SIZE;
-        world.mysmoother.set_target(world.grid);
-    }
-
-    world.set_floor_count(spec.floor_count);
-
-    const int gw = world.grid.w;
-    const int gh = world.grid.h;
-    for (int f = 1; f < spec.floor_count; ++f)
-    {
-        auto* buf = new unsigned char[static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh)];
-        std::fill(buf, buf + static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh),
-                  static_cast<unsigned char>(PIX_GRASS1));
-        world.grid_for_floor(f) = PixieData(1, static_cast<unsigned char>(gw),
-                                            static_cast<unsigned char>(gh), buf);
-        world.smoother_for_floor(f).set_target(world.grid_for_floor(f));
-    }
-
-    for (std::size_t i = 0; i < spec.floor_paint_count; ++i)
-    {
-        const FloorPaint& p = spec.floor_paints[i];
-        PixieData& g = world.grid_for_floor(p.floor);
-        if (p.tile_x >= 0 && p.tile_y >= 0 &&
-            p.tile_x < g.w && p.tile_y < g.h)
-            g.data[static_cast<std::size_t>(p.tile_x) +
-                   static_cast<std::size_t>(p.tile_y) *
-                       static_cast<std::size_t>(g.w)] =
-                static_cast<unsigned char>(p.pix);
     }
 }
 

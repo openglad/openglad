@@ -666,7 +666,7 @@ TEST_F(GameWorldEntityIdsFixture, boundary_queries_fail_closed_without_side_effe
 
     EXPECT_FALSE(world.query_object_passable(0.0f, 0.0f, nullptr));
     EXPECT_FALSE(world.query_object_passable(0.0f, 0.0f, actor));
-    EXPECT_FALSE(world.floor_landing_clear(nullptr, 0.0f, 0.0f, 0));
+    EXPECT_FALSE(world.landing_clear(nullptr, 0.0f, 0.0f));
     EXPECT_FALSE(world.clear_sight_line(nullptr, actor));
     EXPECT_FALSE(world.clear_sight_line(actor, nullptr));
     EXPECT_TRUE(world.clear_sight_line(actor, peer));
@@ -681,7 +681,7 @@ TEST_F(GameWorldEntityIdsFixture, boundary_queries_fail_closed_without_side_effe
     world.pixmaxx = kGridWidth * GRID_SIZE;
     world.pixmaxy = kGridHeight * GRID_SIZE;
 
-    EXPECT_TRUE(world.floor_landing_clear(actor, 0.0f, 0.0f, 0));
+    EXPECT_TRUE(world.landing_clear(actor, 0.0f, 0.0f));
 
     peer->setxy(5 * GRID_SIZE, 0);
     EXPECT_FALSE(world.clear_sight_line(actor, peer));
@@ -691,11 +691,6 @@ TEST_F(GameWorldEntityIdsFixture, boundary_queries_fail_closed_without_side_effe
     EXPECT_EQ(0, world.damage_tile(kGridWidth * GRID_SIZE, 0));
     EXPECT_EQ(0, world.damage_tile(0, kGridHeight * GRID_SIZE));
     EXPECT_TRUE(world.grid_dirty_tiles().empty());
-
-    world.set_floor_count(2);
-    ASSERT_EQ(2, world.floor_count());
-    world.set_floor_count(0);
-    EXPECT_EQ(1, world.floor_count());
 }
 
 // Issue #296: damage_tile rejects a negative PIXEL coordinate before it

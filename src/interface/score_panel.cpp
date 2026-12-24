@@ -22,6 +22,7 @@
 #include <openglad/interface/render/view.h>
 #include <openglad/interface/session_state.h>
 #include <openglad/interface/ui/picker_common.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/families/belt.h>
 #include <openglad/gameplay/families/family_descriptor.h>
@@ -88,17 +89,25 @@ short remaining_team(screen* s, char myteam);
 // belong in the (+x) display and the countdown but NOT in the
 // awake = total - pending subtraction. The queue is snapshot-synced, so
 // mirrors read it the same way.
+//
+// counts_down says whether next_wake_ticks is a countdown at all (0 already
+// means "wakes now"). A level that sleeps runs no clock until someone of the
+// players' side walks in, so its waiting foes are pending but give no
+// countdown; with nothing else pending there is none, and the HUD leaves its
+// WAVE row out. A level's awake flag rides the snapshot, so a mirror reads
+// it too; a lone world is always awake.
 void pending_hostile_wave_counts(const GameWorld& world, walker* viewer,
                                  short& pending, short& pending_respawn,
-                                 std::uint32_t& next_wake_ticks)
+                                 std::uint32_t& next_wake_ticks,
+                                 bool& counts_down)
 {
     pending = 0;
     pending_respawn = 0;
     next_wake_ticks = 0;
+    counts_down = false;
     if (viewer == nullptr)
         return;
 
-    const std::uint32_t now = world.level_tick_count();
     bool have_min = false;
     std::uint32_t min_ticks = 0;
     const auto fold_min = [&](std::uint32_t remaining) {
@@ -108,17 +117,27 @@ void pending_hostile_wave_counts(const GameWorld& world, walker* viewer,
             min_ticks = remaining;
         }
     };
-    for (const auto& uptr : world.oblist)
+    // Every level of a mission (the foe count it is subtracted from counts
+    // them all); a delayed spawn wakes by its own level's tick count, which
+    // runs only while that level is awake.
+    for (const GameWorld* level : og::mission::levels(world))
     {
-        walker* const w = uptr.get();
-        if (w == nullptr || w->dead() || !w->dormant() ||
-            w->query_order() != Order::Living || viewer->is_friendly(w))
-            continue;
+        const bool clock_runs = og::mission::is_awake(*level);
+        const std::uint32_t now = level->level_tick_count();
+        for (const auto& uptr : level->oblist)
+        {
+            walker* const w = uptr.get();
+            if (w == nullptr || w->dead() || !w->dormant() ||
+                w->query_order() != Order::Living || viewer->is_friendly(w))
+                continue;
 
-        pending = static_cast<short>(pending + 1);
-        const std::uint32_t wake_tick =
-            static_cast<std::uint32_t>(w->spawn_delay()) + 1u;
-        fold_min(wake_tick > now ? wake_tick - now : 0u);
+            pending = static_cast<short>(pending + 1);
+            if (!clock_runs)
+                continue;
+            const std::uint32_t wake_tick =
+                static_cast<std::uint32_t>(w->spawn_delay()) + 1u;
+            fold_min(wake_tick > now ? wake_tick - now : 0u);
+        }
     }
 
     if (og::sim::classic_respawn_active(world))
@@ -136,6 +155,7 @@ void pending_hostile_wave_counts(const GameWorld& world, walker* viewer,
         }
     }
     next_wake_ticks = min_ticks;
+    counts_down = have_min;
 }
 
 short score_panel(screen* s, short do_it);
@@ -331,7 +351,9 @@ static void draw_seat_timer(screen* s, const walker& control, Sint32 lm,
                             Sint32 tm, Sint32 rm, Sint32 bm, Sint32 box_top,
                             bool freeze_drew)
 {
-    const og::sim::SeatTimer timer = og::sim::seat_timer(s->world_, control);
+    // The seat's own timers and kit markers are in the level that holds it.
+    const og::sim::SeatTimer timer = og::sim::seat_timer(
+        og::mission::level_holding(s->world_, &control), control);
     if (timer.label == nullptr)
         return;
 
@@ -642,30 +664,26 @@ static void draw_mode_beacons(screen* s, viewscreen* view,
                               const GameplayUiProjector& proj, Sint32 lm,
                               Sint32 tm, Sint32 rm, Sint32 bm)
 {
+    // The mode's beacons are the mission's (the root's, the session's
+    // world); a target is marked only in the level the pane shows.
     const GameWorld& world = s->world_;
-    const int view_floor =
-        (view->control != nullptr) ? static_cast<int>(view->control->floor())
-                                   : 0;
+    const GameWorld& pane_level = view->shown_level(s->world_);
     for (int slot = 0; slot < og::sim::kModeBeacons; ++slot)
     {
         const og::sim::ModeBeacon& beacon =
             world.mode.beacons[static_cast<std::size_t>(slot)];
         if (beacon.entity_id == 0)
             continue;
+        // The level's index alone: a target that stands in another level is
+        // a miss that rebuilds nothing.
         const walker* target =
-            world.find_by_id(static_cast<std::uint32_t>(beacon.entity_id));
+            pane_level.find_in_index(static_cast<std::uint32_t>(beacon.entity_id));
         if (target == nullptr || target->dead() || target->dormant())
             continue;
         // A hidden beacon target gives nothing away to other teams.
         if (target->hidden() && (view->control == nullptr ||
                                  target->team_num() != view->control->team_num()))
             continue;
-        // Multi-floor: beacons on another floor would project at a
-        // meaningless spot; skip them (the radar's floor rule).
-        if (world.floor_count() > 1 &&
-            static_cast<int>(target->floor()) != view_floor)
-            continue;
-
         // The radar blip's rule, verbatim: a score team or an FFA band byte
         // names its own ramp, anything else (255) borrows the target's.
         const unsigned char color =
@@ -1311,6 +1329,7 @@ short new_score_panel(screen* s, short /*do_it*/)
         // classic rm-57 edge stands in for the mode row) whenever this
         // viewport draws no counter box at all.
         std::optional<og::hud_counter_box::Layout> counter_box;
+        bool counter_show_pending = false;
         bool counter_show_wave = false;
         bool counter_show_floor = false;
         int counter_awake_foes = 0;
@@ -1346,23 +1365,29 @@ short new_score_panel(screen* s, short /*do_it*/)
             short pending_foes = 0;
             short pending_respawn_foes = 0;
             std::uint32_t next_wake_ticks = 0;
+            bool wave_counts_down = false;
             pending_hostile_wave_counts(
                 s->world_, control, pending_foes, pending_respawn_foes,
-                next_wake_ticks);
+                next_wake_ticks, wave_counts_down);
             counter_awake_foes = std::max(
                 0, static_cast<int>(tempfoes) - static_cast<int>(pending_foes));
             counter_wave_foes = static_cast<int>(pending_foes) +
                 static_cast<int>(pending_respawn_foes);
-            counter_show_wave = counter_wave_foes > 0;
+            // Foes waiting in a level nobody of the players' side has
+            // entered stay in the "+k"; the WAVE row shows only a countdown
+            // that runs, so it is left out when they are all that waits.
+            counter_show_pending = counter_wave_foes > 0;
+            counter_show_wave = wave_counts_down;
             counter_wave_seconds = static_cast<std::uint32_t>(
                 og::sim::timer_seconds(static_cast<int>(next_wake_ticks)));
 
-            // Floor row (feature B): drawn only when the shared label is
-            // non-empty, so single-floor frames stay byte-identical. Call
-            // sites key on non-empty, never on floor_count (game modes
+            // FLR row (feature B): drawn only when the shared label is
+            // non-empty, so a lone level's frames stay byte-identical. Call
+            // sites key on non-empty, never on the stack's size (game modes
             // re-label inside floor_hud_label).
+            // The label is the place of the seat's own level.
             counter_floor_label = floor_hud_label(
-                s->world_, static_cast<int>(control->floor()));
+                og::mission::level_holding(s->world_, control));
             counter_show_floor = !counter_floor_label.empty();
 
             std::array<std::optional<og::hud_counter_box::Row>,
@@ -1370,7 +1395,7 @@ short new_score_panel(screen* s, short /*do_it*/)
             rows[0] = og::hud_counter_box::split_row(
                 std::format("TEAM: {}", tempallies));
             rows[1] = og::hud_counter_box::split_row(
-                counter_show_wave
+                counter_show_pending
                     ? std::format("FOES: {}+{}", counter_awake_foes,
                                   counter_wave_foes)
                     : std::format("FOES: {}", tempfoes));
@@ -1795,6 +1820,9 @@ short new_score_panel(screen* s, short /*do_it*/)
                                 counter_box->text[1].c_str(),
                                 static_cast<unsigned char>(text_color),
                                 static_cast<short>(1));
+                if (counter_show_pending)
+                    TRACE("hud", "pending_foes awake=%d pending=%d",
+                          counter_awake_foes, counter_wave_foes);
 
                 if (counter_show_wave)
                 {

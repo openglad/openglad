@@ -28,11 +28,12 @@ Only ONE campaign is mounted at a time; cross-campaign exit destinations dangle.
 
 Clone the westlands_mapgen shape: multi-file (one TU per act; builders.h shared
 helpers), ExpectedLevel rows per level, and a SELF-CHECK that hard-fails on:
-footing (every entity passable at its footprint), aligned stair pairs per floor
-boundary, briefing/title/name budgets, army counts, MAXOBS, exit destinations
-exist in the package, EVERY living+generator A*-reachable from the lead start
-marker (empty allowlist unless deliberate), and no walkable-adjacent PIX_AIR
-over unstandable ground (fall-line rule). The tool's expectations and the CI
+footing (every entity passable at its footprint), aligned stair pairs between
+each two stacked levels of a mission, briefing/title/name budgets, army
+counts, MAXOBS, exit destinations exist in the package, EVERY
+living+generator reachable from the lead start marker (empty allowlist
+unless deliberate), and no walkable-adjacent PIX_AIR over unstandable ground
+in the level below (fall-line rule). The tool's expectations and the CI
 test pins move in LOCKSTEP with the package — regenerate + re-pin in one change.
 Regeneration must be reproducible: the tool writes campaigns/<id>/ and an
 unchanged tree must regenerate to a clean `git status` (the built archive is
@@ -51,6 +52,24 @@ fully deterministic too — scripts/make_glad.py pins order, mtimes, method).
 
 ## Level mechanics that bite
 
+- A place of several storeys is a MISSION of several levels
+  (`docs/multi-level-design.md`), never floors of one level: the entry level
+  keeps the mission's number and links to its interior levels by a stack link
+  (above/below) or by an exit pad that names a level of the same mission.
+  Shipped interior levels are numbered `1000 + 10 * entry + k` (k = 1, 2,
+  ...); a number is free only if no level file of the package has it and a
+  stack link can hold it (1 to 32767). A level file of several floors that
+  an earlier version saved (version 10 or 11) does not load in play, the
+  editor or the level browser: make the place again as a mission.
+- A level SLEEPS until one of the company stands in it: no foe moves, no
+  generator musters, no delayed wave counts down. Once awake it stays awake
+  until the mission ends, and a foe travels through awake levels only. So a
+  mission that sends its foes AT the company (a siege, generators that pace a
+  descent) must wake those levels, and every level between them and the
+  entry level, from its own on_load with `og.wake_level(id)`; otherwise
+  nothing ever comes. The pattern is
+  `campaigns/westlands/packs/westlands.fire/lib/sieges.lua`. Measure such a
+  mission again after any change to what it wakes.
 - Exits are Treasure/FAMILY_EXIT objects; the DESTINATION is the exit's stats
   level. Multiple exits = branching (accessible-levels expands exits of
   completed levels). Backtrack exits to predecessors power the withdraw flow.
@@ -74,10 +93,16 @@ fully deterministic too — scripts/make_glad.py pins order, mtimes, method).
   procedure for retiring the next label. The openscen SELECT panel authors
   this as the "Delay" prompt (ticks, 12/sec), and the OBJECT panel presets
   it on the brush so a whole wave places already delayed; only Livings and
-  Generators can carry one.
+  Generators can carry one. The delay counts the ticks its own level has run,
+  so in an interior level it starts when that level wakes: until someone of
+  the company walks in (or `og.wake_level` wakes it), its delayed spawns count
+  in the `+k` of the HUD's `FOES: a+k` but give no countdown, and the WAVE row
+  is left out when no awake level has one and no respawn is queued. A wave
+  meant to pace the fight in the entry level goes in the entry level or in a
+  level the mission wakes from its on_load.
 - Guard wake policy (2026-07-11): a plain ACT_GUARD is an AMBUSH post — it
   holds until a foe is inside lineofsight() range with a clear sight ray
-  (same-floor Bresenham over opaque tiles), then converts to ACT_RANDOM and
+  (Bresenham over opaque tiles of its own level), then converts to ACT_RANDOM and
   hunts, permanently. Design consequence: room-by-room encounters survive
   (no aggro through walls), but every wakeable guard the crew can see WILL
   join the fight — guard-dense open levels get much hotter than their posted
@@ -87,7 +112,8 @@ fully deterministic too — scripts/make_glad.py pins order, mtimes, method).
   hold (both mapgen self-checks enforce allied⟹hold-post on the reloaded
   package). The openscen SELECT panel authors this as the AI cycler
   ROAM/GUARD/HOLD.
-- Weather: ≥40 snow tiles on any floor forces WeatherKind::Snow after the roll.
+- Weather: ≥40 snow tiles over the levels of a mission, counted together,
+  force WeatherKind::Snow after the roll.
 - Decor layer (v11): paint ambience decor (torches/braziers/shrubs/bones/
   pebbles/stones) on the decor plane; base autotiles underneath. Blocking decor
   must stay OFF required routes (the reachability check catches). DECOR_SHRUB

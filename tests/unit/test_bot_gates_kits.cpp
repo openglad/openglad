@@ -60,7 +60,6 @@ walker* stain_under(GameWorld& world, walker* w)
         return nullptr;
     s->set_team_num(kFoes);
     s->set_dead(0);
-    s->set_floor(w->floor());
     s->center_on(w);
     s->stats()->set_old_family(FAMILY_SOLDIER);
     s->stats()->set_level(3);
@@ -228,8 +227,8 @@ TEST_F(GameplayFixesBots, captain_howl_wants_a_target_inside_the_yell)
     EXPECT_TRUE(kit_gate(cap, 1)) << "a tent at 100: the howl stuns it";
 }
 
-// HOOK BLADE spirals out to 60 px: it wants a living foe within 60 on the
-// captain's floor, no blade out, and the 40 it costs (the engine keeps the
+// HOOK BLADE spirals out to 60 px: it wants a living foe within 60, no blade
+// out, and the 40 it costs (the engine keeps the
 // slot for a pool of 30 to 39, the fan's price, and does not check again).
 //
 // RED (the 90 px gate): Expected equality of these values:

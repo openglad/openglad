@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>
 
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/game_client.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/game_server.h>
@@ -496,8 +497,7 @@ static std::vector<short> start_marker_teams_at(const GameWorld& world,
         {
             continue;
         }
-        if (marker->floor() == hero.floor() &&
-            marker->xpos() == hero.xpos() && marker->ypos() == hero.ypos())
+        if (marker->xpos() == hero.xpos() && marker->ypos() == hero.ypos())
         {
             teams.push_back(marker->team_num());
         }
@@ -2183,6 +2183,70 @@ TEST(GameLoop, a_mission_ends_with_the_water_and_lava_bands_set_back)
     EXPECT_TRUE(st.done);
     EXPECT_TRUE(display_palette_is(display->ourpalette))
         << "the mission must leave the bands as the palette was loaded";
+
+    display->world().end = 0;
+    og::runtime::clear_local_transport_shadow(session);
+    display->world().delete_objects();
+}
+
+// A local game whose state grows past what the server may send ends at the
+// next frame, as when the player quits the mission: the display says why in
+// plain words, then retreats; no exception leaves the frame, the level is not
+// won, and the save on disk does not mark it cleared. (The server's bound is
+// lowered below the level's state to reach it.)
+// Break: GameServer::broadcast_current_state without its bound check (the
+// game plays on).
+// Break: the display's EndGame not showing the end's words.
+TEST(GameLoop, a_local_game_grown_past_the_bound_ends_with_the_words)
+{
+    screen* const display = og::runtime::current_session->myscreen_;
+    ASSERT_TRUE(display != nullptr);
+    write_one_soldier_company(*display);
+    glad_init();
+    ASSERT_TRUE(og::runtime::current_game_session != nullptr);
+    og::runtime::GameSession& session = *og::runtime::current_game_session;
+    ASSERT_TRUE(og::runtime::local_transport_active(session));
+
+    GameLoopFrameState st;
+    const GameLoopDeps deps = headless_frame_deps();
+    for (int i = 0; i < 4; ++i)
+        ASSERT_EQ(static_cast<int>(GameFrameResult::Continue),
+                  static_cast<int>(game_frame_with_result(*display, st, deps)));
+    og::sim::GameServer* const server =
+        og::runtime::local_transport_shadow_testing_server(session);
+    ASSERT_NE(nullptr, server);
+    server->set_max_message_payload_bytes(1000);
+
+    trace_clear();
+    testing::internal::CaptureStderr();
+    GameFrameResult result = GameFrameResult::Continue;
+    int frames = 0;
+    EXPECT_NO_THROW({
+        while (result == GameFrameResult::Continue && frames < 10)
+        {
+            result = game_frame_with_result(*display, st, deps);
+            ++frames;
+        }
+    });
+    const std::string log = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(static_cast<int>(GameFrameResult::Done), static_cast<int>(result));
+    EXPECT_LE(frames, 2) << "the game ends at the next frame";
+    const int told = [] {
+        std::lock_guard<std::mutex> lock(g_trace_mutex);
+        return static_cast<int>(std::count_if(
+            g_trace_buffer.begin(), g_trace_buffer.end(), [](const TraceEntry& entry) {
+                return entry.category == "popup" &&
+                       entry.message ==
+                           "Mission ended: This level has grown too large to continue.";
+            }));
+    }();
+    EXPECT_EQ(1, told) << "the display says why, once";
+    EXPECT_TRUE(trace_contains("popup", "Retreat!"));
+    EXPECT_NE(std::string::npos, log.find("game_server_state_too_large"));
+    EXPECT_FALSE(display->save_data.is_level_completed(1));
+    SaveData persisted;
+    ASSERT_TRUE(persisted.load("save0"));
+    EXPECT_FALSE(persisted.is_level_completed(1)) << "nothing is saved as cleared";
 
     display->world().end = 0;
     og::runtime::clear_local_transport_shadow(session);
@@ -7791,7 +7855,7 @@ TEST(GameLoop, accepted_withdraw_ends_level_and_persists_destination_cursor)
             , grid_data(world.grid.data.get())
             , decor_data(world.decor.data.get())
             , obmap_ptr(world.myobmap.get())
-            , floor_count(world.floor_count())
+            , level_count(og::mission::level_count(world))
             , pixmaxx(world.pixmaxx)
             , pixmaxy(world.pixmaxy)
         {
@@ -7819,7 +7883,7 @@ TEST(GameLoop, accepted_withdraw_ends_level_and_persists_destination_cursor)
             EXPECT_EQ(grid_data, world.grid.data.get());
             EXPECT_EQ(decor_data, world.decor.data.get());
             EXPECT_EQ(obmap_ptr, world.myobmap.get());
-            EXPECT_EQ(floor_count, world.floor_count());
+            EXPECT_EQ(level_count, og::mission::level_count(world));
             EXPECT_EQ(pixmaxx, world.pixmaxx);
             EXPECT_EQ(pixmaxy, world.pixmaxy);
             EXPECT_TRUE(world.dead_list.empty());
@@ -7858,7 +7922,7 @@ TEST(GameLoop, accepted_withdraw_ends_level_and_persists_destination_cursor)
         unsigned char* grid_data;
         unsigned char* decor_data;
         obmap* obmap_ptr;
-        int floor_count;
+        int level_count;
         std::int32_t pixmaxx;
         std::int32_t pixmaxy;
     } ambient_restore(ambient_world);
@@ -9236,7 +9300,7 @@ TEST(GameLoop, classic_respawn_e2e_revives_hero_at_entry_point_and_reclaims_cont
     const std::uint32_t hero_id = hero->entity_id();
     const short entry_x = hero->spawn_x();
     const short entry_y = hero->spawn_y();
-    const std::uint8_t entry_floor = hero->spawn_floor();
+    const std::uint8_t entry_level = hero->spawn_level();
     ASSERT_GE(entry_x, 0) << "the level deploy must record the entry point";
     ASSERT_EQ(entry_x, hero->xpos())
         << "the recorded entry point is where the hero was deployed";
@@ -9307,8 +9371,10 @@ TEST(GameLoop, classic_respawn_e2e_revives_hero_at_entry_point_and_reclaims_cont
     EXPECT_EQ(entry_x, server_hero->xpos())
         << "the revive must pull the hero back to its level-entry point";
     EXPECT_EQ(entry_y, server_hero->ypos());
-    EXPECT_EQ(static_cast<int>(entry_floor),
-              static_cast<int>(server_hero->floor()));
+    EXPECT_EQ(static_cast<int>(entry_level),
+              og::mission::index_of(
+                  og::mission::level_holding(server_world, server_hero)))
+        << "the revive stands the hero up in the level of its entry point";
     EXPECT_EQ(server_hero->stats()->max_hitpoints(),
               server_hero->stats()->hitpoints())
         << "the revive restores full hitpoints";
@@ -10004,6 +10070,7 @@ TEST(GameLoop, zoom_half_mini_hp_bar_height_matches_pane_ratio)
 
 #include <openglad/core/test_trace.h>
 #include <openglad/core/constants.h>
+#include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/respawn/respawn_state.h>
 #include <openglad/interface/render/view_layout.h>
 
@@ -10229,7 +10296,7 @@ TEST(GameLoop, midgame_add_third_local_player)
     {
         EXPECT_EQ(nullptr, seat2_walker->myguy);
     }
-    server_screen->save_data.update_guys(server_screen->world().oblist);
+    server_screen->save_data.update_guys(og::mission::heroes(server_screen->world()));
     EXPECT_EQ(2, static_cast<int>(server_screen->save_data.team_size));
     int roster_members = 0;
     for (const auto& member : server_screen->save_data.team_list)
@@ -10543,8 +10610,7 @@ TEST(GameLoop, midgame_seat_gating_networked_and_count_limits)
                 seat0_walker->xpos() + dir[0] * radius * GRID_SIZE);
             const short y = static_cast<short>(
                 seat0_walker->ypos() + dir[1] * radius * GRID_SIZE);
-            if (og::sim::respawn_spot_clear(server_world, seat0_walker, x, y,
-                                            /*floor=*/0))
+            if (og::sim::respawn_spot_clear(server_world, seat0_walker, x, y))
             {
                 anchor_x = x;
                 anchor_y = y;
@@ -10677,7 +10743,6 @@ TEST(GameLoop, midgame_add_player_refused_when_every_ring_tile_is_blocked)
     const std::uint32_t anchor_id = anchor->entity_id();
     const short home_x = anchor->xpos();
     const short home_y = anchor->ypos();
-    const int floor = anchor->floor();
 
     // A spot on this level where all 24 ring tiles (radius 1..3, the eight
     // directions) are wall or off the map.
@@ -10692,7 +10757,7 @@ TEST(GameLoop, midgame_add_player_refused_when_every_ring_tile_is_blocked)
             {
                 const short x = static_cast<short>(cx + dir[0] * radius * GRID_SIZE);
                 const short y = static_cast<short>(cy + dir[1] * radius * GRID_SIZE);
-                if (og::sim::respawn_spot_clear(server_world, anchor, x, y, floor))
+                if (og::sim::respawn_spot_clear(server_world, anchor, x, y))
                     return false;
             }
         }
@@ -10980,6 +11045,136 @@ void midgame_one_hero_teardown(screen* game_screen)
 }
 
 } // namespace
+
+// A local game whose mission holds a second level (the same level built
+// alike in the authority's world and the display's, as when both load it
+// from files). The seat's hero changes level on the authority, and the
+// display follows it there: the pane's walker is the display's walker of
+// that id, in the display's other level, with its character. A seat added
+// mid-level then stands beside the team in that level, and a later one on a
+// respawn anchor in the level its marker named.
+// Breaks: resolve_control_from_entity_id looking in the display's entry
+// level only (the pane loses its walker); place_stock_seat_walker ringing
+// the entry level's teammates only (the add is refused); the anchor tried in
+// the entry level (the joiner lands in the wrong level); average_team_level
+// counting the entry level's walkers only (the joiner is level 1).
+TEST(GameLoop, a_local_mission_follows_its_hero_to_another_level_and_seats_joiners_there)
+{
+    screen* const game_screen = og::runtime::current_session->myscreen_;
+    ASSERT_TRUE(game_screen != nullptr);
+    midgame_one_hero_boot(game_screen);
+    og::runtime::GameSession& session = *og::runtime::current_game_session;
+    std::uint32_t tick = 0;
+    midgame_pump(session, 8, tick);
+    screen* const server_screen =
+        og::runtime::local_transport_shadow_testing_server_screen(session);
+    ASSERT_NE(nullptr, server_screen);
+    GameWorld& server_world = server_screen->world();
+
+    const auto add_level = [](GameWorld& root) -> GameWorld& {
+        auto level = std::make_unique<GameWorld>(0x5eed1e7u);
+        level->clear();
+        level->create_new_grid();
+        level->id = 9871;
+        GameWorld* const added = og::mission::make_root(root).add_level(std::move(level));
+        EXPECT_NE(nullptr, added);
+        return *added;
+    };
+    GameWorld& server_level = add_level(server_world);
+    GameWorld& display_level = add_level(game_screen->world());
+
+    walker* const hero = midgame_find_walker_by_user(server_screen, 0);
+    ASSERT_NE(nullptr, hero);
+    const std::uint32_t hero_id = hero->entity_id();
+    ASSERT_TRUE(og::mission::request_transfer(*hero, server_level, 320, 320,
+                                              og::mission::TransferKind::Script));
+    midgame_pump(session, 4, tick);
+    ASSERT_EQ(&server_level, og::mission::level_of(*hero)) << "the authority moved the hero";
+    ASSERT_EQ(0, static_cast<int>(game_screen->world().end));
+
+    walker* const pane = game_screen->viewob[0]->control;
+    ASSERT_NE(nullptr, pane) << "the pane keeps its walker";
+    EXPECT_EQ(hero_id, pane->entity_id());
+    EXPECT_EQ(&display_level, og::mission::level_of(*pane))
+        << "the display's walker of that id, in the display's other level";
+    ASSERT_NE(nullptr, pane->myguy) << "with its character";
+    EXPECT_EQ("Leader", pane->myguy->name);
+
+    // Every free lead-team walker is parked on a team no seat plays: each add
+    // below spawns its stock soldier, and the team stands in the other level.
+    const short lead_team = game_screen->viewob[0]->my_team;
+    short parking_team = -1;
+    for (short t = 0; t < 4 && parking_team < 0; ++t)
+    {
+        if (t != lead_team && midgame_find_living_on_team(server_screen, t) == nullptr)
+            parking_team = t;
+    }
+    ASSERT_NE(-1, static_cast<int>(parking_team));
+    og::mission::for_each_object(server_world, [&](walker& entity) {
+        if (&entity != hero && !entity.dead() && entity.query_order() == Order::Living &&
+            static_cast<short>(entity.team_num()) == lead_team)
+            entity.set_team_num(static_cast<unsigned char>(parking_team));
+    });
+    const auto seat_walker = [&server_world](int user) {
+        return og::mission::find_object(
+            server_world, [user](const walker& w) { return w.user() == user; });
+    };
+    // The team's level, which a stock joiner is matched to, is counted over
+    // every level: here the hero alone, upstairs.
+    ASSERT_NE(nullptr, hero->stats());
+    hero->stats()->set_level(6);
+
+    trace_clear();
+    ASSERT_TRUE(og::runtime::local_transport_shadow_add_local_player(session))
+        << "a joiner stands beside the team in whatever level it is";
+    ASSERT_TRUE(trace_contains("seats", "source=spawned"));
+    walker* const beside = seat_walker(1);
+    ASSERT_NE(nullptr, beside);
+    EXPECT_EQ(&server_level, og::mission::level_of(*beside));
+    EXPECT_LE(std::abs(beside->xpos() - hero->xpos()), 3 * GRID_SIZE);
+    EXPECT_LE(std::abs(beside->ypos() - hero->ypos()), 3 * GRID_SIZE);
+    EXPECT_EQ(1, static_cast<int>(beside->spawn_level())) << "its home is that level";
+    ASSERT_NE(nullptr, beside->stats());
+    EXPECT_EQ(6, static_cast<int>(beside->stats()->level()))
+        << "matched to the team's level, counted in every level";
+    ASSERT_NE(nullptr, server_level.myobmap);
+    EXPECT_NE(server_level.myobmap->walker_to_pos.end(),
+              server_level.myobmap->walker_to_pos.find(beside));
+    ASSERT_NE(nullptr, server_world.myobmap);
+    EXPECT_EQ(server_world.myobmap->walker_to_pos.end(),
+              server_world.myobmap->walker_to_pos.find(beside));
+
+    // A respawn anchor whose marker stood in the other level, at a spot clear
+    // there: the next joiner stands exactly on it, in that level.
+    const short anchor_x = static_cast<short>(hero->xpos() + 6 * GRID_SIZE);
+    const short anchor_y = static_cast<short>(hero->ypos() + 6 * GRID_SIZE);
+    ASSERT_TRUE(og::sim::respawn_spot_clear(server_level, hero, anchor_x, anchor_y));
+    server_world.respawn.anchor_count[lead_team] = 1;
+    server_world.respawn.anchor_x[lead_team][0] = anchor_x;
+    server_world.respawn.anchor_y[lead_team][0] = anchor_y;
+    server_world.respawn.anchor_level[lead_team][0] = 1;
+    trace_clear();
+    ASSERT_TRUE(og::runtime::local_transport_shadow_add_local_player(session));
+    ASSERT_TRUE(trace_contains("seats", "source=spawned"));
+    walker* const anchored = seat_walker(2);
+    ASSERT_NE(nullptr, anchored);
+    EXPECT_EQ(&server_level, og::mission::level_of(*anchored));
+    EXPECT_EQ(anchor_x, anchored->xpos());
+    EXPECT_EQ(anchor_y, anchored->ypos());
+
+    // The display's new panes find the joiners in its other level too.
+    midgame_pump(session, 4, tick);
+    ASSERT_EQ(3, static_cast<int>(game_screen->numviews));
+    for (int view = 1; view < 3; ++view)
+    {
+        SCOPED_TRACE(view);
+        walker* const joined = game_screen->viewob[view]->control;
+        ASSERT_NE(nullptr, joined);
+        EXPECT_EQ(&display_level, og::mission::level_of(*joined));
+    }
+
+    midgame_one_hero_teardown(game_screen);
+}
 
 // #354, the seat half of the Gameplay Fixes setting: a seat never claims a
 // walker that a thief or an archmage charmed onto our team. A mid-game joiner

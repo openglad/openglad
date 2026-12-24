@@ -116,6 +116,9 @@ set(OG_GAMEPLAY_WORLD_SOURCES
     ${SRC_DIR}/gameplay/gameplay_context.cpp
     ${SRC_DIR}/gameplay/game_world.cpp
     ${SRC_DIR}/gameplay/game_world_weather.cpp
+    ${SRC_DIR}/gameplay/mission.cpp
+    ${SRC_DIR}/gameplay/mission_exits.cpp
+    ${SRC_DIR}/gameplay/mission_routes.cpp
     ${SRC_DIR}/gameplay/reach.cpp
     ${SRC_DIR}/gameplay/respawn/respawn.cpp
     ${SRC_DIR}/gameplay/mode/mode_tick.cpp
@@ -123,6 +126,7 @@ set(OG_GAMEPLAY_WORLD_SOURCES
     ${SRC_DIR}/gameplay/sim_control_policy.cpp
     ${SRC_DIR}/gameplay/smooth.cpp
     ${SRC_DIR}/gameplay/stats.cpp
+    ${SRC_DIR}/gameplay/team_start.cpp
 )
 
 # resources: level/save/campaign serialization and the sprite asset readers.
@@ -135,6 +139,7 @@ set(OG_RESOURCES_DATA_SOURCES
     ${SRC_DIR}/resources/win_shares.cpp
     ${SRC_DIR}/resources/tower_progression.cpp
     ${SRC_DIR}/resources/mapgen/tower_floor_gen.cpp
+    ${SRC_DIR}/resources/mapgen/stack_files.cpp
     ${SRC_DIR}/resources/level_file_io.cpp
     ${SRC_DIR}/resources/level_selection.cpp
     ${SRC_DIR}/resources/our_palette.cpp
@@ -189,6 +194,7 @@ set(OG_INTERFACE_COMPONENT_SOURCES
     ${SRC_DIR}/server/match_stage.cpp
     ${SRC_DIR}/interface/platform_bridge.cpp
     ${SRC_DIR}/interface/render/depth_fx.cpp
+    ${SRC_DIR}/interface/render/draw_planes.cpp
     ${SRC_DIR}/interface/render/effects.cpp
     ${SRC_DIR}/interface/render/graphlib.cpp
     ${SRC_DIR}/interface/render/obmap_debug_draw.cpp
@@ -247,6 +253,7 @@ set(OG_INTERFACE_COMPONENT_SOURCES
 
 set(OG_PLATFORM_SDL_COMPONENT_SOURCES
     ${SRC_DIR}/platform/game_context.cpp
+    ${SRC_DIR}/platform/sdl/demo_foes.cpp
     ${SRC_DIR}/platform/sdl/game.cpp
     ${SRC_DIR}/platform/sdl/game_loop.cpp
     ${SRC_DIR}/platform/sdl/game_session.cpp

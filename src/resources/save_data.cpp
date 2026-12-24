@@ -858,7 +858,7 @@ bool SaveData::load(const std::string& filename)
 
 std::int32_t calculate_level(std::uint32_t temp_exp);
 
-void SaveData::update_guys(const std::list<std::unique_ptr<walker>>& oblist,
+void SaveData::update_guys(std::span<walker* const> team,
                            bool preserve_exp_level)
 {
     // #213 (versus arenas persist no XP): remember the pre-fold exp/level
@@ -908,9 +908,8 @@ void SaveData::update_guys(const std::list<std::unique_ptr<walker>>& oblist,
     // this SaveData to be saved and trained.
     // Permadeath (keep_fallen_heroes == 0, the default) keeps only living guys;
     // with the toggle set, fallen heroes stay on the roster too.
-    for(auto& uptr : oblist)
+    for(walker* ob : team)
 	{
-	    walker* ob = uptr.get();
         if (ob && ob->myguy && (!ob->dead() || keep_fallen_heroes != 0))
 		{
             if (team_size >= survivor_capacity)
@@ -952,7 +951,7 @@ void SaveData::update_guys(const std::list<std::unique_ptr<walker>>& oblist,
 }
 
 void SaveData::merge_owned_guys_from(
-    const std::list<std::unique_ptr<walker>>& oblist,
+    std::span<walker* const> team,
     std::uint8_t owner_player_index,
     bool preserve_exp_level)
 {
@@ -960,12 +959,12 @@ void SaveData::merge_owned_guys_from(
         return;
 
     const std::array<std::uint8_t, 1> owners = {owner_player_index};
-    merge_owned_guys_from(oblist, std::span<const std::uint8_t>(owners),
+    merge_owned_guys_from(team, std::span<const std::uint8_t>(owners),
                           preserve_exp_level);
 }
 
 void SaveData::merge_owned_guys_from(
-    const std::list<std::unique_ptr<walker>>& oblist,
+    std::span<walker* const> team,
     std::span<const std::uint8_t> owner_player_indices,
     bool preserve_exp_level)
 {
@@ -998,9 +997,8 @@ void SaveData::merge_owned_guys_from(
     // team_list[i] for i < team_size without a null check.
     std::array<const guy*, MAX_TEAM_SIZE> survived = {};
     std::array<bool, MAX_TEAM_SIZE> died = {};
-    for (auto& uptr : oblist)
+    for (walker* ob : team)
     {
-        walker* ob = uptr.get();
         if (ob == nullptr || ob->myguy == nullptr)
             continue;
         if (!owned_by_this_machine(ob->myguy->owner_player_index))

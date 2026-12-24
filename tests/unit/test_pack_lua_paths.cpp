@@ -1245,7 +1245,7 @@ TEST(PackLuaWeaponDoor, a_door_under_a_wall_opens_sideways)
 
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    PixieData& grid = w.grid_for_floor(0);
+    PixieData& grid = w.grid;
     ASSERT_NE(nullptr, grid.data);
     ASSERT_GT(grid.w, 10);
     ASSERT_GT(grid.h, 10);
@@ -2149,7 +2149,7 @@ TEST(PackLuaWeaponRock, a_bouncing_rock_reflects_off_a_wall_instead_of_dying)
 
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    PixieData& grid = w.grid_for_floor(0);
+    PixieData& grid = w.grid;
     ASSERT_NE(nullptr, grid.data);
     ASSERT_GT(grid.w, 12);
     ASSERT_GT(grid.h, 12);
@@ -2388,7 +2388,7 @@ TEST(PackLuaDruid, a_faerie_summoned_into_a_wall_is_cancelled)
 
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    PixieData& grid = w.grid_for_floor(0);
+    PixieData& grid = w.grid;
     ASSERT_NE(nullptr, grid.data);
     ASSERT_GT(grid.w, 14);
     ASSERT_GT(grid.h, 14);
@@ -2513,7 +2513,7 @@ TEST(PackLuaArchmage, a_true_summon_with_nowhere_to_stand_is_cancelled)
 
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    PixieData& grid = w.grid_for_floor(0);
+    PixieData& grid = w.grid;
     ASSERT_NE(nullptr, grid.data);
     ASSERT_GT(grid.w, 14);
     ASSERT_GT(grid.h, 14);
@@ -2579,7 +2579,7 @@ TEST(PackLuaArchmage, a_true_summon_with_nowhere_to_stand_costs_nothing_with_gam
     TestGameWorld tw;
     GameWorld& w = tw.world();
     w.gameplay_fixes = 1;
-    PixieData& grid = w.grid_for_floor(0);
+    PixieData& grid = w.grid;
     ASSERT_NE(nullptr, grid.data);
     ASSERT_GT(grid.w, 14);
     ASSERT_GT(grid.h, 14);

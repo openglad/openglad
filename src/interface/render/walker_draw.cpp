@@ -14,6 +14,7 @@
 #include <openglad/core/test_trace.h>
 #include <openglad/interface/base.h>
 #include <openglad/gameplay/game_client.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/pathfinding_grid.h>
 #include <openglad/interface/render/effects.h>
@@ -148,12 +149,13 @@ void DamageNumberRenderContext::erase_index(std::uint32_t owner_entity_id,
         state_by_owner_.erase(owner_it);
 }
 
-void DamageNumberRenderContext::prune_dead_owners(const GameWorld& world)
+void DamageNumberRenderContext::prune_dead_owners(GameWorld& world)
 {
+    TRACE("damage_number_prune", "owners=%zu", state_by_owner_.size());
     for (auto owner_it = state_by_owner_.begin();
          owner_it != state_by_owner_.end();)
     {
-        if (world.find_by_id(owner_it->first) == nullptr)
+        if (og::mission::find_by_id(world, owner_it->first) == nullptr)
             owner_it = state_by_owner_.erase(owner_it);
         else
             ++owner_it;
@@ -179,6 +181,14 @@ static screen* active_game_screen()
     return og::runtime::current_session != nullptr
         ? og::runtime::current_session->myscreen_
         : nullptr;
+}
+
+// The level a drawn walker stands in: its terrain hides a forest walker. In a
+// mission of several levels that is the level whose lists hold it; else the
+// session's world (a lone world, the editor's).
+static GameWorld& drawn_walker_level(const walker& w)
+{
+    return og::mission::level_holding(og::runtime::current_session->myscreen_->world(), &w);
 }
 
 static const og::sim::GameClient* display_game_client()
@@ -505,8 +515,8 @@ bool draw_walker(walker& w, viewscreen* view_buf, unsigned char alpha,
 
 	// Delayed spawns: a dormant walker has not entered the world yet, so
 	// gameplay never draws it. The level editor still renders it for authoring
-	// (the editor always draws with editor_floor_override_ set).
-	if (w.dormant() && view_buf->editor_floor_override_ < 0)
+	// (its authoring view).
+	if (w.dormant() && !view_buf->editor_authoring_view_)
 		return false;
 	// A hidden walker (a dug-in skeleton, a ghost riding its host) is drawn
 	// only to its own team, as a dither below; foes and spectator cameras
@@ -543,7 +553,7 @@ bool draw_walker(walker& w, viewscreen* view_buf, unsigned char alpha,
 	yscreen = static_cast<Sint32>(
         draw_pos.worldy - static_cast<float>(view_buf->topy) +
         static_cast<float>(view_buf->yloc));
-	// Z-axis: draw the entity raised by its height above the floor plane (a
+	// Draw the entity raised by its height above the ground (a
 	// thrown rock arcing, a fireball drifting). worldz==0 leaves output unchanged.
 	yscreen -= static_cast<Sint32>(w.worldz());
 
@@ -649,12 +659,12 @@ bool draw_walker(walker& w, viewscreen* view_buf, unsigned char alpha,
         }
 	}
 	else if (w.stats()->query_bit_flags(BIT_FORESTWALK) &&
-	         (og::runtime::current_session->myscreen_->world().smoother_for_floor(w.floor()).query_genre_x_y(draw_x / GRID_SIZE, draw_y / GRID_SIZE) == TYPE_TREES
-	          // Concealing decor (SHRUB): same cell probe; both on the walker's
-	          // own floor. Gated on plane validity, so no-decor levels take the
+	         (drawn_walker_level(w).mysmoother.query_genre_x_y(draw_x / GRID_SIZE, draw_y / GRID_SIZE) == TYPE_TREES
+	          // Concealing decor (SHRUB): same cell probe; both in the walker's
+	          // own level. Gated on plane validity, so no-decor levels take the
 	          // legacy TREES check byte-identically; keeps the draw suppression
 	          // in lockstep with the sim's forestwalk hide (living.cpp).
-	          || og::runtime::current_session->myscreen_->world().decor_conceals_at(w.floor(), draw_x / GRID_SIZE, draw_y / GRID_SIZE))
+	          || drawn_walker_level(w).decor_conceals_at(draw_x / GRID_SIZE, draw_y / GRID_SIZE))
 	         && !w.stats()->query_bit_flags(BIT_FLYING)
 	         && (w.flight_left() < 1) )
     {
@@ -709,8 +719,9 @@ bool draw_walker(walker& w, viewscreen* view_buf, unsigned char alpha,
     std::uint32_t owner_entity_id = 0u;
     if (game_screen != nullptr)
     {
+        // Owners gone from the mission were pruned once for this frame
+        // (screen::redraw), not here for every character drawn.
         render_context = &game_screen->damage_number_render_context();
-        render_context->prune_dead_owners(game_screen->world());
         owner_entity_id = w.entity_id();
         render_context->trim_owner(owner_entity_id, w.damage_numbers.size());
     }
@@ -1019,12 +1030,12 @@ bool draw_walker_tile(walker& w, viewscreen* view_buf)
 			                        0 ); //type of phantom
 	}
 	else if (w.stats()->query_bit_flags(BIT_FORESTWALK) &&
-	         (og::runtime::current_session->myscreen_->world().smoother_for_floor(w.floor()).query_genre_x_y(draw_x / GRID_SIZE, draw_y / GRID_SIZE) == TYPE_TREES
-	          // Concealing decor (SHRUB): same cell probe; both on the walker's
-	          // own floor. Gated on plane validity, so no-decor levels take the
+	         (drawn_walker_level(w).mysmoother.query_genre_x_y(draw_x / GRID_SIZE, draw_y / GRID_SIZE) == TYPE_TREES
+	          // Concealing decor (SHRUB): same cell probe; both in the walker's
+	          // own level. Gated on plane validity, so no-decor levels take the
 	          // legacy TREES check byte-identically; keeps the draw suppression
 	          // in lockstep with the sim's forestwalk hide (living.cpp).
-	          || og::runtime::current_session->myscreen_->world().decor_conceals_at(w.floor(), draw_x / GRID_SIZE, draw_y / GRID_SIZE))
+	          || drawn_walker_level(w).decor_conceals_at(draw_x / GRID_SIZE, draw_y / GRID_SIZE))
 	         && !w.stats()->query_bit_flags(BIT_FLYING)
 	         && (w.flight_left() < 1) )
 		og::runtime::current_session->myscreen_->walkputbuffer( xscreen, yscreen, w.sizex(), w.sizey(),

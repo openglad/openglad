@@ -34,6 +34,8 @@
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/living.h>
+#include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/mission_routes.h>
 #include <openglad/gameplay/net_transport.h>
 #include <openglad/gameplay/possession.h>
 #include <openglad/gameplay/sim_emit.h>
@@ -252,9 +254,6 @@ W_GET_INT(xpos)
 W_GET_INT(ypos)
 W_GET_INT(sizex)
 W_GET_INT(sizey)
-W_GET_INT(sizez)
-W_GET_INT(floor)
-W_SET_INT(floor, short)
 W_GET_FLT(worldx)
 W_GET_FLT(worldy)
 W_GET_FLT(worldz)
@@ -999,7 +998,7 @@ int s_force_fright(lua_State* L)
     const auto info2 = static_cast<std::int32_t>(luaL_checkinteger(L, 4));
     // rule: A scare (ghost fright) forces a flee walk onto its victim unless the victim is
     //   fearless: it wears the KIT_FEARLESS mark, or (New Specials on) stands within a friendly
-    //   live war banner's rally radius on its floor; a rallied walker holds its ground and its
+    //   live war banner's rally radius in its level; a rallied walker holds its ground and its
     //   order queue is untouched.
     // tests: KitSeamsSmall.fearless_bit_and_rally_radius_block_the_flee_walk
     // tests: KitGhost.wail_spares_a_fearless_foe
@@ -1271,7 +1270,7 @@ int og_summon_configured(lua_State* L)
     return 1;
 }
 
-// og.find_near_foe(self) returns the first foe its floor's spiral meets, else the nearest foe (a flyer on a level with floors: the nearest on its floor if any). The searcher's floor-specific obmap spiral falls back to the nearest foe when it finds none or leaves the map, and that fallback answers a flyer on a level with floors the nearest foe on its own floor when there is one.
+// og.find_near_foe(self) returns the first foe the searcher's obmap spiral meets, else the nearest foe of its level: the spiral falls back to the nearest-foe scan when it finds none or leaves the map.
 int og_find_near_foe(lua_State* L)
 {
     GameWorld* world = world_arg(L);
@@ -1327,6 +1326,61 @@ int og_find_in_range(lua_State* L)
     return 2;
 }
 
+// og.owned(caster, order, family) → count, first: the live walkers of that
+// order (an og.C.ORDER_* number) and family (an og.family_id wire byte) the
+// caster owns, over every level of the mission (design 6.4): count, and the
+// first of them in the level being run (nil when none stands here).
+int og_owned(lua_State* L)
+{
+    GameWorld* world = world_arg(L);
+    walker* caster = resolve_walker(L, 1, /*required=*/true);
+    const lua_Integer order = luaL_checkinteger(L, 2);
+    const lua_Integer family = luaL_checkinteger(L, 3);
+    const std::uint32_t caster_id = caster->entity_id();
+    lua_Integer count = 0;
+    walker* first = nullptr;
+    // plumbing: every level of the mission, in index order (a lone level alone)
+    for (const GameWorld* level : og::mission::levels(*world))
+    {
+        // rule: A caster's summons and standing things are counted over the whole mission (design
+        //   6.4): the live walkers of the order AND family asked (family numbers collide across
+        //   orders) whose owner is the caster, or who remember him by id as the owner they were
+        //   left by; weapons from each level's weapon list (the tangible ones, as a range scan
+        //   finds them), everything else from each object list. The first one answered stands in
+        //   the level being run.
+        // tests: BotGatesLib.owned_tests_the_order
+        // tests: SemGatesProbe.owned_answers_zero_and_no_first_when_the_caster_owns_none
+        // tests: MissionBelongings.a_captain_with_a_full_warband_in_another_level_is_refused_a_second
+        // tests: MissionBelongings.a_thief_with_its_mines_in_another_level_lays_no_fresh_one
+        const auto& list = order == static_cast<lua_Integer>(Order::Weapon) ? level->weaplist
+                                                                           : level->oblist;
+        // plumbing: (the same scan, in list order)
+        for (const auto& uptr : list)
+        {
+            const walker* ob = uptr.get();
+            // rule: (the same rule: live, of the order and family, his by pointer or by memory, and a
+            //   weapon only while tangible)
+            // tests: BotGatesLib.owned_tests_the_order
+            // tests: MissionBelongings.a_thief_with_its_mines_in_another_level_lays_no_fresh_one
+            if (ob == nullptr || ob->dead() != 0 ||
+                static_cast<lua_Integer>(ob->query_order()) != order ||
+                static_cast<lua_Integer>(ob->family()) != family ||
+                (ob->owner() != caster && ob->remembered_owner_id() != caster_id) ||
+                (order == static_cast<lua_Integer>(Order::Weapon) &&
+                 (ob->dormant() || ob->hidden())))
+                continue;
+            ++count;
+            // rule: (the same rule: the first one answered stands in the level being run)
+            // tests: MissionBelongings.a_thief_with_its_mines_in_another_level_lays_no_fresh_one
+            if (first == nullptr && level == world)
+                first = const_cast<walker*>(ob);
+        }
+    }
+    lua_pushinteger(L, count);
+    push_walker_here(L, first);
+    return 2;
+}
+
 // og.find_foe_weapons_in_range(list, range, self) returns live hostile weapons; normal projectiles use list "weap"; allegiance is walker:is_friendly's.
 int og_find_foe_weapons_in_range(lua_State* L)
 {
@@ -1365,30 +1419,30 @@ int og_oblist(lua_State* L)
     return 1;
 }
 
-// The floor og.query_passable and og.query_object_passable answer for (#465).
-int own_probe_floor(lua_State* L, walker* w, lua_Integer floor, const char* fn)
+// The probes that took a trailing floor argument while a level could hold
+// stacked floors. Each answers for the level being run; a call that still
+// passes the floor (any value at `floor_arg`, nil included) is a script error
+// raised before the probe reads or changes anything.
+void refuse_floor_argument(lua_State* L, int floor_arg, const char* fn)
 {
-    const int own = static_cast<int>(w->floor());
-    // rule: A loud passability probe (terrain and bodies) answers only for the prober's own floor:
-    //   a script may name that floor; naming another is a script error, because the bodies half
-    //   reads only the prober's floor and its collision route would eat, open or swing there.
-    // tests: SemScriptEntity.a_loud_passability_probe_refuses_a_floor_not_the_probers
-    // tests: ScriptBindingPropsTest.an_explicit_floor_probes_that_floor_not_the_probers
-    if (floor != own)
-        script_raise(L, "%s: floor %d is not the prober's floor %d (probe another floor with "
-                        "og.spawn_spot_clear or og.query_grid_passable)",
-                     fn, static_cast<int>(floor), own);
-    return own;
+    // rule: A probe called with the floor argument it no longer takes is a script error that names
+    //   the removed argument, raised before the probe reads or changes anything; another level of
+    //   the mission is probed with og.in_level.
+    // tests: SemScriptEntity.every_probe_refuses_the_floor_argument_it_no_longer_takes
+    if (lua_gettop(L) >= floor_arg)
+        script_raise(L, "%s: the floor argument is gone (a level has no floors; probe another "
+                        "level with og.in_level)",
+                     fn);
 }
 
 int og_query_passable(lua_State* L)
 {
+    refuse_floor_argument(L, 4, "og.query_passable");
     GameWorld* world = world_arg(L);
     const float x = static_cast<float>(luaL_checknumber(L, 1));
     const float y = static_cast<float>(luaL_checknumber(L, 2));
     walker* w = resolve_walker(L, 3, /*required=*/true);
-    const lua_Integer floor = luaL_optinteger(L, 4, w->floor());
-    const bool ok = world->query_passable(x, y, w, own_probe_floor(L, w, floor, "og.query_passable"));
+    const bool ok = world->query_passable(x, y, w);
     // plumbing: bool -> Lua boolean conversions of C++ answers (setxy, can_approach_weapon_range,
     //   attack, death, teleport, teleport_ranged, seat_driven, is_friendly, animate, collide,
     //   has_guy (myguy != nullptr), query_bit_flags != 0, has_commands, query_*_passable results,
@@ -1399,20 +1453,12 @@ int og_query_passable(lua_State* L)
 
 int og_query_grid_passable(lua_State* L)
 {
+    refuse_floor_argument(L, 4, "og.query_grid_passable");
     GameWorld* world = world_arg(L);
     const float x = static_cast<float>(luaL_checknumber(L, 1));
     const float y = static_cast<float>(luaL_checknumber(L, 2));
     walker* w = resolve_walker(L, 3, /*required=*/true);
-    bool ok;
-    // rule: A passability probe answers for the prober's own floor unless the script names a floor,
-    //   so a pack planning a jump or summon onto another floor can ask about that floor's terrain
-    //   without moving anything there first.
-    // tests: ScriptBindingPropsTest.an_explicit_floor_probes_that_floor_not_the_probers
-    if (lua_isnoneornil(L, 4))
-        ok = world->query_grid_passable(x, y, w);
-    else
-        ok = world->query_grid_passable(
-            x, y, w, static_cast<int>(luaL_checkinteger(L, 4)));
+    const bool ok = world->query_grid_passable(x, y, w);
     // plumbing: bool -> Lua boolean conversions of C++ answers (setxy, can_approach_weapon_range,
     //   attack, death, teleport, teleport_ranged, seat_driven, is_friendly, animate, collide,
     //   has_guy (myguy != nullptr), query_bit_flags != 0, has_commands, query_*_passable results,
@@ -1423,13 +1469,12 @@ int og_query_grid_passable(lua_State* L)
 
 int og_query_object_passable(lua_State* L)
 {
+    refuse_floor_argument(L, 4, "og.query_object_passable");
     GameWorld* world = world_arg(L);
     const float x = static_cast<float>(luaL_checknumber(L, 1));
     const float y = static_cast<float>(luaL_checknumber(L, 2));
     walker* w = resolve_walker(L, 3, /*required=*/true);
-    const lua_Integer floor = luaL_optinteger(L, 4, w->floor());
-    const bool ok = world->query_object_passable(
-        x, y, w, own_probe_floor(L, w, floor, "og.query_object_passable"));
+    const bool ok = world->query_object_passable(x, y, w);
     // plumbing: bool -> Lua boolean conversions of C++ answers (setxy, can_approach_weapon_range,
     //   attack, death, teleport, teleport_ranged, seat_driven, is_friendly, animate, collide,
     //   has_guy (myguy != nullptr), query_bit_flags != 0, has_commands, query_*_passable results,
@@ -1438,33 +1483,22 @@ int og_query_object_passable(lua_State* L)
     return 1;
 }
 
-// og.query_genre(tile_x, tile_y [, floor]) → int — the smoother's terrain
-// genre for a TILE coordinate (the passable queries above all take pixels;
+// og.query_genre(tile_x, tile_y) → int — the smoother's terrain genre of the
+// level being run for a TILE coordinate (the passable queries above all take pixels;
 // this one does not, because smoother::query_genre_x_y does not). Compare
 // against og.C.TYPE_*. The core door's orientation check is the only sim
 // caller that reaches terrain by genre rather than by passability; see
 // packs/core/lib/weapon_door.lua. query_genre_x_y is total —
-// out-of-range tiles report TYPE_GRASS — so there is no nil case.
+// out-of-range tiles report TYPE_GRASS — so there is no nil case. A door
+// dying in an interior level reads the tile above it in its own level (#457),
+// because that level is the one being run while it dies.
 int og_query_genre(lua_State* L)
 {
+    refuse_floor_argument(L, 3, "og.query_genre");
     GameWorld* world = world_arg(L);
     const auto tx = static_cast<std::int32_t>(luaL_checkinteger(L, 1));
     const auto ty = static_cast<std::int32_t>(luaL_checkinteger(L, 2));
-    // rule: A terrain-genre lookup by tile reads the default-floor terrain unless the script names
-    //   a floor; out-of-range tiles read as grass. Its only sim caller is the door, which names its
-    //   own floor (#457): a door facing is chosen by whether the tile above it on that floor is a
-    //   wall (wall above -> the opened door faces right, else the door's own facing is set up). On
-    //   one floor the named floor 0 is the default-floor terrain, so nothing changes there.
-    // tests: SemScriptEntity.a_terrain_lookup_reads_floor_zero_unless_a_floor_is_named
-    // tests: SemScriptEntity.classic_a_door_with_no_wall_above_turns_itself_up_not_the_opening
-    // tests: PackLuaWeaponDoor.a_door_under_a_wall_opens_sideways
-    // tests: SemScriptEntity.a_door_upstairs_reads_the_wall_above_it_on_its_own_floor
-    smoother& sm =
-        lua_isnoneornil(L, 3)
-            ? world->mysmoother
-            : world->smoother_for_floor(
-                  static_cast<int>(luaL_checkinteger(L, 3)));
-    lua_pushinteger(L, static_cast<lua_Integer>(sm.query_genre_x_y(tx, ty)));
+    lua_pushinteger(L, static_cast<lua_Integer>(world->mysmoother.query_genre_x_y(tx, ty)));
     return 1;
 }
 
@@ -1708,10 +1742,13 @@ int og_family_flag(lua_State* L)
     return 1;
 }
 
+// og.living_count() -> integer: the head-count of the mission, the livings of
+// every level of it, asleep or awake. It is the count that throttles
+// spawning (og::mission::living_total); a lone level's is its own.
 int og_living_count(lua_State* L)
 {
-    lua_pushinteger(L,
-                    static_cast<lua_Integer>(world_arg(L)->living_count));
+    lua_pushinteger(L, static_cast<lua_Integer>(
+                           og::mission::living_total(*world_arg(L))));
     return 1;
 }
 
@@ -1914,9 +1951,8 @@ int og_scare_radius(lua_State* L)
 // generation — a world VM built before a remount keeps serving the values
 // its scripts were loaded against, matching how the scripts themselves
 // behave.
-int og_tuning(lua_State* L)
+int push_tuning_view(lua_State* L, Order order, int family)
 {
-    walker* w = resolve_walker(L, 1, /*required=*/true);
     VmState* st = &vm_state(L);
     // plumbing: og_tuning cache generation: rebuild the per-VM cache when a pack reinstall bumps
     //   the tuning store generation.
@@ -1927,8 +1963,7 @@ int og_tuning(lua_State* L)
         st->tuning_cache_gen = family_tuning_generation();
     }
     const lua_Integer key =
-        static_cast<lua_Integer>(w->query_order()) * 4096 +
-        static_cast<lua_Integer>(w->family());
+        static_cast<lua_Integer>(order) * 4096 + static_cast<lua_Integer>(family);
     lua_rawgeti(L, LUA_REGISTRYINDEX, st->tuning_cache_ref);
     lua_rawgeti(L, -1, key);
     // rule: A family's tuning constants reach its scripts as a frozen read-only table keyed per
@@ -1946,8 +1981,7 @@ int og_tuning(lua_State* L)
     }
     lua_pop(L, 1);
     lua_newtable(L);  // cache, data
-    if (const TuningMap* map =
-            family_tuning(w->query_order(), static_cast<int>(w->family()))) {
+    if (const TuningMap* map = family_tuning(order, family)) {
         // plumbing: og_tuning: copies each declared tuning pair into the table; see
         //   above.
         for (const TuningPair& p : *map) {
@@ -1992,6 +2026,29 @@ int og_tuning(lua_State* L)
     lua_rawseti(L, -3, key);  // cache[key] = view
     lua_remove(L, -2);        // drop the cache table, leave the view
     return 1;
+}
+
+int og_tuning(lua_State* L)
+{
+    walker* w = resolve_walker(L, 1, /*required=*/true);
+    return push_tuning_view(L, w->query_order(), static_cast<int>(w->family()));
+}
+
+// og.family_tuning(order, family) → the same frozen table og.tuning gives a
+// walker of that order ("living", "weapon", "fx", ...) and family (an
+// og.family_id wire byte), for a family none of whose walkers is at hand (the
+// thief's mine cap while all his mines stand in other levels).
+int og_family_tuning(lua_State* L)
+{
+    const Order order = order_from_string(L, 1);
+    const lua_Integer family = luaL_checkinteger(L, 2);
+    // rule: og.family_tuning(order, family) serves the tuning table of a family by its wire byte
+    //   (0..255), the same view og.tuning gives one of its walkers; any other number is a script
+    //   error naming it.
+    // tests: MissionScripts.family_tuning_serves_a_familys_table_by_its_number
+    if (family < 0 || family > 255)
+        script_raise(L, "og.family_tuning: family %I is not a family number", family);
+    return push_tuning_view(L, order, static_cast<int>(family));
 }
 
 // ---------------------------------------------------------------------------
@@ -2972,6 +3029,209 @@ int m_add_frozen_stun(lua_State* L)
 }
 
 // ---------------------------------------------------------------------------
+// The levels of a mission
+// ---------------------------------------------------------------------------
+
+// The level of the running mission whose number a script names; a number
+// that names no level of it is a script error that names the binding.
+GameWorld& mission_level(lua_State* L, lua_Integer level_id, const char* who)
+{
+    GameWorld* world = world_arg(L);
+    GameWorld* level = nullptr;
+    // rule: A level number a script hands og.in_level, og.level_awake, og.wake_level or
+    //   w:send_to_level must be the number of a level of the running mission (a lone level is a
+    //   mission of one); any other number, one too large for a level number included, is a script
+    //   error naming the binding and the number.
+    // tests: MissionScripts.a_number_outside_the_mission_is_a_script_error_for_every_level_binding
+    // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
+    if (level_id >= std::numeric_limits<int>::min() && level_id <= std::numeric_limits<int>::max())
+        level = og::mission::level_by_id(*world, static_cast<int>(level_id));
+    if (level == nullptr)
+        script_raise(L, "%s: level %I is not in the mission", who, level_id);
+    return *level;
+}
+
+// walker:send_to_level(level_id, x, y) -> boolean: queues a move of the
+// walker to pixel (x, y) of that level of the mission, made at the end of the
+// tick with the other moves between levels.
+int m_send_to_level(lua_State* L)
+{
+    walker* w = self_arg(L);
+    const lua_Integer level_id = luaL_checkinteger(L, 2);
+    GameWorld& level = mission_level(L, level_id, "send_to_level");
+    const lua_Integer x = luaL_checkinteger(L, 3);
+    const lua_Integer y = luaL_checkinteger(L, 4);
+    constexpr lua_Integer kLowest = std::numeric_limits<std::int16_t>::min();
+    constexpr lua_Integer kHighest = std::numeric_limits<std::int16_t>::max();
+    // rule: The position w:send_to_level is handed must be one a walker can hold: an x or a y
+    //   outside -32768..32767 is a script error naming the binding and the position, and never
+    //   wraps onto another spot of the level.
+    // tests: MissionScripts.a_number_outside_the_mission_is_a_script_error_for_every_level_binding
+    if (x < kLowest || x > kHighest || y < kLowest || y > kHighest)
+        script_raise(L, "send_to_level: position (%I, %I) is out of range", x, y);
+    const Order order = w->query_order();
+    // rule: w:send_to_level(id, x, y) queues a move of the walker to pixel (x, y) of that level of
+    //   the mission, made at the end of the tick with the other moves (the landing search of a
+    //   move made by a script), to a sleeping level as well, and answers true. It queues nothing
+    //   and answers false for a weapon, an effect or a treasure (they never change level, design
+    //   6.4), for a hidden walker (a possession rider goes only with its host, a buried walker
+    //   stays in the ground: the end of the tick would drop the move, design 6.2), for a walker
+    //   already in that level, and for a walker that already has a move queued this tick.
+    // tests: MissionScripts.send_to_level_moves_the_walker_at_the_end_of_the_tick
+    // tests: MissionScripts.send_to_level_outside_a_tick_waits_for_the_next_ticks_moves
+    // tests: MissionScripts.send_to_level_refuses_weapons_effects_and_treasure
+    // tests: MissionScripts.send_to_level_refuses_a_hidden_walker
+    // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
+    if (order == Order::Weapon || order == Order::FX || order == Order::Treasure || w->hidden())
+    {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    const bool queued = og::mission::request_transfer(
+        *w, level, static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+        og::mission::TransferKind::Script);
+    lua_pushboolean(L, queued ? 1 : 0);
+    return 1;
+}
+
+// walker:owner_elsewhere() -> id, level_id | nil: the owner the walker left
+// behind in another level of the mission (design 6.4), while he lives: his
+// entity id and the number of the level that holds him. nil when the walker
+// has an owner here, remembers none, or remembers one who is dead or gone.
+int m_owner_elsewhere(lua_State* L)
+{
+    walker* w = self_arg(L);
+    walker* const left = w->owner_left_elsewhere();
+    // rule: w:owner_elsewhere() names the owner a thing or a summon was left by in another level
+    //   (walker::owner_left_elsewhere): his id and the number of his level while he lives; nil
+    //   otherwise, so a script keeps today's rule for a dead or gone owner.
+    // tests: MissionScripts.owner_elsewhere_names_the_owner_a_thing_was_left_by_while_he_lives
+    if (left == nullptr)
+    {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(left->entity_id()));
+    lua_pushinteger(L, static_cast<lua_Integer>(left->owning_world()->id));
+    return 2;
+}
+
+// walker:set_owner_by_id(id): makes the walker of that entity id, in any level
+// of the mission, the walker's owner: a pointer when he stands in the
+// walker's level, a remembered id when he stands in another (walker::
+// set_owner). An id no level holds sets nothing.
+int m_set_owner_by_id(lua_State* L)
+{
+    walker* w = self_arg(L);
+    const lua_Integer id = luaL_checkinteger(L, 2);
+    // rule: w:set_owner_by_id(id) gives a thing made in a level its owner's credit while he stands
+    //   in another level (design 6.4): the owner is pointed at in its own level and remembered by
+    //   id from another; an id that is no entity id (0, negative, past 32 bits) or that no level
+    //   of the mission holds leaves the walker as it is.
+    // tests: MissionScripts.set_owner_by_id_points_at_an_owner_here_and_remembers_one_elsewhere
+    if (id <= 0 || id > static_cast<lua_Integer>(std::numeric_limits<std::uint32_t>::max()))
+        return 0;
+    walker* const owner = og::mission::find_by_id(*world_arg(L), static_cast<std::uint32_t>(id));
+    // rule: (the same rule: an id no level holds sets nothing)
+    // tests: MissionScripts.set_owner_by_id_points_at_an_owner_here_and_remembers_one_elsewhere
+    if (owner != nullptr)
+        w->set_owner(owner);
+    return 0;
+}
+
+// walker:level_id() -> integer: the number of the level of the mission that
+// holds the walker.
+int m_level_id(lua_State* L)
+{
+    walker* w = self_arg(L);
+    const GameWorld* level = og::mission::level_of(*w);
+    // rule: w:level_id() is the number of the level whose lists hold the walker; a walker whose
+    //   handle resolves but whom no level's lists hold answers the number of the level being run.
+    // tests: MissionScripts.level_id_of_a_walker_is_the_level_that_holds_it
+    // tests: MissionScripts.level_id_of_a_walker_no_level_holds_is_the_level_being_run
+    // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
+    if (level == nullptr)
+        level = world_arg(L);
+    lua_pushinteger(L, static_cast<lua_Integer>(level->id));
+    return 1;
+}
+
+// og.mission_levels() -> the level numbers of the running mission: the entry
+// level first, then every other level in the order the mission holds them.
+int og_mission_levels(lua_State* L)
+{
+    GameWorld* world = world_arg(L);
+    const int count = og::mission::level_count(*world);
+    lua_createtable(L, count, 0);
+    // plumbing: copies the mission's level numbers into a Lua array, in the mission's order
+    for (int index = 0; index < count; ++index)
+    {
+        const int id = og::mission::level_at(*world, index)->id;
+        lua_pushinteger(L, static_cast<lua_Integer>(id));
+        lua_rawseti(L, -2, static_cast<lua_Integer>(index) + 1);
+    }
+    return 1;
+}
+
+// og.level_awake(level_id) -> boolean: whether that level of the mission is
+// awake. The entry level is awake from the start; any other level wakes when
+// someone from the players' side first stands in it.
+int og_level_awake(lua_State* L)
+{
+    const lua_Integer level_id = luaL_checkinteger(L, 1);
+    GameWorld& level = mission_level(L, level_id, "og.level_awake");
+    // plumbing: a C++ bool handed to Lua as a boolean.
+    lua_pushboolean(L, og::mission::is_awake(level) ? 1 : 0);
+    return 1;
+}
+
+// og.wake_level(level_id) -> true: wakes that level of the mission as a hero's
+// arrival would: at the end of the tick (og.level_awake answers true from
+// then), and it takes its first turn, its on_load first, on the next tick. It
+// stays awake until the mission ends.
+int og_wake_level(lua_State* L)
+{
+    const lua_Integer level_id = luaL_checkinteger(L, 1);
+    GameWorld& level = mission_level(L, level_id, "og.wake_level");
+    og::mission::request_wake(level);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// og.in_level(level_id, fn, ...) -> what fn returns: calls fn(...) with that
+// level of the mission as the level being run, then puts back the level that
+// was being run.
+int og_in_level(lua_State* L)
+{
+    const lua_Integer level_id = luaL_checkinteger(L, 1);
+    GameWorld& level = mission_level(L, level_id, "og.in_level");
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    const int nargs = lua_gettop(L) - 2;
+    int status = LUA_OK;
+    {
+        // The scope hands the mission's state (its clock and settings
+        // included) to the level and makes it current; for the level that is
+        // already being run it does nothing, so fn is simply called.
+        og::mission::MissionLevelScope in_level(level);
+        status = lua_pcall(L, nargs, LUA_MULTRET, 0);
+    }
+    // rule: og.in_level(id, fn, ...) runs fn(...) as if that level of the mission were the level
+    //   being run (its handles resolve and other levels' do not, og.oblist, og.rand and og.add_ob
+    //   reach it, the mission's clock and settings read the same, a sleeping level included) and
+    //   returns what fn returns; calls nest, the instruction budget of the entry that called it
+    //   keeps counting, and an error inside fn reaches the caller only after the level that was
+    //   being run is back.
+    // tests: MissionScripts.in_level_runs_fn_in_that_level_and_returns_what_it_returns
+    // tests: MissionScripts.in_level_on_a_sleeping_level_reads_the_missions_clock_and_settings
+    // tests: MissionScripts.an_error_inside_in_level_restores_the_level_being_run_and_reaches_the_caller
+    // tests: MissionScripts.in_level_shares_the_instruction_budget_of_the_entry_that_called_it
+    // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
+    if (status != LUA_OK)
+        return lua_error(L);
+    return lua_gettop(L) - 1;
+}
+
+// ---------------------------------------------------------------------------
 // Walker property layer
 // ---------------------------------------------------------------------------
 //
@@ -3716,8 +3976,9 @@ int og_respawn_anchor_count(lua_State* L)
     return 1;
 }
 
-// og.respawn_anchor(team, i) — anchor i (0-based) for a team as x, y;
-// errors when i is outside the recorded count.
+// og.respawn_anchor(team, i) — anchor i (0-based) for a team as x, y and
+// the number of the level of the mission its start marker stands in; errors
+// when i is outside the recorded count.
 int og_respawn_anchor(lua_State* L)
 {
     GameWorld* world = world_arg(L);
@@ -3742,55 +4003,59 @@ int og_respawn_anchor(lua_State* L)
         script_raise(L, "og.respawn_anchor: index %d out of range "
                         "[0, %d]",
                      static_cast<int>(i), count - 1);
+    const GameWorld* const level =
+        og::mission::level_at(*world, world->respawn.anchor_level[team][i]);
+    // rule: An anchor answers the number of the level of the mission its start marker stands in;
+    //   an anchor whose level index names no level of the mission is a script error (the scan
+    //   and a snapshot's apply keep none such, so only a world written by hand holds one).
+    // tests: ModeBindings.respawn_anchors_read_back_and_validate
+    // tests: ModeBindings.an_anchor_naming_no_level_of_the_mission_is_a_script_error
+    if (level == nullptr)
+        script_raise(L, "og.respawn_anchor: anchor %d of team %d names level index %d, "
+                        "which the mission does not hold",
+                     static_cast<int>(i), static_cast<int>(team),
+                     static_cast<int>(world->respawn.anchor_level[team][i]));
     lua_pushinteger(L, static_cast<lua_Integer>(
                            world->respawn.anchor_x[team][i]));
     lua_pushinteger(L, static_cast<lua_Integer>(
                            world->respawn.anchor_y[team][i]));
-    return 2;
+    lua_pushinteger(L, static_cast<lua_Integer>(level->id));
+    return 3;
 }
 
-// og.spawn_spot_clear(ent, x, y [, floor]) — the eat-free placement probe
-// (NEVER og.query_passable: its obmap route dispatches eat_me, so a probe
-// could eat a drumstick or pick up a flag). floor omitted probes the
-// walker's own grid floor; floor given is the floor-explicit variant.
+// og.spawn_spot_clear(ent, x, y) — the eat-free placement probe of the
+// level being run (NEVER og.query_passable: its obmap route dispatches
+// eat_me, so a probe could eat a drumstick or pick up a flag). The placement
+// rule (could the walker stand at x,y without eating, picking up or touching
+// anything there) is og::sim::respawn_spot_clear's.
 int og_spawn_spot_clear(lua_State* L)
 {
+    refuse_floor_argument(L, 4, "og.spawn_spot_clear");
     GameWorld* world = world_arg(L);
     walker* w = resolve_walker(L, 1, /*required=*/true);
     const short x = static_cast<short>(luaL_checkinteger(L, 2));
     const short y = static_cast<short>(luaL_checkinteger(L, 3));
-    int floor = -1;
-    // rule: The placement probe answers whether a walker could stand at x,y (own floor, or an
-    //   explicit floor) without eating, picking up or touching anything there.
+    // rule: The placement probe answers whether a walker could stand at x,y in the level being run
+    //   without eating, picking up or touching anything there.
     // tests: ModeBindings.spawn_spot_clear_probes_without_eating
     // tests: SemScriptMode.the_spawn_spot_probe_eats_nothing_on_the_spot
-    // tests: SemScriptMode.the_spawn_spot_probe_answers_for_the_floor_it_names
-    if (!lua_isnoneornil(L, 4))
-        floor = static_cast<int>(luaL_checkinteger(L, 4));
+    // tests: SemScriptMode.the_probes_answer_for_the_level_being_run
     lua_pushboolean(
-        L, og::sim::respawn_spot_clear(*world, w, x, y, floor) ? 1 : 0);
+        L, og::sim::respawn_spot_clear(*world, w, x, y) ? 1 : 0);
     return 1;
 }
 
-// og.scrub_corpse_stain(x, y [, floor]) — preserve pending-respawn STAIN
-// drops (player or AI); otherwise kill fresh STAIN/LIFE_GEM drops at a
-// corpse position (its top-left) so a permanent body cannot be resurrected
-// or farm gem score. floor omitted scrubs every floor.
+// og.scrub_corpse_stain(x, y) — preserve pending-respawn STAIN drops (player
+// or AI); otherwise kill fresh STAIN/LIFE_GEM drops at a corpse position (its
+// top-left) in the level being run, so a permanent body cannot be resurrected
+// or farm gem score. Another level's drops at the same spot are left alone.
 int og_scrub_corpse_stain(lua_State* L)
 {
+    refuse_floor_argument(L, 3, "og.scrub_corpse_stain");
     GameWorld* world = world_arg(L);
     const short x = static_cast<short>(luaL_checkinteger(L, 1));
     const short y = static_cast<short>(luaL_checkinteger(L, 2));
-    int floor = -1;
-    // rule: Scrubbing a permanent corpse kills fresh STAIN/LIFE_GEM drops at its position (on one
-    //   floor, or every floor when omitted) unless a respawn is pending for them, so a permanent
-    //   body cannot be raised or farmed.
-    // tests: ModeBindings.scrub_corpse_stain_kills_nearby_drops
-    // tests: SemScriptMode.a_stain_scrub_with_no_floor_kills_drops_on_every_floor
-    // tests: SemScriptMode.a_stain_scrub_on_a_named_floor_spares_other_floors
-    if (!lua_isnoneornil(L, 3))
-        floor = static_cast<int>(luaL_checkinteger(L, 3));
-    og::sim::respawn_scrub_stains_at(*world, x, y, floor);
+    og::sim::respawn_scrub_stains_at(*world, x, y);
     return 0;
 }
 
@@ -3857,7 +4122,7 @@ void push_walker_list(lua_State* L, const std::vector<walker*>& list)
 }
 
 // og.blood_in_reach(self) → array — every stain og.find_nearest_blood would
-// consider (squared centre distance under 800) on self's floor, nearest
+// consider (squared centre distance under 800) in self's level, nearest
 // first, ties in fxlist order. Draw-free.
 int og_blood_in_reach(lua_State* L)
 {
@@ -3867,8 +4132,8 @@ int og_blood_in_reach(lua_State* L)
     return 1;
 }
 
-// og.quiet_passable(x, y, ent) → boolean — og.query_passable's answer on
-// ent's floor, asked quietly: no draw, no treasure eaten, no door opened, no
+// og.quiet_passable(x, y, ent) → boolean — og.query_passable's answer in
+// ent's level, asked quietly: no draw, no treasure eaten, no door opened, no
 // collide(). The probe a script uses; og.query_passable is the walker's own
 // step and keeps every side effect.
 int og_quiet_passable(lua_State* L)
@@ -3880,29 +4145,31 @@ int og_quiet_passable(lua_State* L)
     // rule: A script's passability probe answers what the walker's own step would, with no side
     //   effects (no treasure eaten, no door opened, no collide, no draw).
     // tests: QuietProbe.the_lua_doors_answer_what_the_engine_answers
-    lua_pushboolean(L, world->query_passable(x, y, w, w->floor(), /*quiet=*/true) ? 1 : 0);
+    lua_pushboolean(L, world->query_passable(x, y, w, /*quiet=*/true) ? 1 : 0);
     return 1;
 }
 
-// og.body_spot_near(order, family, x, y, floor, radius) → x, y | nil — the
-// first spot within radius px of (x, y) where a body of that family fits
-// (og::sim::body_spot_near: the corner, then the eight-way ring r = 1 ..
-// radius), probed with a detached body: no entity, no draw, nothing eaten.
+// og.body_spot_near(order, family, x, y, radius) → x, y | nil — the first
+// spot within radius px of (x, y) in the level being run where a body of
+// that family fits (og::sim::body_spot_near: the corner, then the eight-way
+// ring r = 1 .. radius), probed with a detached body: no entity, no draw,
+// nothing eaten. A sixth argument (the floor this probe used to take) is a
+// script error.
 int og_body_spot_near(lua_State* L)
 {
+    refuse_floor_argument(L, 6, "og.body_spot_near");
     GameWorld* world = world_arg(L);
     const Order order = order_from_string(L, 1);
     const auto family = static_cast<std::int32_t>(luaL_checkinteger(L, 2));
     const short x = static_cast<short>(luaL_checkinteger(L, 3));
     const short y = static_cast<short>(luaL_checkinteger(L, 4));
-    const int floor = static_cast<int>(luaL_checkinteger(L, 5));
-    const int radius = static_cast<int>(luaL_checkinteger(L, 6));
+    const int radius = static_cast<int>(luaL_checkinteger(L, 5));
     short out_x = 0;
     short out_y = 0;
     // rule: Finding a spot for a raised/summoned body tries the corner then the eight-way ring out
     //   to the radius and answers nil when no spot fits.
     // tests: QuietProbe.the_lua_doors_answer_what_the_engine_answers
-    if (!og::sim::body_spot_near(*world, order, family, x, y, floor, radius,
+    if (!og::sim::body_spot_near(*world, order, family, x, y, radius,
                                  out_x, out_y))
     {
         lua_pushnil(L);
@@ -4059,10 +4326,55 @@ int m_set_owner(lua_State* L)
     return 0;
 }
 
+// --- Exit pads into another level of the mission (og::mission, mission_routes.h) -------------
+
+// walker:mission_door() -> bool: true for a live exit pad that leads to another level of its own
+// mission. A pad out of the mission, a pad that names its own level, and every pad of a level that
+// is a mission of its own answer false.
+int m_mission_door(lua_State* L)
+{
+    const bool door = og::mission::door_leads_in(*world_arg(L), *self_arg(L));
+    // plumbing: bool -> Lua boolean conversion of the C++ answer
+    lua_pushboolean(L, door ? 1 : 0);
+    return 1;
+}
+
+// walker:way_leads_through(pad) -> bool: does this walker's way out of its level (the way a bot
+// with nobody to fight in its level takes) name that exit pad?
+int m_way_leads_through(lua_State* L)
+{
+    walker* const w = self_arg(L);
+    walker* const pad = resolve_walker(L, 2, /*required=*/true);
+    const bool through = og::mission::way_leads_through(*w, *pad);
+    // plumbing: bool -> Lua boolean conversion of the C++ answer
+    lua_pushboolean(L, through ? 1 : 0);
+    return 1;
+}
+
+// walker:pass_door(mover) -> bool: queues the mover's move through this exit pad into the level of
+// the mission it leads to. It lands on that level's pad back, else the arrival spot noted when the
+// mission was loaded, else its centre. False, and nothing is queued, for a pad that leads out of
+// the mission and for a refused move (a second move of the tick, or a mover already there).
+int m_pass_door(lua_State* L)
+{
+    walker* const pad = self_arg(L);
+    walker* const mover = resolve_walker(L, 2, /*required=*/true);
+    const bool queued = og::mission::pass_door(*world_arg(L), *pad, *mover);
+    // plumbing: bool -> Lua boolean conversion of the C++ answer
+    lua_pushboolean(L, queued ? 1 : 0);
+    return 1;
+}
+
+// rule: A walker handle has no floor methods: floor(), set_floor(n) and sizez() went with the
+//   stacked floors a level could once hold, so an old pack that calls one stops at the call with
+//   a script error naming the method. A walker's level is w:level_id(); a move to another level
+//   is w:send_to_level(id, x, y).
+// tests: SemScriptEntity.a_pack_calling_a_removed_floor_method_stops_with_an_error_naming_it
 const luaL_Reg kWalkerMethods[] = {
     {"xpos", m_xpos}, {"ypos", m_ypos},
-    {"sizex", m_sizex}, {"sizey", m_sizey}, {"sizez", m_sizez},
-    {"floor", m_floor}, {"set_floor", m_set_floor},
+    {"sizex", m_sizex}, {"sizey", m_sizey},
+    {"send_to_level", m_send_to_level}, {"level_id", m_level_id},
+    {"owner_elsewhere", m_owner_elsewhere}, {"set_owner_by_id", m_set_owner_by_id},
     {"worldx", m_worldx}, {"worldy", m_worldy}, {"worldz", m_worldz},
     {"team_num", m_team_num}, {"set_team_num", m_set_team_num},
     {"real_team_num", m_real_team_num},
@@ -4231,6 +4543,11 @@ const luaL_Reg kWalkerMethods[] = {
     {"g_name", g_name},
     {"g_update_derived_stats", g_update_derived_stats},
     {"g_upgrade_to_level", g_upgrade_to_level},
+    // --- Exit pads into another level of the mission (og::mission) ---
+    {"mission_door", m_mission_door},
+    {"way_leads_through", m_way_leads_through},
+    {"pass_door", m_pass_door},
+    // --- end of the mission's exit pads ---
     {nullptr, nullptr},
 };
 
@@ -4259,6 +4576,7 @@ const luaL_Reg kOgWorldFuncs[] = {
     {"find_foes_in_range", og_find_foes_in_range},
     {"find_friends_in_range", og_find_friends_in_range},
     {"find_in_range", og_find_in_range},
+    {"owned", og_owned},
     {"find_foe_weapons_in_range", og_find_foe_weapons_in_range},
     {"foes_in_range", og_foes_in_range},
     {"oblist", og_oblist},
@@ -4272,6 +4590,10 @@ const luaL_Reg kOgWorldFuncs[] = {
     {"query_genre", og_query_genre},
     {"cosmetic_rand", og_cosmetic_rand},
     {"level_id", og_level_id},
+    {"mission_levels", og_mission_levels},
+    {"level_awake", og_level_awake},
+    {"wake_level", og_wake_level},
+    {"in_level", og_in_level},
     {"level_tick", og_level_tick},
     {"world_tick", og_world_tick},
     {"level_done", og_level_done},
@@ -4344,6 +4666,7 @@ const luaL_Reg kOgWorldFuncs[] = {
     {"sign", og_sign},
     // Per-family tuning constants.
     {"tuning", og_tuning},
+    {"family_tuning", og_family_tuning},
     {nullptr, nullptr},
 };
 

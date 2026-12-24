@@ -11,11 +11,13 @@
 #include <openglad/resources/gparser.h>
 #include <openglad/resources/gloader.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/core/pixdefs.h>
 #include <openglad/platform/sai2x.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -242,10 +244,11 @@ TEST(ViewRedraw, redraw_centers_the_camera_on_a_live_control)
     ASSERT_TRUE(active->world().remove_ob(w));
 }
 
-// Z-axis: a 3-floor world with the control on floor 1 exercises the multi-floor
-// render path — floor 0 faded below, floor 1 the opaque camera floor, floor 2 a
-// ghost above — i.e. per-floor alpha tiles + alpha entity sprites + air holes.
-TEST(ViewRedraw, multifloor_renders_faded_below_and_ghost_above)
+// A stack of three levels with the control in the middle one exercises the
+// stack's render path — the level below faded, the middle one the opaque
+// camera level, the one above a ghost — i.e. per-plane alpha tiles + alpha
+// entity sprites + air holes.
+TEST(ViewRedraw, a_stack_renders_faded_below_and_ghost_above)
 {
     prepare_view_world();
 
@@ -256,64 +259,87 @@ TEST(ViewRedraw, multifloor_renders_faded_below_and_ghost_above)
     world.create_new_grid();
     world.mysmoother.set_target(world.grid);
 
-    world.set_floor_count(3);
-    const int gw = world.grid.w;
-    const int gh = world.grid.h;
+    // The session world is the bottom of the stack while the test runs; its
+    // own id and link come back, and the mission goes, however it ends.
+    struct StackRestore
+    {
+        GameWorld& world;
+        int saved_id;
+        ~StackRestore()
+        {
+            world.delete_objects();
+            world.above_link = GameWorld::StackLink{};
+            world.id = saved_id;
+        }
+    } restore{world, world.id};
+    world.id = 900;
+    GameWorld* levels[3] = {&world, nullptr, nullptr};
     for (int f = 1; f < 3; ++f)
     {
-        auto* buf = new unsigned char[static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh)];
-        std::fill(buf, buf + static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh),
+        auto made = std::make_unique<GameWorld>(1u);
+        made->clear();
+        made->create_new_grid();
+        made->id = 900 + f;
+        const int gw = made->grid.w;
+        std::fill(made->grid.data.get(),
+                  made->grid.data.get() + static_cast<std::size_t>(gw) * made->grid.h,
                   static_cast<unsigned char>(PIX_GRASS1));
-        buf[5 + 5 * gw] = static_cast<unsigned char>(PIX_AIR); // hole reveals below
-        world.grid_for_floor(f) = PixieData(1, static_cast<unsigned char>(gw),
-                                            static_cast<unsigned char>(gh), buf);
-        world.smoother_for_floor(f).set_target(world.grid_for_floor(f));
+        made->grid.data[static_cast<std::size_t>(5 + 5 * gw)] =
+            static_cast<unsigned char>(PIX_AIR); // hole reveals below
+        made->mysmoother.set_target(made->grid);
+        levels[f] = og::mission::make_root(world).add_level(std::move(made));
+        ASSERT_NE(nullptr, levels[f]);
+        levels[f - 1]->above_link =
+            GameWorld::StackLink{static_cast<short>(levels[f]->id), 0, 0};
+        levels[f]->below_link =
+            GameWorld::StackLink{static_cast<short>(levels[f - 1]->id), 0, 0};
     }
 
-    walker* mid = world.add_ob(Order::Living, FAMILY_SOLDIER);
-    walker* below = world.add_ob(Order::Living, FAMILY_SOLDIER);
-    walker* above = world.add_ob(Order::Living, FAMILY_SOLDIER);
-    ASSERT_NE(nullptr, mid) << "the camera-floor walker must exist";
-    ASSERT_NE(nullptr, below) << "the lower-floor walker must exist";
-    ASSERT_NE(nullptr, above) << "the upper-floor walker must exist";
-    mid->set_floor(1); mid->setxy(160, 120);
-    below->set_floor(0); below->setxy(80, 80);
-    above->set_floor(2); above->setxy(110, 110);
+    // One walker in each level.
+    const auto add_to = [](GameWorld& level, short x, short y) {
+        og::mission::LevelScopeInMission in_level(level);
+        walker* const w = level.add_ob(Order::Living, FAMILY_SOLDIER);
+        if (w != nullptr)
+            w->setxy(x, y);
+        return w;
+    };
+    walker* below = add_to(*levels[0], 80, 80);
+    walker* mid = add_to(*levels[1], 160, 120);
+    walker* above = add_to(*levels[2], 110, 110);
+    ASSERT_NE(nullptr, mid) << "the camera level's walker must exist";
+    ASSERT_NE(nullptr, below) << "the lower level's walker must exist";
+    ASSERT_NE(nullptr, above) << "the upper level's walker must exist";
 
     {
         vs->control = mid;
 
         bool ok = vs->redraw(&og::runtime::current_session->myscreen_->level_runtime_data(), false);
-        EXPECT_TRUE(ok) << "multi-floor redraw should succeed";
-        EXPECT_EQ(1, vs->current_floor_) << "camera follows the control's floor";
+        EXPECT_TRUE(ok) << "the stack's redraw should succeed";
+        EXPECT_EQ(1, vs->current_floor_) << "camera follows the control's level";
 
         // floor_render_alpha no longer reads the look-up hold at all: the
-        // floor below ALWAYS fades (regression pin — air holes must show a
-        // depth-faded lower floor in normal play), the camera floor stays
-        // opaque, and floors above report the ghost alpha they'd composite
+        // level below ALWAYS fades (regression pin — air holes must show a
+        // depth-faded lower level in normal play), the camera level stays
+        // opaque, and levels above report the ghost alpha they'd composite
         // at (whether they draw is the redraw loop's floor_top gate on
         // ghost_hold_override_). Drive the flag both ways to prove it.
         vs->ghost_hold_override_ = true;
-        EXPECT_EQ(255, vs->floor_render_alpha(1)) << "camera floor opaque";
-        EXPECT_LT(vs->floor_render_alpha(0), 255) << "floor below faded";
-        EXPECT_LT(vs->floor_render_alpha(2), 255) << "floor above ghosted";
+        EXPECT_EQ(255, vs->floor_render_alpha(1)) << "camera level opaque";
+        EXPECT_LT(vs->floor_render_alpha(0), 255) << "level below faded";
+        EXPECT_LT(vs->floor_render_alpha(2), 255) << "level above ghosted";
 
         // Hold released: identical alphas — the released frame simply never
-        // iterates floors above the camera (and adds the upper-floor shadow
-        // pass instead). Exercise that path too.
+        // iterates levels above the camera (and adds the shadow pass of the
+        // level above instead). Exercise that path too.
         vs->ghost_hold_override_ = false;
         EXPECT_EQ(255 - viewscreen::kFloorBelowAlphaStep,
                   vs->floor_render_alpha(0))
-            << "the below-floor fade must not need the look-up hold";
+            << "the fade of the level below must not need the look-up hold";
         EXPECT_EQ(viewscreen::kFloorGhostAlpha, vs->floor_render_alpha(2));
         EXPECT_TRUE(vs->redraw(&og::runtime::current_session->myscreen_->level_runtime_data(), false));
 
         vs->control = nullptr;
     }
-
-    // Restore single-floor shared state for the other tests in this binary.
-    world.delete_objects();
-    world.set_floor_count(1);
 }
 
 TEST(ViewRedraw, resolve_walker_render_position_uses_interpolated_snapshot_state)
@@ -547,23 +573,7 @@ TEST(ViewRedraw, classic_respawn_countdown_focuses_queued_spawn)
 
     control->set_owned_myguy(std::make_unique<guy>(FAMILY_SOLDIER));
     control->setxy(480, 400);
-    control->set_floor(0);
     control->set_dead(1);
-
-    // Give the queued destination a real second floor so the camera-floor
-    // assertion covers cross-floor classic spawns as well as x/y.
-    world.set_floor_count(2);
-    const int gw = world.grid.w;
-    const int gh = world.grid.h;
-    auto* floor_one =
-        new unsigned char[static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh)];
-    std::fill(floor_one,
-              floor_one + static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh),
-              static_cast<unsigned char>(PIX_GRASS1));
-    world.grid_for_floor(1) =
-        PixieData(1, static_cast<unsigned char>(gw),
-                  static_cast<unsigned char>(gh), floor_one);
-    world.smoother_for_floor(1).set_target(world.grid_for_floor(1));
 
     const short saved_respawn_mode = world.respawn_mode;
     const char saved_type = world.type;
@@ -579,7 +589,6 @@ TEST(ViewRedraw, classic_respawn_countdown_focuses_queued_spawn)
     entry.walker_entity_id = control->entity_id();
     entry.x = 160;
     entry.y = 176;
-    entry.floor = 1;
     world.respawn.respawn_queue.push_back(entry);
     vs->control = control;
 
@@ -590,7 +599,8 @@ TEST(ViewRedraw, classic_respawn_countdown_focuses_queued_spawn)
         entry.y - (vs->yview - control->sizey()) / 2;
     EXPECT_EQ(spawn_topx, vs->topx);
     EXPECT_EQ(spawn_topy, vs->topy);
-    EXPECT_EQ(1, vs->current_floor_);
+    // (The level of the spot, in a mission of several levels, is pinned by
+    // RenderEffects.a_dead_hero_s_pane_shows_the_level_it_will_stand_up_in.)
 
     // (The CTF-hint exclusion sub-case retired with the CTF engine: every
     // surviving fire path writes honest entry x/y, and the scripted-entry
@@ -602,10 +612,6 @@ TEST(ViewRedraw, classic_respawn_countdown_focuses_queued_spawn)
     world.mysmoother.set_target(world.grid);
     world.respawn_mode = saved_respawn_mode;
     world.type = saved_type;
-    // The second floor this test added belongs to this test: the shared
-    // session world has to go back to single-floor, or every later test that
-    // asserts a single-floor fixture depends on running first.
-    world.set_floor_count(1);
 }
 
 TEST(ViewRedrawJitter, render_sample_preserves_float_camera_while_camera_snaps)
@@ -1326,6 +1332,9 @@ TEST(ViewRedraw, damage_numbers_catch_up_on_first_draw_after_batched_sim_ticks)
         previous_damage_numbers.empty() ? "off" : previous_damage_numbers);
 }
 
+// The frame drops the damage-number render state of a walker removed since
+// the last one, before the panes draw (screen::redraw prunes once a frame; a
+// draw of one walker no longer prunes).
 TEST(ViewRedraw, damage_number_cache_prunes_removed_walkers)
 {
     screen* const active = og::runtime::current_session->myscreen_;
@@ -1337,6 +1346,12 @@ TEST(ViewRedraw, damage_number_cache_prunes_removed_walkers)
     const std::uint32_t saved_tick = active->world().tick_count_;
 
     prepare_view_world();
+    // The render state lives on the screen and outlives the world a test
+    // empties, and a single draw no longer prunes it: start from the state
+    // an empty world keeps (none), whatever an earlier test drew.
+    active->damage_number_render_context().prune_dead_owners(active->world());
+    ASSERT_EQ(0u, damage_number_render_state_count(active))
+        << "precondition: no render state survives a previous scene";
 
     const std::string previous_damage_numbers =
         cfg.get_setting("effects", "damage_numbers");
@@ -1373,13 +1388,18 @@ TEST(ViewRedraw, damage_number_cache_prunes_removed_walkers)
         active->world().tick_count_);
 
     const float initial_t = second->damage_numbers.front().t;
-    (void)draw_walker(*second, vs);
+    ASSERT_TRUE(active->redraw());
 
     ASSERT_FALSE(second->damage_numbers.empty());
     EXPECT_LT(second->damage_numbers.front().t, initial_t);
     EXPECT_EQ(1u, damage_number_render_state_count(active));
 
+    // Leave no render state behind for the next test's walkers, which take
+    // ids from 1 again.
     vs->control = nullptr;
+    EXPECT_TRUE(active->world().remove_ob(second));
+    active->damage_number_render_context().prune_dead_owners(active->world());
+    EXPECT_EQ(0u, damage_number_render_state_count(active));
     active->world().tick_count_ = saved_tick;
     cfg.apply_setting(
         "effects",

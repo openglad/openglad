@@ -25,6 +25,7 @@
 #include <openglad/gameplay/sim_entity.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/kit_state.h>
+#include <openglad/gameplay/mission_routes.h>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -41,6 +42,9 @@ class guy;
 class statistics;
 namespace og::gameplay {
 class IRenderComponent;
+}
+namespace og::mission {
+enum class TransferKind : std::uint8_t;
 }
 
 // Opaque state type for pathfinding nodes. States are encoded grid coordinates
@@ -96,9 +100,11 @@ class walker : public og::sim::SimEntity
 		bool reset(void);
 			short move(short x, short y);
 			void worldmove(float x, float y);
-			// Z-axis / multi-floor (no-ops / cheap on single-floor levels):
-			void change_floor(short new_floor); // relocate to a stacked floor + re-bucket in obmap
-			void apply_z_motion();              // per-tick fall-through-air / Z-stair transition
+			// A level of a mission with a stack link (og::mission, mission_exits.cpp): the exit
+			// tile under the walker's centre queues its move to the level above or below, and
+			// finish_exit_move finishes a stair's or a fall's move once the mission applied it.
+			void take_exit_tile();
+			void finish_exit_move(og::mission::TransferKind kind, bool moved);
 #ifdef TESTING
 			// Test-only oracle for the fall-damage accumulator (fall_stories_
 			// below); compiled out of production builds.
@@ -251,7 +257,7 @@ class walker : public og::sim::SimEntity
 		                                                    FireCheckDenial* denial,
 		                                                    bool every_door_stops = false);
 		// fire_check's ray target besides the bodies it meets: `target` when it is a live, visible,
-		// hostile ignored body on the weapon's floor (a mode ball), else none. Defined at the end
+		// hostile ignored body (a mode ball), else none. Defined at the end
 		// of walker.cpp.
 		[[nodiscard]] static const walker* ignored_target(const walker& target, const walker& weapon);
 		// The reach of a configured weapon: its step times its line of sight (the line check's
@@ -494,14 +500,16 @@ class walker : public og::sim::SimEntity
 		// start (marker, teleport scatter, or authored placement). Recorded
 		// once at the deploy sites; the classic respawn engine revives
 		// eligible walkers here. -1/-1 = never recorded (legacy default).
+		// spawn_level is the index, in its mission, of the level the spawn
+		// point lies in (0 in a lone level).
 		OG_WALKER_DIRTY_FIELD(std::int16_t, spawn_x, og::dirty::BIT_SPAWN_X);
 		OG_WALKER_DIRTY_FIELD(std::int16_t, spawn_y, og::dirty::BIT_SPAWN_Y);
-		OG_WALKER_DIRTY_FIELD(std::uint8_t, spawn_floor, og::dirty::BIT_SPAWN_FLOOR);
-		void set_spawn_point(short x, short y, std::uint8_t floor)
+		OG_WALKER_DIRTY_FIELD(std::uint8_t, spawn_level, og::dirty::BIT_SPAWN_LEVEL);
+		void set_spawn_point(short x, short y, std::uint8_t level)
 		{
 			set_spawn_x(static_cast<std::int16_t>(x));
 			set_spawn_y(static_cast<std::int16_t>(y));
-			set_spawn_floor(floor);
+			set_spawn_level(level);
 		}
 		// New Specials entity state. kit_state is the KIT_* byte of
 		// kit_state.h (HIDDEN, FEARLESS, WARD, CHANNEL). possess_link is the
@@ -654,6 +662,63 @@ class walker : public og::sim::SimEntity
 			seat_dead_rider_ = id;
 		}
 
+		// The leader and the owner this walker lost when one of the two took
+		// an exit to another level of the mission (og::mission's move drops
+		// every pointer between two levels): the id of that walker, 0 for
+		// none. Server-only, never replicated, like seat_dead_rider above.
+		[[nodiscard]] std::uint32_t remembered_leader_id() const noexcept
+		{
+			return remembered_leader_id_;
+		}
+		void set_remembered_leader_id(std::uint32_t id) noexcept
+		{
+			remembered_leader_id_ = id;
+		}
+		[[nodiscard]] std::uint32_t remembered_owner_id() const noexcept
+		{
+			return remembered_owner_id_;
+		}
+		void set_remembered_owner_id(std::uint32_t id) noexcept
+		{
+			remembered_owner_id_ = id;
+		}
+		// Whether this walker was on a FOLLOW order when the leader it
+		// remembers left its level: og::mission::follow_memory gives it the
+		// order again when it takes that leader up. Server-only, like the ids.
+		[[nodiscard]] bool remembered_follow() const noexcept
+		{
+			return remembered_follow_;
+		}
+		void set_remembered_follow(bool following) noexcept
+		{
+			remembered_follow_ = following;
+		}
+		// The owner this walker remembers (above) while that owner lives in a
+		// level of the mission and this walker owns nobody but itself: the
+		// walker whose record its blows pay (walker::attack, design 6.4) and
+		// whose values a thing it left standing reads (w:owner_elsewhere).
+		// Null otherwise, and for a walker charmed_head names. A lone level
+		// remembers nobody. Defined in walker_specials.cpp.
+		[[nodiscard]] walker* owner_left_elsewhere() const;
+
+		// The way out of this walker's level (og::mission, mission_routes.h):
+		// chosen by the hand-out of a mission of several levels for a walker
+		// with nobody to fight in its own level. Null unless it was chosen in
+		// the level the walker stands in; a foe or a leader ends it.
+		// Server-only, never replicated.
+		[[nodiscard]] const og::mission::Way* way() const noexcept;
+		void set_way(const og::mission::Way& way) noexcept { way_ = way; }
+		void drop_way() noexcept { way_ = og::mission::Way{}; }
+		// Does this walker's stair latch (exit_stair_latched_ below) still hold
+		// the cell (cx, cy)? A way never starts on a stair it holds.
+		[[nodiscard]] bool stair_latched_on(std::int32_t cx, std::int32_t cy) const noexcept
+		{
+			return exit_stair_latched_ && exit_stair_latch_cx_ == cx && exit_stair_latch_cy_ == cy;
+		}
+		// Arms the stair latch on the cell under this walker's centre (see
+		// exit_stair_latched_ below): the arrival of a move by stair.
+		void latch_stair_arrival();
+
 		// Kill-attribution transients (server-only, like the teleport stamp
 		// above: no dirty bit, not in EntitySnapshot). The combat path stamps
 		// the OWNER-CHAIN-ROOT Living that last landed a positive-damage hit
@@ -772,7 +837,7 @@ class walker : public og::sim::SimEntity
 	private:
 		// The detached weapon fire_pad_answer asks with: `probe` (a walker built
 		// with WeaponProfileProbeTag) configured as weapon_family (-1: the
-		// current weapon), owned by this walker, on its team and floor, standing
+		// current weapon), owned by this walker, on its team, standing
 		// on fire()'s pad (px, py). False for "no probe": a non-living, or a
 		// weapon the loader cannot make.
 		bool pad_probe(walker& probe, std::int32_t weapon_family, short& px, short& py);
@@ -822,7 +887,7 @@ class walker : public og::sim::SimEntity
 		std::uint32_t collide_ob_id_ = 0;
 		std::int16_t spawn_x_ = -1;
 		std::int16_t spawn_y_ = -1;
-		std::uint8_t spawn_floor_ = 0;
+		std::uint8_t spawn_level_ = 0;
 		std::uint8_t kit_state_ = 0;
 		std::uint32_t possess_link_ = 0;
 		std::int16_t possess_ticks_ = 0;
@@ -831,35 +896,41 @@ class walker : public og::sim::SimEntity
 		std::uint32_t last_self_teleport_tick_ = 0;
 		// #535 (see seat_dead_rider above): server-only, never replicated.
 		std::uint32_t seat_dead_rider_ = 0;
+		// See remembered_leader_id above: server-only, never replicated.
+		std::uint32_t remembered_leader_id_ = 0;
+		std::uint32_t remembered_owner_id_ = 0;
+		bool remembered_follow_ = false;
+		// See way above: server-only, never replicated.
+		og::mission::Way way_;
 		// Kill-attribution stamp (see the accessors above): server-only,
 		// never replicated.
 		std::uint32_t last_attacker_id_ = 0;
 		std::int16_t last_attacker_team_ = -1;
 		std::uint32_t last_attacker_tick_ = 0;
 		// Server-only transient (not replicated, like path_to_foe): ticks until
-		// the next Z transition is allowed, throttling fall/denial re-probes.
-		// Always 0 on single-floor (apply_z_motion early-returns), so
-		// parity-neutral.
-		int z_cooldown_ = 0;
+		// the next exit tile may move this walker, throttling fall and refusal
+		// re-probes (og::mission, take_exit_tile). Always 0 in a level with no
+		// stack link, so parity-neutral.
+		int exit_cooldown_ = 0;
 		// Stair re-trigger LATCH (B1). Ships with the same non-replicated
-		// server-transient precedent as z_cooldown_/path_to_foe (and the
+		// server-transient precedent as exit_cooldown_/path_to_foe (and the
 		// ani_count rule): snapshots never carry it, so a mirror/late joiner
 		// re-arms cleared — worst case the walker can take the stair again one
 		// deliberate step early, never a wedge. Armed with the ARRIVAL centre
-		// cell on every stair transition; while the walker's centre stays in
-		// that cell, stair tiles do not trigger (the paired vertically-aligned
-		// stair you arrive on used to bounce you straight back once
-		// z_cooldown_ expired — even standing still). Cleared on the first
-		// Z-probe tick (cooldown expired) that finds the centre outside the
-		// cell — the same centre-cell criterion the trigger itself uses, with
-		// the cooldown adding a few ticks of hysteresis against cell-boundary
-		// jitter. Never armed on single-floor levels, so parity-neutral.
-		void latch_stair_arrival();
-		bool z_stair_latched_ = false;
-		std::int32_t z_latch_cx_ = -1;
-		std::int32_t z_latch_cy_ = -1;
+		// cell on every move by stair; while the walker's centre stays in
+		// that cell, stair tiles do not trigger (the paired stair you arrive on
+		// used to bounce you straight back once exit_cooldown_ expired — even
+		// standing still). Cleared on the first exit-probe tick (cooldown
+		// expired) that finds the centre outside the cell — the same centre-cell
+		// criterion the trigger itself uses, with the cooldown adding a few
+		// ticks of hysteresis against cell-boundary jitter. Never armed in a
+		// level with no stack link, so parity-neutral.
+		// (latch_stair_arrival, public above, arms it.)
+		bool exit_stair_latched_ = false;
+		std::int32_t exit_stair_latch_cx_ = -1;
+		std::int32_t exit_stair_latch_cy_ = -1;
 		// Exit-pad re-trigger LATCH (#160). Same non-replicated
-		// server-transient contract as z_stair_latched_ above (no dirty bit,
+		// server-transient contract as exit_stair_latched_ above (no dirty bit,
 		// absent from EntitySnapshot/saves/wire): a mirror or late joiner
 		// re-arms cleared — worst case one extra exit prompt after a resync,
 		// never a wedge. Exit pads are eaten from ob_pass_check on EVERY
@@ -880,13 +951,13 @@ class walker : public og::sim::SimEntity
 		std::int16_t exit_latch_y_ = 0;
 		std::int16_t exit_latch_w_ = 0;
 		std::int16_t exit_latch_h_ = 0;
-		// Fall-damage accumulator: stories fallen in one uninterrupted air
+		// Fall-damage accumulator: levels fallen in one uninterrupted air
 		// cascade, resolved ONCE at settle by resolve_fall_landing(). Same
-		// non-replicated server-transient acceptance as z_cooldown_ /
-		// z_stair_latched_: snapshots never carry it, so a mirror or late
+		// non-replicated server-transient acceptance as exit_cooldown_ /
+		// exit_stair_latched_: snapshots never carry it, so a mirror or late
 		// joiner mid-cascade resolves a shorter fall; hp self-corrects on the
-		// next snapshot — no wire bump. Always 0 on single-floor levels
-		// (apply_z_motion early-returns), so parity-neutral.
+		// next snapshot — no wire bump. Always 0 in a level with no stack link
+		// (take_exit_tile returns at once), so parity-neutral.
 		int fall_stories_ = 0;
 		void resolve_fall_landing();
 		// Per-placed-NPC scenario extras (see the public accessors above).

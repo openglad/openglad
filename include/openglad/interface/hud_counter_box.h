@@ -47,7 +47,7 @@
 // left = rm-57 and text_x = rm-55 -- the classic box and the classic text
 // column, byte for byte. That is the envelope every pre-existing HUD pixel
 // pin sits in (PREF_FOES-off frames never reach here at all; a no-wave
-// single-floor frame is "TEAM: n" / "FOES: n"; "FLR: 2/3" and "F23: 2/3" are
+// lone level's frame is "TEAM: n" / "FOES: n"; "FLR: 2/3" and "F23: 2/3" are
 // 8 glyphs). Longer rows grow the box LEFTWARD only.
 //
 // THE FLOOR: the box may not grow left of lm + 66, the caption column

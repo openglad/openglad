@@ -90,7 +90,7 @@ std::uint32_t calculate_win_time_bonus(const GameWorld& world,
 //                                                     ctx.outcome.next_level)
 //         save.scen_num = next
 //         save.current_levels[save.current_campaign] = next
-//  6. save.update_guys(world.oblist)
+//  6. save.update_guys(og::mission::heroes(world))  (every level of a mission)
 //
 // On every first pass on_finished is trivially true (all sites build the
 // context before the fold moves the cursor), so the added gates change

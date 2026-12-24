@@ -42,13 +42,17 @@ local function slime_do_special(self)
 end
 
 local function slime_check_special_ai(self)
-  -- living_count is the world's maintained head-count (og.living_count
-  -- reads the same field the C++ read — an oblist recount would not be
-  -- faithful; the counter can legitimately drift, e.g. editor map-resize).
-  -- rule: A big slime bot only SPLITs while the world's head-count is under MAXOBS (room for the
-  --   extra body); small and medium slimes have no AI gate (GROW is always rolled).
+  -- og.living_count() is the head-count that throttles spawning: the
+  -- maintained living counters of every level of the mission, asleep or
+  -- awake (a lone level's is its own, the field the C++ read — an oblist
+  -- recount would not be faithful; the counter can legitimately drift,
+  -- e.g. editor map-resize).
+  -- rule: A big slime bot only SPLITs while the mission's head-count (the livings of all of its
+  --   levels) is under MAXOBS (room for the extra body); small and medium slimes have no AI
+  --   gate (GROW is always rolled).
   -- tests: parity:ai_slime_split_scen99, FamilyBehaviors.check_special_slime_capacity
   -- tests: SemSlime.a_big_slime_never_splits_in_a_full_world
+  -- tests: MissionCrowd.a_big_slime_does_not_split_while_another_level_fills_the_mission
   return og.living_count() < C.MAXOBS
 end
 
@@ -62,7 +66,6 @@ local function split_on_death(self, offspring_family)
   if not child then
     return true
   end
-  child:set_floor(self:floor())  -- split child stays on our floor
   child.team = self.team
   child.level = self.level
   child:set_difficulty(self.level)
@@ -126,7 +129,6 @@ local function slime_on_ani_complete(self)
   if not child then
     return true
   end
-  child:set_floor(self:floor())  -- split child stays on our floor
   child:setxy(self:xpos() + 12, self:ypos() - 12)
   -- Transfer stats/etc. across to new guy ..
   self:transfer_stats(child)

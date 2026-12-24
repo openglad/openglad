@@ -9,11 +9,11 @@ local FX_GHOST_SCARE = assert(og.family_id("fx", "core:ghost_scare"))
 
 local M = {}
 
--- The nearest living foe on the ghost's floor within `reach` px, or nil
+-- The nearest living foe within `reach` px, or nil
 -- (the bot gates' library: the finder already skips the dead, the dormant
 -- and the hidden; a tie goes to the foe met first in the object list).
 local function nearest_foe(self, reach)
-  return G.nearest_living_foe(self, reach, true)
+  return G.nearest_living_foe(self, reach)
 end
 
 -- A phased ghost cannot touch anyone: SIPHON and POSSESS refuse.
@@ -27,7 +27,7 @@ end
 
 local function wail(self)
   local foe = nearest_foe(self, og.scare_radius(self.level))
-  -- rule: WAIL needs a living foe on the ghost's floor inside the scare radius (50+10/level): it
+  -- rule: WAIL needs a living foe inside the scare radius (50+10/level): it
   --   launches a homing wail at the nearest; with none it refuses NO FOE TO WAIL AT; a full world
   --   refuses COULD NOT CREATE WAIL.
   -- tests: KitGhost.wail_hops_foe_to_foe_and_frights_each_once
@@ -82,7 +82,7 @@ local WAIL_HOP_REACH = 120
 -- of that one, and the 50 WAIL costs in hand.
 local function wail_pays(self)
   local radius = og.scare_radius(self.level)
-  local near = G.living_foes(self, radius, true)
+  local near = G.living_foes(self, radius)
   -- rule: WAIL pays where a chain does: exactly one living foe inside the scare radius (a crowd is
   --   SCARE's), the 50 WAIL costs in hand, and a second living foe within a hop (120 px) of that
   --   one.
@@ -94,7 +94,7 @@ local function wail_pays(self)
     return false
   end
   local struck = near[1]
-  local far = G.living_foes(self, radius + WAIL_HOP_REACH, true)
+  local far = G.living_foes(self, radius + WAIL_HOP_REACH)
   for i = 1, #far do
     -- rule: WAIL pays where a chain does: exactly one living foe inside the scare radius (a crowd
     --   is SCARE's), the 50 WAIL costs in hand, and a second living foe within a hop (120 px) of
@@ -186,7 +186,7 @@ function M.siphon(self)
 end
 
 function M.ai_siphon(self)
-  -- rule: A bot ghost siphons when under 80 % health with a living foe within 24 on its floor,
+  -- rule: A bot ghost siphons when under 80 % health with a living foe within 24,
   --   never phased or busy.
   -- tests: KitGhost.ai_siphon_fires_when_hurt_and_a_foe_is_touching
   -- tests: GameplayFixesBots.a_busy_bot_never_rolls_a_busy_cast_with_the_setting_on
@@ -323,7 +323,6 @@ function M.possess(self)
   if burst then
     burst.ani_type = C.ANI_SCARE
     burst.team = foe.team
-    burst:set_floor(foe:floor())
     burst:center_on(foe)
   end
   og.emit_positional_sound(self, C.SOUND_FWIP)
@@ -331,7 +330,7 @@ function M.possess(self)
 end
 
 function M.ai_possess(self)
-  -- rule: A bot ghost possesses a living foe within 24 on its floor that it may take and that does
+  -- rule: A bot ghost possesses a living foe within 24 that it may take and that does
   --   not out-level it; never phased or charmed.
   -- tests: KitGhost.ai_possess_fires_when_a_weaker_bot_foe_is_touching
   -- tests: KitGhost.bot_ghost_possesses_an_adjacent_bot_foe_only
@@ -429,7 +428,7 @@ function M.phase(self)
 end
 
 function M.ai_phase(self)
-  -- rule: A bot ghost phases below 30 % health with a living foe within 48 on its floor, not
+  -- rule: A bot ghost phases below 30 % health with a living foe within 48, not
   --   already phased, and only while SCARE rests (SCARE is the cheaper answer to a foe at hand).
   -- tests: KitGhost.ai_phase_fires_when_low_and_a_foe_is_close
   -- tests: GameplayFixesBots.ghost_phase_defers_to_a_scare_it_could_cast
@@ -453,7 +452,7 @@ function M.ai_phase(self)
   if G.resting(self, SCARE_SLOT) then
     return true
   end
-  return not G.foes_within(self, 1, og.scare_radius(self.level), true)
+  return not G.foes_within(self, 1, og.scare_radius(self.level))
 end
 
 -- The declarations that reference this module (packs/core/families/):

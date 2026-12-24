@@ -12,6 +12,8 @@
 #include <openglad/core/util.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/mission_routes.h>
 #include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/scenario_strip.h>
 #include <openglad/gameplay/script/family_hooks.h>
@@ -24,6 +26,7 @@
 #include <openglad/gameplay/placement.h>
 
 #include <algorithm>
+#include <cassert>
 #include <cstdlib>
 #include <format>
 #include <utility>
@@ -142,6 +145,11 @@ GameWorld::GameWorld(std::uint32_t seed)
 
 og::script::WorldScripts& GameWorld::scripts()
 {
+    // rule: A mission has one script VM, its root's: a level of a mission runs its hooks there.
+    // tests: Mission.a_level_of_a_mission_runs_its_hooks_in_the_roots_script_vm
+    if (mission_root_ != nullptr)
+        return mission_root_->scripts();
+
     // Rebuild when the mounted pack set changed (campaign packs mount after
     // world creation; tests remount freely). Rebuild timing is the first
     // dispatch after the change — identical on every peer given identical
@@ -499,13 +507,18 @@ void GameWorld::attach_entity_to_world(walker& entity)
 
 std::uint32_t GameWorld::assign_entity_id(walker& entity)
 {
+    // rule: Entity ids are unique across a mission: a level of a mission draws them from its root's
+    //   counter, a lone world (and a root) from its own.
+    // tests: Mission.ids_are_unique_across_the_levels_of_a_mission
+    std::uint32_t& next_id =
+        (mission_root_ != nullptr) ? mission_root_->next_entity_id_ : next_entity_id_;
     // plumbing: entity id allocation: fresh id for 0, next_entity_id_ bumped past adopted ids
     //   (asserted by assigns_unique_non_zero_ids_and_finds_entities /
     //   moving_entities_between_worlds_preserves_lookup_and_next_id)
     if (entity.entity_id() == 0)
-        entity.set_entity_id(next_entity_id_++);
-    else if (entity.entity_id() >= next_entity_id_)
-        next_entity_id_ = entity.entity_id() + 1;
+        entity.set_entity_id(next_id++);
+    else if (entity.entity_id() >= next_id)
+        next_id = entity.entity_id() + 1;
 
     return entity.entity_id();
 }
@@ -550,6 +563,7 @@ void GameWorld::invalidate_entity_tracking()
 
 void GameWorld::rebuild_id_index()
 {
+    ++id_index_rebuilds_;
     const auto reserve_size = oblist.size() + fxlist.size() + weaplist.size();
     id_index_.clear();
     id_index_.reserve(reserve_size);
@@ -699,6 +713,48 @@ walker* GameWorld::add_to_list(Order order, std::int32_t family,
     return raw;
 }
 
+GameWorld::Departure GameWorld::release(walker& entity)
+{
+    const auto holds = [&entity](const EntityList& list) {
+        return std::any_of(list.begin(), list.end(),
+                           [&entity](const auto& uptr) { return uptr.get() == &entity; });
+    };
+    // rule: A thing that goes along with its owner to another level of the mission (design 6.4)
+    //   leaves the list that holds it, the object, the effect or the weapon list, and joins the
+    //   same list of the level it enters.
+    // tests: MissionBelongings.a_druids_ring_and_a_magic_shield_go_up_a_stair_with_their_wearer_and_still_protect_there
+    const int list = holds(oblist) ? 0 : (holds(fxlist) ? 1 : 2);
+    EntityList* const lists[] = {&oblist, &fxlist, &weaplist};
+    auto& entries = lists[list]->raw_mutable();
+    const auto found = std::find_if(entries.begin(), entries.end(),
+                                    [&entity](const auto& uptr) { return uptr.get() == &entity; });
+    assert(found != entries.end() && "only a walker of this level's lists is released");
+    std::unique_ptr<walker> released = std::move(*found);
+    entries.erase(found);
+    // No removed id is logged: the walker lives on, with its id, in another level.
+    invalidate_entity_tracking();
+    // rule: A Living that leaves a level for another level of the mission leaves its living census,
+    //   and joins the census of the level it enters (adopt).
+    // tests: Mission.a_move_carries_the_walker_with_its_id_census_and_collision_entries
+    if (list == 0 && entity.query_order() == Order::Living)
+        living_count--;
+    return {list, std::move(released)};
+}
+
+void GameWorld::adopt(Departure departure)
+{
+    walker& raw = *departure.entity;
+    // rule: A Living that leaves a level for another level of the mission leaves its living census,
+    //   and joins the census of the level it enters.
+    // tests: Mission.a_move_carries_the_walker_with_its_id_census_and_collision_entries
+    if (departure.list == 0 && raw.query_order() == Order::Living)
+        living_count++;
+    EntityList* const lists[] = {&oblist, &fxlist, &weaplist};
+    lists[departure.list]->raw_mutable().push_back(std::move(departure.entity));
+    raw.mark_all_dirty();
+    index_entity(raw);
+}
+
 walker* GameWorld::add_ob(Order order, std::int32_t family, bool atstart)
 {
     // rule: add_ob files a Weapon-order walker in the weapon list (it acts in the weapon phase and
@@ -808,19 +864,13 @@ short GameWorld::remove_ob(walker* ob)
     return 0;
 }
 
-bool GameWorld::query_grid_passable(float x, float y, walker* ob)
-{
-    // plumbing: query_grid_passable overload defaults the floor to ob->floor()
-    return query_grid_passable(x, y, ob, ob != nullptr ? ob->floor() : 0);
-}
-
-bool GameWorld::query_grid_passable(float x, float y, walker* ob, int floor, bool quiet)
+bool GameWorld::query_grid_passable(float x, float y, walker* ob, bool quiet)
 {
     // plumbing: null walker is never passable
     if (ob == nullptr)
         return false;
 
-    const PixieData& fg = grid_for_floor(floor);
+    const PixieData& fg = grid;
 
     std::int32_t xtrax = 1;
     std::int32_t xtray = 1;
@@ -847,11 +897,11 @@ bool GameWorld::query_grid_passable(float x, float y, walker* ob, int floor, boo
         return true;
 
     // Zardus: PORT: Does the grid exist?
-    // rule: A floor with no grid loaded is impassable to everyone except ethereal walkers (ethereal
+    // rule: A level with no grid loaded is impassable to everyone except ethereal walkers (ethereal
     //   is checked first).
     // tests: LevelDataCoverage.level_data_query_grid_passable_edge_cases
     // tests: LevelDataUnit.level_data_r11_query_grid_passable_terrain_branches
-    // tests: SemWorld.an_ethereal_walker_passes_a_floor_with_no_grid
+    // tests: SemWorld.an_ethereal_walker_passes_a_level_with_no_grid
     if (!fg.valid())
         return false;
 
@@ -859,7 +909,7 @@ bool GameWorld::query_grid_passable(float x, float y, walker* ob, int floor, boo
     // dims (the loader drops mismatched planes; the dim check also makes the
     // per-cell index provably in-bounds). No-decor levels pay one valid()
     // check and take identical control flow — parity-byte-identical.
-    const PixieData& dec = decor_for_floor(floor);
+    const PixieData& dec = decor;
     const bool has_decor =
         dec.valid() && dec.w == fg.w && dec.h == fg.h;
 
@@ -1478,52 +1528,44 @@ bool GameWorld::query_grid_passable(float x, float y, walker* ob, int floor, boo
                     if (ob->flies())
                         break;
                     return false;
-                // rule: Multi-floor bytes (air, glass, the four drop blocks, stair up/down) are
-                //   walkable at the grid layer for everyone; falling, drop direction and floor
-                //   change are movement rules (apply_vertical), not passability.
-                // tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-                // tests: SemWorld.the_multi_floor_tiles_are_walkable_at_the_grid_layer
+                // rule: The stack tiles (air, glass, the four drop blocks, stair up/down) are
+                //   walkable at the grid layer for everyone; a fall and a move to another level are
+                //   movement rules (take_exit_tile), not passability.
+                // tests: SemWorld.the_stack_tiles_are_walkable_at_the_grid_layer
                 case PIX_AIR:
-                // rule: Multi-floor bytes (air, glass, the four drop blocks, stair up/down) are
+                // rule: The stack tiles (air, glass, the four drop blocks, stair up/down) are
                 //   walkable at the grid layer for everyone.
-                // tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-                // tests: SemWorld.the_multi_floor_tiles_are_walkable_at_the_grid_layer
+                // tests: SemWorld.the_stack_tiles_are_walkable_at_the_grid_layer
                 case PIX_GLASS:
-                // rule: Multi-floor bytes (air, glass, the four drop blocks, stair up/down) are
+                // rule: The stack tiles (air, glass, the four drop blocks, stair up/down) are
                 //   walkable at the grid layer for everyone.
-                // tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-                // tests: SemWorld.the_multi_floor_tiles_are_walkable_at_the_grid_layer
+                // tests: SemWorld.the_stack_tiles_are_walkable_at_the_grid_layer
                 case PIX_DROPBLOCK_UP:
-                // rule: Multi-floor bytes (air, glass, the four drop blocks, stair up/down) are
+                // rule: The stack tiles (air, glass, the four drop blocks, stair up/down) are
                 //   walkable at the grid layer for everyone.
-                // tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-                // tests: SemWorld.the_multi_floor_tiles_are_walkable_at_the_grid_layer
+                // tests: SemWorld.the_stack_tiles_are_walkable_at_the_grid_layer
                 case PIX_DROPBLOCK_RIGHT:
-                // rule: Multi-floor bytes (air, glass, the four drop blocks, stair up/down) are
+                // rule: The stack tiles (air, glass, the four drop blocks, stair up/down) are
                 //   walkable at the grid layer for everyone.
-                // tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-                // tests: SemWorld.the_multi_floor_tiles_are_walkable_at_the_grid_layer
+                // tests: SemWorld.the_stack_tiles_are_walkable_at_the_grid_layer
                 case PIX_DROPBLOCK_DOWN:
-                // rule: Multi-floor bytes (air, glass, the four drop blocks, stair up/down) are
+                // rule: The stack tiles (air, glass, the four drop blocks, stair up/down) are
                 //   walkable at the grid layer for everyone.
-                // tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-                // tests: SemWorld.the_multi_floor_tiles_are_walkable_at_the_grid_layer
+                // tests: SemWorld.the_stack_tiles_are_walkable_at_the_grid_layer
                 case PIX_DROPBLOCK_LEFT:
-                // rule: Multi-floor bytes (air, glass, the four drop blocks, stair up/down) are
+                // rule: The stack tiles (air, glass, the four drop blocks, stair up/down) are
                 //   walkable at the grid layer for everyone.
-                // tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-                // tests: SemWorld.the_multi_floor_tiles_are_walkable_at_the_grid_layer
+                // tests: SemWorld.the_stack_tiles_are_walkable_at_the_grid_layer
                 case PIX_ZSTAIR_UP:
-                // rule: Multi-floor bytes (air, glass, the four drop blocks, stair up/down) are
+                // rule: The stack tiles (air, glass, the four drop blocks, stair up/down) are
                 //   walkable at the grid layer for everyone.
-                // tests: ZAxis.running_over_stair_with_walled_destination_never_lands_in_walls
-                // tests: SemWorld.the_multi_floor_tiles_are_walkable_at_the_grid_layer
+                // tests: SemWorld.the_stack_tiles_are_walkable_at_the_grid_layer
                 case PIX_ZSTAIR_DOWN:
-                    // Walkable at the grid layer. Air's fall, drop-block
-                    // direction, and stair floor-change are handled in movement
-                    // (apply_vertical); pathing avoids air for non-flyers
-                    // separately. Single-floor grids never contain these bytes,
-                    // so legacy levels take identical control flow.
+                    // Walkable at the grid layer. Air's fall and a stair's
+                    // move to another level are handled in movement
+                    // (take_exit_tile); pathing avoids air for non-flyers
+                    // separately. Classic levels never contain these bytes,
+                    // so they take identical control flow.
                     break;
                 // rule: Snow, marsh and ash are plain walkable ground.
                 // tests: NewTiles.snow_marsh_ash_are_plain_walkable_ground
@@ -1646,13 +1688,7 @@ bool GameWorld::query_grid_passable(float x, float y, walker* ob, int floor, boo
     return true;
 }
 
-bool GameWorld::query_object_passable(float x, float y, walker* ob)
-{
-    // plumbing: query_object_passable overload defaults floor
-    return query_object_passable(x, y, ob, ob != nullptr ? ob->floor() : 0);
-}
-
-bool GameWorld::query_object_passable(float x, float y, walker* ob, int floor, bool quiet, bool weapons_block)
+bool GameWorld::query_object_passable(float x, float y, walker* ob, bool quiet, bool weapons_block)
 {
     // plumbing: null walker -> not passable
     if (ob == nullptr)
@@ -1666,32 +1702,19 @@ bool GameWorld::query_object_passable(float x, float y, walker* ob, int floor, b
     if (ob->dead())
         return true;
 
-    obmap* om = obmap_for_floor(floor);
-    // plumbing: no obmap for the floor -> not passable (asserted in
+    obmap* om = myobmap.get();
+    // plumbing: no obmap -> not passable (asserted in
     //   boundary_queries_fail_closed_without_side_effects)
     if (!om)
         return false;
 
-    // NOTE: obmap::query_list keys its floor band off ob->floor(), NOT the
-    // `floor` argument, so this overload only correctly probes ob->floor()'s
-    // occupancy. Every caller passes floor == ob->floor() (the 3-arg delegate,
-    // query_passable, the Lua probes since #465), so the two agree. A genuine
-    // cross-floor probe must NOT use this path — the cross-floor helpers
-    // (floor_landing_clear / teleport_landing_clear / classic_spot_clear) do
-    // their own manual obmap sweep at an explicit floor instead.
     return om->query_list(ob, static_cast<short>(x), static_cast<short>(y), quiet, weapons_block);
 }
 
-bool GameWorld::query_passable(float x, float y, walker* ob)
+bool GameWorld::query_passable(float x, float y, walker* ob, bool quiet)
 {
-    // plumbing: query_passable overload defaults floor
-    return query_passable(x, y, ob, ob != nullptr ? ob->floor() : 0);
-}
-
-bool GameWorld::query_passable(float x, float y, walker* ob, int floor, bool quiet)
-{
-    return query_grid_passable(x, y, ob, floor, quiet) &&
-           query_object_passable(x, y, ob, floor, quiet);
+    return query_grid_passable(x, y, ob, quiet) &&
+           query_object_passable(x, y, ob, quiet);
 }
 
 namespace {
@@ -1714,7 +1737,7 @@ bool sight_opaque_tile(unsigned char tile)
     //   keeps the classic always-face behaviour). Used by clear_sight_line (below) for the guard
     //   facing gate.
     // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
-    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
+    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
     // tests: GuardFacing.guard_does_not_pivot_to_face_foe_through_tree_band
     // tests: GuardFacing.guard_faces_foe_across_water
     // tests: SemWorld.crowns_walls_and_arrow_walls_block_sight
@@ -1750,21 +1773,18 @@ bool GameWorld::clear_sight_line(const walker* from, const walker* to)
     //   boundary_queries_fail_closed_without_side_effects)
     if (from == nullptr || to == nullptr)
         return false;
-    // rule: Two walkers see each other only on the same floor, along a cell-Bresenham line between
-    //   their centre cells; only the cells strictly between the endpoints are tested (each walker's
-    //   own cell never blocks), an opaque tile (above) or a step off the grid breaks the line, and
-    //   a world with no grid never occludes.
-    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
+    // rule: Two walkers see each other along a cell-Bresenham line between their centre cells;
+    //   only the cells strictly between the endpoints are tested (each walker's own cell never
+    //   blocks), an opaque tile (above) or a step off the grid breaks the line, and a world with
+    //   no grid never occludes.
+    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
     // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
     // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
     // tests: SemWorld.walkers_in_the_same_or_adjacent_cells_always_see_each_other
-    if (from->floor() != to->floor())
-        return false;
-
-    const PixieData& fg = grid_for_floor(from->floor());
-    // rule: Two walkers see each other only on the same floor, along a cell-Bresenham line between
-    //   their centre cells. Here: `!fg.valid()`.
-    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
+    const PixieData& fg = grid;
+    // rule: Two walkers see each other along a cell-Bresenham line between their centre cells.
+    //   Here: `!fg.valid()`.
+    // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
     // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
     // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
     // tests: SemWorld.walkers_in_the_same_or_adjacent_cells_always_see_each_other
@@ -1803,25 +1823,25 @@ bool GameWorld::clear_sight_line(const walker* from, const walker* to)
             err += adx;
             y0 += sy;
         }
-        // rule: Two walkers see each other only on the same floor, along a cell-Bresenham line
-        //   between their centre cells. Here: `endpoint reached`.
-        // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
+        // rule: Two walkers see each other along a cell-Bresenham line between their centre
+        //   cells. Here: `endpoint reached`.
+        // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
         // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
         // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
         // tests: SemWorld.walkers_in_the_same_or_adjacent_cells_always_see_each_other
         if (x0 == x1 && y0 == y1)
             break;
-        // rule: Two walkers see each other only on the same floor, along a cell-Bresenham line
-        //   between their centre cells. Here: `off-grid cell`.
-        // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
+        // rule: Two walkers see each other along a cell-Bresenham line between their centre
+        //   cells. Here: `off-grid cell`.
+        // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
         // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
         // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
         // tests: SemWorld.walkers_in_the_same_or_adjacent_cells_always_see_each_other
         if (x0 < 0 || y0 < 0 || x0 >= w || y0 >= h)
             return false;
-        // rule: Two walkers see each other only on the same floor, along a cell-Bresenham line
-        //   between their centre cells. Here: `sight_opaque_tile(cell)`.
-        // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall_and_by_floors
+        // rule: Two walkers see each other along a cell-Bresenham line between their centre
+        //   cells. Here: `sight_opaque_tile(cell)`.
+        // tests: ScriptBindingPropsTest.kit_line_clear_is_blocked_by_a_wall
         // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
         // tests: KitFaerie.swap_trades_places_only_in_line_of_sight
         // tests: SemWorld.walkers_in_the_same_or_adjacent_cells_always_see_each_other
@@ -1832,31 +1852,6 @@ bool GameWorld::clear_sight_line(const walker* from, const walker* to)
             return false;
     }
     return true;
-}
-
-void GameWorld::set_floor_count(int count)
-{
-    // rule: A level always has at least one floor; asking for fewer clamps to one, and shrinking
-    //   drops the upper floors' grids.
-    // tests: GameWorldEntityIdsFixture.boundary_queries_fail_closed_without_side_effects
-    // tests: WalkerSpecialsUnit.teleport_reaches_all_floors_on_multifloor_levels
-    // tests: ZAxis.collision_is_floor_separated
-    // tests: SemWorld.shrinking_the_floor_count_drops_the_upper_floors
-    if (count < 1)
-        count = 1;
-    reach_maps.note_terrain(); const std::size_t extra = static_cast<std::size_t>(count - 1);
-    if (extra < extra_floors_.size())
-    {
-        extra_floors_.resize(extra);
-        return;
-    }
-    // plumbing: grow extra floors; see above
-    while (extra_floors_.size() < extra)
-    {
-        ExtraFloor new_floor;
-        new_floor.floor_smoother.set_rng(&rng_);
-        extra_floors_.push_back(std::move(new_floor));
-    }
 }
 
 walker* GameWorld::find_near_foe(walker* ob)
@@ -1870,11 +1865,10 @@ walker* GameWorld::find_near_foe(walker* ob)
 
     // rule: The quick foe search walks an outward square spiral of obmap cells (one obmap
     //   resolution per step, legs growing 1,1,2,2,... up to MAX_SPREAD 10) from the searcher's own
-    //   position, on its own floor. If the spiral touches the map edge, is exhausted, or the world
-    //   has no obmap, it falls back to the full nearest-foe scan (below; floor-blind but for a
-    //   flyer, #512). So the answer is the first foe in spiral order, not necessarily the nearest.
+    //   position. If the spiral touches the map edge, is exhausted, or the world has no obmap, it
+    //   falls back to the full nearest-foe scan (below). So the answer is the first foe in spiral
+    //   order, not necessarily the nearest.
     // tests: LevelDataCoverage.level_data_round6_find_near_foe_boundary_fallback_path
-    // tests: ZAxis.find_near_foe_probes_the_searchers_floor
     // tests: SemWorld.the_quick_foe_search_answers_the_first_foe_in_spiral_order
     // tests: SemWorld.the_quick_foe_search_falls_back_when_the_spiral_is_exhausted
     // tests: SemWorld.the_quick_foe_search_without_an_obmap_answers_the_nearest
@@ -1896,7 +1890,6 @@ walker* GameWorld::find_near_foe(walker* ob)
             // rule: The quick foe search walks an outward square spiral of obmap cells (one obmap
             //   resolution per step, legs growing 1,1,2,2,...
             // tests: LevelDataCoverage.level_data_round6_find_near_foe_boundary_fallback_path
-            // tests: ZAxis.find_near_foe_probes_the_searchers_floor
             // tests: SemWorld.the_quick_foe_search_answers_the_first_foe_in_spiral_order
             // tests: SemWorld.the_quick_foe_search_falls_back_when_the_spiral_is_exhausted
             // tests: SemWorld.the_quick_foe_search_without_an_obmap_answers_the_nearest
@@ -1906,7 +1899,6 @@ walker* GameWorld::find_near_foe(walker* ob)
                 // rule: The quick foe search walks an outward square spiral of obmap cells (one
                 //   obmap resolution per step, legs growing 1,1,2,2,...
                 // tests: LevelDataCoverage.level_data_round6_find_near_foe_boundary_fallback_path
-                // tests: ZAxis.find_near_foe_probes_the_searchers_floor
                 // tests: SemWorld.the_quick_foe_search_answers_the_first_foe_in_spiral_order
                 // tests: SemWorld.the_quick_foe_search_falls_back_when_the_spiral_is_exhausted
                 // tests: SemWorld.the_quick_foe_search_without_an_obmap_answers_the_nearest
@@ -1919,7 +1911,6 @@ walker* GameWorld::find_near_foe(walker* ob)
                 // rule: The quick foe search walks an outward square spiral of obmap cells (one
                 //   obmap resolution per step, legs growing 1,1,2,2,...
                 // tests: LevelDataCoverage.level_data_round6_find_near_foe_boundary_fallback_path
-                // tests: ZAxis.find_near_foe_probes_the_searchers_floor
                 // tests: SemWorld.the_quick_foe_search_answers_the_first_foe_in_spiral_order
                 // tests: SemWorld.the_quick_foe_search_falls_back_when_the_spiral_is_exhausted
                 // tests: SemWorld.the_quick_foe_search_without_an_obmap_answers_the_nearest
@@ -1927,22 +1918,14 @@ walker* GameWorld::find_near_foe(walker* ob)
                     return find_nearest_foe(ob);
             }
 
-            // Probe the SEARCHER's floor. obmap_get_list's floor parameter
-            // defaults to 0, so this spiral used to scan the ground floor's
-            // piles no matter where `ob` stood: upper-floor walkers were
-            // blind to foes standing beside them and latched whatever was on
-            // the ground floor beneath their 2D position instead. Cross-floor
-            // acquisition stays available via find_nearest_foe (the full-list
-            // scan, floor-blind but for a flyer: #512). ob->floor()==0 on
-            // single-floor levels, so legacy behavior is byte-identical.
             // #427: the pile first forgets every walker the world no longer
             //   holds (out of every pile and walker_to_pos, a stale pointer
             //   never read), then the search reads it with find_list, which
             //   makes no pile at a cell nobody stands on (obmap_get_list made
             //   one at every cell the spiral passed).
-            myobmap->forget_untracked(targx, targy, ob->floor(), *this);
+            myobmap->forget_untracked(targx, targy, *this);
             const std::list<walker*>* ls =
-                myobmap->find_list(targx, targy, ob->floor());
+                myobmap->find_list(targx, targy);
             // plumbing: a spiral cell with no pile holds nobody to acquire
             if (ls == nullptr)
                 continue;
@@ -1986,7 +1969,6 @@ walker* GameWorld::find_near_foe(walker* ob)
         // rule: The quick foe search walks an outward square spiral of obmap cells (one obmap
         //   resolution per step, legs growing 1,1,2,2,...
         // tests: LevelDataCoverage.level_data_round6_find_near_foe_boundary_fallback_path
-        // tests: ZAxis.find_near_foe_probes_the_searchers_floor
         // tests: SemWorld.the_quick_foe_search_answers_the_first_foe_in_spiral_order
         // tests: SemWorld.the_quick_foe_search_falls_back_when_the_spiral_is_exhausted
         // tests: SemWorld.the_quick_foe_search_without_an_obmap_answers_the_nearest
@@ -2013,7 +1995,7 @@ walker* GameWorld::find_nearest_foe(walker* ob)
 
     // Set our 'default' foe to NULL
     NearestFoePick pick;
-    pick.set_searcher(*ob, floor_count());
+    pick.set_searcher(*ob);
     ob->stats()->set_last_distance(10000);
     sanitize_owner_chain_link(*this, ob);
 
@@ -2024,16 +2006,15 @@ walker* GameWorld::find_nearest_foe(walker* ob)
         // rule: The full foe search (also the fallback of find_near_foe and the per-tick foe force
         //   below) returns the nearest-by-distance walker in the object list that is alive, awake
         //   (not dormant), visible (not hidden), not friendly to the searcher, a Living or Generator,
-        //   and wins its cloak roll; it is floor-blind except for a flyer on a level with floors
-        //   (#512: NearestFoePick) and returns nothing when no foe qualifies. Ties keep the earlier
-        //   walker in list order (strict <). It also resets the searcher's last_distance to 10000.
+        //   and wins its cloak roll (NearestFoePick), and returns nothing when no foe qualifies. Ties
+        //   keep the earlier walker in list order (strict <). It also resets the searcher's
+        //   last_distance to 10000.
         // tests: LevelDataCoverage.level_data_round13_find_helpers_selection_and_filters
         // tests: LevelDataCoverage.level_data_round14_find_helper_exclusion_branches
         // tests: KitSeams.hidden_walker_is_inert_and_skipped_by_every_finder
         // tests: NpcScenarioFlags.dormant_walker_hidden_until_spawn_tick_then_enters_world
         // tests: SimWorldHeadless.foe_search_unchanged_for_non_negative_invisibility
         // tests: SemWorld.the_full_foe_scan_breaks_a_tie_by_list_order
-        // tests: SemWorld.the_full_foe_scan_finds_a_foe_on_another_floor
         if (foe == nullptr || foe->dead() || foe->dormant() || foe->hidden())
             continue;
 
@@ -2052,7 +2033,6 @@ walker* GameWorld::find_nearest_foe(walker* ob)
         // tests: NpcScenarioFlags.dormant_walker_hidden_until_spawn_tick_then_enters_world
         // tests: SimWorldHeadless.foe_search_unchanged_for_non_negative_invisibility
         // tests: SemWorld.the_full_foe_scan_breaks_a_tie_by_list_order
-        // tests: SemWorld.the_full_foe_scan_finds_a_foe_on_another_floor
         if (foe_candidate(*ob, *foe) &&
             (rng_.next(static_cast<std::uint32_t>(std::max<int>(foe->invisibility_left(), 0) / 20)) == 0))  // same clamp as find_near_foe: a negative cloak counter must not wrap into a ~4e9 next() bound.
         {
@@ -2061,17 +2041,13 @@ walker* GameWorld::find_nearest_foe(walker* ob)
             //   force below) returns the nearest-by-distance walker in the object list that is
             //   alive, awake (not dormant), visible (not hidden), not friendly to the searcher, a
             //   Living or Generator, and wins its cloak roll. Here: the strictly nearer is kept
-            //   (NearestFoePick::offer). #512 (this game only, both settings): on a level with more
-            //   than one floor a living that flies is answered the nearest foe on its own floor
-            //   when the pass met one, however far, else the nearest on any floor.
+            //   (NearestFoePick::offer).
             // tests: LevelDataCoverage.level_data_round13_find_helpers_selection_and_filters
             // tests: LevelDataCoverage.level_data_round14_find_helper_exclusion_branches
             // tests: KitSeams.hidden_walker_is_inert_and_skipped_by_every_finder
             // tests: NpcScenarioFlags.dormant_walker_hidden_until_spawn_tick_then_enters_world
             // tests: SimWorldHeadless.foe_search_unchanged_for_non_negative_invisibility
             // tests: SemWorld.the_full_foe_scan_breaks_a_tie_by_list_order
-            // tests: SemWorld.the_full_foe_scan_finds_a_foe_on_another_floor
-            // tests: SemWorld.the_full_foe_scan_answers_a_flyer_the_nearest_foe_on_its_own_floor, SemWorld.the_own_floor_preference_is_for_a_living_that_flies_on_a_level_with_floors, SemWorld.the_own_floor_preference_draws_what_the_scan_always_drew, SemWorld.the_world_hands_a_flyer_with_no_foe_one_on_its_own_floor
             pick.offer(foe, tempdistance);
         }
     }
@@ -2093,26 +2069,22 @@ walker* GameWorld::find_nearest_blood(walker* who)
     for (auto& uptr : fxlist)
     {
         walker* w = uptr.get();
-        // rule: The corpse finder returns the nearest live blood stain in the effect list on the
-        //   finder's own floor whose squared centre distance from it is under 800 (about 28 px); a
-        //   stain on another floor is never answered and never hides one on the finder's floor
-        //   (#456); dead stains and non-stain treasures are ignored; ties keep fxlist order.
+        // rule: The corpse finder returns the nearest live blood stain in the effect list whose
+        //   squared centre distance from it is under 800 (about 28 px); dead stains and non-stain
+        //   treasures are ignored; ties keep fxlist order.
         // tests: QuietProbe.find_blood_in_reach_walks_the_finders_stains_nearest_first
         // tests: LevelDataCoverage.level_data_round14_find_helper_exclusion_branches
         // tests: SemWorld.the_corpse_finder_reaches_only_under_squared_distance_800
-        // tests: SemWorld.the_corpse_finder_reaches_only_a_stain_on_the_finders_floor
-        // tests: SemOrc.an_orc_on_a_balcony_cannot_eat_the_corpse_below
         if (w && w->query_order() == Order::Treasure &&
-            w->family() == FAMILY_STAIN && !w->dead() && w->floor() == who->floor())
+            w->family() == FAMILY_STAIN && !w->dead())
         {
             const std::int32_t newdistance =
                 static_cast<std::int32_t>(who->distance_to_ob_center(w));
-            // rule: The corpse finder returns the nearest live blood stain on its own floor whose
-            //   squared centre distance is under 800. Here: `newdistance < distance (start 800)`.
+            // rule: The corpse finder returns the nearest live blood stain whose squared centre
+            //   distance is under 800. Here: `newdistance < distance (start 800)`.
             // tests: QuietProbe.find_blood_in_reach_walks_the_finders_stains_nearest_first
             // tests: LevelDataCoverage.level_data_round14_find_helper_exclusion_branches
             // tests: SemWorld.the_corpse_finder_reaches_only_under_squared_distance_800
-            // tests: SemCleric.classic_a_raise_never_reaches_a_corpse_on_another_floor
             if (newdistance < distance)
             {
                 distance = newdistance;
@@ -2452,13 +2424,23 @@ void GameWorld::resize_grid(int width, int height)
 
 void GameWorld::delete_objects()
 {
+    // A mission is loaded content: dropping a level's objects (a clear, a
+    // load) drops the levels it owns with them.
+    mission_.reset();
+    next_entity_id_ = 1;
+    delete_level_objects();
+}
+
+void GameWorld::delete_level_objects()
+{
+    // The other levels of a mission keep their objects, and those hold ids
+    // drawn from the root's counter, so the counter goes on.
     oblist.clear();
     fxlist.clear();
     weaplist.clear();
     dead_list.clear();
     id_index_.clear();
     entity_tracking_dirty_ = false;
-    next_entity_id_ = 1;
     living_count = 0;
 
     // plumbing: delete_objects: create obmap if missing, clear stale spatial index
@@ -2492,6 +2474,8 @@ void GameWorld::clear()
     par_value = 1;
     time_bonus_limit = 4000;
     difficulty = 100;
+    below_link = StackLink{};
+    above_link = StackLink{};
     level_done = 0;
     game_ended = false;
     completion_events_emitted = false;
@@ -2621,23 +2605,17 @@ short GameWorld::remaining_foes(walker* myguy) const
         return 0;
 
     short myfoes = 0;
-    // plumbing: oblist scan; see below
-    for (auto& uptr : oblist)
-    {
-        walker* w = uptr.get();
-        // rule: The HUD foe count is the number of live Livings in the object list not friendly to
-        //   the given walker; generators, weapons and the dead do not count, and dormant/hidden
-        //   foes DO count (no filter).
-        // tests: LevelDataCoverage.level_data_round16_remaining_foes_and_object_passable_collision_paths
-        // tests: LevelDataCoverage.level_data_batch2_misc_uncovered_paths_smoke
-        // tests: SemWorld.the_foe_count_skips_generators_and_counts_dormant_and_hidden_foes
-        if (w && !w->dead() &&
-            (w->query_order() == Order::Living) &&
-            !myguy->is_friendly(w))
-        {
+    // rule: The HUD foe count is the number of live Livings in the object list not friendly to the
+    //   given walker, in every level of the mission; generators, weapons and the dead do not count,
+    //   and dormant/hidden foes DO count (no filter).
+    // tests: LevelDataCoverage.level_data_round16_remaining_foes_and_object_passable_collision_paths
+    // tests: LevelDataCoverage.level_data_batch2_misc_uncovered_paths_smoke
+    // tests: SemWorld.the_foe_count_skips_generators_and_counts_dormant_and_hidden_foes
+    // tests: MissionTeam.the_foe_count_covers_every_level_of_the_mission
+    og::mission::for_each_object(*this, [&myfoes, myguy](walker& w) {
+        if (!w.dead() && (w.query_order() == Order::Living) && !myguy->is_friendly(&w))
             myfoes++;
-        }
-    }
+    });
     return myfoes;
 }
 
@@ -2648,23 +2626,11 @@ void GameWorld::reset_level_progress()
     completion_events_emitted = false;
 }
 
-void GameWorld::tick()
+bool GameWorld::tick_head(og::sim::SimEventLog& events)
 {
-    // plumbing: no active context / event log -> the world does not tick
-    if (current_game == nullptr || current_game->sim_events == nullptr)
-        return;
-
-    og::sim::SimEventLog& events = *current_game->sim_events;
-
-    game_ended = false;
-    next_level = -1;
-    ending = 0;
-    level_done = 2; // unless we find valid foes while looping
-
     tick_count_++;
     events.current_tick_ = tick_count_;
-    run_pending_level_on_load();
-    level_tick_count_++;
+    start_level_turn();
 
     // rule: A level a seat plays never times out (the old game has no limit); a level nobody plays
     //   (level_unattended) is lost past 36000 ticks: a retreat (ending 1, no next level), a 'Mission
@@ -2685,12 +2651,83 @@ void GameWorld::tick()
         // so the results screen shows revived heroes instead of mid-respawn
         // corpses. No-op (and RNG-free) when respawn_mode == 0.
         og::sim::classic_respawn_flush_pending(*this);
+        return false;
+    }
+    return true;
+}
+
+void GameWorld::tick()
+{
+    // plumbing: no active context / event log -> the world does not tick
+    if (current_game == nullptr || current_game->sim_events == nullptr)
+        return;
+
+    og::sim::SimEventLog& events = *current_game->sim_events;
+
+    // rule: A level of a mission is turned by its root's tick, never on its own: ticking one is a
+    //   programming error (asserted in a debug build) and does nothing.
+    // tests: Mission.a_level_of_a_mission_never_ticks_on_its_own
+    if (mission_root_ != nullptr)
+    {
+        assert(mission_root_ == nullptr && "a level of a mission is ticked by its root");
         return;
     }
+    // rule: The root of a mission that holds other levels runs the mission's tick (every awake
+    //   level's turn, the moves between levels, the census over every level); a lone world, and a
+    //   root whose mission holds no other level, runs the tick below.
+    // tests: Mission.a_root_with_no_other_level_ticks_exactly_like_a_lone_world
+    // tests: Mission.a_sleeping_level_takes_no_turn_until_a_hero_arrives
+    if (mission_ != nullptr && mission_->level_count() > 1)
+    {
+        mission_->tick(events);
+        return;
+    }
+
+    clear_end_flags();
+    level_done = 2; // unless we find valid foes while looping
+
+    // rule: A level nobody plays is lost past 36000 ticks (tick_head): nothing acts that tick.
+    // tests: SimWorld.r15_reset_level_progress_clears_timeout_for_same_level
+    // tests: ClassicRespawn.timeout_end_shape_flushes_pending_heroes
+    // tests: SemWorld.a_played_level_never_times_out_and_an_unattended_one_retreats
+    if (!tick_head(events))
+        return;
 
     // Level-script on_tick: fixed pre-act point, after the timeout guard.
     og::script::hooks::level_tick(this);
 
+    run_freeze_countdown(events);
+
+    // rule: Once a withdraw is requested during a tick (an exit pad accepted, a level script's
+    //   withdraw), the rest of the tick (exit scan, completion, cleanup, dead sweep) is skipped.
+    // tests: ModeTick.withdraw_raised_by_a_weapon_hit_stops_the_rest_of_the_weapon_phase
+    // tests: SimWorld.r15_normal_tick_cleanup_and_dead_entity_removal
+    // tests: SemWorld.a_withdraw_raised_in_the_object_phase_ends_the_tick
+    if (!run_level_turn(true))
+        return;
+
+    scan_exits();
+    // rule: A tick that ended the level (a win, a mode's end, a session-requested end) skips the
+    //   stale-reference cleanup and the dead sweep.
+    // tests: SimWorld.r15_end_flag_and_auto_advance_paths
+    // tests: SimWorldHeadless.world_end_stops_a_scripted_level_without_choosing_a_level
+    // tests: ClassicRespawn.end_driven_completion_flushes_and_drops_pending_ai
+    // tests: ClassicRespawn.end_of_level_revives_pending_heroes_and_clears_queue
+    if (run_tick_tail())
+        return;
+
+    sweep_level();
+}
+
+void GameWorld::clear_end_flags() noexcept
+{
+    game_ended = false;
+    next_level = -1;
+    ending = 0;
+}
+
+void GameWorld::run_freeze_countdown(og::sim::SimEventLog& events)
+{
     // rule: FREEZE TIME counts down one per tick; on the tick it reaches 1 the normal palette is
     //   restored and exactly one SetPalette(0) event is emitted (the HUD draws the countdown; no
     //   notification spam).
@@ -2704,7 +2741,10 @@ void GameWorld::tick()
         current_palette_id = 0;
         events.push(og::sim::EventKind::SetPalette, 0, 0);
     }
+}
 
+bool GameWorld::run_level_turn(bool fold_census)
+{
     // Wake a delayed-spawn walker: re-enter the obmap the way a spawned unit
     // does, then emit the teleporter-pad flash flourish at its spot. Only ever
     // reached when spawn_delay > 0 (non-default), so parity is untouched.
@@ -2731,14 +2771,14 @@ void GameWorld::tick()
         //   otherwise it moves to the nearest clear cell within 4 rings (below); if none is clear
         //   it stays dormant (still counted alive) and retries next tick with a 'delayed spawn
         //   deferred' trace. A BIT_NO_COLLIDE waker always wakes in place. Every wake spawns an
-        //   expanding FAMILY_FLASH on the waker's floor centred on it and traces 'delayed spawn:
-        //   family=.. team=.. delay=.. tick=..'.
+        //   expanding FAMILY_FLASH centred on the waker and traces 'delayed spawn: family=..
+        //   team=.. delay=.. tick=..'.
         // tests: DelayedSpawnWake.packed_formation_equal_delays_all_wake
         // tests: DelayedSpawnWake.an_edge_wake_skips_off_grid_and_still_dormant_cells
         // tests: DelayedSpawnWake.blocked_wake_defers_then_completes
         // tests: NpcScenarioFlags.dormant_walker_hidden_until_spawn_tick_then_enters_world
         // tests: SemWorld.a_no_collide_sleeper_wakes_in_place_on_a_held_spot
-        // tests: SemWorld.a_wake_flashes_once_on_the_wakers_floor
+        // tests: SemWorld.a_wake_flashes_once_centred_on_the_waker
         if (!no_collide && wake_spot_blocked(ob) &&
             !relocate_to_nearest_wake_spot(ob))
         {
@@ -2751,7 +2791,6 @@ void GameWorld::tick()
         if (flash != nullptr)
         {
             flash->set_ani_type(ANI_EXPAND_8);
-            flash->set_floor(ob->floor());  // flash on the waker's floor (A8)
             flash->center_on(ob);
         }
         TRACE("game", "delayed spawn: family=%d team=%d delay=%u tick=%u",
@@ -2821,8 +2860,7 @@ void GameWorld::tick()
                 // tests: SemWorld.a_hidden_friend_does_not_act_or_hold_the_level
                 // tests: SemWorld.a_hidden_foe_holds_the_level_without_acting
                 // tests: SemWorld.a_sleeper_acts_first_on_the_tick_it_wakes
-                if (!ob->is_friendly_to_team(static_cast<unsigned char>(my_team)) &&
-                    ob->query_order() == Order::Living)
+                if (fold_census && census_foe(*ob))
                     level_done = 0;
                 continue;
             }
@@ -2877,8 +2915,7 @@ void GameWorld::tick()
                     // tests: RuntimeCoveragePaths.sim_world_batch5_game_end_paths
                     // tests: SemWorld.a_foe_that_dies_in_its_own_act_does_not_hold_the_level
                     // tests: SemWorld.hostile_generators_alone_never_hold_the_level_open
-                    if (!ob->is_friendly_to_team(static_cast<unsigned char>(my_team)) &&
-                        ob->query_order() == Order::Living)
+                    if (fold_census && census_foe(*ob))
                         level_done = 0; // an awake foe holds the level open
                     // rule: Gameplay Fixes BL: after acting, a bot whose foe is a live door is asked
                     //   the last-resort rule's keep (statistics::keeps_door; a bot in a swing never
@@ -2887,6 +2924,10 @@ void GameWorld::tick()
                     // tests: SemBotBreak.an_enemy_that_appears_takes_every_door_holder_off_its_door, parity:orc_bot_room_opens_scen99, parity:orc_bot_room_opens_fixes_scen99
                     if (ob->stats() != nullptr)
                         (void)ob->stats()->keeps_door(*ob);
+                    // A follower or a summoned creature forgets a leader or an owner it remembers
+                    // once that one is dead or gone (the move that brings them into one level
+                    // takes it up), before the hand-out (og::mission::follow_memory).
+                    og::mission::follow_memory(*this, *ob);
                     // Testing .. trying to FORCE foes :)
                     // rule: After acting, every live walker in the object list (any order, any
                     //   team) with neither a foe nor a leader is handed the nearest qualifying foe
@@ -2895,6 +2936,9 @@ void GameWorld::tick()
                     // tests: SemWorld.a_walker_without_foe_or_leader_is_handed_the_nearest_foe
                     if (ob->foe() == nullptr && ob->leader() == nullptr)
                     {
+                        // The closest-ever memory of a walk to an exit, which the foe search
+                        // below resets: choose_way gives it back to a walker given the same way.
+                        const std::uint32_t way_memory = ob->stats()->last_distance();
                         ob->set_foe(find_nearest_foe(ob));
                         // rule: Gameplay Fixes BL: a bot the hand-out left with no foe is handed the
                         //   locked door in its way when it has no enemy it can get at
@@ -2908,6 +2952,15 @@ void GameWorld::tick()
                         // tests: SemBotBreak.a_melee_bot_handed_a_door_replans_on_its_next_chase_at_each_place_a_door_is_handed
                         if (door != nullptr)
                             statistics::hand_door(*ob, door);
+                        // rule: In a mission of several levels a walker the hand-out left with
+                        //   no foe is given its way out of its level, or loses it; given the same
+                        //   way again it keeps the memory of its walk that the foe search reset
+                        //   (og::mission::choose_way).
+                        // tests: MissionRoutes.a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_heroes
+                        // tests: MissionRoutes.the_way_is_dropped_when_a_foe_appears
+                        // tests: MissionRoutes.a_bot_on_its_way_gets_round_a_wall_on_a_crowded_level
+                        if (ob->foe() == nullptr)
+                            og::mission::choose_way(*this, *ob, way_memory);
                     }
                 }
             }
@@ -2976,8 +3029,7 @@ void GameWorld::tick()
                     // tests: RuntimeCoveragePaths.sim_world_batch5_game_end_paths
                     // tests: SemWorld.a_foe_that_dies_in_its_own_act_does_not_hold_the_level
                     // tests: SemWorld.hostile_generators_alone_never_hold_the_level_open
-                    if (!ob->is_friendly_to_team(static_cast<unsigned char>(my_team)) &&
-                        ob->query_order() == Order::Living)
+                    if (fold_census && census_foe(*ob))
                         level_done = 0;
                 }
             }
@@ -2991,7 +3043,7 @@ void GameWorld::tick()
     // tests: SimWorld.r15_normal_tick_cleanup_and_dead_entity_removal
     // tests: SemWorld.a_withdraw_raised_in_the_object_phase_ends_the_tick
     if (withdraw_requested)
-        return;
+        return false;
 
     // --- Weapon act phase ---
     // plumbing: weapon act phase; see below
@@ -3025,9 +3077,11 @@ void GameWorld::tick()
                 //   list, freeze or not (missiles are never frozen).
                 // tests: SimWorldHeadless.hostile_living_in_the_weapon_list_holds_the_level_open
                 // tests: SemWorld.live_missiles_act_through_freeze_time_and_dead_ones_never
-                if (!ob->is_friendly_to_team(static_cast<unsigned char>(my_team)) &&
-                    ob->query_order() == Order::Living)
+                if (fold_census && census_foe(*ob))
                     level_done = 0;
+                // A standing weapon whose owner left the level is his again once
+                // they stand in the same level (og::mission::follow_memory).
+                og::mission::follow_memory(*this, *ob);
             }
         }
     }
@@ -3039,8 +3093,12 @@ void GameWorld::tick()
     // tests: SimWorld.r15_normal_tick_cleanup_and_dead_entity_removal
     // tests: SemWorld.a_withdraw_raised_in_the_object_phase_ends_the_tick
     if (withdraw_requested)
-        return;
+        return false;
+    return true;
+}
 
+void GameWorld::scan_exits()
+{
     // --- Check background for exits ---
     // plumbing: fxlist exit scan; see below
     for (auto& uptr : fxlist)
@@ -3053,23 +3111,16 @@ void GameWorld::tick()
         // tests: SimWorld.r15_end_flag_and_auto_advance_paths
         // tests: SimWorld.r15_freeze_tick_and_level_done_paths
         // tests: SemWorld.a_dead_exit_pad_does_not_keep_a_cleared_level_waiting
-        if (ob && !ob->dead())
+        if (ob && live_exit_pad(*ob) && level_done != 0)
         {
-            // rule: When no foes remain, a live exit pad on the level turns 'no foes, no exit' (2)
-            //   into 'cleared, walk to the exit' (1), so the level does not auto-advance.
-            // tests: RuntimeCoveragePaths.sim_world_tick_branches_for_end_freeze_and_cleanup
-            // tests: SimWorld.r15_end_flag_and_auto_advance_paths
-            // tests: SimWorld.r15_freeze_tick_and_level_done_paths
-            // tests: SemWorld.a_dead_exit_pad_does_not_keep_a_cleared_level_waiting
-            if (ob->query_order() == Order::Treasure &&
-                ob->family() == FAMILY_EXIT && level_done != 0)
-            {
-                // 0 => foes, 1 => no foes but exit, 2 => no foes or exit
-                level_done = 1;
-            }
+            // 0 => foes, 1 => no foes but exit, 2 => no foes or exit
+            level_done = 1;
         }
     }
+}
 
+bool GameWorld::run_tick_tail()
+{
     // --- Level completion check ---
     // A TYPE_SCRIPTED map whose campaign pack registered no on_mode_init
     // (or whose init errored) falls through to the classic completion rules
@@ -3095,7 +3146,7 @@ void GameWorld::tick()
         // tests: SemWorld.an_active_mode_owns_completion_and_kill_all_never_fires
         // tests: SemWorld.a_mode_win_ends_the_tick_before_the_dead_sweep
         if (game_ended)
-            return;
+            return true;
         // The mode-less stage step for a scripted level whose init REFUSED
         // (docs/lineup-design.md C2), the tick-path mirror of match_stage
         // step 8b: the stager runs mode_stage_init and then the lineup step
@@ -3143,7 +3194,9 @@ void GameWorld::tick()
         // rule: TROOPS: OWN (any request >= 1, including the retired middle state and FAIR) on a
         //   classic map retires every authored Living and Generator (protected NPCs excepted) on
         //   the level's first tick, before the completion decision and before respawn scanning; a
-        //   kill-all level then completes on the next tick.
+        //   kill-all level then completes on the next tick. In a mission the entry level's first
+        //   tick strips every level of it, asleep or awake.
+        // tests: Mission.troops_own_strips_every_level_on_the_missions_first_tick
         // tests: ScenarioStripClassic.tick_latches_the_sweep_once_on_a_classic_map
         // tests: ScenarioStripClassic.tick_leaves_the_world_alone_for_keep
         // tests: ScenarioStripClassic.tick_sweeps_for_the_retired_middle_state_too
@@ -3151,7 +3204,9 @@ void GameWorld::tick()
         // tests: ScenarioStripClassic.scripted_maps_are_left_to_their_mode_script
         // tests: ScenarioStripClassic.removal_leaves_no_corpse_for_classic_respawn
         if (level_tick_count_ == 1 && ctf_requested_strip_scenario_troops >= 1)
-            og::sim::classic_strip_authored_troops(*this);
+            og::mission::for_each_level(*this, [](GameWorld& level) {
+                (void)og::sim::classic_strip_authored_troops(level);
+            });
         // The mode-less stage step (docs/lineup-design.md C2) — the LAZY arm,
         // exactly mirroring mode_stage_init's: a world the stager assembled
         // arrives with the claim latched and skips this, an un-staged world
@@ -3229,7 +3284,7 @@ void GameWorld::tick()
         // byte-identical.
         og::sim::classic_respawn_run_tick(*this);
         if (game_ended)
-            return;
+            return true;
     }
 
     // rule: A session-requested end (world.end) stops the level.
@@ -3240,9 +3295,13 @@ void GameWorld::tick()
     if (end)
     {
         game_ended = true;
-        return;
+        return true;
     }
+    return false;
+}
 
+void GameWorld::sweep_level()
+{
     // --- Cleanup stale pointers ---
     auto clear_stale_cross_refs = [](walker* ob) {
         // rule: At the end of every unfinished tick, every walker, effect and weapon drops its
@@ -3397,6 +3456,31 @@ void GameWorld::run_pending_level_on_load()
     og::script::hooks::level_load(this);
 }
 
+void GameWorld::start_level_turn()
+{
+    run_pending_level_on_load();
+    level_tick_count_++;
+}
+
+bool GameWorld::census_foe(const walker& ob) const
+{
+    // rule: A foe that holds a level (and a mission) open is a Living not friendly to the player's
+    //   team; generators, treasures, effects and weapons never count. The caller asks only about
+    //   a live one.
+    // tests: SemWorld.hostile_generators_alone_never_hold_the_level_open
+    // tests: Mission.a_foe_in_a_sleeping_level_holds_the_mission_open
+    return !ob.is_friendly_to_team(static_cast<unsigned char>(my_team)) &&
+           ob.query_order() == Order::Living;
+}
+
+bool GameWorld::live_exit_pad(const walker& ob)
+{
+    // rule: An exit pad is a live (not dead) treasure of the exit family; a dead one leads nowhere.
+    // tests: SemWorld.a_dead_exit_pad_does_not_keep_a_cleared_level_waiting
+    // tests: Mission.only_an_exit_pad_that_leads_out_of_the_mission_lets_it_wait_for_the_exit
+    return !ob.dead() && ob.query_order() == Order::Treasure && ob.family() == FAMILY_EXIT;
+}
+
 bool GameWorld::run_lineup_stage_step()
 {
     // C2: only when NO mode owns the level. A level has exactly one stage
@@ -3413,17 +3497,16 @@ bool GameWorld::run_lineup_stage_step()
     return og::script::hooks::level_lineup_stage(this);
 }
 
-// --- Floor-transition landing probe (Z-axis / multi-floor) ------------------
+// --- Arrival landing probe ----------------------------------------------------
 //
-// Side-effect-free "can ob stand at (x, y) on target_floor?" used by
-// walker::apply_z_motion before every change_floor (and available to any
-// other cross-floor arrival). Mirrors the CTF spawn probe (ctf.cpp
-// spawn_spot_clear / classic_spot_clear): query_passable would route through
+// Side-effect-free "can ob stand at (x, y) in this level?" used by the
+// mission's landing search before every move between levels (and by the wake
+// relocation). Mirrors the spawn probe (og.spawn_spot_clear, which is
+// respawn_spot_clear in respawn.cpp): query_passable would route through
 // ob_pass_check, which EATS treasures on overlap and fires collide() side
 // effects — a probe must never do either. Grid probe plus a manual
-// blocking-entity sweep over the TARGET floor's obmap buckets instead.
-// Only ever called on multi-floor code paths, so single-floor levels stay
-// byte-identical.
+// blocking-entity sweep over the obmap buckets instead. Only ever called
+// on an arrival or a wake, so classic levels stay byte-identical.
 
 namespace
 {
@@ -3431,13 +3514,13 @@ namespace
 [[nodiscard]] bool landing_blocked_by(const walker* other, const walker* ob,
                                       std::int32_t x, std::int32_t y)
 {
-    // rule: A spot is blocked for arrival (floor change, wake, relocation) only by an overlapping
-    //   live, visible Living, Generator, or solid scenery weapon (door, tree, boulder, or a pack
-    //   weapon declaring blocks_placement); missiles, treasures, effects, the dead, the hidden and
-    //   the arriving walker itself never block.
-    // tests: KitSeamsSmall.blocks_placement_weapon_stops_teleport_spawn_and_floor_landing
+    // rule: A spot is blocked for arrival (from another level, wake, relocation) only by an
+    //   overlapping live, visible Living, Generator, or solid scenery weapon (door, tree, boulder,
+    //   or a pack weapon declaring blocks_placement); missiles, treasures, effects, the dead, the
+    //   hidden and the arriving walker itself never block.
+    // tests: KitSeamsSmall.blocks_placement_weapon_stops_teleport_spawn_and_a_landing_between_levels
     // tests: KitSeams.landing_probes_ignore_a_hidden_walker
-    // tests: ZAxis.stair_up_into_occupied_cell_lands_beside_the_blocker
+    // tests: MissionExits.a_blocked_stair_arrival_lands_beside_the_blocker
     // tests: SemWorld.only_bodies_generators_and_solid_scenery_block_an_arrival
     if (other == nullptr || other == ob || other->dead() || other->hidden())
         return false;
@@ -3458,52 +3541,49 @@ namespace
 
 } // namespace
 
-bool GameWorld::floor_landing_clear(walker* ob, float x, float y,
-                                    int target_floor)
+bool GameWorld::landing_clear(walker* ob, float x, float y)
 {
-    // plumbing: floor_landing_clear: null walker -> false; no obmap -> grid answer only
+    // plumbing: landing_clear: null walker -> false; no obmap -> grid answer only
     if (ob == nullptr)
         return false;
-    // rule: A walker may arrive at a spot on a floor only if the terrain there admits it (same tile
-    //   rules as walking, above) and no blocking entity (above) on that floor overlaps it; the
-    //   probe never eats treasure or fires collisions.
-    // tests: ZAxis.stair_with_no_clear_arrival_within_radius_denied_until_clear
+    // rule: A walker may arrive at a spot only if the terrain there admits it (same tile rules as
+    //   walking, above) and no blocking entity (above) overlaps it; the probe never eats treasure
+    //   or fires collisions.
+    // tests: MissionExits.a_stair_with_nothing_clear_within_two_rings_is_refused_until_its_arrival_clears
     // tests: KitSeams.landing_probes_ignore_a_hidden_walker
     // tests: SemWorld.the_landing_probe_never_eats_the_treasure_on_the_spot
-    if (!query_grid_passable(x, y, ob, target_floor))
+    if (!query_grid_passable(x, y, ob))
         return false;
-    // plumbing: floor_landing_clear: null walker -> false; no obmap -> grid answer only
+    // plumbing: landing_clear: null walker -> false; no obmap -> grid answer only
     if (myobmap == nullptr)
         return true;
 
     const std::int32_t xi = static_cast<std::int32_t>(x);
     const std::int32_t yi = static_cast<std::int32_t>(y);
     // Walkers register in every 32px obmap bucket their bbox spans; scan all
-    // buckets the landing bbox touches on the target floor (a boolean check
+    // buckets the landing bbox touches (a boolean check
     // needs no dedup). Dormant walkers are out of the obmap by design and
     // correctly never block a landing.
     constexpr std::int32_t kBucket = 32;
-    // plumbing: bucket sweep over the landing bbox on the target floor; see above
+    // plumbing: bucket sweep over the landing bbox; see above
     for (std::int32_t bx = xi; bx < xi + ob->sizex() + kBucket; bx += kBucket)
     {
-        // plumbing: bucket sweep over the landing bbox on the target floor; see above
+        // plumbing: bucket sweep over the landing bbox; see above
         for (std::int32_t by = yi; by < yi + ob->sizey() + kBucket;
              by += kBucket)
         {
             const std::list<walker*>* pile = myobmap->find_list(
-                static_cast<short>(bx), static_cast<short>(by), target_floor);
-            // plumbing: bucket sweep over the landing bbox on the target floor; see
-            //   above
+                static_cast<short>(bx), static_cast<short>(by));
+            // plumbing: bucket sweep over the landing bbox; see above
             if (pile == nullptr)
                 continue;
-            // plumbing: bucket sweep over the landing bbox on the target floor; see
-            //   above
+            // plumbing: bucket sweep over the landing bbox; see above
             for (const walker* other : *pile)
             {
-                // rule: A walker may arrive at a spot on a floor only if the terrain there admits
-                //   it (same tile rules as walking, above) and no blocking entity (above) on that
-                //   floor overlaps it. Here: `landing_blocked_by(other) -> false`.
-                // tests: ZAxis.stair_with_no_clear_arrival_within_radius_denied_until_clear
+                // rule: A walker may arrive at a spot only if the terrain there admits it (same
+                //   tile rules as walking, above) and no blocking entity (above) overlaps it.
+                //   Here: `landing_blocked_by(other) -> false`.
+                // tests: MissionExits.a_stair_with_nothing_clear_within_two_rings_is_refused_until_its_arrival_clears
                 // tests: KitSeams.landing_probes_ignore_a_hidden_walker
                 // tests: SemWorld.the_landing_probe_never_eats_the_treasure_on_the_spot
                 if (landing_blocked_by(other, ob, xi, yi))
@@ -3523,22 +3603,21 @@ bool GameWorld::floor_landing_clear(walker* ob, float x, float y,
 namespace
 {
 
-// Live dormant walker overlapping self's bbox at (x, y) on `floor`.
+// Live dormant walker overlapping self's bbox at (x, y).
 bool dormant_overlaps_box(const GameWorld& world, const walker* self,
-                          std::int32_t x, std::int32_t y, int floor)
+                          std::int32_t x, std::int32_t y)
 {
     // plumbing: oblist scan; see below
     for (const auto& uptr : world.oblist)
     {
         const walker* other = uptr.get();
-        // rule: A spot is 'reserved' by a still-dormant walker on the same floor whose box overlaps
-        //   it; wake relocation avoids such spots and a generator pad holding one waits
+        // rule: A spot is 'reserved' by a still-dormant walker whose box overlaps it; wake
+        //   relocation avoids such spots and a generator pad holding one waits
         //   (dormant_occupies_spot).
         // tests: DelayedSpawnWake.an_edge_wake_skips_off_grid_and_still_dormant_cells
         // tests: DelayedSpawnWake.generator_pad_dormant_walker_survives
-        // tests: SemWorld.only_a_live_sleeper_on_the_same_floor_reserves_a_spot
-        if (other == nullptr || other == self || other->dead() ||
-            !other->dormant() || static_cast<int>(other->floor()) != floor)
+        // tests: SemWorld.only_a_live_sleeper_reserves_a_spot
+        if (other == nullptr || other == self || other->dead() || !other->dormant())
             continue;
         if (x + self->sizex() > other->xpos() &&
             x < other->xpos() + other->sizex() &&
@@ -3549,16 +3628,15 @@ bool dormant_overlaps_box(const GameWorld& world, const walker* self,
     return false;
 }
 
-// Same nudge reach as the air-fall landing search (kFallNudgeRadius): four
-// 16px rings around the authored cell.
+// Same nudge reach as a fall's landing search: four 16px rings around the
+// authored cell.
 inline constexpr std::int32_t kWakeNudgeRadius = 4;
 
 } // namespace
 
 bool GameWorld::dormant_occupies_spot(const walker* probe) const
 {
-    return dormant_overlaps_box(*this, probe, probe->xpos(), probe->ypos(),
-                                probe->floor());
+    return dormant_overlaps_box(*this, probe, probe->xpos(), probe->ypos());
 }
 
 bool GameWorld::wake_spot_blocked(walker* ob)
@@ -3568,28 +3646,28 @@ bool GameWorld::wake_spot_blocked(walker* ob)
         return false;
     const std::int32_t xi = ob->xpos();
     const std::int32_t yi = ob->ypos();
-    // Same bucket sweep + blocking-entity shape as floor_landing_clear, minus
+    // Same bucket sweep + blocking-entity shape as landing_clear, minus
     // its grid half (see game_world.h). The waker itself is dormant — never
     // registered — so it cannot self-block.
     constexpr std::int32_t kBucket = 32;
-    // plumbing: bucket sweep on the waker's floor; see below
+    // plumbing: bucket sweep around the waker; see below
     for (std::int32_t bx = xi; bx < xi + ob->sizex() + kBucket; bx += kBucket)
     {
-        // plumbing: bucket sweep on the waker's floor; see below
+        // plumbing: bucket sweep around the waker; see below
         for (std::int32_t by = yi; by < yi + ob->sizey() + kBucket;
              by += kBucket)
         {
             const std::list<walker*>* pile = myobmap->find_list(
-                static_cast<short>(bx), static_cast<short>(by), ob->floor());
-            // plumbing: bucket sweep on the waker's floor; see below
+                static_cast<short>(bx), static_cast<short>(by));
+            // plumbing: bucket sweep around the waker; see below
             if (pile == nullptr)
                 continue;
-            // plumbing: bucket sweep on the waker's floor; see below
+            // plumbing: bucket sweep around the waker; see below
             for (const walker* other : *pile)
             {
                 // rule: A delayed spawn's own spot counts as blocked by exactly the arrival
-                //   blockers of above (live visible Livings, Generators, solid scenery) on its
-                //   floor; terrain is not consulted (the authored spot is trusted).
+                //   blockers of above (live visible Livings, Generators, solid scenery); terrain
+                //   is not consulted (the authored spot is trusted).
                 // tests: DelayedSpawnWake.an_edge_wake_skips_off_grid_and_still_dormant_cells
                 // tests: DelayedSpawnWake.blocked_wake_defers_then_completes
                 // tests: SemWorld.a_missile_on_a_sleepers_spot_does_not_block_the_wake
@@ -3603,7 +3681,7 @@ bool GameWorld::wake_spot_blocked(walker* ob)
 
 bool GameWorld::relocate_to_nearest_wake_spot(walker* ob)
 {
-    const PixieData& g = grid_for_floor(ob->floor());
+    const PixieData& g = grid;
     // rule: A blocked waker moves to the first clear grid-aligned cell on the nearest ring (0..4
     //   cells out from its centre cell), scanning each ring row by row (top-left first), skipping
     //   cells off the grid, cells whose terrain or occupants refuse it, and cells a still-dormant
@@ -3664,8 +3742,8 @@ bool GameWorld::relocate_to_nearest_wake_spot(walker* ob)
                 // tests: DelayedSpawnWake.packed_formation_equal_delays_all_wake
                 // tests: DelayedSpawnWake.an_edge_wake_skips_off_grid_and_still_dormant_cells
                 // tests: SemWorld.a_sleeper_walled_in_beyond_four_rings_stays_put
-                if (!floor_landing_clear(ob, static_cast<float>(px),
-                                         static_cast<float>(py), ob->floor()))
+                if (!landing_clear(ob, static_cast<float>(px),
+                                         static_cast<float>(py)))
                     continue;
                 // Keep relocations off still-dormant footprints too: the
                 // displaced neighbour would only have to move again on its
@@ -3677,7 +3755,7 @@ bool GameWorld::relocate_to_nearest_wake_spot(walker* ob)
                 // tests: DelayedSpawnWake.packed_formation_equal_delays_all_wake
                 // tests: DelayedSpawnWake.an_edge_wake_skips_off_grid_and_still_dormant_cells
                 // tests: SemWorld.a_sleeper_walled_in_beyond_four_rings_stays_put
-                if (dormant_overlaps_box(*this, ob, px, py, ob->floor()))
+                if (dormant_overlaps_box(*this, ob, px, py))
                     continue;
                 // setxy on a dormant walker performs no obmap bookkeeping
                 // (dormancy is the "never in the obmap" state); the caller's
@@ -3695,6 +3773,22 @@ bool GameWorld::relocate_to_nearest_wake_spot(walker* ob)
 // flag is only ever set by the level loader (npc_flags bit 2), never at
 // runtime, so summons/generator output can never widen the watched set.
 bool GameWorld::has_save_all_protected() const
+{
+    // plumbing: every level of the mission (a lone world is its own only level); each scans its
+    //   oblist then its dead_list, see below
+    for (const GameWorld* level : og::mission::levels(*this))
+    {
+        // rule: The search for a loader-flagged protected NPC looks through every level of the
+        //   mission.
+        // tests: MissionTeam.a_protected_character_dying_in_an_interior_level_loses_the_mission
+        // tests: MissionTeam.a_named_ally_death_in_the_entry_level_never_loses_when_a_protected_one_waits_inside
+        if (level->holds_save_all_protected())
+            return true;
+    }
+    return false;
+}
+
+bool GameWorld::holds_save_all_protected() const
 {
     // plumbing: scans oblist then dead_list; see below
     for (const auto& uptr : oblist)
@@ -3726,41 +3820,60 @@ bool GameWorld::has_save_all_protected() const
 // Floor-awareness HUD label (contract in game_world.h). D5: game modes
 // re-label by branching HERE and only here — both inputs (world.type,
 // world.id) are GameWorld-visible, so no campaign lookup is ever needed.
-// Formats: "" (single-floor non-tower, and the Gate); "FLR: f/n" (normal
-// multifloor, 1-indexed); "FLR: N" (tower single-story floor N); "F N: f/n"
-// as "F{N}: {f}/{n}" (tower multi-story). Appended at EOF: the parity canary
-// pins in this file (1680/1682/1803) sit far above and must never shift.
-std::string floor_hud_label(const GameWorld& world, int walker_floor)
+// Formats: "" (non-tower outside a stack of levels, and the Gate); "FLR: f/n"
+// (a stack of n levels, 1-indexed from the bottom); "FLR: N" (tower floor N
+// of one storey); "F N: f/n" as "F{N}: {f}/{n}" (tower floor of storeys).
+// Appended at EOF: the parity canary pins in this file sit far above.
+std::string floor_hud_label(const GameWorld& world)
 {
-    const int floors = world.floor_count();
+    // A level of a mission is the place of a story: its stack's levels are
+    // the floors (stack_of only reads the links), and the mission's entry
+    // level (its root) names the tower floor.
+    // rule: A level outside a stack of several levels counts as one floor; a level
+    //   of a mission's stack of several levels counts the stack's levels and shows its own place in
+    //   it (the bottom level is 1); a tower's floor number is its mission's entry level's.
+    // tests: GladHud.score_panel_shows_floor_indicator_in_a_stack
+    // tests: Mission.the_floor_label_counts_the_levels_of_a_stack_from_the_bottom
+    // tests: Mission.a_tower_floor_s_stack_keeps_its_floor_number
+    const std::vector<og::mission::StackPlane> stack =
+        og::mission::stack_of(const_cast<GameWorld&>(world));
+    const GameWorld* const root = world.mission_root();
+    const GameWorld& entry = (root != nullptr) ? *root : world;
+    const int floors = static_cast<int>(stack.size());
+    const auto here = std::find_if(stack.begin(), stack.end(),
+                                   [&world](const og::mission::StackPlane& plane) {
+                                       return plane.level == &world;
+                                   });
+    const int f = static_cast<int>(here - stack.begin());
     // The Gate (id == kTowerGateLevel) deliberately falls through to the
     // non-tower branch: it is floor 0 of the climb, not a numbered floor.
     const bool tower = (world.type & GameWorld::TYPE_TOWER) != 0
-        && world.id > og::kTowerGateLevel;
-    const int f = std::clamp(walker_floor, 0, floors - 1);
-    // rule: The HUD floor label is empty on single-floor levels and the tower Gate, 'FLR: f/n'
-    //   (1-based, clamped) on multi-floor levels, 'FLR: N' on a single-story tower floor N (id -
+        && entry.id > og::kTowerGateLevel;
+    // rule: The HUD floor label is empty outside a stack of levels and on the tower Gate, 'FLR: f/n'
+    //   (1-based) in a stack of n levels, 'FLR: N' on a single-story tower floor N (id -
     //   gate), and 'FN: f/n' on a multi-story tower floor.
-    // tests: FloorHudLabel.empty_on_single_floor, FloorHudLabel.multifloor_is_one_indexed
-    // tests: FloorHudLabel.clamps_out_of_range_walker_floor
+    // tests: FloorHudLabel.empty_on_single_floor
+    // tests: GladHud.score_panel_shows_floor_indicator_in_a_stack
     // tests: FloorHudLabel.tower_single_story_shows_absolute_floor
-    // tests: FloorHudLabel.tower_multi_story_combines_floor_and_story
+    // tests: GladHud.counter_box_widens_for_a_two_digit_floor_label
     // tests: FloorHudLabel.tower_gate_is_unlabeled
+    // tests: Mission.the_floor_label_counts_the_levels_of_a_stack_from_the_bottom
+    // tests: Mission.a_tower_floor_s_stack_keeps_its_floor_number
     if (!tower)
     {
         // rule: The HUD floor label is empty on single-floor levels and the tower Gate, 'FLR.
-        // tests: FloorHudLabel.empty_on_single_floor, FloorHudLabel.multifloor_is_one_indexed
-        // tests: FloorHudLabel.clamps_out_of_range_walker_floor
+        // tests: FloorHudLabel.empty_on_single_floor
+        // tests: GladHud.score_panel_shows_floor_indicator_in_a_stack
         // tests: FloorHudLabel.tower_single_story_shows_absolute_floor
-        // tests: FloorHudLabel.tower_multi_story_combines_floor_and_story
+        // tests: GladHud.counter_box_widens_for_a_two_digit_floor_label
         // tests: FloorHudLabel.tower_gate_is_unlabeled
         if (floors <= 1)
             return "";
         return std::format("FLR: {}/{}", f + 1, floors);
     }
     if (floors <= 1)
-        return std::format("FLR: {}", world.id - og::kTowerGateLevel);
-    return std::format("F{}: {}/{}", world.id - og::kTowerGateLevel,
+        return std::format("FLR: {}", entry.id - og::kTowerGateLevel);
+    return std::format("F{}: {}/{}", entry.id - og::kTowerGateLevel,
                        f + 1, floors);
 }
 
@@ -3805,7 +3918,7 @@ void GameWorld::adopt_scripts_from(GameWorld& source) noexcept
 }
 
 // The walk of find_nearest_blood, keeping every stain it would consider
-// instead of the nearest alone, on who's own floor, sorted nearest first by
+// instead of the nearest alone, sorted nearest first by
 // the same squared centre distance; a stable sort, so equal distances keep
 // fxlist order. find_nearest_blood answers the nearest alone (the classic
 // raises read it). Appended below the last parity canary pin in this file
@@ -3821,19 +3934,17 @@ std::vector<walker*> GameWorld::find_blood_in_reach(walker* who)
     for (auto& uptr : fxlist)
     {
         walker* w = uptr.get();
-        // rule: The new-specials raise finder lists every live blood stain on the finder's own
-        //   floor within squared centre distance under 800, nearest first, ties in effect-list
-        //   order, drawing no RNG. Like find_nearest_blood (above) it is floor-scoped.
+        // rule: The new-specials raise finder lists every live blood stain within squared centre
+        //   distance under 800, nearest first, ties in effect-list order, drawing no RNG.
         // tests: QuietProbe.find_blood_in_reach_walks_the_finders_stains_nearest_first
         if (w && w->query_order() == Order::Treasure &&
-            w->family() == FAMILY_STAIN && !w->dead() &&
-            w->floor() == who->floor())
+            w->family() == FAMILY_STAIN && !w->dead())
         {
             const std::int32_t distance =
                 static_cast<std::int32_t>(who->distance_to_ob_center(w));
-            // rule: The new-specials raise finder lists every live blood stain on the finder's own
-            //   floor within squared centre distance under 800, nearest first, ties in effect-list
-            //   order, drawing no RNG. Here: `distance < 800`.
+            // rule: The new-specials raise finder lists every live blood stain within squared
+            //   centre distance under 800, nearest first, ties in effect-list order, drawing no
+            //   RNG. Here: `distance < 800`.
             // tests: QuietProbe.find_blood_in_reach_walks_the_finders_stains_nearest_first
             if (distance < 800)
                 found.emplace_back(distance, w);
@@ -3852,61 +3963,36 @@ std::vector<walker*> GameWorld::find_blood_in_reach(walker* who)
 
 // The full foe scan's pick (find_nearest_foe, game_world.h). The scan offers
 // every foe that passed its filters and its cloak roll, in list order; the
-// pick only compares distances and floors, so it draws nothing. Appended at
+// pick only compares distances, so it draws nothing. Appended at
 // EOF so the parity canary pins above never shift.
-void GameWorld::NearestFoePick::set_searcher(walker& ob, int floors)
+void GameWorld::NearestFoePick::set_searcher(walker& ob)
 {
     asker.emplace(ob);
-    // rule: #447, #512 (this game only, both settings): on a level with more than one floor a
-    //   living that flies (walker::flies) never leaves its floor and prefers a foe on it. On a
-    //   level with one floor, and for every other searcher, the scan stays floor-blind.
-    // tests: SemWorld.the_full_foe_scan_answers_a_flyer_the_nearest_foe_on_its_own_floor
-    // tests: SemWorld.the_own_floor_preference_is_for_a_living_that_flies_on_a_level_with_floors
-    own_floor = (floors > 1 && ob.query_order() == Order::Living && ob.flies()) ? ob.floor() : -1;
 }
 
 void GameWorld::NearestFoePick::offer(walker* foe, std::int32_t distance)
 {
     const bool nearer = distance < any_distance;
-    const bool nearer_on_own_floor = own_floor >= 0 && foe->floor() == own_floor && distance < own_distance;
-    // rule: Gameplay Fixes BJ: a candidate that would replace either pick and that only a locked
+    // rule: Gameplay Fixes BJ: a candidate that would replace the pick and that only a locked
     //   door keeps the searcher from (og::reach::Asker::door_shut, asked last, of the scan's one
-    //   Asker) is passed over for both; its cloak roll is made already, and the scan goes on.
-    //   Classic, and for a walker og::reach::asks does not name, every candidate is offered.
-    // tests: SemBotReach.the_full_scan_passes_over_a_foe_in_a_ring_of_doors_for_both_picks
-    if ((nearer || nearer_on_own_floor) && asker.has_value() && asker->door_shut(*foe))
+    //   Asker) is passed over; its cloak roll is made already, and the scan goes on. Classic, and
+    //   for a walker og::reach::asks does not name, every candidate is offered.
+    // tests: SemBotReach.the_full_scan_passes_over_a_foe_in_a_ring_of_doors
+    if (nearer && asker.has_value() && asker->door_shut(*foe))
         return;
     // rule: The full foe search keeps the strictly nearest qualifying walker; ties keep the earlier
     //   one in list order.
     // tests: SemWorld.the_full_foe_scan_breaks_a_tie_by_list_order
-    // tests: SemWorld.the_full_foe_scan_finds_a_foe_on_another_floor
     if (nearer)
     {
         any_distance = distance;
         any = foe;
     }
-    // rule: #447, #512: in the same pass, with the same filters and cloak rolls, it keeps the
-    //   strictly nearest on the searcher's own floor (ties to list order). It does so only when
-    //   the searcher has a floor of its own (own_floor 0 or more): -1 says the rule is not for
-    //   this searcher, and a walker a script set on floor -1 (set_floor does not clamp) is not
-    //   on that searcher's floor.
-    // tests: SemWorld.the_full_foe_scan_answers_a_flyer_the_nearest_foe_on_its_own_floor
-    // tests: SemWorld.a_foe_on_floor_minus_one_is_not_on_the_floor_of_a_searcher_the_rule_is_not_for
-    if (nearer_on_own_floor)
-    {
-        own_distance = distance;
-        own = foe;
-    }
 }
 
 walker* GameWorld::NearestFoePick::answer() const
 {
-    // rule: #447, #512: a flyer on a level with floors is answered the nearest foe on its own
-    //   floor when there is one; with none, and for every other searcher, the nearest on any
-    //   floor, as before.
-    // tests: SemWorld.the_full_foe_scan_answers_a_flyer_the_nearest_foe_on_its_own_floor
-    // tests: SemWorld.the_own_floor_preference_draws_what_the_scan_always_drew
-    return own != nullptr ? own : any;
+    return any;
 }
 
 // The one test of a foe candidate (game_world.h): the quick foe search, the full scan, the range
@@ -3914,16 +4000,14 @@ walker* GameWorld::NearestFoePick::answer() const
 // Appended at EOF so the parity canary pins above never shift.
 bool GameWorld::foe_candidate(const walker& searcher, const walker& w)
 {
-    // rule: A foe candidate is alive, awake (not dormant), visible (not hidden), not friendly to the
-    //   searcher, and a Living or a Generator (never a weapon, a treasure or an effect). No roll.
+    // rule: A foe candidate is a body to fight (foe_body: alive, awake, visible, a Living or a
+    //   Generator) that is not friendly to the searcher. No roll.
     // tests: SemWorld.the_quick_foe_search_skips_friends_corpses_and_weapons
     // tests: SemWorld.find_foes_in_range_keeps_hostile_livings_and_generators_only
     // tests: KitSeams.hidden_walker_is_inert_and_skipped_by_every_finder
     // tests: NpcScenarioFlags.dormant_walker_hidden_until_spawn_tick_then_enters_world
     // tests: SemReach.a_bot_is_shut_out_by_an_enemy_only_a_door_keeps_from_it
-    return !w.dead() && !w.dormant() && !w.hidden() &&
-           (w.query_order() == Order::Living || w.query_order() == Order::Generator) &&
-           searcher.is_friendly(&w) == 0;
+    return foe_body(w) && searcher.is_friendly(&w) == 0;
 }
 
 // find_foes_in_range's cast-rule filter (Gameplay Fixes BJ, game_world.h). Appended at EOF so the
@@ -3944,4 +4028,96 @@ bool GameWorld::cast_rule_leaves_out(walker& ob, const walker& w, std::optional<
     //   (og::reach::door_shut) is left out of the list and of the count.
     // tests: SemBotReach.a_cast_rule_counts_no_foe_only_a_door_keeps_the_bot_from, parity:archer_bot_ring_no_cast_scen99, parity:archer_bot_ring_no_cast_fixes_scen99
     return asker->door_shut(w);
+}
+
+// foe_candidate's half that asks nothing of the searcher (game_world.h). Appended at EOF so the
+// parity canary pins above never shift.
+bool GameWorld::foe_body(const walker& w)
+{
+    // rule: A body to fight is alive, awake (not dormant), visible (not hidden), and a Living or a
+    //   Generator (never a weapon, a treasure or an effect): foe_candidate's half, which the census
+    //   of a mission's levels (og::mission::Routes) asks as well. No roll.
+    // tests: SemWorld.the_quick_foe_search_skips_friends_corpses_and_weapons
+    // tests: KitSeams.hidden_walker_is_inert_and_skipped_by_every_finder
+    // tests: NpcScenarioFlags.dormant_walker_hidden_until_spawn_tick_then_enters_world
+    // tests: MissionRoutes.the_census_counts_a_lone_generator_and_no_dormant_or_hidden_walker
+    return !w.dead() && !w.dormant() && !w.hidden() &&
+           (w.query_order() == Order::Living || w.query_order() == Order::Generator);
+}
+
+// Mission::adopt_level's renumbering (game_world.h). Appended at EOF so the parity canary pins
+// above never shift.
+void GameWorld::renumber_entities()
+{
+    // rule: A level that joins a mission with its content already in it (a stack made into a
+    //   mission) gives every entity a new id from the root's counter, in list order (objects,
+    //   effects, weapons, the dead), so ids stay unique across the mission; every link an entity
+    //   holds to itself (its statistics' controller above all) follows the new id, as it does when
+    //   an entity is first put in a list; the ids the level removed before are forgotten.
+    // tests: MissionStack.every_entity_of_an_assembled_mission_has_an_id_of_its_own
+    for (EntityList* list : {&oblist, &fxlist, &weaplist, &dead_list})
+    {
+        // plumbing: every entity of the list, in order
+        for (auto& uptr : *list)
+        {
+            uptr->set_entity_id(0);
+            assign_entity_id(*uptr);
+            refresh_self_reference_ids(*uptr);
+        }
+    }
+    rebuild_id_index();
+    clear_removed_entity_ids();
+}
+
+// The one list of a level's own content that a carry of a loaded level takes
+// (game_world.h). Appended at EOF so the parity canary pins above never shift.
+void GameWorld::take_level_content_from(GameWorld& source)
+{
+    title = std::move(source.title);
+    type = source.type;
+    par_value = source.par_value;
+    time_bonus_limit = source.time_bonus_limit;
+    below_link = source.below_link;
+    above_link = source.above_link;
+    move_entities_from(source);
+    living_count = source.living_count;
+    grid = std::move(source.grid);
+    // The decor plane rides along with its grid (this world's was released
+    // with its grid).
+    decor = std::move(source.decor);
+    pixmaxx = source.pixmaxx;
+    pixmaxy = source.pixmaxy;
+    myobmap = std::move(source.myobmap);
+    // Re-bind BOTH borrowed pointers of the smoother to this world. The span
+    // must follow the moved buffer, and the RNG must follow the OWNER: the
+    // source is a scratch world of the load that dies the moment its caller
+    // returns. Same borrowed-pointer bug as the stale grid target in issue
+    // #12, one member over.
+    rebind_smoothers();
+    // The other levels of the source's mission come along last, once this
+    // world holds its services, bindings and settings: each is handed them.
+    og::mission::carry_mission(source, *this);
+}
+
+// A lookup in this level's index alone (game_world.h). Appended at EOF so the
+// parity canary pins above never shift.
+walker* GameWorld::find_in_index(std::uint32_t entity_id)
+{
+    return const_cast<walker*>(std::as_const(*this).find_in_index(entity_id));
+}
+
+const walker* GameWorld::find_in_index(std::uint32_t entity_id) const
+{
+    // rule: A level asked for an id it may not hold answers from its index alone: an index marked
+    //   dirty is rebuilt first, a miss rebuilds nothing, and an entry counts only while it names
+    //   that id and that level (find_by_id's test for a stale entry).
+    // tests: Mission.a_lookup_across_a_mission_rebuilds_no_index_for_an_id_its_last_level_holds
+    // tests: Mission.a_lookup_across_a_mission_takes_no_stale_entry_and_heals_it_as_before
+    if (entity_tracking_dirty_)
+        const_cast<GameWorld*>(this)->rebuild_id_index();
+    const auto it = id_index_.find(entity_id);
+    return (it != id_index_.end() && it->second != nullptr &&
+            it->second->entity_id() == entity_id && it->second->owning_world_ == this)
+        ? it->second
+        : nullptr;
 }

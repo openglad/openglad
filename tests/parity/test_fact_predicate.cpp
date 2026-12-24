@@ -590,9 +590,6 @@ TEST(FactPredicate, fact_kind_name_renders_every_enumerator)
                  og::parity::fact_kind_name(
                      og::parity::FactKind::WalkerHpRangeAtFinalTick))
         << "a longest name is spelt in full, not truncated";
-    EXPECT_STREQ("WalkerOnFloor",
-                 og::parity::fact_kind_name(og::parity::FactKind::WalkerOnFloor))
-        << "the multi-floor kind keeps its name";
     EXPECT_STREQ("WalkerOfOrderFamilyAlive",
                  og::parity::fact_kind_name(
                      og::parity::FactKind::WalkerOfOrderFamilyAlive))

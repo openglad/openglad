@@ -194,10 +194,11 @@
 #define PIX_JAGGED_GROUND_3 125
 #define PIX_JAGGED_GROUND_4 126
 
-// Z-axis / multi-floor tiles (appended; see docs/z-axis-design.md). Air is a
-// see-through hole you fall through; glass is a transparent solid floor;
-// drop-block edges prevent falling toward one direction; Z-stairs move you a
-// floor up/down (vertically aligned cells, no link table).
+// The tiles of a mission's stacked levels (appended; see
+// docs/multi-level-design.md 6.1). Air is a see-through hole you fall through
+// to the level below; glass is a transparent solid floor; drop-block edges
+// prevent falling toward one direction; Z-stairs move you to the level above
+// or below (the cell straight above or below, along the level's stack link).
 #define PIX_AIR             134
 #define PIX_GLASS           135
 #define PIX_DROPBLOCK_UP    136

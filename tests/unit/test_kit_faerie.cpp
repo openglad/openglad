@@ -364,10 +364,10 @@ TEST(KitFaerie, blink_falls_back_to_a_shorter_hop_when_hemmed_in)
         wall->set_act_type(ACT_CONTROL);
         ASSERT_FALSE(og::sim::respawn_spot_clear(
             tw.world(), f, static_cast<short>(160 + dir_x[d] * 26),
-            static_cast<short>(160 + dir_y[d] * 26), -1))
+            static_cast<short>(160 + dir_y[d] * 26)))
             << "direction " << d << " is blocked at full length";
     }
-    ASSERT_TRUE(og::sim::respawn_spot_clear(tw.world(), f, 160 + 17, 160, -1))
+    ASSERT_TRUE(og::sim::respawn_spot_clear(tw.world(), f, 160 + 17, 160))
         << "two thirds of the way east is clear";
 
     tw.world().rng_.state_ = state_where_first_draw_is(8, 2);

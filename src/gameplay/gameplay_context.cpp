@@ -23,7 +23,7 @@
 
 namespace
 {
-#define MAKE_STATE(x, y, f) reinterpret_cast<void*>(static_cast<intptr_t>(static_cast<intptr_t>(f) * FLOOR_STRIDE + ((y) / GRID_SIZE) * MAP_WIDTH + ((x) / GRID_SIZE)))
+#define MAKE_STATE(x, y) reinterpret_cast<void*>(static_cast<intptr_t>(((y) / GRID_SIZE) * MAP_WIDTH + ((x) / GRID_SIZE)))
 #define ALIGN_TO_GRID(x) ((x) / GRID_SIZE * GRID_SIZE)
 
 constexpr float kDiagonalStepCost = 1.41421354f;
@@ -93,19 +93,7 @@ public:
         const int x2 = GET_STATE_X(state_end);
         const int y2 = GET_STATE_Y(state_end);
 
-        float h = deterministic_path_distance(x2 - x1, y2 - y1);
-        // Admissible cross-floor term: 0 when start/end share a floor (always
-        // the case on single-floor levels → byte-identical heuristic).
-        const int f1 = GET_STATE_FLOOR(state_start);
-        const int f2 = GET_STATE_FLOOR(state_end);
-        // rule: The A* estimate adds one cell's width (16) per floor of difference, so a
-        //   cross-floor target looks farther than a same-floor one at the same 2D spot;
-        //   single-floor levels add nothing.
-        // tests: SemPathing.classic_near_greedy_estimate_adds_a_cell_per_floor_between_floors_and_none_within_one
-        if (f1 != f2)
-            h += static_cast<float>(std::abs(f1 - f2)) *
-                 static_cast<float>(GRID_SIZE);
-        return h;
+        return deterministic_path_distance(x2 - x1, y2 - y1);
     }
 
     void adjacent_cost(void* state,
@@ -141,42 +129,25 @@ public:
 
         walker* const aw = owner_->active_walker;
         GameWorld& world = *current_game->world;
-        const bool multifloor = world.floor_count() > 1;
-        // rule: Pathing on a single-floor level always plans on floor 0; on stacked levels it plans
-        //   on the state's floor.
-        // tests: SemPathing.pathing_plans_on_the_states_floor_when_stacked_and_on_floor_0_otherwise
-        const int f = multifloor ? GET_STATE_FLOOR(state) : 0;
         const bool nonflyer =
             !aw->flies();
 
         // The passability half of the neighbour rule is written once, in reach.h
-        // (og::reach::for_each_step: the eight directions, the flank rule, the air test and the
-        // stair hop), and the maps of og::reach number their regions with it; asked here with the
-        // terrain's answers. This half prices each step it answers.
-        const auto terrain = [&](int x, int y, int cf, og::reach::StepTest test) {
-            return og::reach::terrain_passes(world, *aw, x, y, cf, test, multifloor, nonflyer);
+        // (og::reach::for_each_step: the eight directions, the flank rule and the air test), and the
+        // maps of og::reach number their regions with it; asked here with the terrain's answers.
+        // This half prices each step it answers.
+        const auto terrain = [&](int x, int y, og::reach::StepTest test) {
+            return og::reach::terrain_passes(world, *aw, x, y, test, nonflyer);
         };
-        const auto price = [&](int adj_x, int adj_y, int af, og::reach::StepKind kind) {
-            // rule: A stair's hop costs 1 and pays no straightness penalty (its two cells are the
-            //   same 2D spot on two floors).
-            // tests: SemPathing.a_non_flyer_plans_floor_changes_only_through_stairs_to_a_real_open_floor
-            if (kind == og::reach::StepKind::Stair)
-            {
-                og::pathfinding::StateCost up;
-                up.state = MAKE_STATE(adj_x, adj_y, af);
-                up.cost = 1.0f;
-                adjacent.push_back(up);
-                return;
-            }
-
+        const auto price = [&](int adj_x, int adj_y, og::reach::StepKind kind) {
             og::pathfinding::StateCost cost;
-            cost.state = MAKE_STATE(adj_x, adj_y, af);
+            cost.state = MAKE_STATE(adj_x, adj_y);
             cost.cost = 0;
 
             // Any moving objects in the way?
             const std::list<walker*>* pile =
                 world.myobmap->find_list(
-                    static_cast<short>(adj_x), static_cast<short>(adj_y), af);
+                    static_cast<short>(adj_x), static_cast<short>(adj_y));
             // rule: A cell holding any body costs 10 to path through (the AI prefers going
             //   around crowds but will push through); an empty cell costs 1 straight, 1.414
             //   diagonal.
@@ -220,9 +191,9 @@ public:
         // tests: SemBotReach.the_route_goes_round_a_door_fence_and_never_through_it
         // tests: SemPathing.a_door_the_walker_can_open_costs_ten_and_is_walked
         if (owner_->cells != nullptr)
-            og::reach::for_each_step(world, x1, y1, f, multifloor, nonflyer, *owner_->cells, price);
+            og::reach::for_each_step(x1, y1, *owner_->cells, price);
         else
-            og::reach::for_each_step(world, x1, y1, f, multifloor, nonflyer, terrain, price);
+            og::reach::for_each_step(x1, y1, terrain, price);
     }
 
 private:

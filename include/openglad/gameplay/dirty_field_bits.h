@@ -108,36 +108,42 @@ inline constexpr std::uint8_t BIT_CONTROLLER_ID = 84;
 // weap fields (85)
 inline constexpr std::uint8_t BIT_DO_BOUNCE = 85;
 
-// Z-axis / multi-floor fields (86-89). Appended so every existing bit index
-// stays stable; all four land in dirty word 1 (bits 64-127, 38 free), so the
-// 128-bit dirty_mask_ and the kDeltaEntityHasDirtyWord1Flag path already ship
-// them. See docs/z-axis-design.md.
+// Height (86-87): how high above the ground an entity is drawn and how fast
+// that height changes, the arc of a thrown weapon. Both land in dirty word 1
+// (bits 64-127), which the 128-bit dirty_mask_ and the
+// kDeltaEntityHasDirtyWord1Flag path ship.
 inline constexpr std::uint8_t BIT_WORLDZ = 86;
 inline constexpr std::uint8_t BIT_VZ = 87;
-inline constexpr std::uint8_t BIT_SIZEZ = 88;
-inline constexpr std::uint8_t BIT_FLOOR = 89;
 
-// Level-entry spawn point (90-92). Recorded once at the deploy sites and
+// Level-entry spawn point (88-90). Recorded once at the deploy sites and
 // consumed by the classic respawn engine; -1/-1 x/y sentinel = never set.
-inline constexpr std::uint8_t BIT_SPAWN_X = 90;
-inline constexpr std::uint8_t BIT_SPAWN_Y = 91;
-inline constexpr std::uint8_t BIT_SPAWN_FLOOR = 92;
+// The third byte is the home level: the index, in its mission, of the level
+// the spawn point lies in (0 in a world that is no mission).
+inline constexpr std::uint8_t BIT_SPAWN_X = 88;
+inline constexpr std::uint8_t BIT_SPAWN_Y = 89;
+inline constexpr std::uint8_t BIT_SPAWN_LEVEL = 90;
 
-// New Specials entity state (93-95): the possession link, the kit-state
+// New Specials entity state (91-93): the possession link, the kit-state
 // byte (kit_state.h) and the host's possession countdown.
-inline constexpr std::uint8_t BIT_POSSESS_LINK = 93;
-inline constexpr std::uint8_t BIT_KIT_STATE = 94;
-inline constexpr std::uint8_t BIT_POSSESS_TICKS = 95;
+inline constexpr std::uint8_t BIT_POSSESS_LINK = 91;
+inline constexpr std::uint8_t BIT_KIT_STATE = 92;
+inline constexpr std::uint8_t BIT_POSSESS_TICKS = 93;
 
-// A special's rest between casts (96-97): the ticks left and the 1-based
+// A special's rest between casts (94-95): the ticks left and the 1-based
 // slot that rests (0 = none). FREEZE TIME, HOWL, SCARE / WAIL, MIND CONTROL
 // and GLIMMER read and start it (packs/core/lib/living_common.lua).
-inline constexpr std::uint8_t BIT_SPECIAL_REST_LEFT = 96;
-inline constexpr std::uint8_t BIT_SPECIAL_REST_SLOT = 97;
+inline constexpr std::uint8_t BIT_SPECIAL_REST_LEFT = 94;
+inline constexpr std::uint8_t BIT_SPECIAL_REST_SLOT = 95;
 
-inline constexpr std::uint8_t FIELD_COUNT = 98;
+// The level of a mission the walker stands in (96, snapshot v19): the
+// level's index in its mission, 0 for the entry level and for a level that
+// is no part of a mission. No setter marks it: a walker changes level only
+// by moving into another level's list, and that marks every field dirty.
+inline constexpr std::uint8_t BIT_LEVEL_INDEX = 96;
 
-static_assert(BIT_SPECIAL_REST_SLOT + 1 == FIELD_COUNT,
+inline constexpr std::uint8_t FIELD_COUNT = 97;
+
+static_assert(BIT_LEVEL_INDEX + 1 == FIELD_COUNT,
               "Dirty field bit count drift -- update dirty_field_bits.h");
 
 static_assert(FIELD_COUNT <= 128,

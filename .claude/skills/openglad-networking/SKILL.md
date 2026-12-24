@@ -124,6 +124,45 @@ seed calls `reset_level_progress()`. Rules:
 
 ## Wire-data hygiene
 
+- **Framing: 65,535 bytes a message, larger ones in parts.** The 4-byte
+  header's u16 length caps one message's payload at 65,535 bytes. A larger
+  keyframe, delta, event batch or staged keyframe goes as `MessagePart`
+  messages (type 26), back to back: build a send with the
+  `*_message_frames` forms (or `frame_message`), never with the
+  single-message `serialize_*` forms, which throw on a payload that needs
+  parts. Read through `ITransport::poll_typed` / `poll_decoded_messages`,
+  whose per-connection `MessagePartReceiver` re-assembles parts; the
+  stateless `decode_received_message` reads a part as Malformed. A
+  sequence that cannot be completed is LOST, never an offence (the relay
+  silently replaces a returning host's socket, so a guest can hold the
+  first parts of a message whose rest never comes): a new message while
+  parts are held (ordinary, or a part of index 0) drops them and is taken;
+  a later part that does not continue the held sequence (index, count,
+  carried type, or nothing held) is `Step::Lost` and hands nothing on. The
+  game heals it like any lost message (delta gap, keyframe request: two
+  ticks). Two losses take longer, exactly as when the message is lost
+  whole: a lost keyframe the client ASKED for is not asked for again and
+  waits for the next periodic keyframe (`KEYFRAME_INTERVAL_TICKS`, at most
+  60 ticks), and a lost FIRST keyframe of a level leaves the client
+  without a baseline, so it never sends ClientReady, the launch gate holds
+  the level for every player, and the server cuts that client at its
+  ready deadline (`DISCONNECT_TIMEOUT_MS`, 10 s). Neither is a new defect
+  of the parts rule. Only a part wrong in itself (length, carried type,
+  count, index not below count, short non-last part, re-assembled bytes
+  above the bound) is `Step::Malformed`, which each receiver treats as any
+  malformed message. Never make a lost sequence disconnect a peer. Stored
+  frames (a staged keyframe's bytes, a replay's first keyframe) read with
+  `deserialize_snapshot_frames`. A payload above `kMaxMessagePayloadBytes`
+  (4 MiB) is never sent; the server ends the mission with
+  `kLevelTooLargeText` instead (`GameServer::set_max_message_payload_bytes`
+  lowers the bound for a test). Measure a keyframe with
+  `peek_measured_keyframe` / `capture_measured_keyframe` (no second
+  serialization), and send every client's first keyframe through
+  `GameServer::send_first_keyframe`, which measures it. A transport whose
+  peer id outlives a link (a client's server, a relay peer) stamps
+  `ReceivedMessage::link` with a link count; a transport's `poll_typed`
+  override calls `drop_parts_of_departed_peers()` after decoding. An event
+  batch holds at most `kMaxEventBatchEvents` (4096) events on both ends.
 - CI sets `VALIDATE_SERIALIZATION=ON` (test/drift/asan/tsan lanes); it
   round-trips every typed message and requires equality — lossy
   read-side clamps pass a default local build and fail CI

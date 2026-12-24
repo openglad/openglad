@@ -172,7 +172,6 @@ int arg0_order_for_symbol(const og::parity::FactPredicate& p)
         case FactKind::WalkerPositionMoved:
         case FactKind::WalkerDiedByFinal:
         case FactKind::WalkerAliveAtFinal:
-        case FactKind::WalkerOnFloor:
             return og::parity::kOrderLiving;
         // arg1 IS the order.
         case FactKind::WalkerOfOrderFamilyCount:
@@ -355,10 +354,6 @@ std::string predicate_expression(const og::parity::FactPredicate& p)
         case FactKind::EffectNetTravel:
             std::snprintf(buf, sizeof(buf), "EffectNetTravel(%s, %d, %d)",
                           fx(p.arg0).c_str(), p.arg1, p.arg2);
-            return buf;
-        case FactKind::WalkerOnFloor:
-            std::snprintf(buf, sizeof(buf), "WalkerOnFloor(%s, %d, %d)",
-                          living(p.arg0).c_str(), p.arg1, p.arg2);
             return buf;
         case FactKind::WalkerOfOrderFamilyCount:
             std::snprintf(buf, sizeof(buf),

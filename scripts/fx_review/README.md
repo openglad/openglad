@@ -1,6 +1,6 @@
 # FX review site
 
-Visual review of the multifloor special effects, menus, multiplayer, and the
+Visual review of the special effects of stacked levels, menus, multiplayer, and the
 War of the Westlands and Long Season campaign levels: every animation is
 captured from the real engine (real renderer, live `game_frame` simulation,
 live palette cycling) and encoded as looping APNGs any browser plays natively.

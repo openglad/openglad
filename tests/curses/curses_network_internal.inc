@@ -47,6 +47,21 @@ int curses_network_testing_exercise_internal_helpers()
     check(pending.ended && pending.ending == 1 && pending.next_level == 2 &&
         notifications.size() >= 2);
 
+    // A level the server ended because it grew too large to send: the end
+    // carries the words, and the session shows them.
+    og::sim::SimEventBatch too_large;
+    too_large.events.push_back(og::sim::Event{
+        .kind = og::sim::EventKind::EndGame,
+        .a = 1,
+        .b = 3,
+        .text = og::sim::kLevelTooLargeText,
+    });
+    PendingEnd too_large_end;
+    std::vector<std::string> too_large_messages;
+    apply_game_flow_batch(too_large, too_large_end, too_large_messages, 0);
+    check(too_large_end.ended && too_large_end.ending == 1 &&
+        too_large_messages == std::vector<std::string>{og::sim::kLevelTooLargeText});
+
     // Per-seat addressing (#230): this seat keeps its own line and every
     // broadcast, and drops lines addressed to a different global player.
     og::sim::SimEventBatch addressed;

@@ -1301,7 +1301,7 @@ struct CensusRecordFixture
             for (std::size_t i = part; i < std::size(kScenarios); i += census::kPartitions)
             {
                 const auto& spec = kScenarios[i];
-                const bool loaded = !unloaded.empty() || builds_its_own_arena(spec);
+                const bool loaded = !unloaded.empty();
                 if (!loaded) unloaded = spec.id;
                 output << std::quoted(std::string(spec.id)) << ' ' << loaded << ' '
                        << static_cast<std::uint64_t>(spec.exercises) << '\n';

@@ -50,7 +50,7 @@
 // draws PIX_GLASS through the alpha path at kGlassAlpha (view.cpp), so the whole
 // tile is see-through: the body adds a cool tint over the floor below while the
 // frame + sheen read as a glazed pane instead of a dim stone floor. PIX_GLASS
-// only ever appears on multi-floor maps, so this never affects single-floor
+// only ever appears in stacked levels, so this never affects a lone level's
 // (parity) rendering. Palette indices (6-bit*4 -> 8-bit RGB). ALL three MUST
 // stay OUTSIDE do_cycle's per-frame ranges WATER 208..223 + ORANGE 224..231
 // (base.h), or the tile re-tints every cycle tick and flashes like water:
@@ -254,7 +254,7 @@ void load_map_data(PixieData* whereto)
 	whereto[PIX_JAGGED_GROUND_3] = read_pixie_file("16jwg3.png");
 	whereto[PIX_JAGGED_GROUND_4] = read_pixie_file("16jwg1.png");
 
-	// Z-axis Z-stairs are SOLID, stood-on floor tiles and need visible art; without
+	// Z-stairs are SOLID, stood-on floor tiles and need visible art; without
 	// an entry here pixdata[140/141] stay empty, draw_tile() blits nothing, and the
 	// cleared (black) cell shows through. Reuse the existing pavestep art.
 	whereto[PIX_ZSTAIR_UP]   = read_pixie_file("16pstep.png");
@@ -263,7 +263,7 @@ void load_map_data(PixieData* whereto)
 	// through the alpha path (kGlassAlpha in view.cpp) so the floor below still shows
 	// through while the tile reads as a glazed pane rather than a dim stone floor or
 	// an empty air hole. PIX_AIR stays UNLOADED on purpose (empty = fully see-through;
-	// the editor's add_floor() fills whole floors with PIX_AIR).
+	// the editor's add_level_above() fills a whole new level with PIX_AIR).
 	whereto[PIX_GLASS]       = make_glass_tile();
 
 	// Westlands terrain (procedurally authored, scripts/generate_tile_art.py).

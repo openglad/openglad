@@ -474,6 +474,36 @@ generates the shipped campaign and is the reference for authoring:
    bot-fill target, and there is nothing else to author — no bases, no
    objective props.
 6. Remove exits (mode maps should not have portals).
+7. A mode can also be played over a mission of several levels (stairs and
+   doors between them, `docs/multi-level-design.md`); the mode is the
+   entry level's row. Over the whole mission it schedules and revives the
+   dead, scores kills, counts each team's tents, its spawn cap and its
+   live fighters, takes in free-for-all and Mutant fighters who stand in
+   any level, turns an onslaught post struck down in any level to the
+   striker's side, kills an eliminated onslaught team in every level, and
+   places a revived fighter at any of its team's start markers, in
+   whatever level the marker stands. In team deathmatch, free for all and
+   Mutant the bots' director steers the bots of each level against the
+   fighters of that level, so only the hunters who share the Mutant's
+   level close in on it; the free-for-all leader's beacon and the
+   Mutant's follow them into any level, and a radar shows them only
+   while it shows that level. Capture the flag, soccer,
+   basketball and onslaught keep their objectives in the entry level: the
+   flags, the waypoints, the ball and the hoops, the director that plays
+   them and their beacons. A ball never takes an exit, a flag carrier who
+   leaves the entry level drops the flag, and a bot of these four modes
+   in another level fights by the ordinary rules. The start of the match
+   (its census, the strips, the first placement) and the respawning items
+   are the entry level's in every mode.
+
+   The mode registers its death, spawn and hit hooks for the other levels
+   of the mission at the end of each of its ticks. They replace any hooks
+   of those three kinds that an interior level registers for itself, and
+   they stay registered for that level's number until the pack set
+   changes (each shipped mode's hooks do nothing unless its own mode is
+   being played). A match restored from a save registers them at the end
+   of its first tick, so during that tick a kill in another level scores
+   nothing and an onslaught post there can be destroyed.
 
 The mode's Lua validates maps at match start; a scripted map whose mode
 fails to activate (or that registers no hooks) falls back to classic

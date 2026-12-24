@@ -305,7 +305,7 @@ local function fixed(self, classic_answer)
     --   living foe inside the blade's widest orbit (17 + 6*level px).
     -- tests: GameplayFixesBots.soldier_boomerang_wants_a_foe_inside_the_orbit_and_no_blade_out
     -- tests: parity:soldier_bot_boomerang_far_fixes_scen99
-    return out == 0 and G.foes_within(self, 1, 17 + 6 * self.level, false)
+    return out == 0 and G.foes_within(self, 1, 17 + 6 * self.level)
   end
   -- rule: Gameplay Fixes bot WHIRLWIND wants two bodies (living foes or a foe tent/generator)
   --   inside its ring (32 + 2*level px) and not busy; one body is what a free swing would hit. A

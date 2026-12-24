@@ -82,11 +82,11 @@ bool living::act()
 bool living::act_round()
 {
 	// rule: A dead walker does nothing in its act; a walker that dies falling down a pit
-	//   (apply_z_motion) stops acting that same tick.
+	//   (take_exit_tile) stops acting that same tick.
 	// tests: LivingCombat.living_act_bonus_rounds_and_dead_gate
 	// tests: LivingCombat.living_round8_dead_outline_forestwalk_and_offmap_walk_paths
 	// tests: LivingUnit.living_r11_act_owner_dead_and_action_follow
-	// tests: SemLiving.a_dead_walker_does_nothing_and_a_pit_death_ends_the_act_at_once
+	// tests: SemLiving.a_dead_walker_does_nothing_in_its_act
 	if (dead())
 		return 0;
 
@@ -94,15 +94,16 @@ bool living::act_round()
 	// effects are not dependent on a renderer-side draw path.
 	set_drawcycle(static_cast<unsigned char>(drawcycle() + 1));
 
-	// Z-axis: fall through air / take Z-stairs (multi-floor only; a cheap no-op
-	// on single-floor levels). May cause a pit death.
-	apply_z_motion();
+	// A level of a mission with a stack link: stairs and air move the walker
+	// to the level above or below (a no-op in any other level). May cause a pit
+	// death.
+	take_exit_tile();
 	// rule: A dead walker does nothing in its act; a walker that dies falling down a pit
-	//   (apply_z_motion) stops acting that same tick.
+	//   (take_exit_tile in a level of a mission) stops acting that same tick.
 	// tests: LivingCombat.living_act_bonus_rounds_and_dead_gate
 	// tests: LivingCombat.living_round8_dead_outline_forestwalk_and_offmap_walk_paths
 	// tests: LivingUnit.living_r11_act_owner_dead_and_action_follow
-	// tests: SemLiving.a_dead_walker_does_nothing_and_a_pit_death_ends_the_act_at_once
+	// tests: MissionExits.a_walker_that_dies_in_a_pit_stops_acting_that_same_turn
 	if (dead())
 		return 0;
 
@@ -154,13 +155,16 @@ bool living::act_round()
 	if (lifetime())
 	{
 		// rule: A walker with a lifetime (a summon) dies if it has no owner, otherwise its lifetime
-		//   counts down one per act and it dies when it reaches 0.
+		//   counts down one per act and it dies when it reaches 0. An owner in another level of the
+		//   mission, remembered by id (og::mission), is an owner.
 		// tests: LivingCombat.living_act_lifetime_expiry_with_owner
 		// tests: LivingCombat.living_act_lifetime_expires_without_owner
 		// tests: parity:summon_lifetime_decrement_faerie_scen99
 		// tests: parity:summon_lifetime_faerie_scen99
 		// tests: SemLiving.a_lifetime_counts_down_one_per_act_and_zero_means_permanent
-		if (!owner() || owner()->dead()) // our owner gone?
+		// tests: MissionRoutes.a_summoned_creature_left_behind_lives_while_its_owner_lives_elsewhere
+		// tests: MissionRoutes.a_tent_troop_that_follows_the_heroes_through_a_pad_lives_on
+		if ((!owner() && remembered_owner_id() == 0) || (owner() && owner()->dead())) // our owner gone?
 		{
 			set_dead(1);
 			death();
@@ -316,25 +320,25 @@ bool living::act_round()
 	}
 	og::sim::possession_host_tick(*current_game->world, *this); // New Specials: a possessed host carries its rider and its countdown
 	// rule: A forestwalker (the elf, or a pack class with FORESTWALK) that has any corner of its
-	//   box in trees or in concealing decor (a SHRUB) on its own floor moves at a forest pace; out
+	//   box in trees or in concealing decor (a SHRUB) moves at a forest pace; out
 	//   of the trees its step is reset to its normal stepsize every act.
 	// tests: Decor.shrub_conceals_for_living_and_weapon_but_bones_does_not
 	// tests: LivingUnit.speed_bonus_counts_down_to_zero_and_rides_every_tick
-	// tests: SemAi2.a_forestwalker_upstairs_is_slowed_only_by_its_own_floors_trees
+	// tests: SemAi2.a_forestwalker_in_the_trees_steps_shorter_by_its_dexterity_or_level
 	if ( stats_->query_bit_flags(BIT_FORESTWALK) &&
 	        (
-	            current_game->world->smoother_for_floor(floor()).query_genre_x_y(xpos() / GRID_SIZE, ypos() / GRID_SIZE) == TYPE_TREES
-	            || current_game->world->smoother_for_floor(floor()).query_genre_x_y((xpos() + sizex()) / GRID_SIZE, ypos() / GRID_SIZE) == TYPE_TREES
-	            || current_game->world->smoother_for_floor(floor()).query_genre_x_y((xpos() + sizex()) / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE) == TYPE_TREES
-	            || current_game->world->smoother_for_floor(floor()).query_genre_x_y(xpos() / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE) == TYPE_TREES
-	            // Concealing decor (SHRUB): the same four corners, on the same
-	            // floor. Gated on plane validity: a no-decor level takes the tree
+	            current_game->world->mysmoother.query_genre_x_y(xpos() / GRID_SIZE, ypos() / GRID_SIZE) == TYPE_TREES
+	            || current_game->world->mysmoother.query_genre_x_y((xpos() + sizex()) / GRID_SIZE, ypos() / GRID_SIZE) == TYPE_TREES
+	            || current_game->world->mysmoother.query_genre_x_y((xpos() + sizex()) / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE) == TYPE_TREES
+	            || current_game->world->mysmoother.query_genre_x_y(xpos() / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE) == TYPE_TREES
+	            // Concealing decor (SHRUB): the same four corners. Gated on
+	            // plane validity: a no-decor level takes the tree
 	            // test alone, byte-identically, and no MIGRATED decor conceals,
 	            // so stock behavior is unchanged.
-	            || current_game->world->decor_conceals_at(floor(), xpos() / GRID_SIZE, ypos() / GRID_SIZE)
-	            || current_game->world->decor_conceals_at(floor(), (xpos() + sizex()) / GRID_SIZE, ypos() / GRID_SIZE)
-	            || current_game->world->decor_conceals_at(floor(), (xpos() + sizex()) / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE)
-	            || current_game->world->decor_conceals_at(floor(), xpos() / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE)
+	            || current_game->world->decor_conceals_at(xpos() / GRID_SIZE, ypos() / GRID_SIZE)
+	            || current_game->world->decor_conceals_at((xpos() + sizex()) / GRID_SIZE, ypos() / GRID_SIZE)
+	            || current_game->world->decor_conceals_at((xpos() + sizex()) / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE)
+	            || current_game->world->decor_conceals_at(xpos() / GRID_SIZE, (ypos() + sizey()) / GRID_SIZE)
 	        )
 	   )
 	{
@@ -880,7 +884,6 @@ walker* living::do_summon(std::uint8_t whatfamily, std::int32_t summon_lifetime)
 	newob->set_owner(this);
 	newob->set_summoned(true);  // ammunition: never a SAVE_ALL loss
 		newob->set_lifetime(summon_lifetime);
-	newob->set_floor(floor());  // summons appear on the summoner's floor (A8)
 	newob->transform_to(Order::Living, whatfamily);
 	//  Log("\n\nSummoned %d, life %d\n", whatfamily, lifetime);
 
@@ -1130,7 +1133,8 @@ bool living::do_action()
 		return 0;
 
 	// rule: An ally on Follow (Summon Defense) fights its own foe if it has one; otherwise it
-	//   follows the nearest player hero and takes up that hero's foe; with no foe anywhere it
+	//   follows the nearest player hero (og::mission::nearest_player: in a mission, one in another
+	//   level is remembered and gone after) and takes up that hero's foe; with no foe anywhere it
 	//   queues a 5-step follow. Unknown actions do nothing.
 	// tests: LivingCombat.living_walk_and_do_action_edge_branches
 	// tests: LivingCombat.living_do_action_follow_leader_null_and_command_paths
@@ -1148,7 +1152,7 @@ bool living::do_action()
 			// tests: LivingUnit.living_r11_act_owner_dead_and_action_follow
 			if (foe())
 				return 0;       // continue as normal
-			set_leader(current_game->world->find_nearest_player(this));
+			set_leader(og::mission::nearest_player(*current_game->world, *this));
 			// rule: An ally on Follow (Summon Defense) fights its own foe if it has one.
 			// tests: LivingCombat.living_walk_and_do_action_edge_branches
 			// tests: LivingCombat.living_do_action_follow_leader_null_and_command_paths

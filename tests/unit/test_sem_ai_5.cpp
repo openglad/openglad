@@ -43,8 +43,7 @@
 //    hostile body swings at it (living::collide calls init_fire); a refused
 //    step shoves an ally two times in three (living::shove, one rng(3)).
 //  * The obmap's overlap test (::collide) shrinks each box by one pixel, so
-//    boxes that only touch do not meet; walkers on different floors never
-//    meet.
+//    boxes that only touch do not meet.
 
 #include <gtest/gtest.h>
 
@@ -190,35 +189,19 @@ protected:
         return w;
     }
 
-    // Two floors: floor 1 a second field of grass of the same size.
-    void two_floors()
-    {
-        GameWorld& w = world();
-        w.set_floor_count(2);
-        const int gw = w.grid.w;
-        const int gh = w.grid.h;
-        auto* buf = new unsigned char[static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh)];
-        std::fill(buf, buf + static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh),
-                  static_cast<unsigned char>(PIX_GRASS1));
-        w.grid_for_floor(1) = PixieData(1, static_cast<unsigned char>(gw), static_cast<unsigned char>(gh), buf);
-        w.smoother_for_floor(1).set_target(w.grid_for_floor(1));
-    }
-
-    // One tile of floor 0's grid.
+    // One tile of the grid.
     void tile(int tx, int ty, unsigned char pix)
     {
         world().grid.data[static_cast<std::size_t>(tx + world().grid.w * ty)] = pix;
     }
 
     // A level-4 bot (ACT_RANDOM, no seat) with its family's box, 400 hp,
-    // 500 MP, no regeneration, walking, facing right, on `floor` (set before
-    // the body is placed: the obmap files a body under its floor).
-    walker* living_at(int family, unsigned char team, short x, short y, short floor = 0)
+    // 500 MP, no regeneration, walking, facing right.
+    walker* living_at(int family, unsigned char team, short x, short y)
     {
         walker* w = world().add_ob(Order::Living, family);
         if (w == nullptr)
             return nullptr;
-        w->set_floor(floor);
         w->set_team_num(team);
         w->set_real_team_num(255);
         w->set_act_type(ACT_RANDOM);
@@ -1406,7 +1389,7 @@ TEST_F(SemAi5, a_wall_or_an_ally_on_the_pad_is_stepped_at_not_swung_at)
         ASSERT_EQ(wall_tx * GRID_SIZE, ox + orc->sizex()) << "the staging: no pixel of room before the wall";
         ASSERT_FALSE(world().query_grid_passable(static_cast<float>(ox + 1), static_cast<float>(oy), orc))
             << "the staging: the one-unit step meets the wall";
-        ASSERT_TRUE(world().query_passable(static_cast<float>(ox), static_cast<float>(oy - step), orc, orc->floor(), true))
+        ASSERT_TRUE(world().query_passable(static_cast<float>(ox), static_cast<float>(oy - step), orc, true))
             << "the staging: the sidestep's spot, one stepsize UP, is open";
         hold_attack(orc);
         const std::uint32_t waver = waver_bound_of(orc);
@@ -1617,66 +1600,6 @@ TEST_F(SemAi5, an_enemy_door_on_a_melee_attackers_pad_is_stepped_at_not_swung_at
                 EXPECT_FLOAT_EQ(door_whole, door->stats()->hitpoints());
             }
         }
-    }
-}
-
-// Gameplay Fixes BC (#447), the floor term of statistics::attack_face_or_fight
-// (#447's rule of floors: a flyer never changes floors); both settings. Two
-// floors; a team-1 ghost (melee only) at (320,320) on floor 0 facing RIGHT,
-// holding its foe, a team-0 soldier 1 px off its right side on floor 1. The
-// reach does not see floors, so the line check refuses NoRanged (twin world);
-// the soldier's body is on another floor, so the ghost's pad holds nothing
-// (Clear). One round, both settings: it only faces its foe: no step (a step
-// would carry it over the soldier's spot), no swing.
-TEST_F(SemAi5, a_melee_only_attacker_whose_foe_is_on_another_floor_only_faces_it)
-{
-    const auto ghost_scene = [this](short fixes) {
-        Scene sc;
-        fresh_world(fixes);
-        two_floors();
-        sc.bot = living_at(FAMILY_GHOST, 1, 320, 320, 0);
-        if (sc.bot == nullptr)
-            return sc;
-        sc.soldier = living_at(FAMILY_SOLDIER, 0, static_cast<short>(320 + sc.bot->sizex() + 1), 320, 1);
-        if (sc.soldier == nullptr)
-            return sc;
-        face(sc.bot, FACE_RIGHT);
-        sc.bot->set_foe(sc.soldier);
-        return sc;
-    };
-    for (short fixes : {short{0}, short{1}}) {
-        SCOPED_TRACE(setting(fixes));
-        Scene twin = ghost_scene(fixes);
-        ASSERT_TRUE(twin.bot && twin.soldier);
-        ASSERT_TRUE(refusal(twin.bot, 1, 0) == walker::FireCheckDenial::NoRanged)
-            << "the staging: refused as melee only, the foe in reach (the reach does not see floors)";
-
-        Scene sc = ghost_scene(fixes);
-        ASSERT_TRUE(sc.bot && sc.soldier);
-        walker* ghost = sc.bot;
-        ASSERT_EQ(2, world().floor_count()) << "the staging: two floors";
-        ASSERT_EQ(0, ghost->floor());
-        ASSERT_EQ(1, sc.soldier->floor()) << "the staging: the soldier is one floor up";
-        const Aim aim = order_aim(ghost, sc.soldier);
-        ASSERT_EQ(1, aim.dx) << "the staging: the order aims RIGHT";
-        ASSERT_EQ(0, aim.dy);
-        ASSERT_EQ(FACE_RIGHT, ghost->curdir()) << "the staging: the ghost already faces its foe";
-        ASSERT_TRUE(ghost->fire_pad_answer() == walker::PadAnswer::Clear)
-            << "the staging: the ghost's pad, on its own floor, holds nothing";
-        hold_attack(ghost);
-        const std::uint32_t waver = waver_bound_of(ghost);
-        ASSERT_GT(waver, 0u);
-        const std::uint32_t s = world().rng_.state_;
-
-        EXPECT_EQ(1, ghost->stats()->do_command());
-
-        EXPECT_EQ(state_after(s, {waver}), world().rng_.state_) << "the waver alone";
-        EXPECT_EQ(320, ghost->xpos()) << "a foe on another floor is only faced: no step";
-        EXPECT_EQ(320, ghost->ypos());
-        EXPECT_FLOAT_EQ(0.0f, ghost->busy()) << "no swing";
-        EXPECT_EQ(ANI_WALK, ghost->ani_type()) << "no swing";
-        EXPECT_EQ(FACE_RIGHT, ghost->curdir());
-        EXPECT_EQ(kOrder - 1, front_of(ghost).count);
     }
 }
 

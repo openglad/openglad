@@ -10,6 +10,7 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/lobby_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/replay.h>
 #include <openglad/gameplay/respawn/respawn_state.h>
@@ -91,6 +92,21 @@ void set_hud_text(std::array<char, og::sim::kModeHudTextBytes>& dst,
     std::strncpy(dst.data(), text, dst.size() - 1);
 }
 
+// Makes the world the root of a mission of `count` more levels, empty, of
+// the default grid size and numbered after it, so that an anchor may name
+// any of the levels 1 to `count`.
+void give_levels(GameWorld& world, int count)
+{
+    for (int k = 1; k <= count; ++k)
+    {
+        auto level = std::make_unique<GameWorld>(static_cast<std::uint32_t>(k) * 977u);
+        level->clear();
+        level->create_new_grid();
+        level->id = static_cast<short>(world.id + k);
+        ASSERT_NE(nullptr, og::mission::make_root(world).add_level(std::move(level)));
+    }
+}
+
 // Fills every RespawnState field (full anchors and respawn queue), every
 // ModeState field (name, vars, HUD lines, beacons, win latch), and the
 // requested match-knob shorts with distinct nonzero values.
@@ -106,6 +122,7 @@ void populate_full_mode_state(GameWorld& world)
         {
             respawn.anchor_x[t][i] = static_cast<std::int16_t>(t * 100 + i + 1);
             respawn.anchor_y[t][i] = static_cast<std::int16_t>(t * 100 + i + 2);
+            respawn.anchor_level[t][i] = static_cast<std::uint8_t>((t + i) % 5 + 1);
         }
     }
     for (int i = 0; i < og::sim::kRespawnMaxQueueEntries; ++i)
@@ -119,7 +136,7 @@ void populate_full_mode_state(GameWorld& world)
         entry.walker_entity_id = static_cast<std::uint32_t>(1000 + i);
         entry.x = static_cast<std::int16_t>(500 + i);
         entry.y = static_cast<std::int16_t>(600 + i);
-        entry.floor = static_cast<std::uint8_t>(i % 3);
+        entry.level_index = static_cast<std::uint8_t>(i % 3);
         respawn.respawn_queue.push_back(entry);
     }
 
@@ -179,6 +196,8 @@ void expect_snapshot_matches_world(const og::sim::WorldSnapshot& snapshot,
                 << "anchor " << t << "/" << i;
             EXPECT_EQ(respawn.anchor_y[t][i], snapshot.respawn.anchor_y[t][i])
                 << "anchor " << t << "/" << i;
+            EXPECT_EQ(respawn.anchor_level[t][i], snapshot.respawn.anchor_level[t][i])
+                << "anchor " << t << "/" << i;
         }
     }
     ASSERT_EQ(respawn.respawn_queue.size(),
@@ -197,7 +216,7 @@ void expect_snapshot_matches_world(const og::sim::WorldSnapshot& snapshot,
             << "entry " << i;
         EXPECT_EQ(expected.x, actual.x) << "entry " << i;
         EXPECT_EQ(expected.y, actual.y) << "entry " << i;
-        EXPECT_EQ(expected.floor, actual.floor) << "entry " << i;
+        EXPECT_EQ(expected.level_index, actual.level_index) << "entry " << i;
     }
 
     const og::sim::ModeState& mode = world.mode;
@@ -349,11 +368,14 @@ constexpr std::size_t kFirstCameraStyleOffset = 490;
 
 // --- Capture / serialize / apply round trip -------------------------------
 
+// Both ends are missions of six levels: the populated anchors name levels 1
+// to 5, and an apply keeps only an anchor of a level its mission holds.
 TEST(ModeSnapshot, full_state_survives_capture_serialize_apply_round_trip)
 {
     std::vector<std::uint8_t> bytes;
     {
         ModeWorld source;
+        ASSERT_NO_FATAL_FAILURE(give_levels(source.world(), 5));
         populate_full_mode_state(source.world());
         source.spawn_living(FAMILY_SOLDIER, 0, 160, 160);
 
@@ -375,7 +397,8 @@ TEST(ModeSnapshot, full_state_survives_capture_serialize_apply_round_trip)
     const og::sim::WorldSnapshot decoded =
         og::sim::deserialize_snapshot(bytes);
     ModeWorld target;
-    og::sim::apply_snapshot(target.world(), decoded);
+    ASSERT_NO_FATAL_FAILURE(give_levels(target.world(), 5));
+    ASSERT_TRUE(og::sim::apply_snapshot(target.world(), decoded));
     expect_snapshot_matches_world(decoded, target.world());
 }
 
@@ -615,7 +638,7 @@ TEST(ModeSnapshot, deserializer_clamps_crafted_camera_style_byte)
 }
 
 // Per-entry hardening for the respawn queue: the queue drives
-// classic_fire_respawn, which spawns from family/level and revives at floor,
+// classic_fire_respawn, which spawns from family/level and revives at x/y,
 // so a crafted entry must not carry a value no reader can name.
 TEST(ModeSnapshot, deserializer_clamps_crafted_respawn_queue_entries)
 {
@@ -629,7 +652,7 @@ TEST(ModeSnapshot, deserializer_clamps_crafted_respawn_queue_entries)
     entry.walker_entity_id = 77;
     entry.x = 120;
     entry.y = 130;
-    entry.floor = 0;
+    entry.level_index = 0;
     snapshot.respawn.respawn_queue.push_back(entry);
 
     const std::vector<std::uint8_t> bytes = og::sim::serialize_snapshot(snapshot);
@@ -638,7 +661,7 @@ TEST(ModeSnapshot, deserializer_clamps_crafted_respawn_queue_entries)
         bytes.data() + og::sim::kTransportHeaderSize, payload_length);
 
     // The one queue entry follows the queue-size byte: kind, team, family,
-    // level, ticks_left u16, walker_entity_id u32, x i16, y i16, floor.
+    // level, ticks_left u16, walker_entity_id u32, x i16, y i16, level_index.
     constexpr std::size_t kEntry = kQueueSizeOffset + 1;
     ASSERT_GE(raw_payload.size(), kEntry + 15);
     ASSERT_EQ(1, raw_payload[kQueueSizeOffset]);
@@ -689,6 +712,11 @@ TEST(ModeSnapshot, deserializer_clamps_crafted_respawn_queue_entries)
         decode_patched(kEntry + 11, 0xffu);
     EXPECT_EQ(-1, half_negative.respawn.respawn_queue[0].x);
     EXPECT_EQ(-1, half_negative.respawn.respawn_queue[0].y);
+
+    // The level byte is kept as it came: every reader asks the mission for
+    // the level, and an index it does not hold names no level.
+    const og::sim::WorldSnapshot far_level = decode_patched(kEntry + 14, 0xffu);
+    EXPECT_EQ(255, far_level.respawn.respawn_queue[0].level_index);
 
     // An untouched payload round-trips unchanged.
     const og::sim::WorldSnapshot clean = og::sim::deserialize_snapshot(bytes);

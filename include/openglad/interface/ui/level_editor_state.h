@@ -21,9 +21,10 @@ struct LevelEditorState {
     std::int32_t start_time_s{0};
     std::int32_t rowsdown{0};
     std::int32_t maxrows{0};
-    // Z-axis: which stacked floor the editor is currently painting/placing on.
-    std::int32_t current_floor{0};
-    // Tile layering: when true, the terrain brush paints the current floor's
+    // The level the editor edits: its index in the mission the editor holds
+    // (0, the entry level, after every load).
+    std::int32_t current_level{0};
+    // Tile layering: when true, the terrain brush paints the edited level's
     // DECOR plane (core/decordefs.h ids) instead of the base grid.
     bool decor_mode{false};
 

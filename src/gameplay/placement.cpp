@@ -41,15 +41,15 @@ namespace {
 
 bool swap_places(GameWorld& world, walker& a, walker& b)
 {
-    // rule: Two different walkers that are alive, awake and visible trade positions and floors
-    //   (nothing underfoot is eaten, both stay indexed once); a walker cannot swap with itself or
-    //   with a dead, dormant or hidden walker.
-    // tests: ScriptBindingPropsTest.kit_swap_places_trades_spots_and_floors_and_eats_nothing
+    // rule: Two different walkers that are alive, awake and visible trade positions (nothing
+    //   underfoot is eaten, both stay indexed once); a walker cannot swap with itself or with a
+    //   dead, dormant or hidden walker.
+    // tests: ScriptBindingPropsTest.kit_swap_places_trades_spots_and_eats_nothing
     // tests: SemPlacement.a_dead_or_dormant_walker_never_swaps_places
     if (&a == &b || !swappable(a) || !swappable(b))
         return false;
     // Out of the collision table first, so neither walker is ever indexed
-    // on the other's cells or floor half-way through the exchange.
+    // on the other's cells half-way through the exchange.
     // plumbing: No obmap in a bare world: skip removal.
     if (world.myobmap != nullptr) {
         world.myobmap->remove(&a);
@@ -57,16 +57,12 @@ bool swap_places(GameWorld& world, walker& a, walker& b)
     }
     const short ax = a.xpos();
     const short ay = a.ypos();
-    const short afloor = a.floor();
     const short bx = b.xpos();
     const short by = b.ypos();
-    const short bfloor = b.floor();
-    a.set_floor(bfloor);
-    b.set_floor(afloor);
     a.setxy(bx, by);
     b.setxy(ax, ay);
     // setxy leaves a walker unindexed when its coordinates did not change
-    // (a swap across floors at one spot): register both explicitly.
+    // (a swap of two walkers standing on one spot): register both explicitly.
     ensure_obmap_registration(world, &a);
     ensure_obmap_registration(world, &b);
     return true;

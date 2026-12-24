@@ -41,6 +41,7 @@
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/lobby_server.h>
 #include <openglad/gameplay/lobby_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/net_transport.h>
 #include <openglad/gameplay/net_transport_inprocess.h>
 #include <openglad/gameplay/net_transport_multiplex.h>
@@ -375,18 +376,16 @@ void maintain_curses_follow(CursesFollowState& follow,
 
     // A dead own corpse with a pending revive entry keeps today's
     // "(spectating)" respawn-countdown shape instead of engaging.
-    if (og::sim::mode_scripted_active(mirror) ||
-        og::sim::classic_respawn_active(mirror)) {
-        for (const auto& up : mirror.oblist) {
-            const walker* w = up.get();
-            if (w && w->dead() && w->myguy != nullptr &&
-                w->user() == static_cast<int>(local_player_index) &&
-                og::sim::respawn_pending_player(mirror.respawn,
-                                                    w->entity_id())) {
-                follow = {};
-                return;
-            }
-        }
+    // Every level of the mission: the corpse may lie in any of them.
+    if ((og::sim::mode_scripted_active(mirror) ||
+         og::sim::classic_respawn_active(mirror)) &&
+        og::mission::find_object(mirror, [&](const walker& w) {
+            return w.dead() && w.myguy != nullptr &&
+                   w.user() == static_cast<int>(local_player_index) &&
+                   og::sim::respawn_pending_player(mirror.respawn, w.entity_id());
+        }) != nullptr) {
+        follow = {};
+        return;
     }
 
     if (!follow.engaged) {
@@ -397,7 +396,7 @@ void maintain_curses_follow(CursesFollowState& follow,
     }
 
     walker* const target = follow.target_entity_id != 0
-        ? mirror.find_by_id(follow.target_entity_id)
+        ? og::mission::find_by_id(mirror, follow.target_entity_id)
         : nullptr;
     if (target == nullptr) {
         follow.target_entity_id = og::sim::default_follow_target_id(
@@ -418,7 +417,7 @@ void handle_curses_follow_input(CursesFollowState& follow,
         !input.players[0].was_pressed(InputAction::SwitchChar))
         return;
     walker* const current = follow.target_entity_id != 0
-        ? mirror.find_by_id(follow.target_entity_id)
+        ? og::mission::find_by_id(mirror, follow.target_entity_id)
         : nullptr;
     follow.target_entity_id = og::sim::next_follow_target_id(
         mirror, current, input.players[0].is_held(InputAction::Shift));
@@ -433,9 +432,11 @@ std::uint32_t follow_or_legacy_entity_id(const CursesFollowState& follow,
                                          std::size_t local_player_index)
 {
     if (follow.engaged && follow.target_entity_id != 0) {
-        if (const walker* w = mirror.find_by_id(follow.target_entity_id);
+        const std::uint32_t target = follow.target_entity_id;
+        if (const walker* w = og::mission::find_object(
+                mirror, [target](const walker& o) { return o.entity_id() == target; });
             w != nullptr && !w->dead())
-            return follow.target_entity_id;
+            return target;
     }
     return resolve_followed_entity_id(client, mirror, local_player_index);
 }

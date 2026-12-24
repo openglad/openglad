@@ -823,6 +823,11 @@ short statistics::do_command()
 			// tests: StatsUnit.stats_r12_command_and_hit_response_branches, SemBotReach.a_handed_foe_only_a_door_keeps_the_bot_from_is_let_go_at_the_top_of_its_next_round
 			if (controller_->foe() && !controller_->foe()->dead())
 				search_round();
+			else if (controller_->way() != nullptr)  // rule: In a mission of several levels a SEARCH
+				//   order with no live foe walks the walker's way out of its level while it has one
+				//   (walk_way).
+				// tests: MissionRoutes.a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_heroes
+				walk_way();
 			else // stop trying to walk to this foe
             {
 				commands.front().commandcount = 0;
@@ -1312,7 +1317,7 @@ bool statistics::right_blocked(bool quiet)
 	}
 
 	const float px = controlx + xdelta, py = controly + ydelta;
-	return !current_game->world->query_passable(px, py, controller_, controller_->floor(), quiet);
+	return !current_game->world->query_passable(px, py, controller_, quiet);
 }
 
 // Returns whether our right-forward is blocked
@@ -1336,22 +1341,22 @@ bool statistics::right_forward_blocked(bool quiet)
 	switch (controller_->curdir())
 	{
 		case FACE_UP:
-			return !current_game->world->query_passable(controlx+mystep, controly-mystep, controller_, controller_->floor(), quiet);
+			return !current_game->world->query_passable(controlx+mystep, controly-mystep, controller_, quiet);
 		case FACE_UP_RIGHT:
-			return !current_game->world->query_passable(controlx+mystep, controly, controller_, controller_->floor(), quiet);
+			return !current_game->world->query_passable(controlx+mystep, controly, controller_, quiet);
 
 		case FACE_RIGHT:
-			return !current_game->world->query_passable(controlx+mystep, controly+mystep, controller_, controller_->floor(), quiet);
+			return !current_game->world->query_passable(controlx+mystep, controly+mystep, controller_, quiet);
 		case FACE_DOWN_RIGHT:
-			return !current_game->world->query_passable(controlx, controly+mystep, controller_, controller_->floor(), quiet);
+			return !current_game->world->query_passable(controlx, controly+mystep, controller_, quiet);
 		case FACE_DOWN:
-			return !current_game->world->query_passable(controlx-mystep, controly+mystep, controller_, controller_->floor(), quiet);
+			return !current_game->world->query_passable(controlx-mystep, controly+mystep, controller_, quiet);
 		case FACE_DOWN_LEFT:
-			return !current_game->world->query_passable(controlx-mystep, controly, controller_, controller_->floor(), quiet);
+			return !current_game->world->query_passable(controlx-mystep, controly, controller_, quiet);
 		case FACE_LEFT:
-			return !current_game->world->query_passable(controlx-mystep, controly-mystep, controller_, controller_->floor(), quiet);
+			return !current_game->world->query_passable(controlx-mystep, controly-mystep, controller_, quiet);
 		case FACE_UP_LEFT:
-			return !current_game->world->query_passable(controlx, controly-mystep, controller_, controller_->floor(), quiet);
+			return !current_game->world->query_passable(controlx, controly-mystep, controller_, quiet);
 		default:
 			break;
 
@@ -1380,23 +1385,23 @@ bool statistics::right_back_blocked(bool quiet)
 	switch (controller_->curdir())
 	{
 		case FACE_UP:
-			return !current_game->world->query_passable(controlx+mystep, controly+mystep, controller_, controller_->floor(), quiet);
+			return !current_game->world->query_passable(controlx+mystep, controly+mystep, controller_, quiet);
 		case FACE_UP_RIGHT:
-			return !current_game->world->query_passable(controlx, controly+mystep, controller_, controller_->floor(), quiet);
+			return !current_game->world->query_passable(controlx, controly+mystep, controller_, quiet);
 
 		case FACE_RIGHT:
-			return !current_game->world->query_passable(controlx-mystep, controly+mystep, controller_, controller_->floor(), quiet);
+			return !current_game->world->query_passable(controlx-mystep, controly+mystep, controller_, quiet);
 		case FACE_DOWN_RIGHT:
-			return !current_game->world->query_passable(controlx-mystep, controly, controller_, controller_->floor(), quiet);
+			return !current_game->world->query_passable(controlx-mystep, controly, controller_, quiet);
 		case FACE_DOWN:
-			return !current_game->world->query_passable(controlx-mystep, controly-mystep, controller_, controller_->floor(), quiet);
+			return !current_game->world->query_passable(controlx-mystep, controly-mystep, controller_, quiet);
 		case FACE_DOWN_LEFT:
 			return !current_game->world->query_passable(controlx, controly-mystep,
-			                                controller_, controller_->floor(), quiet);
+			                                controller_, quiet);
 		case FACE_LEFT:
-			return !current_game->world->query_passable(controlx+mystep, controly-mystep, controller_, controller_->floor(), quiet);
+			return !current_game->world->query_passable(controlx+mystep, controly-mystep, controller_, quiet);
 		case FACE_UP_LEFT:
-			return !current_game->world->query_passable(controlx+mystep, controly, controller_, controller_->floor(), quiet);
+			return !current_game->world->query_passable(controlx+mystep, controly, controller_, quiet);
 		default:
 			break;
 	}
@@ -1462,7 +1467,7 @@ bool statistics::forward_blocked(bool quiet)
 			break;
 	}
 
-	return !current_game->world->query_passable(controlx + xdelta, controly + ydelta, controller_, controller_->floor(), quiet);
+	return !current_game->world->query_passable(controlx + xdelta, controly + ydelta, controller_, quiet);
 }
 
 // Gameplay Fixes Y: the right-hand walk's four probes ask quietly. The classic
@@ -1669,17 +1674,17 @@ bool statistics::path_probe(Side side, bool quiet)
 		default:               blocked = forward_blocked(quiet); break;
 	}
 	// rule: Gameplay Fixes Y, the bump: with quiet probes, a melee-only bot (BIT_NO_RANGED: orc,
-	//   ghost, slime...) whose own live, hostile, same-floor foe stands in a blocked probe's box
-	//   still runs into it (collide: a swing along its heading) - that is how such bots fight; any
-	//   other body a quiet probe meets is left alone. Off (loud probes), the probe itself does the
-	//   bump for every body.
+	//   ghost, slime...) whose own live, hostile foe stands in a blocked probe's box still runs
+	//   into it (collide: a swing along its heading) - that is how such bots fight; any other body
+	//   a quiet probe meets is left alone. Off (loud probes), the probe itself does the bump for
+	//   every body.
 	// tests: GameplayFixesWalk.a_melee_bot_bumps_the_foe_a_quiet_probe_finds
 	// tests: GameplayFixesWalk.a_side_probe_does_not_swing_at_a_body_it_is_not_fighting_with_the_setting_on
-	// tests: SemAi4.a_quiet_probe_bumps_only_a_live_hostile_foe_on_the_bots_floor
+	// tests: SemAi4.a_quiet_probe_bumps_only_a_live_hostile_foe
 	if (!quiet || !blocked)
 		return blocked;
 	walker* foe = controller_->foe();
-	if (!foe || foe->dead() || foe->floor() != controller_->floor()
+	if (!foe || foe->dead()
 	        || !query_bit_flags(BIT_NO_RANGED) || controller_->is_friendly(foe))
 		return blocked;
 	short dx = 0, dy = 0;
@@ -1839,93 +1844,6 @@ bool statistics::direct_walk()
 
 }
 
-// When a cross-floor foe has no A*-reachable cell (e.g. it is standing on a
-// sparse upper-floor platform that is not ground-connected to the Z-stair
-// landing), chasing foe->xpos()/ypos() on OUR floor just mirrors the foe on the
-// wrong level. Instead, route to the nearest Z-stair that leads toward the foe's
-// floor: scan our floor for the appropriate stair tile (UP if the foe is above,
-// DOWN if below) and run the stair-aware A* (find_path_to_point) to it. Walking
-// onto the stair triggers apply_z_motion's floor change, after which cross_floor
-// flips false and the normal chase resumes on the correct floor. Returns true
-// (and leaves a path in path_to_foe) when a stair route exists.
-bool statistics::path_toward_stair(int foe_floor)
-{
-	// plumbing: path_toward_stair: no world / invalid grid for our floor -> false
-	if (!current_game || !current_game->world)
-		return false;
-	GameWorld* world = current_game->world;
-	const int myfloor = controller_->floor();
-	// rule: A ground walker whose foe is on another floor and unreachable heads for the nearest
-	//   Z-stair leading toward the foe (an up-stair if the foe is above, a down-stair if below) and
-	//   climbs; with no such stair on its floor it gives up on the stair route.
-	// tests: ZAxis.path_toward_stair_answers_only_when_a_stair_leads_that_way
-	// tests: SemAi4.a_walker_heads_for_the_nearest_up_stair_when_its_foe_is_above
-	// tests: SemAi4.a_walker_heads_for_a_down_stair_when_its_foe_is_below
-	// tests: SemAi4.a_stair_with_no_route_to_it_gives_no_stair_route
-	if (foe_floor == myfloor)
-		return false;
-
-	// rule: A foe on a higher floor sends the walker toward an up stair, a foe on a lower floor
-	//   toward a down stair.
-	// tests: SemAi4.a_walker_heads_for_the_nearest_up_stair_when_its_foe_is_above
-	// tests: SemAi4.a_walker_heads_for_a_down_stair_when_its_foe_is_below
-	const unsigned char want = (foe_floor > myfloor)
-	    ? static_cast<unsigned char>(PIX_ZSTAIR_UP)
-	    : static_cast<unsigned char>(PIX_ZSTAIR_DOWN);
-
-	const PixieData& g = world->grid_for_floor(myfloor);
-	// plumbing: path_toward_stair: no world / invalid grid for our floor -> false
-	if (!g.valid())
-		return false;
-
-	const int mygx = controller_->xpos() / GRID_SIZE;
-	const int mygy = controller_->ypos() / GRID_SIZE;
-	int best_x = -1, best_y = -1;
-	long best_d = -1;
-	// plumbing: row-major grid scan for stair tiles; see below
-	for (int y = 0; y < g.h; ++y)
-		// plumbing: row-major grid scan for stair tiles; see below
-		for (int x = 0; x < g.w; ++x)
-		{
-			// rule: A ground walker whose foe is on another floor and unreachable heads for the
-			//   nearest Z-stair leading toward the foe (an up-stair if the foe is above, a
-			//   down-stair if below) and climbs.
-			// tests: ZAxis.path_toward_stair_answers_only_when_a_stair_leads_that_way
-			// tests: SemAi4.a_walker_heads_for_the_nearest_up_stair_when_its_foe_is_above
-			// tests: SemAi4.a_walker_heads_for_a_down_stair_when_its_foe_is_below
-			// tests: SemAi4.a_stair_with_no_route_to_it_gives_no_stair_route
-			if (g.data[static_cast<std::size_t>(x + y * g.w)] != want)
-				continue;
-			const long d = std::abs(x - mygx) + std::abs(y - mygy);
-			// rule: A ground walker whose foe is on another floor and unreachable heads for the
-			//   nearest Z-stair leading toward the foe (an up-stair if the foe is above, a
-			//   down-stair if below) and climbs.
-			// tests: ZAxis.path_toward_stair_answers_only_when_a_stair_leads_that_way
-			// tests: SemAi4.a_walker_heads_for_the_nearest_up_stair_when_its_foe_is_above
-			// tests: SemAi4.a_walker_heads_for_a_down_stair_when_its_foe_is_below
-			// tests: SemAi4.a_stair_with_no_route_to_it_gives_no_stair_route
-			if (best_x < 0 || d < best_d)
-			{
-				best_d = d;
-				best_x = x;
-				best_y = y;
-			}
-		}
-	// rule: A ground walker whose foe is on another floor and unreachable heads for the nearest
-	//   Z-stair leading toward the foe (an up-stair if the foe is above, a down-stair if below) and
-	//   climbs.
-	// tests: ZAxis.path_toward_stair_answers_only_when_a_stair_leads_that_way
-	// tests: SemAi4.a_walker_heads_for_the_nearest_up_stair_when_its_foe_is_above
-	// tests: SemAi4.a_walker_heads_for_a_down_stair_when_its_foe_is_below
-	// tests: SemAi4.a_stair_with_no_route_to_it_gives_no_stair_route
-	if (best_x < 0)
-		return false; // no stair toward the foe's floor on our level
-
-	controller_->find_path_to_point(static_cast<short>(best_x * GRID_SIZE),
-	                                static_cast<short>(best_y * GRID_SIZE));
-	return !controller_->path_to_foe.empty();
-}
-
 inline constexpr int PATHING_MIN_DISTANCE = 100;
 
 // Note that obmap::size() counts dead things too, which don't do pathfinding
@@ -1952,53 +1870,14 @@ bool statistics::walk_to_foe()
 		return 0;
 	}
 
-	// Cross-floor foe: distance_to_ob is a floor-blind 2D (Manhattan) measure,
-	// so a foe directly above/below reads as "close" even though the only route
-	// to it is a Z-stair. For such a foe we must always run the full,
-	// stair-edge-aware A* (find_path_to_foe) and never short-circuit into the
-	// floor-blind melee/direct chase that just runs under the target — nor
-	// abandon the chase when the 2D distance gets tiny (we still have to climb).
-	// Gated on floor_count()>1, so single-floor behavior is byte-identical.
-	//
-	// EXCEPT flyers. A flyer never changes floors (apply_z_motion skips it and
-	// the pathing graph gives it no Z-stair edges), so a cross-floor foe is
-	// unreachable for it BY DESIGN. Routing a flyer through the cross-floor
-	// machinery (a) forced a stair-aware A* that had to exhaust every reachable
-	// cell before failing — re-run EVERY tick once the empty path forced the
-	// per-tick checks below — and (b) path_toward_stair then parked it ON a
-	// stair tile the Z-lift will never take it through, where it hovered
-	// pinned for the rest of the level (the Westlands L24 caldera-ghost
-	// wedge). A flyer keeps the classic floor-blind 2D chase instead: it
-	// shadows the foe from its own floor and engages whatever it meets there.
-	// Same flying predicate as apply_z_motion (permanent BIT_FLYING or
-	// transient flight ticks). Multifloor-gated, so single-floor levels are
-	// byte-identical.
-	const bool multifloor = current_game->world->floor_count() > 1;
-	const bool flyer = multifloor &&
-	    controller_->flies();
-	const bool cross_floor = multifloor && !flyer &&
-	    foe->floor() != controller_->floor();
-
 	controller_->set_path_check_counter(controller_->path_check_counter() - 1);
 	// This makes us only check every few rounds, to save processing time.
-	// EXCEPTION: a cross-floor foe with no current path. The path check is
-	// throttled to every 5-14 ticks; until the first stair-aware A* runs we have
-	// no path and fall through to direct_walk(), which charges the foe's x/y on
-	// OUR floor — i.e. the baddie tracks the player on the wrong level for up to a
-	// full cadence before "eventually" pathing through the stairs. Force the check
-	// the moment we acquire (or exhaust the path to) a cross-floor foe so it heads
-	// for the stairs immediately. Once a path exists this is false again, so the
-	// normal throttle resumes (no A*-every-tick except for a truly unreachable foe).
-	const bool need_cross_floor_path =
-	    cross_floor && controller_->path_to_foe.empty();
 	// rule: A chaser re-plans only every 5-14 ticks (random cadence); between re-plans it keeps
-	//   following its path or the fallback walk. Exception: a ground walker whose foe is on another
-	//   floor re-plans every tick until it has a path (so it heads for the stairs at once).
+	//   following its path or the fallback walk.
 	// tests: StatsUnit.stats_r11_path_check_counter_roll_is_seed_deterministic
 	// tests: StatsUnit.stats_r14_hit_response_gates_and_direct_walk_and_blocked_defaults
 	// tests: StatsMorePaths.stats_walk_to_foe_short_circuit_and_path_branches
-	// tests: SemAi4.a_chaser_whose_foe_is_on_another_floor_replans_at_once
-	if(controller_->path_check_counter() <= 0 || need_cross_floor_path)
+	if(controller_->path_check_counter() <= 0)
 	{
 	    // Cosmetic AI-recheck cadence: master draws it from libc rand
 	    // (`5 + rand()%10`), NOT the gameplay rng() helper it uses for every
@@ -2021,7 +1900,7 @@ bool statistics::walk_to_foe()
         
 		tempdistance = static_cast<Uint32>(controller_->distance_to_ob(foe));
 		// Do simpler pathing if the distance is short or if there are too many walkers (pathfinding is expensive)
-		// rule: On a re-plan tick, a same-floor chaser whose foe is within 100 px (Manhattan), or any chaser on a
+		// rule: On a re-plan tick, a chaser whose foe is within 100 px (Manhattan), or any chaser on a
 		//   crowded map (more than 200 objects, dead included), skips A*: if any foe is within 100 px it wipes its
 		//   orders, turns toward the foe (turn_to_foe), starts an ATTACK of 30+rng(25) rounds and may swing
 		//   (near_swing); if no foe is that close it ends its order (front count zeroed) and falls to the walk.
@@ -2030,13 +1909,13 @@ bool statistics::walk_to_foe()
 		// tests: SemAi4.a_chaser_within_100_px_of_a_foe_attacks_it_instead_of_pathing
 		// tests: SemAi4.a_crowded_map_skips_pathing_and_ends_the_order_when_no_foe_is_near
 		// tests: SemBotReach.a_key_holder_whose_way_runs_through_its_door_plans_its_route_instead_of_the_near_branch, SemBotBreak.a_melee_door_holder_skips_the_near_branch_and_plans_its_route_into_the_door, parity:orc_bot_routes_to_held_door_scen99, parity:orc_bot_routes_to_held_door_fixes_scen99
-		if (!cross_floor &&
-		    (tempdistance < PATHING_MIN_DISTANCE || current_game->world->myobmap->size() > PATHING_SHORT_CIRCUIT_OBJECT_LIMIT) && !og::reach::opens_way(*controller_, *foe) && !walks_into_door(*controller_, foe))
+		if ((tempdistance < PATHING_MIN_DISTANCE || current_game->world->myobmap->size() > PATHING_SHORT_CIRCUIT_OBJECT_LIMIT)
+		    && !og::reach::opens_way(*controller_, *foe) && !walks_into_door(*controller_, foe))
 		{
 			std::list<walker*> foelist = current_game->world->find_foes_in_range(current_game->world->oblist,
 			          PATHING_MIN_DISTANCE, &howmany, controller_);
-			// rule: On a re-plan tick, a same-floor chaser whose foe is within 100 px (Manhattan),
-			//   or any chaser on a crowded map (more than 200 objects, dead included), skips A*; a foe
+			// rule: On a re-plan tick, a chaser whose foe is within 100 px (Manhattan), or any
+			//   chaser on a crowded map (more than 200 objects, dead included), skips A*; a foe
 			//   only a locked door keeps a bot from is not counted near (Gameplay Fixes BJ, foes_not_door_shut).
 			// tests: StatsUnit.stats_r11_direct_walk_and_walk_to_foe_tail_branches, StatsUnit.walk_to_foe_adopts_a_strictly_nearer_foe_and_keeps_the_held_one_otherwise
 			// tests: SemAi4.a_chaser_within_100_px_of_a_foe_attacks_it_instead_of_pathing, SemAi4.a_chaser_facing_its_foe_within_100_px_swings_only_with_the_setting_on
@@ -2060,7 +1939,7 @@ bool statistics::walk_to_foe()
 				// tests: parity:walk_to_foe_adopts_near_foe_scen99
 				// tests: SemAi4.a_chaser_switches_to_a_strictly_nearer_foe_and_turns_to_it
 				if (near_foe &&
-				    near_adopts(near_foe, tempdistance, flyer))
+				    near_adopts(near_foe, tempdistance))
 				{
 					controller_->set_foe(near_foe);
 					xdelta = near_foe->xpos() - controller_->xpos();
@@ -2074,9 +1953,8 @@ bool statistics::walk_to_foe()
 			else // our foe has moved; we need a new one
 			{
 				// Zardus: PORT: needs to check for commandlist
-				// rule: On a re-plan tick, a same-floor chaser whose foe is within 100 px
-				//   (Manhattan), or any chaser on a crowded map (more than 200 objects, dead
-				//   included), skips A*.
+				// rule: On a re-plan tick, a chaser whose foe is within 100 px (Manhattan), or any
+				//   chaser on a crowded map (more than 200 objects, dead included), skips A*.
 				// tests: StatsUnit.stats_r11_direct_walk_and_walk_to_foe_tail_branches
 				// tests: StatsUnit.walk_to_foe_adopts_a_strictly_nearer_foe_and_keeps_the_held_one_otherwise
 				// tests: SemAi4.a_chaser_within_100_px_of_a_foe_attacks_it_instead_of_pathing
@@ -2085,33 +1963,12 @@ bool statistics::walk_to_foe()
 					commands.front().commandcount = 0;
 			}
 		}
-		else if (!flyer || foe->floor() == controller_->floor())  // rule: A far (>= 100 px) foe on an
-			//   uncrowded map, a foe whose way only the bot's key opens (Gameplay Fixes BK) and a door a melee
-			//   bot holds (BL) are reached by A*; a ground walker that cannot path to a foe on another floor
-			//   routes to the nearest stair toward it; a flyer never paths to a foe on another floor (it
-			//   cannot change floors) and instead shadows the foe's 2D position from its own floor.
-			// tests: ZAxis.flyer_with_cross_floor_foe_shadows_it_and_never_parks_on_stair
-			// tests: ZAxis.cross_floor_ai_MOVING_foe_air_unreachable_still_climbs_toward_stair
+		else  // rule: A far (>= 100 px) foe on an uncrowded map, a foe whose way only the bot's key opens
+			//   (Gameplay Fixes BK) and a door a melee bot holds (BL) are reached by A*.
 			// tests: StatsMorePaths.stats_walk_to_foe_short_circuit_and_path_branches, SemBotReach.a_key_holder_whose_way_runs_through_its_door_plans_its_route_instead_of_the_near_branch, SemBotBreak.a_melee_door_holder_skips_the_near_branch_and_plans_its_route_into_the_door
         {
             controller_->find_path_to_foe();
-            // Cross-floor foe whose exact cell A* cannot reach (sparse upper
-            // floor / disconnected platform). Don't let the empty-path fallback
-            // below chase the foe's x/y on OUR floor — head for the nearest
-            // Z-stair toward the foe's floor and climb. Gated on cross_floor, so
-            // single-floor pathing is untouched (byte-identical for parity).
-            // rule: A far (>= 100 px) foe on an uncrowded map is reached by A*.
-            // tests: ZAxis.flyer_with_cross_floor_foe_shadows_it_and_never_parks_on_stair
-            // tests: ZAxis.cross_floor_ai_MOVING_foe_air_unreachable_still_climbs_toward_stair
-            // tests: StatsMorePaths.stats_walk_to_foe_short_circuit_and_path_branches
-            if (cross_floor && controller_->path_to_foe.empty())
-                path_toward_stair(foe->floor());
         }
-        // else: flyer with a cross-floor foe. No stair-aware A* (it can only
-        // exhaust the map and fail: flyers get no stair edges) and no
-        // path_toward_stair (a stair can never lift a flyer). The path stays
-        // empty, so the direct_walk/right_walk fallbacks below shadow the
-        // foe's 2D position from our own floor — the classic chase.
 	} //end if do_check
 
     // rule: A chaser with a path follows it; without one it charges straight at the foe only when
@@ -2142,14 +1999,11 @@ bool statistics::walk_to_foe()
 	else
 		right_walk();
 
-	// Are we really really close? Stop searching, then :)  But never abandon a
-	// cross-floor chase on 2D proximity — the foe is on another floor and we
-	// still need to reach the Z-stair and climb.
+	// Are we really really close? Stop searching, then :)
 	// Zardus: lets check if commandlist exists, too
-	// rule: A same-floor chaser within 30 px of its foe (measured on a re-plan tick) ends its
-	//   current order; a cross-floor chase never ends on 2D proximity.
-	// tests: SemAi4.a_chaser_within_30_px_ends_its_order_only_on_a_replan_tick_on_its_floor
-	if (!cross_floor && tempdistance < 30 && !commands.empty())
+	// rule: A chaser within 30 px of its foe (measured on a re-plan tick) ends its current order.
+	// tests: SemAi4.a_chaser_within_30_px_ends_its_order_only_on_a_replan_tick
+	if (tempdistance < 30 && !commands.empty())
 	{
 		commands.front().commandcount = 0;
 	}
@@ -2505,7 +2359,7 @@ bool statistics::slide_half_clear(short dx, short dy)
 	// tests: GameplayFixesWalk.a_seats_wall_slide_still_eats_what_it_slides_onto_on_both_values
 	// tests: parity:player_slide_potion_scen99, parity:player_slide_potion_fixes_scen99
 	if (og::sim::session_gameplay_fixes() != 0
-	        && !current_game->world->query_passable(x, y, controller_, controller_->floor(), /*quiet=*/true))
+	        && !current_game->world->query_passable(x, y, controller_, /*quiet=*/true))
 		return false;
 	return current_game->world->query_passable(x, y, controller_);
 }
@@ -2580,26 +2434,14 @@ void statistics::near_swing(bool faced, short xdelta, short ydelta)
 
 // walk_to_foe's near branch: which foe the chaser keeps. Appended at the end
 // of the file so the parity pins above never shift.
-bool statistics::near_adopts(const walker* near_foe, std::uint32_t held_distance, bool flyer) const
+bool statistics::near_adopts(const walker* near_foe, std::uint32_t held_distance) const
 {
 	// rule: #320: at the near branch a chaser switches to a foe strictly nearer than the one it
 	//   holds (Manhattan); an equal or farther one keeps the held foe.
 	// tests: StatsUnit.walk_to_foe_adopts_a_strictly_nearer_foe_and_keeps_the_held_one_otherwise
 	// tests: SemAi4.a_chaser_switches_to_a_strictly_nearer_foe_and_turns_to_it
 	// tests: parity:walk_to_foe_adopts_near_foe_scen99
-	if (static_cast<std::uint32_t>(controller_->distance_to_ob(near_foe)) < held_distance)
-		return true;
-	// rule: #447, #512 (this game only, both settings; only a level with more than one floor has
-	//   a flyer here): a flyer never changes floors, so a foe on another floor is one it can only
-	//   shadow. When the foe search answers a foe on the flyer's own floor (the quick search, or
-	//   beyond its reach the full scan, which answers a flyer the nearest foe on its floor) it
-	//   takes that one, even when it is farther than the foe it holds. With no foe on its floor
-	//   anywhere it keeps the foe it has. A flyer that holds a foe on its own floor keeps #320's
-	//   rule alone.
-	// tests: SemAi4.a_flyer_whose_foe_is_on_another_floor_takes_the_foe_on_its_own_floor
-	const walker* held = controller_->foe();
-	return flyer && held != nullptr && held->floor() != controller_->floor()
-	        && near_foe->floor() == controller_->floor();
+	return static_cast<std::uint32_t>(controller_->distance_to_ob(near_foe)) < held_distance;
 }
 
 // Gameplay Fixes BE (#513): the turn toward a foe that is kept. Asked only by
@@ -2658,11 +2500,10 @@ bool statistics::foe_on_pad() const
 // inside its weapon's reach (NoRanged). Classic, the guard-standoff fix
 // (2026-07-07): the bot only faces its foe, so a melee-only bot stands for the
 // whole order. With the setting on a melee-only bot that already faced its foe
-// on its own floor fights, by the rule a shooter follows in the same order (it
+// fights, by the rule a shooter follows in the same order (it
 // fires when the blow can land, else it steps): it swings when a foe's body
 // stands on its weapon's pad and otherwise takes a step toward the foe. A bot
-// that had to turn spends the round on the turn (fix BB's rule), and a foe on
-// another floor is only faced (a flyer never changes floors). The weapon's
+// that had to turn spends the round on the turn (fix BB's rule). The weapon's
 // magic is not asked: an orc out of magic swings and lands nothing until its
 // magic returns, as a player's orc does, and its step into a body would start
 // the same swing. Appended at the end of the file so the parity pins above
@@ -2674,18 +2515,17 @@ void statistics::attack_face_or_fight(short deltax, short deltay)
 	// only for a melee-only bot whose foe is inside its weapon's reach.
 	const bool fights = og::sim::session_gameplay_fixes() != 0 &&
 	                    controller_->curdir() == controller_->facing(deltax, deltay) &&
-	                    foe != nullptr && foe->floor() == controller_->floor();
+	                    foe != nullptr;
 	controller_->face_delta(deltax, deltay);  // the heading the pad and the swing read
 	// rule: Gameplay Fixes BC (#447): in its ATTACK order a melee-only bot that already faced its
-	//   foe on its own floor fights: it swings when a foe's body stands on its weapon's pad (while
-	//   its weapon's pause runs that starts nothing, and it does not step), else it takes a step
-	//   toward the foe. Classic, a shooter turned off its foe, a bot that had to turn this round
-	//   and a foe on another floor: it only faces (the guard-standoff fix).
+	//   foe fights: it swings when a foe's body stands on its weapon's pad (while its weapon's
+	//   pause runs that starts nothing, and it does not step), else it takes a step toward the
+	//   foe. Classic, a shooter turned off its foe and a bot that had to turn this round: it only
+	//   faces (the guard-standoff fix).
 	// tests: SemAi5.a_faced_melee_only_attacker_swings_at_a_body_on_its_pad_with_the_setting_on
 	// tests: SemAi5.a_faced_melee_only_attacker_steps_toward_a_foe_off_its_pad_with_the_setting_on
 	// tests: SemAi5.a_melee_only_attacker_that_must_turn_only_turns_on_both_settings
 	// tests: SemAi5.a_busy_melee_only_attacker_neither_swings_nor_steps
-	// tests: SemAi5.a_melee_only_attacker_whose_foe_is_on_another_floor_only_faces_it
 	// tests: SemAi5.a_melee_only_attacker_lands_one_blow_per_weapon_pause_in_its_order
 	// tests: SemAi5.an_attack_order_queued_by_a_script_fights_the_same_way
 	// tests: SemAi5.a_shooter_turned_off_its_foe_still_only_faces
@@ -2838,11 +2678,16 @@ bool statistics::shot_attacks(float xdelta, float ydelta)
 // wander read none. Appended at the end of the file so the parity pins above never shift.
 short statistics::idle_walk(walker& bot, Sint32 rounds)
 {
+	// rule: In a mission of several levels a bot with a way out of its level takes it (a SEARCH
+	//   order of 300 rounds, walk_way) instead of wandering; it draws nothing.
+	// tests: MissionRoutes.a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_heroes
+	if (bot.way() != nullptr)
+		return try_command(COMMAND_SEARCH, 300, 0, 0);
 	// One question of one Asker: whether the bot is shut out (og::reach::shut_out's answer) and the
 	// door og::reach::breaks would hand it, read from one walk over its hostiles.
 	const og::reach::Asker::LastResort last = og::reach::Asker(bot).last_resort(nullptr);
-	// rule: Gameplay Fixes BJ: a bot shut out by a locked door (some enemy on its floor only a door
-	//   keeps it from) queues no wander and makes neither of its two direction draws. The question
+	// rule: Gameplay Fixes BJ: a bot shut out by a locked door (some enemy only a door keeps it
+	//   from) queues no wander and makes neither of its two direction draws. The question
 	//   is asked of the living that is deciding, whatever its stats name as their owner. Every
 	//   other walker, and every walker with the setting off, wanders as before (try_random_walk).
 	// tests: SemBotReach.a_bot_with_only_an_enemy_behind_a_door_queues_no_wander_and_is_handed_the_door
@@ -3001,4 +2846,27 @@ void statistics::hand_door(walker& bot, walker* door)
 	// tests: SemBotBreak.a_melee_bot_handed_a_door_replans_on_its_next_chase_at_each_place_a_door_is_handed, parity:orc_bot_handed_door_replans_scen99, parity:orc_bot_handed_door_replans_fixes_scen99
 	if (walks_into_door(bot, door))
 		bot.set_path_check_counter(0);
+}
+
+// og::mission (docs/multi-level-design.md 7.2): one round of the walk along the walker's way out
+// of its level. Appended at the end of the file so the parity pins above never shift.
+void statistics::walk_way()
+{
+	const og::mission::Way& way = *controller_->way();
+	const short x = static_cast<short>(way.tile_x * GRID_SIZE + (GRID_SIZE - controller_->sizex()) / 2);
+	const short y = static_cast<short>(way.tile_y * GRID_SIZE + (GRID_SIZE - controller_->sizey()) / 2);
+	const int cx = (controller_->xpos() + controller_->sizex() / 2) / GRID_SIZE;
+	const int cy = (controller_->ypos() + controller_->sizey() / 2) / GRID_SIZE;
+	// rule: A walker on its way walks to the way's tile (the stair tile, or the tile under the pad's
+	//   centre), by walk_to_point's route, and stands once the centre of its box is on the tile (a
+	//   stair takes it from there; a pad has eaten it on the way). Within walk_to_point's arrival
+	//   distance it steps straight at the tile instead, so it does not stop short of it.
+	// tests: MissionRoutes.a_foe_whose_level_is_empty_walks_to_the_stair_toward_the_heroes
+	// tests: MissionRoutes.a_foe_in_line_with_its_stair_does_not_stop_short_of_the_tile
+	if (cx == way.tile_x && cy == way.tile_y)
+		controller_->path_to_foe.clear();
+	else if (std::abs(x - controller_->xpos()) + std::abs(y - controller_->ypos()) < GOTO_ARRIVAL_DISTANCE)
+		direct_walk_to_point(x, y);
+	else
+		walk_to_point(x, y);
 }

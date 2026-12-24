@@ -18,6 +18,8 @@ local PAUSE_FIRE_FREQUENCY = 16384
 -- pack now, beside the one squad seam that stamps it (docs/lineup-design.md
 -- C1); this module re-exports the pair so the modes keep their name for it.
 local lineup = og.use("core:lineup")
+local core = og.use("mode_core")
+local C = og.C
 
 local function mark_spawn(spawn)
   spawn:s_set_bit_flags(SPAWN_MARK_BIT, 1)
@@ -83,6 +85,49 @@ local function apply_caps(gens, spawn_count, slot_base)
   end
 end
 
+-- Live marked spawns per team byte (0-7) in one level's list, the census
+-- apply_caps reads.
+local function count_spawns(obs)
+  local spawn_count = { 0, 0, 0, 0, 0, 0, 0, 0 }
+  for k = 1, #obs do
+    local w = obs[k]
+    if w:dead() == 0 then
+      if w:order() == C.ORDER_LIVING then
+        if is_marked_spawn(w) then
+          local team = w:team_num()
+          if team < 8 then
+            spawn_count[team + 1] = spawn_count[team + 1] + 1
+          end
+        end
+      end
+    end
+  end
+  return spawn_count
+end
+
+-- apply_caps over the live generators of one level's list.
+local function cap_level(obs, spawn_count, slot_base)
+  local gens = {}
+  for k = 1, #obs do
+    local w = obs[k]
+    if w:dead() == 0 then
+      if w:order() == C.ORDER_GENERATOR then
+        gens[#gens + 1] = w
+      end
+    end
+  end
+  apply_caps(gens, spawn_count, slot_base)
+end
+
+-- The cap of a whole mission: a team's cap counts its marked spawns in
+-- every level, and every level's generators pause and resume by it.
+-- spawn_count is the caller's census of obs (count_spawns' shape), which a
+-- lone level uses as it is.
+local function apply_mission_caps(obs, spawn_count, slot_base)
+  local total = core.levels_total(obs, spawn_count, count_spawns)
+  core.each_level(obs, cap_level, total, slot_base)
+end
+
 return {
   SPAWN_MARK_BIT = SPAWN_MARK_BIT,
   BOT_MARK_BIT = lineup.BOT_MARK_BIT,
@@ -94,4 +139,6 @@ return {
   pause_generator = pause_generator,
   resume_generator = resume_generator,
   apply_caps = apply_caps,
+  count_spawns = count_spawns,
+  apply_mission_caps = apply_mission_caps,
 }

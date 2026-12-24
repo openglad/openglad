@@ -11,7 +11,7 @@ local hits = og.use("effect_common").hits
 -- pins that they fit), and the box test decides who really touches.
 local LIVING_BOX = 64
 
--- The living foes on ent's floor whose box overlaps ent's box grown by
+-- The living foes whose box overlaps ent's box grown by
 -- grow px on every side, in the finder's order. Shared with IMMOLATE's
 -- contact burn (lib/kit_elemental.lua).
 local function foes_touching(ent, grow)
@@ -22,14 +22,13 @@ local function foes_touching(ent, grow)
   for i = 1, #foes do
     local w = foes[i]
     -- rule: IMMOLATE's fire (the embers and the burner's own contact burn) touches only living foes
-    --   on its own floor whose box overlaps the fire's box (grown by `grow` px for the contact
-    --   burn); generators, weapons and other-floor foes are not burned, and the 64-px search reach
-    --   means even the biggest core living is found from any side.
+    --   whose box overlaps the fire's box (grown by `grow` px for the contact burn); generators
+    --   and weapons are not burned, and the 64-px search reach means even the biggest core living
+    --   is found from any side.
     -- tests: KitElemental.embers_burn_crossers_then_die
     -- tests: KitElemental.immolate_drains_two_per_tick_burns_contact_melee_most_and_lays_embers
-    -- tests: SemLibsEmber.an_ember_burns_only_living_foes_on_its_own_floor
+    -- tests: SemLibsEmber.an_ember_burns_only_living_foes
     if w:order() == C.ORDER_LIVING
-        and w:floor() == ent:floor()
         and hits(ent:xpos() - grow, ent:ypos() - grow,
                  ent:sizex() + 2 * grow, ent:sizey() + 2 * grow,
                  w:xpos(), w:ypos(), w:sizex(), w:sizey()) then
@@ -40,7 +39,7 @@ local function foes_touching(ent, grow)
 end
 
 -- ember_on_act: count down, show the dying frame near the end, and every
--- ember_pulse ticks burn each living foe on this floor whose box overlaps
+-- ember_pulse ticks burn each living foe whose box overlaps
 -- the ember. The owner may be gone (an ember outlives its elemental): the
 -- ember keeps its own team and damage.
 local function on_act(self)

@@ -254,6 +254,11 @@ local function fill_bots(count, target, id_base, bitmap_slot, cursor_slot,
   return count
 end
 
+-- Whether a registered fighter is a bot (no roster guy).
+local function is_bot(w)
+  return not w:has_guy()
+end
+
 -- Mid-join adoption of one walker (D19). A free slot adopts directly; a
 -- full band retires the lowest-frag BOT (ascending color-index tiebreak),
 -- zeroes that slot's frags and adopts into it; a full band with no bots
@@ -273,28 +278,22 @@ local function adopt_one(w, id, id_base, frag_base, bitmap_slot)
   local worst = nil
   local worst_frags = 0
   for c = 0, C.FFA_TEAM_COUNT - 1 do
-    local holder = og.find_by_id(og.mode_get(id_base + c))
-    if holder ~= nil then
-      if not holder:has_guy() then
-        local frags = og.mode_get(frag_base + c)
-        local lower = worst == nil
-        if not lower then
-          lower = frags < worst_frags
-        end
-        if lower then
-          worst = c
-          worst_frags = frags
-        end
+    if core.with_entity(og.mode_get(id_base + c), is_bot) then
+      local frags = og.mode_get(frag_base + c)
+      local lower = worst == nil
+      if not lower then
+        lower = frags < worst_frags
+      end
+      if lower then
+        worst = c
+        worst_frags = frags
       end
     end
   end
   if worst == nil then
     return false
   end
-  local bot = og.find_by_id(og.mode_get(id_base + worst))
-  if bot ~= nil then
-    strip.retire(bot)
-  end
+  core.with_entity(og.mode_get(id_base + worst), strip.retire)
   og.mode_set(id_base + worst, id)
   og.mode_set(frag_base + worst, 0)
   w:set_team_num(band_byte(worst))
@@ -331,20 +330,21 @@ end
 -- drifted (berserk-charm residue, the revive_player_walker band-byte
 -- hole). Charmed fighters (real_team_num ~= 255) are left alone — the
 -- charmer's byte is how charm frags credit correctly.
+local function renormalize_one(w, c)
+  if w:dead() == 0 then
+    if w:real_team_num() == 255 then
+      if w:team_num() ~= band_byte(c) then
+        w:set_team_num(band_byte(c))
+      end
+    end
+  end
+end
+
 local function renormalize(id_base, bitmap_slot)
   local bitmap = og.mode_get(bitmap_slot)
   for c = 0, C.FFA_TEAM_COUNT - 1 do
     if band_has(bitmap, c) then
-      local w = og.find_by_id(og.mode_get(id_base + c))
-      if w ~= nil then
-        if w:dead() == 0 then
-          if w:real_team_num() == 255 then
-            if w:team_num() ~= band_byte(c) then
-              w:set_team_num(band_byte(c))
-            end
-          end
-        end
-      end
+      core.with_entity(og.mode_get(id_base + c), renormalize_one, c)
     end
   end
 end
@@ -354,20 +354,21 @@ end
 -- silent set_dead corpse (no walker::death, no hook) still comes back.
 -- Runs pre-sweep (on_mode_tick precedes the engine corpse sweep), the
 -- same timing mode_match.schedule_dead relies on.
+local function schedule_one(w, delay)
+  if w:dead() ~= 0 then
+    if w:order() == C.ORDER_LIVING then
+      if not og.respawn_pending(w) then
+        og.respawn_schedule(w, delay)
+      end
+    end
+  end
+end
+
 local function schedule_dead(id_base, bitmap_slot, delay)
   local bitmap = og.mode_get(bitmap_slot)
   for c = 0, C.FFA_TEAM_COUNT - 1 do
     if band_has(bitmap, c) then
-      local w = og.find_by_id(og.mode_get(id_base + c))
-      if w ~= nil then
-        if w:dead() ~= 0 then
-          if w:order() == C.ORDER_LIVING then
-            if not og.respawn_pending(w) then
-              og.respawn_schedule(w, delay)
-            end
-          end
-        end
-      end
+      core.with_entity(og.mode_get(id_base + c), schedule_one, delay)
     end
   end
 end

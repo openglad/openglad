@@ -119,6 +119,10 @@ struct MatchStageConfig {
     // the transient replay arm the wire equivalent cannot. Non-owning; must
     // outlive the stage. nullptr = the dedicated server's fresh-save shape.
     const SaveData* host_company_save = nullptr;
+    // The largest payload the staged keyframe may have before compression
+    // (kMaxMessagePayloadBytes unless lowered; a test lowers it to reach it).
+    // A larger staged world is refused with kLevelTooLargeText.
+    std::size_t max_message_payload_bytes = og::sim::kMaxMessagePayloadBytes;
 };
 
 class MatchStage
@@ -226,9 +230,11 @@ public:
 private:
     void stage_now(std::uint64_t now_ms);
     void wire_stage_context();
-    // False = the staged world cannot fit the u16 wire cap (status Failed,
-    // legible error set).
+    // False = the staged setup cannot fit one message, or the staged world
+    // is above the payload bound (status Failed, legible error set).
     [[nodiscard]] bool build_staged_wire_bytes(GameWorld& staged_world);
+    // Fails the stage with `error` and drops its wire pair; returns false.
+    [[nodiscard]] bool refuse_staged_wire(std::string error);
 
     MatchStageConfig config_;
     MatchStageInputs inputs_;
@@ -278,7 +284,7 @@ inline constexpr std::uint64_t kMirrorRetryMs = 2000;
 // The joiner's staged preview mirror: a headless local level load healed by
 // the owner's broadcast StagedMatchSetup/StagedMatchKeyframe pair. The local
 // load is mandatory — a snapshot cannot rebuild a level (no decor plane, no
-// extra floors, no level file) — and it is HEADLESS-hooked on every platform
+// level file) — and it is HEADLESS-hooked on every platform
 // (#162: lobby-poll mirror rebuilds must never touch the SDL loader).
 //
 // Reception is retention + generation pairing only (cheap, wire-poll

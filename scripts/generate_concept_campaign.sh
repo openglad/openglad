@@ -7,7 +7,7 @@
 # from that one tree by the build; the hand-authored showcase pack under
 # packs/ and README.md are preserved, never rewritten; regeneration
 # reviews as plain file diffs). The tool self-checks the produced
-# package (every level reloads with the expected floor count) and exits nonzero
+# package (every mission reloads with the expected levels) and exits nonzero
 # on any validation failure.
 #
 # Usage: scripts/generate_concept_campaign.sh [output-dir]

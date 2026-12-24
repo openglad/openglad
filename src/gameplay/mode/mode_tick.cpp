@@ -12,6 +12,7 @@
 
 #include <openglad/core/constants.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/respawn/respawn_state.h>
 #include <openglad/gameplay/script/family_hooks.h>
 #include <openglad/gameplay/walker.h>
@@ -86,39 +87,21 @@ std::uint8_t authored_team_mask(const GameWorld& world)
     // consumes for player placement, and the mask must not depend on how
     // many seats deployed (same rule as the respawn anchor scan).
     std::uint8_t mask = 0;
-    // rule: The level's authored teams are the teams 0-3 that have a team start marker placed,
-    //   counting markers already consumed (dead) by player placement, so the mask never depends on
-    //   how many seats deployed.
+    // Every level of the mission, in index order.
+    // rule: The level's authored teams are the teams 0-3 that have a team start marker placed in
+    //   any level of the mission, counting markers already consumed (dead) by player placement, so
+    //   the mask never depends on how many seats deployed.
     // tests: ModeBindings.team_masks_follow_markers_and_requested_count
     // tests: ModeBindings.matched_troops_request_feeds_no_mask
     // tests: SemWorld.the_authored_team_mask_counts_consumed_markers_and_only_markers
-    for (const auto& uptr : world.oblist)
-    {
-        walker* w = uptr.get();
-        // rule: The level's authored teams are the teams 0-3 that have a team start marker placed,
-        //   counting markers already consumed (dead) by player placement, so the mask never depends
-        //   on how many seats deployed.
-        // tests: ModeBindings.team_masks_follow_markers_and_requested_count
-        // tests: ModeBindings.matched_troops_request_feeds_no_mask
-        // tests: SemWorld.the_authored_team_mask_counts_consumed_markers_and_only_markers
-        if (w == nullptr || w->query_order() != Order::Special ||
-            w->family() != FAMILY_RESERVED_TEAM)
-        {
-            continue;
-        }
-        const unsigned char team = w->team_num();
-        // rule: The level's authored teams are the teams 0-3 that have a team start marker placed,
-        //   counting markers already consumed (dead) by player placement, so the mask never depends
-        //   on how many seats deployed.
-        // tests: ModeBindings.team_masks_follow_markers_and_requested_count
-        // tests: ModeBindings.matched_troops_request_feeds_no_mask
-        // tests: SemWorld.the_authored_team_mask_counts_consumed_markers_and_only_markers
+    // tests: MissionNet.the_authored_team_mask_counts_the_start_markers_of_every_level
+    og::mission::for_each_object(world, [&mask](walker& w) {
+        if (w.query_order() != Order::Special || w.family() != FAMILY_RESERVED_TEAM)
+            return;
+        const unsigned char team = w.team_num();
         if (team < SCORE_TEAM_COUNT)
-        {
-            mask = static_cast<std::uint8_t>(
-                mask | (1u << static_cast<unsigned>(team)));
-        }
-    }
+            mask = static_cast<std::uint8_t>(mask | (1u << static_cast<unsigned>(team)));
+    });
     return mask;
 }
 
@@ -167,6 +150,7 @@ void mode_end_level(GameWorld& world, int ending, int next_level)
     //   ending/next_level) does not re-flush.
     // tests: ModeTick.end_level_loss_shape_reasserts, ModeBindings.end_level_latches_and_validates
     // tests: SemWorld.ending_a_match_flushes_respawns_once_and_never_again
+    // tests: MissionScripts.a_level_ended_in_an_interior_levels_turn_revives_its_dead_where_they_lay
     if (!world.mode.win_latched)
         respawn_flush_revive_all(world);
     world.mode.win_latched = true;
@@ -188,41 +172,33 @@ void mode_declare_winner(GameWorld& world, int team)
     // winner_is_player: any live myguy walker wearing the winning team's
     // color — the EXACT ctf.cpp run_win_check semantics (team_num equality,
     // not is_friendly_to_team), computed AFTER the flush so just-revived
-    // heroes count.
-    bool winner_is_player = false;
-    // rule: A declared winner is the player's win when any live hero (myguy) wears exactly that
-    //   team number (not merely an ally of it); a player win advances to the next level, otherwise
-    //   the level replays.
+    // heroes count. In a mission the heroes of every level count, and the
+    // next level is named from the entry level's number, whichever level's
+    // script declared the winner.
+    const auto wears_the_winning_team = [team](const walker& w) {
+        return !w.dead() && w.query_order() == Order::Living &&
+               w.team_num() == static_cast<unsigned char>(team) &&
+               w.myguy != nullptr;
+    };
+    const bool winner_is_player =
+        og::mission::find_object(world, wears_the_winning_team) != nullptr;
+    const int entry_id = og::mission::root_of(world).id;
+    // rule: A declared winner is the player's win when any live hero (myguy) of any level of the
+    //   mission wears exactly that team number (not merely an ally of it); a player win advances
+    //   to the level after the entry level, otherwise the entry level replays.
     // tests: ModeTick.declare_winner_is_one_shot_and_reasserted_every_tick
     // tests: ModeTick.latch_arming_revives_player_corpses_before_winner_check
     // tests: ModeBindings.declare_winner_records_team_and_validates
     // tests: ModeBindings.declare_winner_accepts_band_rejects_gap_and_beyond
     // tests: ModesTdm.bot_only_win_is_rematch_shape
     // tests: SemMode.a_declared_winner_is_the_players_only_with_a_live_hero_on_that_team
-    for (const auto& uptr : world.oblist)
-    {
-        walker* w = uptr.get();
-        // rule: A declared winner is the player's win when any live hero (myguy) wears exactly that
-        //   team number (not merely an ally of it).
-        // tests: ModeTick.declare_winner_is_one_shot_and_reasserted_every_tick
-        // tests: ModeTick.latch_arming_revives_player_corpses_before_winner_check
-        // tests: ModeBindings.declare_winner_records_team_and_validates
-        // tests: ModeBindings.declare_winner_accepts_band_rejects_gap_and_beyond
-        // tests: ModesTdm.bot_only_win_is_rematch_shape
-        // tests: SemMode.a_declared_winner_is_the_players_only_with_a_live_hero_on_that_team
-        if (w != nullptr && !w->dead() && w->query_order() == Order::Living &&
-            w->team_num() == static_cast<unsigned char>(team) &&
-            w->myguy != nullptr)
-        {
-            winner_is_player = true;
-            break;
-        }
-    }
+    // tests: MissionScripts.a_winner_declared_on_the_mode_tick_counts_a_hero_in_an_interior_level
+    // tests: MissionScripts.a_winner_declared_in_an_interior_levels_turn_names_the_level_after_the_entry
     world.mode.winner_is_player = winner_is_player;
     world.mode.win_latched = true;
     world.mode.win_ending = 0;
     world.mode.win_next_level = static_cast<std::int16_t>(
-        winner_is_player ? world.id + 1 : world.id);
+        winner_is_player ? entry_id + 1 : entry_id);
 }
 
 namespace {

@@ -1,4 +1,4 @@
--- core lib: effect_common — shared effect geometry: the C++ hits() box-overlap test (cookbook: docs/lua-classpacks-design.md §3).
+-- core lib: effect_common — shared effect geometry: the C++ hits() box-overlap test; and the answer of a protection that rides its owner when he leaves the level (cookbook: docs/lua-classpacks-design.md §3).
 -- Copyright (C) 1995-2002 FSGames; ported by Sean Ford and Yan Shosh.
 
 local M = {}
@@ -32,6 +32,25 @@ function M.hits(x, y, xsize, ysize, x2, y2, xsize2, ysize2)
     return false
   end
   return true
+end
+
+-- on_owner_leaves_level of a protection that rides its owner (the druid's
+-- ring, the magic shield): it goes with him to another level of the mission.
+function M.goes_along()
+  -- rule: A protection that rides its owner (the druid's protection ring, the magic shield, a
+  --   MYSTIC MACE included: one family) goes with him to another level of the mission, keeps its
+  --   hit points and time, and protects him there (design 6.4).
+  -- tests: MissionBelongings.a_druids_ring_and_a_magic_shield_go_up_a_stair_with_their_wearer_and_still_protect_there
+  return true
+end
+
+-- on_owner_leaves_level of an attack that rides its owner or returns to him
+-- (design 6.4): it ends at the move, quietly (no death of its own: no fright,
+-- no returning blade, no blast), and answers that it stays.
+function M.ends_quietly(self)
+  self:set_death_called(1)
+  self:set_dead(1)
+  return false
 end
 
 return M

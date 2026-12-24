@@ -1076,30 +1076,16 @@ end
 -- Per-tick phases (post-act; the engine already ran the respawn timers
 -- and owns the win-latch short-circuit). row is the static manifest row
 -- make_hooks closed over — the goal check reads its authored goal_rects
--- for the closed-mouth arm (issue #219).
+-- for the closed-mouth arm (issue #219). In a mission of several levels
+-- the corpses are scheduled and the spawn caps kept in every level; the
+-- ball, which takes no exits, and everything that plays it are the entry
+-- level's.
 local function on_mode_tick(level, tick, row)
   local obs = og.oblist()
-  match.schedule_dead(obs, og.mode_get(S.TEAM_MASK), og.mode_get(S.RESPAWN_TICKS))
-  local livings = {}
-  local gens = {}
-  local spawn_count = { 0, 0, 0, 0, 0, 0, 0, 0 }
-  for k = 1, #obs do
-    local w = obs[k]
-    if w:dead() == 0 then
-      local order = w:order()
-      if order == C.ORDER_LIVING then
-        livings[#livings + 1] = w
-        if caps.is_marked_spawn(w) then
-          local team = w:team_num()
-          if team < 8 then
-            spawn_count[team + 1] = spawn_count[team + 1] + 1
-          end
-        end
-      elseif order == C.ORDER_GENERATOR then
-        gens[#gens + 1] = w
-      end
-    end
-  end
+  core.each_level(obs, match.schedule_dead, og.mode_get(S.TEAM_MASK),
+                  og.mode_get(S.RESPAWN_TICKS))
+  local livings = core.livings_of(obs)
+  local spawn_count = caps.count_spawns(obs)
   local ball = og.find_by_id(og.mode_get(S.BALL_ENTITY))
   if ball ~= nil then
     local kicked = run_kicks(ball, livings)
@@ -1112,7 +1098,7 @@ local function on_mode_tick(level, tick, row)
     run_dead_ball(ball, livings)
   end
   if og.mod(og.world_tick(), T.ai_cadence) == 0 then
-    caps.apply_caps(gens, spawn_count, S.SPAWN_CAP)
+    caps.apply_mission_caps(obs, spawn_count, S.SPAWN_CAP)
     if ball ~= nil then
       run_director(livings, ball)
     end

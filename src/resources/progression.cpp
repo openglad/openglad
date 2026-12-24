@@ -12,6 +12,7 @@
 #include <openglad/resources/progression.h>
 
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/resources/campaign_metadata.h>
 #include <openglad/resources/save_data.h>
 
@@ -129,7 +130,8 @@ void apply_win_fold(SaveData& save, const GameWorld& world,
     // Grab our team out of the level
     const bool versus_no_xp =
         og::data::campaign_matchup(save.current_campaign) == "versus";
-    save.update_guys(world.oblist, versus_no_xp);
+    // In a mission, the heroes of every level.
+    save.update_guys(og::mission::heroes(world), versus_no_xp);
 }
 
 std::uint32_t calculate_win_time_bonus(const GameWorld& world,

@@ -386,10 +386,16 @@ TEST(WalkerMovement, walker_draw_basic)
     ASSERT_TRUE(draw_walker(*w, vs)) << "a live walker composites";
 
     // A dormant (delayed-spawn) walker has not entered the world; outside the
-    // editor (editor_floor_override_ < 0) draw_walker refuses it.
-    ASSERT_LT(vs->editor_floor_override_, 0) << "not an editor view";
+    // editor's authoring view draw_walker refuses it.
+    ASSERT_FALSE(vs->editor_authoring_view_) << "not an editor view";
     w->set_dormant(true);
     ASSERT_FALSE(draw_walker(*w, vs)) << "a dormant walker is not drawn in play";
+    // The level editor's authoring view draws it: a delayed spawn is still
+    // placed, moved and named there.
+    vs->editor_authoring_view_ = true;
+    const bool drawn_for_authoring = draw_walker(*w, vs);
+    vs->editor_authoring_view_ = false;
+    ASSERT_TRUE(drawn_for_authoring) << "the level editor draws a dormant walker";
     w->set_dormant(false);
 
     // And it refuses a corpse.

@@ -1,3 +1,4 @@
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/damage_number_event.h>
 #include <openglad/gameplay/families/classpack_data.h>
 #include <openglad/gameplay/families/family_registries.h>
@@ -3252,7 +3253,7 @@ TEST(GameServerCoverage, belt_change_persists_through_the_win_merge)
     ASSERT_NE(kEditedBelt, record->belt);
     disk.team_list[0] = std::move(record);
     disk.team_size = 1;
-    disk.merge_owned_guys_from(seat.fixture.world().oblist, std::uint8_t{0});
+    disk.merge_owned_guys_from(og::mission::heroes(seat.fixture.world()), std::uint8_t{0});
     ASSERT_EQ(1, static_cast<int>(disk.team_size));
     ASSERT_NE(nullptr, disk.team_list[0]);
     EXPECT_EQ(kEditedBelt, disk.team_list[0]->belt)

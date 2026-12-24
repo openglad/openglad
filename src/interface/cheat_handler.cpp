@@ -14,6 +14,7 @@
 #include <openglad/interface/session_state.h>
 #include <openglad/interface/input.h>
 #include <openglad/gameplay/input_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/interface/level_runtime_data.h>
@@ -33,19 +34,28 @@ walker* cheat_cycle_next_team(GameWorld& world, short& team_in_out)
 	{
 		team = static_cast<short>((team + 1) % MAX_TEAM);
 
-		for (auto& uptr : world.oblist)
-		{
-			walker* w = uptr.get();
-			// Corpses and dormant (delayed-spawn) bodies are not takeover
-			// candidates: the same rule the normal switch-character scan
-			// applies (sim_input_handler.cpp).
-			if (w && !w->dead() && !w->dormant() && !w->hidden() && w->possess_link() == 0 &&
-					(w->team_num() == team) &&
-					(w->query_order() == Order::Living))
+		// The level `world` first, then every other level of its mission in
+		// index order, as a seat's switch looks for a body.
+		walker* const found = og::mission::search_from(world, [team](GameWorld& level) -> walker* {
+			for (auto& uptr : level.oblist)
 			{
-				team_in_out = team;
-				return w;
+				walker* w = uptr.get();
+				// Corpses and dormant (delayed-spawn) bodies are not takeover
+				// candidates: the same rule the normal switch-character scan
+				// applies (sim_input_handler.cpp).
+				if (w && !w->dead() && !w->dormant() && !w->hidden() && w->possess_link() == 0 &&
+						(w->team_num() == team) &&
+						(w->query_order() == Order::Living))
+				{
+					return w;
+				}
 			}
+			return nullptr;
+		});
+		if (found != nullptr)
+		{
+			team_in_out = team;
+			return found;
 		}
 	}
 
@@ -111,7 +121,10 @@ void handle_cheat_keys(walker*& control, short mynum,
 				hero->set_act_type(ACT_RANDOM);
 
 				short newteam = game.save_data.my_team;
-				walker* result = cheat_cycle_next_team(game.world(), newteam);
+				// The hop looks in the hero's own level first; the team it
+				// lands on is the mission's, written on the entry level.
+				walker* result = cheat_cycle_next_team(
+				    og::mission::level_holding(game.world(), hero), newteam);
 
 				if (result != nullptr)
 				{
@@ -144,16 +157,28 @@ void handle_cheat_keys(walker*& control, short mynum,
 	if (query_key_event(KEYCODE_F12, native_event))
 	{
 		run_hero_cheat(control, mynum, game_screen, [](screen& game, walker& hero) {
-			for (auto& uptr : game.world().oblist)
-			{
-				walker* w = uptr.get();
-				if (w && w->query_order() == Order::Living && !hero.is_friendly(w))
+			// The foes of every level of the mission, each level run as "the
+			// world" while its foes die. The hero strikes the foes of its own
+			// level; one in another level just dies: it is marked dead first,
+			// as a blow that kills marks it, because death() only runs the
+			// effects (a skeleton or a ghost leaves no stain that would mark
+			// it).
+			GameWorld& hero_level = og::mission::level_holding(game.world(), &hero);
+			og::mission::for_each_level(game.world(), [&hero, &hero_level](GameWorld& level) {
+				for (auto& uptr : level.oblist)
 				{
-					w->stats()->set_hitpoints(-1);
-					hero.attack(w);
-					w->death();
+					walker* w = uptr.get();
+					if (w && w->query_order() == Order::Living && !hero.is_friendly(w))
+					{
+						w->stats()->set_hitpoints(-1);
+						if (&level == &hero_level)
+							hero.attack(w);
+						else
+							w->set_dead(1);
+						w->death();
+					}
 				}
-			}
+			});
 		});
 	}
 
@@ -185,7 +210,12 @@ void handle_cheat_keys(walker*& control, short mynum,
 	if (query_key_event(KEYCODE_F2, native_event))
 	{
 		run_hero_cheat(control, mynum, game_screen, [](screen& game, walker& hero) {
-			walker* const newob = game.world().add_ob(Order::FX, FAMILY_MAGIC_SHIELD);
+			// The shield is made in the hero's own level, run as "the world":
+			// an owner in another level would be no owner, and a shield with
+			// none dies on its first turn.
+			GameWorld& level = og::mission::level_holding(game.world(), &hero);
+			og::mission::LevelScopeInMission in_level(level);
+			walker* const newob = level.add_ob(Order::FX, FAMILY_MAGIC_SHIELD);
 			if (!newob) return;
 			newob->set_owner(&hero);
 			newob->set_team_num(hero.team_num());
@@ -194,7 +224,7 @@ void handle_cheat_keys(walker*& control, short mynum,
 			// Gameplay Fixes AZ (#502): the shield rides the hero, as the
 			// cleric's mace does (KIT_RIDER), so it goes with him: it fights
 			// for whatever side he is on now.
-			if (game.world().gameplay_fixes != 0)
+			if (level.gameplay_fixes != 0)
 				newob->set_kit_state(static_cast<std::uint8_t>(newob->kit_state() | KIT_RIDER));
 		});
 	}
@@ -247,8 +277,12 @@ void handle_cheat_keys(walker*& control, short mynum,
 	// transform to new shape
 	if (query_key_event(KEYCODE_t, native_event))
 	{
-		run_hero_cheat(control, mynum, game_screen, [](screen&, walker& hero) {
+		run_hero_cheat(control, mynum, game_screen, [](screen& game, walker& hero) {
 			Sint32 family = (static_cast<Sint32>(static_cast<unsigned char>(hero.family())) + 1) % NUM_FAMILIES;
+			// The hero changes shape in its own level, run as "the world": its
+			// body is filed in that level's collision map.
+			og::mission::LevelScopeInMission in_level(
+			    og::mission::level_holding(game.world(), &hero));
 			hero.transform_to(hero.query_order(), family);
 		});
 	}

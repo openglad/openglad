@@ -110,7 +110,7 @@ Three companions live in the same chunk:
 | `og.pack{ id, version, title, authors }` | the pack header, for the multiplayer manifest. Optional, last one wins. |
 | `og.anims(name, { rows = N, frames = { {0,1,2}, false, ... } })` | a pack-shipped frame table a family can name in `animation` (`false` is a null row) |
 | `og.NIL` | the present-null: `sprite = og.NIL` CLEARS the field, where omitting the key keeps whatever is there |
-| `og.api.version` | `5` for this pack format; use it for feature detection when a pack supports several engine releases; `ext = {}` is accepted and ignored on any declaration |
+| `og.api.version` | `6` for this pack format (6 added the levels of a mission: `og.in_level`, `og.mission_levels`, `og.level_awake`, `og.wake_level`, `w:level_id`, `w:send_to_level`, `og.owned`, `og.family_tuning`, `w:owner_elsewhere`, `w:set_owner_by_id` and the `on_owner_leaves_level` hook); use it for feature detection when a pack supports several engine releases; `ext = {}` is accepted and ignored on any declaration |
 
 None of the world API works at a chunk's top level — see R4 in the design
 doc. Declare, bind, and ask the world from inside a hook.
@@ -123,16 +123,20 @@ or without art of the pack's own, and for the door (`core:door`, wire id 18)
 it is every door's hit points on both settings of Gameplay Fixes; with none
 declared a door has 5,000, or 7,500 with the setting on (Gameplay Fixes BN).
 
+A weapon has no `sizez` or `can_drop_floors` key: they were the height keys
+of the stacked floors a level could once hold. A declaration that carries one
+is refused as an unknown key, and the error names it.
+
 Two weapon keys make a weapon family act as standing scenery (the New
 Specials bone wall and war banner use both):
 
-- `blocks_placement = true`: no teleport, respawn or floor landing puts a
-  walker on a live weapon of this family, exactly as for a door, tree or
+- `blocks_placement = true`: no teleport, respawn or move between levels
+  lands a walker on a live weapon of this family, exactly as for a door, tree or
   boulder. Allies still walk through it and enemy missiles still pass it
   about six probes in ten (the obmap's weapon-against-weapon miss roll).
 - `rally_radius = N` (pixels, default 0): while the New Specials setting is
-  on, every walker friendly to a live weapon of this family, on its floor
-  and within `N` pixels of it, never flees (`og.fearless`). `N` may not be
+  on, every walker friendly to a live weapon of this family and within `N`
+  pixels of it never flees (`og.fearless`). `N` may not be
   negative.
 
 `radar_landmark` and `radar_ping` are independent presentation fields.
@@ -254,13 +258,29 @@ return anything; it is ignored.
 | `on_ani_complete` | `(self) → bool` | |
 | `on_melee_hit` | `(self, target)` | |
 | `on_act_override` | `(self) → bool` | Called in the living's act right after `on_act_living`; `true` means the act is handled and the rest of it (animation, commands, AI) is skipped for the tick. No C++ family carries it. |
-| `on_kill` | `(self, victim)` | `self` killed `victim`, a living. Runs after the victim's `death()` has returned, so its corpse stain and a hero's life gem already exist; it does not run when the victim got back up inside `death()` (a REASSEMBLE ward). `self` is the head of the owner chain (the owner of the knife, explosion or cloud that landed the blow) and must be a living; it may itself already be dead, so test `self:dead()` before acting for it. The return is ignored. |
+| `on_kill` | `(self, victim)` | `self` killed `victim`, a living. Runs after the victim's `death()` has returned, so its corpse stain and a hero's life gem already exist; it does not run when the victim got back up inside `death()` (a REASSEMBLE ward). `self` is the head of the owner chain (the owner of the knife, explosion or cloud that landed the blow) and must be a living; it may itself already be dead, so test `self:dead()` before acting for it. It does not run when `self` stands in another level of the mission than `victim` (a meteor rain or a bomb left behind still pays its caster's record, but his family hears nothing). The return is ignored. |
 
 **weapon**: `on_death(self) → bool`, `on_animate(self) → bool` (`false` = die),
-`on_hit_target(weapon, target, owner)`.
+`on_hit_target(weapon, target, owner)`, `on_owner_leaves_level(self, owner) → bool`.
 
 **fx** / **effect**: `on_act(self) → bool` (`true` = handled this tick),
-`on_death(self) → bool`.
+`on_death(self) → bool`, `on_owner_leaves_level(self, owner) → bool`.
+
+`on_owner_leaves_level(self, owner)` runs when `owner`, a walker that owns the
+live `self`, is moved to another level of the mission (a stair, a hole, a door
+pad, `w:send_to_level`), before the move drops its links. Every live thing he
+owns in the level he leaves is asked once, in list order (objects, effects,
+weapons), with that level as the level being run, so both handles resolve; a
+possessed host's hidden rider is asked about its own things too, after him.
+Return `true` to go along: the thing moves with him in the same step, centred
+on him, owned by him again, with its time and hit points (a protection that
+rides him, a kit marker that keeps his clock). Return anything else, or
+declare no hook, and the thing stays in its level remembering him by id: a
+shot flies on, a trap stands. An attack that rides or returns to him ends
+itself here (`self:set_death_called(1)`, `self:set_dead(1)`, so no `on_death`
+runs) and settles what it owes, as the soldier's knife gives the throw back.
+A hook that errors counts as no hook. See
+[the design, section 6.4](../multi-level-design.md#64-what-stays-behind).
 
 **treasure**: `on_eat(self, eater) → bool`.
 
@@ -565,6 +585,16 @@ the raw pointer for entities already dying (so `on_death` can still read
 raises `stale or dead entity handle`. Guy handles are strictly
 dispatch-scoped.
 
+A handle belongs to the level its entity is in. In a mission of several
+levels, while another level is the level being run (inside `og.in_level`, or
+in another level's hooks) the handle reads as gone, exactly like a dead
+entity's: a call that needs it raises `stale or dead entity handle`,
+`og.is_alive` answers `false`, and this holds also for a dying entity inside
+the dispatch that produced its handle. The same handle works again once its
+own level is the level being run. An entity that changes level keeps its
+entity id, so its handle follows it. A lone level keeps every handle it
+always kept.
+
 | Function | Result |
 |---|---|
 | `og.is_alive(h)` | Handle still resolves AND `dead() == 0`. |
@@ -625,17 +655,44 @@ unknown walker field '...'`). Unknown reads still answer `nil`.
 `worldx worldy worldz lastx lasty stepsize damage fire_frequency busy
 speed_bonus`.
 
-### Position, size, floor
+### Position, size, level
 
-`xpos()` `ypos()` `sizex()` `sizey()` `sizez()` `worldx()` `worldy()`
-`worldz()` `floor()` / `set_floor(v)` `setxy(x,y) → bool`
+`xpos()` `ypos()` `sizex()` `sizey()` `worldx()` `worldy()`
+`worldz()` `setxy(x,y) → bool`
 `setworldxy(x,y)` `center_on(other)` `distance_to_ob(other) → int`
 `distance_to_ob_center(other) → int` `spaces_clear() → int`
-`facing(x,y) → int`.
+`facing(x,y) → int` `level_id() → int`
+`send_to_level(level_id, x, y) → bool`.
 
-Positions are pixels, not tiles; `og.C.GRID_SIZE` converts. Set the floor
-*before* `setxy` when placing an entity on a non-default floor (the obmap
-keying rule).
+`level_id()` is the number of the level the walker is in. A handle only
+resolves while its walker's level is the level being run (see Entity
+handles), so for a live walker this is `og.level_id()`; inside
+`og.in_level` it is the number of that level. A walker no level holds
+answers the number of the level being run. (It is not `level`: `self.level`
+is the walker's experience level.)
+
+A walker has no `floor()`, `set_floor(n)` or `sizez()`: they went with the
+stacked floors a level could once hold. A pack that still calls one stops at
+the call with a script error that names the method.
+
+`send_to_level(level_id, x, y)` queues a move of the walker to pixel
+`(x, y)` of that level of the mission; the move is made at the end of the
+tick, with every other move between levels. It lands on `(x, y)` when that
+spot is clear, else on the nearest clear cell within four rings of it that is
+not open air; with nothing clear in reach the walker stays where it is. The
+level may be asleep. A call
+made outside a tick waits for the next tick's moves. It answers `true` when
+the move is queued, and `false`, queueing nothing, for a weapon, an effect or
+a treasure (they never change level on their own; what goes with its owner is
+asked by `on_owner_leaves_level`), for a hidden walker (a possession rider
+goes only with its host, a buried skeleton stays in the ground), for a walker
+already in that level, and for a walker that already has a move queued this
+tick (the first one wins). The things the walker owns go along or stay as
+section 6.4 of the design says, when the move is made. A
+number that names no level of the mission is a script error, and so is an
+`x` or a `y` outside -32768..32767.
+
+Positions are pixels, not tiles; `og.C.GRID_SIZE` converts.
 
 ### Movement, facing, animation
 
@@ -763,6 +820,19 @@ walker. With the setting on friendliness does not read it: every walker
 fights for the colour it wears (fix AZ). A walker with no owner is its own
 head, so the answer is never `nil`.
 
+`owner_elsewhere() → id, level_id` (or `nil`) names the owner this walker
+was left by in another level of the mission, while he lives: his entity id
+and the number of his level. It answers `nil` when the walker has an owner in
+its own level, remembers none, or remembers one who is dead or gone. A thing
+left standing reads its owner's values through it, inside
+`og.in_level(level_id, fn)` with `og.find_by_id(id)`, and keeps its old rule
+for a dead owner (the core meteor rain and bomb do; design 6.4).
+
+`set_owner_by_id(id)` makes the walker of that entity id, in any level of the
+mission, this walker's owner: pointed at when he stands in this walker's
+level, remembered by id when he stands in another, so the hits and kills of
+a thing made for him pay him (design 6.4). An id no level holds sets nothing.
+
 ### Actions
 
 | Method | Result |
@@ -787,6 +857,20 @@ head, so the answer is never `nil`.
 | `clear_myguy()` | — |
 | `move_myguy_to(target)` | — |
 | `set_difficulty(level)` | — |
+
+### Exit pads into another level of the mission
+
+A mission of several levels (an entry level and the interior levels it
+leads to) runs them as one game. An exit pad whose destination is a level of
+the mission is a door between two of them: it asks nothing and says nothing.
+The core pack's `exit_on_eat` lets a player-controlled walker through, and a
+computer-run walker only when its way out of the level names that pad.
+
+| Method | Result |
+|---|---|
+| `mission_door()` | `bool`: is this walker a live exit pad that leads to another level of the mission it stands in? `false` for a pad that leads out of the mission, for a pad that names its own level, and for every pad of a level that is a mission of its own (those keep the exit prompt). |
+| `way_leads_through(pad)` | `bool`: does this walker's way out of its level name that pad? A bot with nobody to fight in its own level is given a way toward the nearest level that holds someone it would fight (on the players' side any such level, otherwise an awake one by awake levels); a follower whose leader went to another level, or a summoned creature whose owner did, is given a way toward that level. Draws nothing. |
+| `pass_door(mover)` | `bool`: queues `mover`'s move through this pad, applied after every level's turn. It lands on the destination's first pad that leads back, else on the spot the destination's first team-0 start marker had when the mission was loaded, else at its centre, or on the nearest clear cell around that spot; it arrives latched to the pad it lands on, so it goes back only by stepping off and on again. `false`, and nothing queued, for a pad that leads out of the mission and for a refused move (a second move of the tick, or a mover already in that level). |
 
 ## Statistics (`s_` prefix, called on the walker)
 
@@ -890,9 +974,9 @@ which accepts either a guy handle or a walker.
 
 | Function | Result |
 |---|---|
-| `og.find_near_foe(self)` | Handle or `nil`. First foe met by the searcher's floor-specific obmap spiral; nearest foe if the spiral finds none or leaves the map, and for a flyer on a level with floors the nearest foe on its own floor when there is one (#512). |
-| `og.find_nearest_blood(self)` | Handle or `nil`: the nearest live blood stain on `self`'s floor whose squared centre distance from `self` is under 800 (about 28 px). A stain on another floor is never answered. Draw-free. |
-| `og.blood_in_reach(self)` | Array — every stain `og.find_nearest_blood` would consider (a live stain whose squared centre distance from `self` is under 800, about 28 px), on `self`'s floor, nearest first; equal distances keep fx-list order. Draw-free. |
+| `og.find_near_foe(self)` | Handle or `nil`. First foe met by the searcher's obmap spiral; nearest foe if the spiral finds none or leaves the map. |
+| `og.find_nearest_blood(self)` | Handle or `nil`: the nearest live blood stain whose squared centre distance from `self` is under 800 (about 28 px). Draw-free. |
+| `og.blood_in_reach(self)` | Array — every stain `og.find_nearest_blood` would consider (a live stain whose squared centre distance from `self` is under 800, about 28 px), nearest first; equal distances keep fx-list order. Draw-free. |
 | `og.foes_in_range(self, range)` | Array — the `for_each_foe_in_range` traversal. |
 | `og.find_foes_in_range(list, range, self)` | Array, count. |
 | `og.find_friends_in_range(list, range, self)` | Array, count. Other live friendly Living actors in range; excludes `self`. |
@@ -902,7 +986,8 @@ which accepts either a guy handle or a walker.
 | `og.fxlist()` | Array of the fx list, in list order: what `og.add_fx_ob` adds (flags, exit pads, balls, stains). |
 | `og.weaplist()` | Array of the weapon list, in list order. |
 | `og.find_by_id(id)` | Entity id → handle; `nil` for 0, an absent id or one already swept. |
-| `og.living_count()` | The world's living head-count field. NOT derivable from an `og.oblist()` scan — the counter can legitimately drift (an editor map resize erases livings without decrementing), so a script that needs the head count reads this field. |
+| `og.owned(caster, order, family)` | Count, first. The live walkers of that order (an `og.C.ORDER_*` number) and family (an `og.family_id` byte) whose owner is `caster`, or who remember him as the owner they were left by, counted over every level of the mission in a fixed order (a lone level answers for itself); weapons come from each weapon list (only tangible ones, as `og.find_in_range` finds them), everything else from each object list. `first` is the first of them, in list order, in the level being run, or `nil`. Use it for a caster's caps, so a level change does not give fresh ones. |
+| `og.living_count()` | `int`: the mission's head-count, the livings of every level of the mission, asleep or awake (each level's living counter, summed); a lone level answers its own. It is the count that throttles spawning: a generator's roll and its stop at `og.C.MAXOBS` read it, and so does a big slime's split. NOT derivable from an `og.oblist()` scan — the counter can legitimately drift (an editor map resize erases livings without decrementing), and `og.oblist()` lists the level being run only — so a script that needs the head count reads this. |
 | `og.remaining_foes(self)` | `int`. |
 
 `list` selects which world entity list to scan: `"ob"`, `"weap"`, or
@@ -911,33 +996,37 @@ order; walk them with `for i = 1, #t` (there is no `pairs`).
 
 ### Terrain
 
-`og.query_passable(x, y, self [, floor])`,
-`og.query_grid_passable(...)`, `og.query_object_passable(...)` — all
-`→ bool`, all take pixel coordinates. `og.query_object_passable` **draws from
-the RNG** through the obmap miss roll. `og.query_grid_passable` reads the
-terrain of any floor it names. `og.query_passable` and
-`og.query_object_passable` also meet bodies, which they can find only on
-`self`'s floor, so their optional `floor` must be `self`'s own (any other is
-a script error); probe another floor with `og.spawn_spot_clear(ent, x, y,
-floor)` (bodies and terrain) or `og.query_grid_passable` (terrain).
+`og.query_passable(x, y, self)`, `og.query_grid_passable(x, y, self)`,
+`og.query_object_passable(x, y, self)` — all `→ bool`, all take pixel
+coordinates. `og.query_object_passable` **draws from the RNG** through the
+obmap miss roll.
 
-`og.spawn_spot_clear(ent, x, y [, floor]) → bool` is the placement probe:
+Every probe in this section answers for the level being run; probe another
+level of the mission inside `og.in_level`. A level has no floors, so none of
+them takes a floor: a call that still passes the floor argument these probes
+once took (a fourth argument to the three above and to
+`og.spawn_spot_clear`, a third to `og.query_genre` and
+`og.scrub_corpse_stain`, a sixth to `og.body_spot_near`) is a script error
+that names the probe, whatever the value, `nil` included, and the probe
+reads and changes nothing.
+
+`og.spawn_spot_clear(ent, x, y) → bool` is the placement probe:
 can `ent` stand at pixel `(x, y)`? It eats nothing and opens nothing (never
 use `og.query_passable` to probe: its collision route can eat a drumstick or
-pick up a flag). Without `floor` it probes `ent`'s own floor.
+pick up a flag).
 
 The same rule (never `og.query_passable` for a probe) has three more probes,
 each draw-free and eat-free:
 
-- `og.quiet_passable(x, y, ent) → bool` is `og.query_passable`'s answer on
-  `ent`'s floor, asked quietly: no obmap miss roll (an enemy weapon in flight
+- `og.quiet_passable(x, y, ent) → bool` is `og.query_passable`'s answer,
+  asked quietly: no obmap miss roll (an enemy weapon in flight
   passes), no arrow-slit roll (the slit passes a weapon), no treasure eaten,
   no door opened (a door still blocks), no `collide()`. Ask it for a spot
   `ent`'s own box would step to.
-- `og.body_spot_near(order, family, x, y, floor, radius) → x, y | nil` asks
+- `og.body_spot_near(order, family, x, y, radius) → x, y | nil` asks
   where a body that does not exist yet would fit: a detached body of that
   family (its own box and flags) is put through the `og.spawn_spot_clear`
-  rule on `floor`, and never onto a delayed spawn. It tries `(x, y)`, then
+  rule, and never onto a delayed spawn. It tries `(x, y)`, then
   for `r = 1 .. radius` the eight offsets `(-r,0) (r,0) (0,-r) (0,r) (-r,-r)
   (r,-r) (-r,r) (r,r)`, and answers the first that fits. `family` is a byte
   (`og.family_id`); `nil` for a family the loader cannot make (no family of
@@ -953,18 +1042,16 @@ each draw-free and eat-free:
   weapon stands: the cast's own question with the summoned body, never the
   caster's.
 
-`og.scrub_corpse_stain(x, y [, floor])` removes the fresh stain and life gem
+`og.scrub_corpse_stain(x, y)` removes the fresh stain and life gem
 dropped at a corpse's top-left corner, so the body cannot be raised again or
 farmed for gem score; a stain a pending respawn is waiting on is kept.
-Without `floor` it scrubs every floor.
 
-`og.query_genre(tile_x, tile_y [, floor]) → int` asks what the terrain *is*
+`og.query_genre(tile_x, tile_y) → int` asks what the terrain *is*
 rather than whether it can be walked on — compare the result against
 `og.C.TYPE_*` (`TYPE_WALL`, `TYPE_WATER`, `TYPE_TREES`, …). It is the one
 terrain call that takes **tile** coordinates, because the smoother it reads
 does; divide pixels by `og.C.GRID_SIZE` first. Out-of-range tiles report
-`TYPE_GRASS`, so there is no nil case. Omitting `floor` reads the
-default-floor smoother. Open-water tiles and the water-dominant
+`TYPE_GRASS`, so there is no nil case. Open-water tiles and the water-dominant
 `PIX_WATERGRASS_*` shoreline variants report `TYPE_WATER`; the inverse,
 grass-dominant `PIX_GRASSWATER_*` corner variants report `TYPE_GRASS`.
 Marsh remains the distinct `TYPE_MARSH`.
@@ -1004,6 +1091,11 @@ og.family("living", {
 local stun = og.tuning(self).yell_stun or 10
 ```
 
+**`og.family_tuning(order, family) → frozen table`** — the same table for a
+family named by order word (`"living"`, `"weapon"`, `"fx"`, ...) and byte,
+when none of its walkers is at hand (the thief's mine cap while all his mines
+stand in other levels). A family byte outside 0..255 is an error.
+
 Key access only: reads are plain indexing, absent keys answer `nil` (so
 scripts can carry defaults), writes raise `attempt to modify a read-only
 table`, and no iteration is provided — the no-`pairs` rule never comes up.
@@ -1039,9 +1131,13 @@ Row layout matches the built-in tables: `row = ani_type * 8 + curdir`.
 
 | Function | Result |
 |---|---|
-| `og.level_id()` | The world's level id. |
+| `og.level_id()` | The number of the level being run. |
+| `og.mission_levels()` | The level numbers of the mission, the entry level first, then the other levels in the order the mission holds them. A lone level answers `{ og.level_id() }`. |
+| `og.level_awake(level_id) → bool` | Whether that level of the mission is awake: the entry level always is, any other level from the first tick someone from the players' side stands in it, or from the tick a script wakes it. A number that names no level of the mission is a script error. |
+| `og.wake_level(level_id) → true` | Wakes that level of the mission, for a level whose foes come to the crew (a siege, an ambush): it wakes exactly as a hero's arrival wakes it, at the end of the tick, and takes its first turn on the next tick, its `on_load` first; `og.level_awake` reads `false` until the tick ends. It stays awake until the mission ends. Its foes then act and come up the stairs to the crew. A foe travels through awake levels only, so wake the levels that hold the attackers or the pacing generators, and every level between them and the crew's entry level. The answer is always `true`: the level is awake, or will be from the next tick. A level that is already awake stays as it is; a lone level answers `true` for its own number. A number that names no level of the mission is a script error, and so is a call while the pack loads or from a campaign hook. Call it from the entry level's `on_load` to wake a level on the mission's first tick. |
+| `og.in_level(level_id, fn, ...)` | Calls `fn(...)` with that level of the mission as the level being run and returns what `fn` returns; see below. |
 | `og.level_tick()` | Tick counter for this level. |
-| `og.world_tick()` | The absolute world tick counter (snapshotted, so it survives a mid-level restore). |
+| `og.world_tick()` | The absolute world tick counter (snapshotted, so it survives a mid-level restore). In a mission it is the mission's clock, the same in every level. |
 | `og.match_setting(name)` | A session setting by name, read from the live world. `"new_specials"` is the New Specials setting (1 on, 0 the classic kits); `"gameplay_fixes"` is the Gameplay Fixes setting (1 on, 0 the classic specials, bugs included); the match knobs (`"team_count"`, `"respawn_mode"`, `"time_limit"`, `"difficulty"` and the rest) are read the same way. |
 | `og.level_done()` | `int`. |
 | `og.game_ended()` | `bool`. |
@@ -1052,6 +1148,19 @@ Row layout matches the built-in tables: `row = ani_type * 8 + curdir`.
 | `og.level_completed(level) → bool` | Whether that level is in the completed set. |
 | `og.world_can_exit_whenever() → bool` | The `TYPE_CAN_EXIT_WHENEVER` world flag. |
 | `og.scenario_title(name) → string` | Reads a scenario's display title through the world's provider seam; `"none"` when there is no provider or the read fails, so a caller's existing fallback still works. |
+
+`og.in_level(level_id, fn, ...)` runs `fn` as if that level were the level
+being run: `og.oblist()`, `og.add_ob`, `og.rand` and the other world calls
+reach that level (`og.rand` draws from that level's own stream, and the
+caller's level's stream is untouched), handles of that level's entities
+resolve and the caller's level's do not (see Entity handles), and the
+mission's clock, score and settings read the same as outside. It works on a
+sleeping level, without waking it. Calls nest; calling it for the level that
+is already being run just calls `fn`. The instruction budget of the hook
+that called it keeps counting. An error inside `fn` puts the caller's level
+back before it reaches the caller, so `pcall(og.in_level, id, fn)` is safe.
+A number that names no level of the mission is a script error, and so is a
+call from a chunk's top level or from a campaign hook.
 
 ### Score, exit flow, CTF
 
@@ -1091,10 +1200,10 @@ All are RNG-free.
 |---|---|
 | `og.possess(rider, host, ticks)` | `true`, or `false, reason`. The rider enters the host for `ticks` ticks (0 = for good, at most 32767): the rider hides and follows the host, the host fights on the rider's team, and a seat that drove the rider now drives the host. Reasons: `CANNOT POSSESS` (rider and host the same walker, either not a living, or the rider dead, hidden, dormant, already linked or charmed), `NO HOST IN REACH` (host dead, hidden or dormant), `ALREADY POSSESSED`, `UNDEAD RESIST`, `HERO RESISTS` (a seat drives the host), `HOST IS CHARMED`. A rider a script marks dead without its `death()` ends the ride at the host's next act: the host goes home, the rider's body stays hidden. A ride that ends with the rider dead, either way, sends a seat that drove the host to the dead rider, so the player is handed the next hero as after any death. |
 | `og.release_possession(ent)` | Ends the possession from either side and answers the rider, or `nil` when `ent` was not in one. |
-| `og.fearless(ent) → bool` | The walker never flees: it carries `KIT_FEARLESS`, or (setting on) it stands within a friendly live weapon's `rally_radius` on its floor. |
-| `og.map_size()` | `pixmaxx, pixmaxy, floor_count` (every floor shares the pixel footprint). |
-| `og.line_clear(a, b) → bool` | No wall between the two walkers' centres; `false` across floors. |
-| `og.swap_places(a, b) → bool` | The two walkers trade position and floor. Probes nothing (nothing underfoot is eaten); `false`, nothing moved, for a dead, dormant or hidden walker or the same walker twice. |
+| `og.fearless(ent) → bool` | The walker never flees: it carries `KIT_FEARLESS`, or (setting on) it stands within a friendly live weapon's `rally_radius`. |
+| `og.map_size()` | `pixmaxx, pixmaxy` of the level being run. |
+| `og.line_clear(a, b) → bool` | No wall between the two walkers' centres. |
+| `og.swap_places(a, b) → bool` | The two walkers trade position. Probes nothing (nothing underfoot is eaten); `false`, nothing moved, for a dead, dormant or hidden walker or the same walker twice. |
 | `og.rejoin_obmap(ent)` | Puts a walker a kit took out of the collision table back at its current spot (never a dead, dormant, hidden or ignored one). |
 | `og.timer_seconds(ticks)` | Whole seconds, rounded to the nearest: the HUD's countdown rule (`og::sim::timer_seconds`), for a refusal that names the seconds left. |
 
@@ -1231,7 +1340,34 @@ og.set_entity_hooks(ent, { on_death = function(ent) ... end })
   rules own the level. `on_mode_tick` runs after entity acts each tick; and
   `on_respawn` runs after the respawn engine revives an entity in place, so
   the hook can reposition it.
+- `og.respawn_anchor_count(team)` and `og.respawn_anchor(team, i) → x, y,
+  level_id` read a team's respawn anchors: its start markers, from every
+  level of a mission in level order (`i` is 0-based; past the count is a
+  script error). `level_id` is the number of the level the marker stands
+  in, the level being run's own in a lone level. A walker is put on an
+  anchor of its own level with `setxy` after an `og.spawn_spot_clear`
+  probe; an anchor in another level is reached with
+  `w:send_to_level(level_id, x, y)`, which moves the walker at the end of
+  the tick and finds it the nearest clear spot there. That anchor cannot be
+  probed first (the walker's handle reads as gone inside another level), so
+  when nothing within four rings of it is clear the move is refused and the
+  walker stays where it was. The shipped modes' placement (`core:lineup`'s
+  `place_at_anchor`, and CTF's) does exactly that: it answers `true` once
+  the move is queued, and a refused move is followed by no ring walk and no
+  teleport.
 - An exact-level registration shadows a wildcard (`-1`) one **per hook kind**.
+- In a mission of several levels, `on_load`, `on_tick`, `on_entity_death`,
+  `on_entity_spawn` and `on_damage` belong to each level: they are looked up
+  by the number of the level they happen in, with that level being run, and
+  `on_load`/`on_tick` run only for an awake level (a level's `on_load` runs
+  on the tick it wakes). `on_mode_init`, `on_mode_tick`, `on_respawn` and
+  `on_lineup_stage` belong to the mission: whichever level they run in, they
+  are looked up by the entry level's number. `on_mode_init` and
+  `on_lineup_stage` are handed that number, `on_mode_tick` that number and
+  the entry level's tick count (the mission timer), and `on_respawn`, as
+  everywhere, the revived entity. Every level
+  shares one script VM, so an entity hook set with `og.set_entity_hooks`
+  fires when its entity dies in whatever level it is by then.
 - `og.set_entity_hooks` requires a tracked entity (`og.entity_id(h) ~= 0`).
   The registration is consumed when it fires, so a dead entity id never fires
   twice. Register them from `on_load` or `on_entity_spawn` after selecting

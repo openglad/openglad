@@ -21,6 +21,7 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/lobby_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/living.h>
 #include <openglad/gameplay/weap.h>
@@ -80,11 +81,13 @@ constexpr HookName kWeaponHooks[] = {
     {"on_death", FamilyHook::WeaponOnDeath},
     {"on_animate", FamilyHook::WeaponOnAnimate},
     {"on_hit_target", FamilyHook::WeaponOnHitTarget},
+    {"on_owner_leaves_level", FamilyHook::OwnerLeavesLevel},
 };
 
 constexpr HookName kEffectHooks[] = {
     {"on_act", FamilyHook::EffectOnAct},
     {"on_death", FamilyHook::EffectOnDeath},
+    {"on_owner_leaves_level", FamilyHook::OwnerLeavesLevel},
 };
 
 constexpr HookName kTreasureHooks[] = {
@@ -159,11 +162,26 @@ VmState& vm_state(lua_State* L)
     return *st;
 }
 
+namespace {
+
+// Whether a handle may reach `w` while `world` is the level being run: not
+// when another level of the mission holds it. A lone level (a mission of one)
+// and a walker no level has held yet keep their handles as they always did.
+// Two pointer compares; nothing is searched.
+bool held_by_level_being_run(const walker& w, const GameWorld& world) noexcept
+{
+    const GameWorld* owner = w.owning_world();
+    return owner == nullptr || owner == &world || og::mission::level_count(world) == 1;
+}
+
+}  // namespace
+
 walker* resolve_walker(lua_State* L, int idx, bool required)
 {
     auto* h = static_cast<WalkerHandle*>(
         luaL_checkudata(L, idx, kWalkerMeta));
     walker* w = nullptr;
+    GameWorld* world = nullptr;
     // rule: A Lua entity handle names a walker by its entity id for as long as that walker is in
     //   the world; a dying walker's handle (on_death and friends) stays usable only while the
     //   dispatch that produced it is still on the stack, including across nested dispatches it
@@ -173,9 +191,10 @@ walker* resolve_walker(lua_State* L, int idx, bool required)
     // tests: ScriptBindingPropsTest.stale_handles_raise_the_same_error_text
     // tests: LevelScriptsTest.nested_dispatch_keeps_outer_handles_alive
     // tests: SemScript3.is_alive_answers_false_for_a_stale_handle_without_an_error
-    if (h->entity_id != 0 && current_game != nullptr &&
-        current_game->world != nullptr) {
-        w = current_game->world->find_by_id(h->entity_id);
+    if (current_game != nullptr)
+        world = current_game->world;
+    if (h->entity_id != 0 && world != nullptr) {
+        w = world->find_by_id(h->entity_id);
     }
     if (w == nullptr && h->raw != nullptr) {
         // Dying entities (on_death and friends) may already be out of the id
@@ -195,6 +214,15 @@ walker* resolve_walker(lua_State* L, int idx, bool required)
             std::find(st->live_gens.begin(), st->live_gens.end(), h->gen) !=
                 st->live_gens.end())
             w = h->raw;
+        // rule: A handle belongs to the level its entity is in: while another level of the mission
+        //   is being run it reads as gone, exactly as a dead entity's handle does, also inside the
+        //   dispatch that made it; it is usable again once its own level is being run. A lone level
+        //   keeps every handle it always kept.
+        // tests: MissionScripts.a_handle_of_a_walker_in_another_level_is_stale_inside_in_level_and_usable_after
+        // tests: MissionScripts.a_dying_walkers_handle_is_gone_in_another_level_also_in_its_own_dispatch
+        // tests: MissionScripts.a_lone_world_is_a_mission_of_one_level
+        if (w != nullptr && world != nullptr && !held_by_level_being_run(*w, *world))
+            w = nullptr;
     }
     if (w == nullptr && required)
         script_raise(L, "stale or dead entity handle");
@@ -3000,6 +3028,7 @@ const char* hook_where(FamilyHook hook)
             return "hook:generator.customize_spawn";
         case FamilyHook::OnActOverride: return "hook:on_act_override";
         case FamilyHook::OnKill: return "hook:on_kill";
+        case FamilyHook::OwnerLeavesLevel: return "hook:on_owner_leaves_level";
         default: return "hook:?";
     }
 }
@@ -3045,6 +3074,7 @@ bool hook_has_engine_default(FamilyHook hook)
         case FamilyHook::EffectOnDeath:
         case FamilyHook::GeneratorCustomizeSpawn:
         case FamilyHook::OnKill:
+        case FamilyHook::OwnerLeavesLevel:
         case FamilyHook::Count:
             break;
     }
@@ -3565,6 +3595,21 @@ bool weapon_on_hit_target(const WeaponFamilyDescriptor* wfd, walker* weapon,
     return false;
 }
 
+std::optional<bool> on_owner_leaves_level(walker* self, walker* owner)
+{
+    // rule: A thing's owner leaving its level (design 6.4) asks the thing's own family, weapon or
+    //   effect, for its answer; a family with no on_owner_leaves_level hook, or one whose hook
+    //   fails, answers nothing and the thing stays where it stands.
+    // tests: SemScript3.every_hook_wrapper_reaches_the_hook_of_a_family_with_a_descriptor
+    // tests: SemScript3.the_failure_line_says_nothing_ran_only_for_a_hook_with_no_engine_default
+    // tests: MissionBelongings.a_druids_ring_and_a_magic_shield_go_up_a_stair_with_their_wearer_and_still_protect_there
+    if (auto r = try_script_hook(self->query_order(),
+                                 static_cast<int>(static_cast<unsigned char>(self->family())),
+                                 FamilyHook::OwnerLeavesLevel, true, self, owner))
+        return r;
+    return std::nullopt;
+}
+
 std::optional<bool> effect_on_act(const EffectFamilyDescriptor* efd,
                                   effect* self)
 {
@@ -3961,10 +4006,16 @@ bool level_mode_init(GameWorld* world)
         return false;
     ScriptHost::Impl& impl = st->owner->host().impl();
     lua_State* L = impl.L;
-    if (!push_level_hook_fn(L, st, LevelHook::ModeInit, world->id))
+    const GameWorld* entry = &og::mission::root_of(*world);
+    // rule: The mode hooks (on_mode_init, on_mode_tick, on_respawn) and on_lineup_stage belong to
+    //   the mission: in whichever level they are dispatched they are looked up by the entry level's
+    //   number; on_mode_init, on_mode_tick and on_lineup_stage are handed it (on_mode_tick also the
+    //   entry level's tick count, the mission timer), on_respawn the revived entity.
+    // tests: MissionScripts.the_missions_own_hooks_are_the_entry_levels_in_every_level
+    if (!push_level_hook_fn(L, st, LevelHook::ModeInit, entry->id))
         return false;
     const std::uint64_t gen = push_dispatch_gen(L);
-    lua_pushinteger(L, world->id);
+    lua_pushinteger(L, entry->id);
     // A failing init reports false so the mode stays inactive and the
     // level falls to classic rules (the CTF fewer-than-two-flag-teams
     // shape). The error itself is recorded by protected_call (script host
@@ -3987,12 +4038,16 @@ void level_mode_tick(GameWorld* world)
     if (st == nullptr || world == nullptr)
         return;
     ScriptHost::Impl& impl = st->owner->host().impl();
-    if (!push_level_hook_fn(impl.L, st, LevelHook::ModeTick, world->id))
+    const GameWorld* entry = &og::mission::root_of(*world);
+    // rule: (the mission's hooks rule in level_mode_init: looked up by and handed the entry
+    //   level's number and its tick count)
+    // tests: MissionScripts.the_missions_own_hooks_are_the_entry_levels_in_every_level
+    if (!push_level_hook_fn(impl.L, st, LevelHook::ModeTick, entry->id))
         return;
     const std::uint64_t gen = push_dispatch_gen(impl.L);
-    lua_pushinteger(impl.L, world->id);
+    lua_pushinteger(impl.L, entry->id);
     lua_pushinteger(impl.L,
-                    static_cast<lua_Integer>(world->level_tick_count()));
+                    static_cast<lua_Integer>(entry->level_tick_count()));
     impl.protected_call("level:on_mode_tick", 2, 0);
     pop_dispatch_gen(impl.L, gen);
 }
@@ -4009,7 +4064,9 @@ void level_respawn(GameWorld* world, walker* revived)
     if (st == nullptr || world == nullptr || revived == nullptr)
         return;
     ScriptHost::Impl& impl = st->owner->host().impl();
-    if (!push_level_hook_fn(impl.L, st, LevelHook::Respawn, world->id))
+    // rule: (the mission's hooks rule in level_mode_init: looked up by the entry level's number)
+    // tests: MissionScripts.the_missions_own_hooks_are_the_entry_levels_in_every_level
+    if (!push_level_hook_fn(impl.L, st, LevelHook::Respawn, og::mission::root_of(*world).id))
         return;
     const std::uint64_t gen = push_dispatch_gen(impl.L);
     push_walker_handle(impl.L, revived, gen);
@@ -4030,17 +4087,20 @@ bool level_lineup_stage(GameWorld* world)
         return false;
     ScriptHost::Impl& impl = st->owner->host().impl();
     lua_State* L = impl.L;
+    const GameWorld* entry = &og::mission::root_of(*world);
     // rule: The lineup-stage step only reports 'a hook ran' when this level (exact id or wildcard)
     //   registered on_lineup_stage; it reports true even when the hook errors half way, because
-    //   whatever it fielded before the error stays fielded and the tick must re-scan foes.
+    //   whatever it fielded before the error stays fielded and the tick must re-scan foes. In a
+    //   mission the step is the mission's, looked up by and handed the entry level's number.
     // tests: LevelScriptsTest.no_packs_means_every_level_dispatcher_is_inert
     // tests: LevelScriptsTest.hooks_for_another_level_do_not_fire
     // tests: LineupStageLazyArm.refused_mode_world_runs_the_step_once
     // tests: SemScript3.a_lineup_stage_hook_that_raises_still_reports_it_ran
-    if (!push_level_hook_fn(L, st, LevelHook::LineupStage, world->id))
+    // tests: MissionScripts.the_missions_own_hooks_are_the_entry_levels_in_every_level
+    if (!push_level_hook_fn(L, st, LevelHook::LineupStage, entry->id))
         return false;
     const std::uint64_t gen = push_dispatch_gen(L);
-    lua_pushinteger(L, world->id);
+    lua_pushinteger(L, entry->id);
     // Reports "a hook RAN", not "it succeeded": the caller uses the answer to
     // decide whether this world may still have gained fighters after the
     // tick's foe scan, and a hook that errored half way through fielded

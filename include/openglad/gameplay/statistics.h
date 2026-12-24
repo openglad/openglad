@@ -150,16 +150,14 @@ class statistics
 		[[nodiscard]] bool foe_on_pad() const;
 		// The ATTACK order's round when the shot is refused for the bot's facing, or because the
 		// bot is melee-only with its foe inside its weapon's reach. Classic: it faces the foe (the
-		// guard-standoff fix). With Gameplay Fixes on a bot that already faced its foe on its own
-		// floor fights (fix BC); in this arm only a melee-only bot can already face its foe.
+		// guard-standoff fix). With Gameplay Fixes on a bot that already faced its foe fights (fix
+		// BC); in this arm only a melee-only bot can already face its foe.
 		// Defined at the end of stats.cpp.
 		void attack_face_or_fight(short deltax, short deltay);
 		// walk_to_foe's near branch: does the chaser take the foe find_near_foe
-		// answered in place of the one it holds? A strictly nearer one (#320);
-		// and, for a flyer whose held foe is on another floor, one on its own
-		// floor (#447: a flyer never changes floors). Defined at the end of
-		// stats.cpp.
-		bool near_adopts(const walker* near_foe, std::uint32_t held_distance, bool flyer) const;
+		// answered in place of the one it holds? A strictly nearer one (#320).
+		// Defined at the end of stats.cpp.
+		bool near_adopts(const walker* near_foe, std::uint32_t held_distance) const;
 		// Gameplay Fixes BJ: a bot treats an enemy that only a locked door keeps it from as if it
 		// were not there (og::reach::door_shut_exit). All defined at the end of stats.cpp.
 		// keeps_foe: asked of a live held foe at the top of a SEARCH and an ATTACK round; a foe
@@ -218,11 +216,9 @@ class statistics
 		bool right_walk_to_point(short x, short y); // right-hand rule toward a point
 		bool direct_walk_to_point(short x, short y); // walk in a line toward a point
 		bool walk_to_point(short x, short y); // walk intelligently toward a point
-		// Cross-floor fallback: when a foe on another floor has no A*-reachable
-		// cell (common on sparse upper floors), route toward the nearest Z-stair
-		// leading toward foe_floor instead of chasing the foe's x/y on our own
-		// floor. Populates path_to_foe and returns true if a stair route exists.
-		bool path_toward_stair(int foe_floor);
+		// walk_way: one round of the walk along the walker's way out of its level (og::mission,
+		// walker::way): it stands once the centre of its box is on the way's tile.
+		void walk_way();
 
 		std::string name; // for NPC's, normally ..
         OG_STATS_DIRTY_FIELD(Order, old_order, og::dirty::BIT_OLD_ORDER);

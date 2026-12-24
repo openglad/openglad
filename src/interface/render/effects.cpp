@@ -6,7 +6,7 @@
  * (at your option) any later version.
  */
 // Render-only effects: the weather overlay (cloud banks + ground shadows,
-// rain + lightning) for the top floor of multifloor levels, water ripple
+// rain + lightning) for the top level of a stack, water ripple
 // rings, projectile trails + falling dust (both fed by a per-entity visual
 // position store), the fire glow, the screen-shake jitter, and the shared
 // reflective-tile mask. The noise field is DELIBERATELY deterministic —
@@ -24,11 +24,13 @@
 #include <openglad/core/test_trace.h>
 #include <openglad/core/terrain_types.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/pixie_data.h>
 #include <openglad/gameplay/smooth.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/interface/base.h>
+#include <openglad/interface/render/draw_planes.h>
 #include <openglad/interface/render/view.h>
 #include <openglad/interface/render/walker_draw.h>
 #include <openglad/interface/screen.h>
@@ -41,6 +43,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -430,7 +433,7 @@ inline constexpr int kTrailAlphaStep =
     (kTrailAlphaNewest - kTrailAlphaOldest) /
     static_cast<int>(kStoreDepth - 2);
 
-// Dust: staggered falling specks under a mover on the floor above. Each
+// Dust: staggered falling specks under a mover on the plane above. Each
 // speck loops a kDustPeriod cycle and is visible while its phase is below
 // kDustFallLen, descending 1px per tick and fading out; the thirds stagger
 // keeps at least one speck visible whenever the walker moves.
@@ -446,17 +449,16 @@ inline constexpr unsigned char kDustColor = 22; // static mid-grey (120,120,120)
 inline constexpr float kDustMoveSq = 0.25f; // moved > 0.5px since last tick
 
 // ---- Falling cue (render-only air-fall transition) ----
-// The sim resolves an air fall INSTANTLY (walker::apply_z_motion:
-// change_floor + setxy in one tick), which on screen reads as a teleport.
-// This cue is pure presentation on top of that: a per-frame floor tracker
-// (its own store, beside the position history) notices a Living entity's
-// floor DROPPING between consecutive render frames, and — unless the old
-// spot was a Z-stair tile (a deliberate descent) or the entity landed far
-// away (a cross-floor teleport, beyond the sim's 4-cell A5 landing nudge) —
-// plays a short smear: a grey streak sliding down-screen from "above the
-// hole" to the landing feet, finished by an expanding landing dust puff
-// (the ripple ring tables + the dust grey, no new primitives). Entirely
-// deterministic from the effects frame tick; the sim never changes.
+// The sim resolves an air fall INSTANTLY (the walker moves to the level
+// below in one tick), which on screen reads as a teleport. This cue is pure
+// presentation on top of that: a per-frame level tracker (its own store,
+// beside the position store) notices a Living entity changing level between
+// consecutive render frames and reads the kind of move the mission told the
+// display about (effects_note_level_move); a fall plays a short smear: a grey
+// streak sliding down-screen from "above the hole" to the landing feet,
+// finished by an expanding landing dust puff (the ripple ring tables + the
+// dust grey, no new primitives). Entirely deterministic from the effects
+// frame tick; the sim never changes.
 inline constexpr std::uint32_t kFallCueFrames = 8;
 inline constexpr Sint32 kFallCueDropPx = 24;      // smear starts this far up
 inline constexpr Sint32 kFallCueStreakLen = 14;   // px of fading tail
@@ -465,22 +467,46 @@ inline constexpr int kFallCueAlphaStep = 9;
 inline constexpr std::uint32_t kFallPuffStartAge = 5; // puff on ages 5..7
 inline constexpr int kFallPuffAlphaTop = 110;
 inline constexpr int kFallPuffAlphaStep = 30;
-// Landing farther than the A5 nudge radius (4 cells) + a cell of slack from
-// the hole is no fall — walker::teleport can change floors too.
-inline constexpr float kFallCueMaxNudgePx = 5.0f * GRID_SIZE;
+
+// A change of level the tracker saw but nobody has told it about yet: where
+// the walker was before it (the level and its spot there) and the mission's
+// clock when the change was last seen.
+struct WaitingChange
+{
+	const GameWorld* from_level = nullptr;
+	float from_x = 0.0f;
+	float from_y = 0.0f;
+	std::uint32_t clock = 0;
+};
 
 struct FloorTrack
 {
-	short floor = 0;
 	float x = 0.0f;
 	float y = 0.0f;
+	std::uint32_t tick = 0;
+	// The level whose lists held the walker (identity only: compared, and
+	// dereferenced only once found among the levels of a live stack).
+	const GameWorld* level = nullptr;
+	std::optional<WaitingChange> waiting;
+};
+
+// A move the mission told about (a LevelMove event), kept until the mover's
+// next sighting.
+struct NotedMove
+{
+	std::uint32_t entity_id = 0;
+	og::mission::TransferKind kind = og::mission::TransferKind::Stair;
+	int from = 0;
+	int to = 0;
 	std::uint32_t tick = 0;
 };
 
 struct FallCue
 {
 	std::uint32_t start_tick = 0;
-	short to_floor = 0;
+	// The level it landed in (identity only, like FloorTrack::level); the
+	// hole and landing spots below are in that level's pixels.
+	const GameWorld* to_level = nullptr;
 	float hole_x = 0.0f;  // entity top-left when it fell through (world px)
 	float hole_y = 0.0f;
 	float land_x = 0.0f;  // entity top-left where it landed (world px)
@@ -491,9 +517,20 @@ struct FallCue
 
 std::unordered_map<std::uint32_t, FloorTrack> floor_track_store;
 std::unordered_map<std::uint32_t, FallCue> fall_cues;
-bool fall_track_ran = false;
-std::uint32_t fall_track_tick = 0;
-// Floor-change classification store (floor glide): every fresh floor diff
+// The moves told, in the order they came (effects_note_level_move).
+std::vector<NotedMove> noted_moves;
+// Every draw of the screen (each effects_advance_frame call), whether or not
+// it moved the frame tick: under the wall-clock cadence several draws share
+// one frame tick, and the game can move a walker between two of them.
+std::uint32_t draw_count = 0;
+// The missions (their root worlds) the fall tracker already ran over in this
+// draw: once per draw and mission, so every pane sees the same cues and two
+// panes of one mission never classify the same move twice. Once per draw,
+// not per frame tick: a move first drawn on a later draw of the same frame
+// tick would otherwise reach the panes before the tracker saw it, and cut.
+std::vector<const GameWorld*> fall_tracked_roots;
+std::uint32_t fall_track_draw = 0;
+// Move classification store (the glide): every fresh move between levels
 // the tracker sees — both directions — lands here as Stairs/Fall/Teleport,
 // queried by viewscreen::update_floor_glide the same frame. Pruned a few
 // frames later in effects_advance_frame; purely additive beside the
@@ -853,16 +890,17 @@ bool draw_stair_overlays(viewscreen* vs, const PixieData& camera_grid)
 	return drew;
 }
 
-bool draw_upper_floor_shadows(viewscreen* vs, GameWorld& world)
+bool draw_upper_floor_shadows(viewscreen* vs, const DrawPlanes& planes)
 {
 #ifdef TESTING
 	upper_floor_shadow_mask_stats = {};
 #endif
-	if (!vs || world.floor_count() <= 1)
-		return false; // single-floor: byte-identical short-circuit
-	const Sint32 top_floor = static_cast<Sint32>(world.floor_count()) - 1;
+	if (!vs || planes.count() <= 1)
+		return false; // one plane: byte-identical short-circuit
+	const Sint32 top_floor = static_cast<Sint32>(planes.count()) - 1;
 	if (vs->current_floor_ >= top_floor)
-		return false; // camera on the top floor: nothing overhead
+		return false; // camera on the top plane: nothing overhead
+	const DrawPlane camera = planes.at(static_cast<int>(vs->current_floor_));
 
 	screen* dest = og::runtime::current_session->myscreen_;
 	bool drew = false;
@@ -873,16 +911,21 @@ bool draw_upper_floor_shadows(viewscreen* vs, GameWorld& world)
 	{
 		const Sint32 stories = f - vs->current_floor_;
 		const Sint32 offset = stories * kOverhangShadowOffsetPerStory;
-		const PixieData& grid = world.grid_for_floor(static_cast<int>(f));
+		const DrawPlane plane = planes.at(static_cast<int>(f));
+		// A level of a stack lies at its offset from the camera's level: the
+		// camera window in its own pixels.
+		const Sint32 shift_x = (plane.dx - camera.dx) * GRID_SIZE;
+		const Sint32 shift_y = (plane.dy - camera.dy) * GRID_SIZE;
+		const PixieData& grid = plane.world->grid;
 		if (grid.valid() && view_width > 0 && view_height > 0)
 		{
-			// Is this camera-floor world pixel inside the SE-displaced
-			// footprint of a solid tile of floor f? Rasterizing that coverage
+			// Is this camera-plane world pixel inside the SE-displaced
+			// footprint of a solid tile of plane f? Rasterizing that coverage
 			// once merges adjacent tiles into ONE flat region (so overlaps
-			// within a floor never double-darken) and turns the hot center/rim/
+			// within a plane never double-darken) and turns the hot center/rim/
 			// band predicates into byte-mask lookups.
-			coverage.build(grid, vs->topx, vs->topy, view_width, view_height,
-			               offset);
+			coverage.build(grid, vs->topx + shift_x, vs->topy + shift_y,
+			               view_width, view_height, offset);
 			bool floor_drew = false;
 			for (Sint32 vy = 0; vy < view_height; ++vy)
 			{
@@ -924,21 +967,26 @@ bool draw_upper_floor_shadows(viewscreen* vs, GameWorld& world)
 				drew = true;
 			}
 		}
-		// Entities living on (or flying across) floor f read as blob
-		// shadows at their spot on the camera floor.
+		// Entities living on (or flying across) plane f read as blob
+		// shadows at their spot on the camera plane (drawn through the
+		// plane's own window).
 		int blobs = 0;
 		auto blob_list = [&](auto& list)
 		{
 			for (auto& uptr : list)
 			{
 				walker* w = uptr.get();
-				if (w && !w->dead() && static_cast<Sint32>(w->floor()) == f &&
+				if (w && !w->dead() &&
 				    draw_walker_blob_shadow(*w, vs, stories))
 					++blobs;
 			}
 		};
-		blob_list(world.oblist);
-		blob_list(world.weaplist);
+		vs->topx += shift_x;
+		vs->topy += shift_y;
+		blob_list(plane.world->oblist);
+		blob_list(plane.world->weaplist);
+		vs->topx -= shift_x;
+		vs->topy -= shift_y;
 		if (blobs > 0)
 		{
 			TRACE("render", "blob_shadow floor=%d n=%d",
@@ -990,9 +1038,11 @@ void advance_frame_if_due(std::uint32_t now_ms)
 }
 
 // The one advance rule: one effects tick per call when the cadence is off,
-// else one tick per elapsed kWallClockCadenceIntervalMs of now_ms.
+// else one tick per elapsed kWallClockCadenceIntervalMs of now_ms. Every
+// call is a draw, ticked or not.
 void advance_frame_at(std::uint32_t now_ms)
 {
+	++draw_count;
 	if (!wall_clock_cadence)
 	{
 		advance_frame_state();
@@ -1052,6 +1102,11 @@ void advance_frame_state()
 		else
 			++it;
 	}
+	// A move told about a walker the tracker never sighted again (not a
+	// living one, or the tracker is off): dropped as the store drops it.
+	std::erase_if(noted_moves, [](const NotedMove& note) {
+		return frame_tick - note.tick > kStoreMaxAge;
+	});
 	// And the floor-change classifications (the glide trigger reads them the
 	// same frame; anything older is a stale record, never animated).
 	for (auto it = floor_change_store.begin(); it != floor_change_store.end();)
@@ -1169,14 +1224,132 @@ bool draw_walker_dust(walker& w, viewscreen* vs)
 	return drew;
 }
 
-void effects_track_air_falls(GameWorld& world)
+namespace
 {
-	if (fall_track_ran && fall_track_tick == frame_tick)
-		return; // once per frame: every viewport must see the same cues
-	fall_track_ran = true;
-	fall_track_tick = frame_tick;
 
-	for (auto& uptr : world.oblist)
+// Where a walker stood before it changed level, seen from the level it
+// stands in now: the change of place in the stack, the two levels' mission
+// indexes, and the previous spot in the current level's pixels; or nothing
+// when the previous level is not in the current level's stack (a move by pad
+// or script: a teleport).
+struct LevelMove
+{
+	int delta = 0;
+	short from = 0;
+	short to = 0;
+	int from_index = 0;
+	int to_index = 0;
+	float prev_x = 0.0f;
+	float prev_y = 0.0f;
+};
+
+std::optional<LevelMove> level_move(GameWorld& level, const WaitingChange& change)
+{
+	const std::vector<og::mission::StackPlane> stack = og::mission::stack_of(level);
+	const auto it = std::find_if(stack.begin(), stack.end(),
+	                             [&change](const og::mission::StackPlane& p) {
+		                             return p.level == change.from_level;
+	                             });
+	if (it == stack.end())
+		return std::nullopt;
+	const auto here = std::find_if(stack.begin(), stack.end(),
+	                               [&level](const og::mission::StackPlane& p) {
+		                               return p.level == &level;
+	                               });
+	const short from = static_cast<short>(it - stack.begin());
+	const short to = static_cast<short>(here - stack.begin());
+	// Tile (x, y) of this level lies over or under tile (x + dx, y + dy) of
+	// the previous one.
+	return LevelMove{static_cast<int>(to) - static_cast<int>(from), from, to,
+	                 og::mission::index_of(*it->level), og::mission::index_of(level),
+	                 change.from_x - static_cast<float>(it->dx * GRID_SIZE),
+	                 change.from_y - static_cast<float>(it->dy * GRID_SIZE)};
+}
+
+// What the moves told about walker `id` say of its change of level `move`:
+// followed in the order they came, from the level it left, they reach the
+// level it stands in, or nothing is told yet. One stair step to the next
+// level is Stairs; falls only, down, a Fall (of as many levels as it
+// dropped); anything else (a pad, a script's move, two stair steps) a
+// Teleport.
+std::optional<FloorChangeKind> told_kind(std::uint32_t id, const LevelMove& move)
+{
+	int at = move.from_index;
+	int moves = 0;
+	bool falls = true;
+	bool stair = false;
+	for (const NotedMove& note : noted_moves)
+	{
+		if (note.entity_id != id || note.from != at || at == move.to_index)
+			continue;
+		at = note.to;
+		++moves;
+		falls = falls && note.kind == og::mission::TransferKind::Fall;
+		stair = note.kind == og::mission::TransferKind::Stair;
+	}
+	if (at != move.to_index)
+		return std::nullopt;
+	if (falls && move.delta < 0)
+		return FloorChangeKind::Fall;
+	if (moves == 1 && stair && std::abs(move.delta) == 1)
+		return FloorChangeKind::Stairs;
+	return FloorChangeKind::Teleport;
+}
+
+// The walker's change of level, classified once it is told, or once the
+// mission's clock moved on with nothing told (a teleport); a change into a
+// level outside the stack it left is a teleport at once, and one that ended
+// back on the level it left is no change. Records the change for the glide
+// and starts a fall's cue; the change waits otherwise.
+void settle_change(walker& w, GameWorld& level, FloorTrack& track, std::uint32_t clock)
+{
+	const std::uint32_t id = w.entity_id();
+	const WaitingChange change = *track.waiting;
+	const std::optional<LevelMove> move = level_move(level, change);
+	if (!move.has_value())
+	{
+		floor_change_store[id] = FloorChange{frame_tick, 0, 0, FloorChangeKind::Teleport};
+		track.waiting.reset();
+		return;
+	}
+	if (move->delta == 0)
+	{
+		track.waiting.reset();
+		return;
+	}
+	const std::optional<FloorChangeKind> told = told_kind(id, *move);
+	if (!told.has_value() && clock == change.clock)
+		return;
+	const FloorChangeKind kind = told.value_or(FloorChangeKind::Teleport);
+	floor_change_store[id] = FloorChange{frame_tick, move->from, move->to, kind};
+	track.waiting.reset();
+	// Cue RECORDING keeps its pre-glide gate: before the glide, the tracker
+	// only ever ran under the dust toggle (the draw_floor_effects call site),
+	// so with dust off no cue state existed. The glide's own call site would
+	// otherwise warm this store with dust off, and a mid-session dust toggle
+	// could draw a smear the pre-feature tree never would.
+	if (kind == FloorChangeKind::Fall && cfg.is_on("effects", "dust"))
+	{
+		FallCue& cue = fall_cues[id];
+		cue.start_tick = frame_tick;
+		cue.to_level = &level;
+		cue.hole_x = move->prev_x;
+		cue.hole_y = move->prev_y;
+		cue.land_x = static_cast<float>(w.xpos());
+		cue.land_y = static_cast<float>(w.ypos());
+		cue.size_x = w.sizex();
+		cue.size_y = w.sizey();
+		TRACE("effects", "fall_cue start id=%u from=%d to=%d",
+		      id, static_cast<int>(move->from), static_cast<int>(move->to));
+	}
+}
+
+void track_level_falls(GameWorld& level)
+{
+	// The mission's clock: a later tick's snapshot comes after every move
+	// event of the ticks before it.
+	const std::uint32_t clock = og::mission::root_of(level).tick_count_;
+	for (auto& uptr : level.oblist)
 	{
 		walker* const w = uptr.get();
 		if (w == nullptr || w->dead() || w->dormant() || w->hidden() ||
@@ -1184,81 +1357,65 @@ void effects_track_air_falls(GameWorld& world)
 			continue;
 		// Never 0: every oblist insertion assigns an id (assign_entity_id).
 		const std::uint32_t id = w->entity_id();
-		const short f = w->floor();
 		const float wx = static_cast<float>(w->xpos());
 		const float wy = static_cast<float>(w->ypos());
 
 		auto it = floor_track_store.find(id);
 		if (it == floor_track_store.end())
 		{
-			floor_track_store.emplace(id, FloorTrack{f, wx, wy, frame_tick});
+			floor_track_store.emplace(id, FloorTrack{wx, wy, frame_tick, &level, std::nullopt});
+			std::erase_if(noted_moves, [id](const NotedMove& note) { return note.entity_id == id; });
 			continue; // first sighting: baseline only, never a cue
 		}
 		FloorTrack& prev = it->second;
-		// A floor CHANGE between consecutive frames (a stale track means the
-		// entity was untracked meanwhile — a level load, not a fall).
-		if (f != prev.floor && frame_tick - prev.tick <= 2)
-		{
-			// Not a Z-stair step: the stair user relocates IN PLACE from a
-			// stair tile, so its previous center cell smooths to TYPE_ZSTAIRS
-			// — the identical departure-cell probe reads both descents and
-			// ascents (the climber departed from the stair tile too).
-			// (An air faller's previous cell is the hole or the walk tile
-			// right before it — never a stair.) And not a teleport: air falls
-			// land straight down or within the sim's 4-cell landing nudge.
-			smoother& sm = world.smoother_for_floor(prev.floor);
-			const std::int32_t cx =
-			    (static_cast<std::int32_t>(prev.x) + w->sizex() / 2) /
-			    GRID_SIZE;
-			const std::int32_t cy =
-			    (static_cast<std::int32_t>(prev.y) + w->sizey() / 2) /
-			    GRID_SIZE;
-			const bool from_stair = sm.query_genre_x_y(cx, cy) == TYPE_ZSTAIRS;
-			const bool near_hole =
-			    wx - prev.x <= kFallCueMaxNudgePx &&
-			    prev.x - wx <= kFallCueMaxNudgePx &&
-			    wy - prev.y <= kFallCueMaxNudgePx &&
-			    prev.y - wy <= kFallCueMaxNudgePx;
-			// Classify the change for the floor-glide camera (additive store;
-			// the FallCue grey smear below is untouched): a one-story stair
-			// step is Stairs, a no-stair drop landing near the hole is a Fall
-			// (any magnitude — multi-story falls), everything else (rise
-			// without a stair, drop beyond the nudge, multi-story stair jump)
-			// is a Teleport.
-			const int delta = static_cast<int>(f) - static_cast<int>(prev.floor);
-			FloorChangeKind kind = FloorChangeKind::Teleport;
-			if (delta == 1)
-				kind = from_stair ? FloorChangeKind::Stairs
-				                  : FloorChangeKind::Teleport;
-			else if (delta == -1 && from_stair)
-				kind = FloorChangeKind::Stairs;
-			else if (delta < 0 && !from_stair && near_hole)
-				kind = FloorChangeKind::Fall;
-			floor_change_store[id] = FloorChange{frame_tick, prev.floor, f, kind};
-			// Cue RECORDING keeps its pre-glide gate: before floor_glide, the
-			// tracker only ever ran under the dust toggle (the draw_floor_effects
-			// call site), so with dust off no cue state existed. The glide's own
-			// call site would otherwise warm this store with dust off, and a
-			// mid-session dust toggle could draw a smear the pre-feature tree
-			// never would.
-			if (f < prev.floor && !from_stair && near_hole &&
-			    cfg.is_on("effects", "dust"))
-			{
-				FallCue& cue = fall_cues[id];
-				cue.start_tick = frame_tick;
-				cue.to_floor = f;
-				cue.hole_x = prev.x;
-				cue.hole_y = prev.y;
-				cue.land_x = wx;
-				cue.land_y = wy;
-				cue.size_x = w->sizex();
-				cue.size_y = w->sizey();
-				TRACE("effects", "fall_cue start id=%u from=%d to=%d",
-				      id, static_cast<int>(prev.floor), static_cast<int>(f));
-			}
-		}
-		prev = {f, wx, wy, frame_tick};
+		// A level CHANGE between consecutive frames (a stale track means the
+		// entity was untracked meanwhile — a level load, not a fall) waits
+		// from where it was seen before it; a further change while it waits
+		// waits for that one's word too.
+		if (frame_tick - prev.tick > 2)
+			prev.waiting.reset();
+		else if (&level != prev.level && !prev.waiting.has_value())
+			prev.waiting = WaitingChange{prev.level, prev.x, prev.y, clock};
+		else if (&level != prev.level)
+			prev.waiting->clock = clock;
+		if (prev.waiting.has_value())
+			settle_change(*w, level, prev, clock);
+		// What was told is read at the sighting after it and then dropped,
+		// used or not, unless the change it tells of still waits.
+		if (!prev.waiting.has_value())
+			std::erase_if(noted_moves, [id](const NotedMove& note) { return note.entity_id == id; });
+		prev.x = wx;
+		prev.y = wy;
+		prev.tick = frame_tick;
+		prev.level = &level;
 	}
+}
+
+} // namespace
+
+void effects_track_air_falls(GameWorld& world)
+{
+	GameWorld& root = og::mission::root_of(world);
+	if (fall_track_draw != draw_count)
+	{
+		fall_tracked_roots.clear();
+		fall_track_draw = draw_count;
+	}
+	if (std::find(fall_tracked_roots.begin(), fall_tracked_roots.end(), &root) !=
+	    fall_tracked_roots.end())
+		return; // once per draw: every viewport must see the same cues
+	fall_tracked_roots.push_back(&root);
+	TRACE("fall_track", "run levels=%d", og::mission::level_count(root));
+	// Every level of the mission, so a move between two levels is seen
+	// whichever level a pane shows.
+	for (int index = 0; index < og::mission::level_count(root); ++index)
+		track_level_falls(*og::mission::level_at(root, index));
+}
+
+void effects_note_level_move(std::uint32_t entity_id, og::mission::TransferKind kind,
+                             int from_index, int to_index)
+{
+	noted_moves.push_back(NotedMove{entity_id, kind, from_index, to_index, frame_tick});
 }
 
 bool effects_last_floor_change(std::uint32_t entity_id, FloorChange* out)
@@ -1271,7 +1428,15 @@ bool effects_last_floor_change(std::uint32_t entity_id, FloorChange* out)
 	return true;
 }
 
-bool draw_fall_cues(viewscreen* vs, int floor)
+bool effects_level_move_waiting(std::uint32_t entity_id)
+{
+	// Seen this frame, its change not yet told.
+	const auto it = floor_track_store.find(entity_id);
+	return it != floor_track_store.end() && it->second.tick == frame_tick &&
+	       it->second.waiting.has_value();
+}
+
+bool draw_fall_cues(viewscreen* vs, const GameWorld& level)
 {
 	if (vs == nullptr || fall_cues.empty())
 		return false;
@@ -1283,7 +1448,7 @@ bool draw_fall_cues(viewscreen* vs, int floor)
 	for (const auto& [id, cue] : fall_cues)
 	{
 		(void)id;
-		if (static_cast<int>(cue.to_floor) != floor)
+		if (cue.to_level != &level)
 			continue;
 		// age < kFallCueFrames: advance_frame_state (the only frame_tick
 		// writer) erases a cue in the same call its age reaches it.
@@ -1431,25 +1596,28 @@ void effects_screen_shake_offset(int strength, int& dx, int& dy)
 	dy = static_cast<int>((h >> 8) % span) - strength;
 }
 
-// Single-floor levels carry no Z-context to say "open sky", so weather
+// A level that is one plane carries no Z-context to say "open sky", so weather
 // falls back to reading the terrain: outdoor when at least half the tiles
 // are open-country genres (grass/water/trees/dirt). Cobble stays neutral
 // (a courtyard and a dungeon floor share it); walls and carpet vote indoor
-// by not counting. Memoized per frame tick — the scan reruns at most once
-// per frame, so in-place grid edits (level editor painting, tests refilling
-// a buffer) are picked up on the next tick.
+// by not counting. Memoized per frame tick and level — the scan reruns at
+// most once per frame for the level two panes show, so in-place grid edits
+// (level editor painting, tests refilling a buffer) are picked up on the
+// next tick.
 static std::uint32_t outdoor_memo_tick = 0;
 static bool outdoor_memo_valid = false;
 static bool outdoor_memo = false;
+static const GameWorld* outdoor_memo_level = nullptr;
 
 static bool single_floor_reads_outdoor(GameWorld& world)
 {
-	if (outdoor_memo_valid && outdoor_memo_tick == frame_tick)
+	if (outdoor_memo_valid && outdoor_memo_tick == frame_tick &&
+	    outdoor_memo_level == &world)
 		return outdoor_memo;
-	const PixieData& grid = world.grid_for_floor(0);
+	const PixieData& grid = world.grid;
 	if (!grid.valid())
 		return false;
-	smoother& sm = world.smoother_for_floor(0);
+	smoother& sm = world.mysmoother;
 	int outdoor = 0;
 	const int total = static_cast<int>(grid.w) * static_cast<int>(grid.h);
 	for (int y = 0; y < static_cast<int>(grid.h); y++)
@@ -1477,30 +1645,32 @@ static bool single_floor_reads_outdoor(GameWorld& world)
 	outdoor_memo = total > 0 && outdoor * 2 >= total;
 	outdoor_memo_tick = frame_tick;
 	outdoor_memo_valid = true;
+	outdoor_memo_level = &world;
 	TRACE("effects", "outdoor %d/%d verdict=%d", outdoor, total,
 	      outdoor_memo ? 1 : 0);
 	return outdoor_memo;
 }
 
 // vs is non-null: both callers (the redraw overloads) pass `this`.
-void draw_cloud_overlay(viewscreen* vs, GameWorld& world)
+void draw_cloud_overlay(viewscreen* vs, const DrawPlanes& planes)
 {
 	// The kind is WORLD state (rolled by the authoritative side, synced via
 	// snapshot); this is a render-only READ. cfg "effects" weather is the
-	// CLIENT-side display opt-out on top of it.
-	const WeatherKind kind = world.weather();
+	// CLIENT-side display opt-out on top of it. A mission's weather is its
+	// root's: a level that is not taking its turn does not hold it.
+	const WeatherKind kind = og::mission::root_of(planes.level()).weather();
 	if (kind == WeatherKind::None)
 		return;
 	if (!cfg.is_on("effects", "weather"))
 		return;
-	const int floor_count = world.floor_count();
+	const int floor_count = planes.count();
 	if (floor_count > 1)
 	{
 		if (vs->current_floor_ != floor_count - 1)
-			return; // under a ceiling: only the TOP floor sees sky
+			return; // under a ceiling: only the TOP plane sees sky
 	}
-	else if (!single_floor_reads_outdoor(world))
-		return; // single-floor: weather only over outdoor terrain
+	else if (!single_floor_reads_outdoor(planes.level()))
+		return; // one plane: weather only over outdoor terrain
 	const bool clouds_on = (kind == WeatherKind::Clouds);
 	const bool rain_on = (kind == WeatherKind::Rain);
 	const bool snow_on = (kind == WeatherKind::Snow);

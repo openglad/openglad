@@ -26,7 +26,7 @@
 
 #include <iterator>
 
-#define MAKE_STATE(x, y, f) reinterpret_cast<PathState>(static_cast<intptr_t>(static_cast<intptr_t>(f) * FLOOR_STRIDE + ((y) / GRID_SIZE) * MAP_WIDTH + ((x) / GRID_SIZE)))
+#define MAKE_STATE(x, y) reinterpret_cast<PathState>(static_cast<intptr_t>(((y) / GRID_SIZE) * MAP_WIDTH + ((x) / GRID_SIZE)))
 #define ALIGN_TO_GRID(x) ((x) / GRID_SIZE * GRID_SIZE)
 
 namespace {
@@ -35,13 +35,13 @@ namespace {
 // walker's corner cell gives the state of its corner.
 PathState cell_state(const og::reach::Cell& c)
 {
-    return MAKE_STATE(c.x * GRID_SIZE, c.y * GRID_SIZE, c.floor);
+    return MAKE_STATE(c.x * GRID_SIZE, c.y * GRID_SIZE);
 }
 
-// The cell of a pixel spot on a floor.
-og::reach::Cell cell_of(int x, int y, int floor)
+// The cell of a pixel spot.
+og::reach::Cell cell_of(int x, int y)
 {
-    return og::reach::Cell{x / GRID_SIZE, y / GRID_SIZE, floor};
+    return og::reach::Cell{x / GRID_SIZE, y / GRID_SIZE};
 }
 
 }  // namespace
@@ -62,7 +62,7 @@ void walker::find_path_to_foe()
     // og::reach::plan_route (its start cell, its goal, whether the search can succeed at all) and
     // solved on its kind's shut layer.
     const og::reach::RoutePlan plan =
-        og::reach::plan_route(*this, cell_of(foe()->xpos(), foe()->ypos(), foe()->floor()), foe());
+        og::reach::plan_route(*this, cell_of(foe()->xpos(), foe()->ypos()), foe());
     // rule: Gameplay Fixes BI: a bot's route (the setting on) runs from its start cell to the goal
     //   plan_route names, on its kind's shut layer; a search that must fail is not run and leaves
     //   the route empty, as a failed search leaves it.
@@ -79,8 +79,8 @@ void walker::find_path_to_foe()
         return;
     }
 
-    const PathState start_state = MAKE_STATE(xpos(), ypos(), floor());
-    const PathState end_state = MAKE_STATE(foe()->xpos(), foe()->ypos(), foe()->floor());
+    const PathState start_state = MAKE_STATE(xpos(), ypos());
+    const PathState end_state = MAKE_STATE(foe()->xpos(), foe()->ypos());
 
     pathing->solve_for(this, start_state, end_state, path_to_foe, total_cost);
 }
@@ -101,7 +101,7 @@ void walker::find_path_to_point(short x, short y)
     float total_cost = 0.0f;
     // Gameplay Fixes BI, a door a bot cannot open is a wall to it: a bot's route to a point is
     // planned and solved as its route to a foe is, with the point's cell as the goal.
-    const og::reach::RoutePlan plan = og::reach::plan_route(*this, cell_of(x, y, floor()), nullptr);
+    const og::reach::RoutePlan plan = og::reach::plan_route(*this, cell_of(x, y), nullptr);
     // rule: Gameplay Fixes BI: a bot's route to a point (the setting on) runs from its start cell on
     //   its kind's shut layer; a search that must fail is not run.
     // tests: SemBotReach.a_route_to_a_point_goes_round_a_door
@@ -116,8 +116,8 @@ void walker::find_path_to_point(short x, short y)
         return;
     }
 
-    const PathState start_state = MAKE_STATE(xpos(), ypos(), floor());
-    const PathState end_state = MAKE_STATE(x, y, floor());
+    const PathState start_state = MAKE_STATE(xpos(), ypos());
+    const PathState end_state = MAKE_STATE(x, y);
 
     pathing->solve_for_point(this, x, y, start_state, end_state, path_to_foe,
                              total_cost);
@@ -125,10 +125,6 @@ void walker::find_path_to_point(short x, short y)
 
 void walker::follow_path_to_foe()
 {
-    const bool multifloor = current_game != nullptr &&
-        current_game->world != nullptr &&
-        current_game->world->floor_count() > 1;
-
     // plumbing: Consumes reached nodes; body rules below.
     while (!path_to_foe.empty())
     {
@@ -150,8 +146,7 @@ void walker::follow_path_to_foe()
         if (statistics::walks_into_door(*this, foe()))
         {
             const og::reach::Cell from = og::reach::start_cell(*this);
-            const bool on_from = GET_STATE_X(state) == from.x * GRID_SIZE && GET_STATE_Y(state) == from.y * GRID_SIZE &&
-                                 GET_STATE_FLOOR(state) == from.floor;
+            const bool on_from = GET_STATE_X(state) == from.x * GRID_SIZE && GET_STATE_Y(state) == from.y * GRID_SIZE;
             // rule: Gameplay Fixes BL: a node on the start cell of a melee door holder counts as
             //   reached when its corner's cell is another cell (otherwise the route's first hop,
             //   back to the start cell, would walk a bot below or right of its door away from it).
@@ -167,7 +162,7 @@ void walker::follow_path_to_foe()
             // tests: SemBotBreak.a_melee_door_holder_below_or_right_of_its_door_steps_from_its_start_cell_into_it, parity:orc_bot_hops_into_held_door_scen99, parity:orc_bot_hops_into_held_door_fixes_scen99
             if (dx == 0 && dy == 0 && std::next(node) == path_to_foe.end() &&
                 GET_STATE_X(state) / GRID_SIZE == foe()->xpos() / GRID_SIZE &&
-                GET_STATE_Y(state) / GRID_SIZE == foe()->ypos() / GRID_SIZE && GET_STATE_FLOOR(state) == foe()->floor())
+                GET_STATE_Y(state) / GRID_SIZE == foe()->ypos() / GRID_SIZE)
             {
                 dx = (GET_STATE_X(state) / GRID_SIZE - from.x) * GRID_SIZE;
                 dy = (GET_STATE_Y(state) / GRID_SIZE - from.y) * GRID_SIZE;
@@ -219,10 +214,10 @@ void walker::follow_path_to_foe()
             // strictly positive toward +axis), so the slide is grid-safe by
             // construction; per-pixel query_passable keeps entity collision
             // semantics identical to a normal walk. No RNG; a pure function
-            // of position. 2026-07-10: the multifloor gate is REMOVED —
-            // single-floor corridor mazes (Westlands L2 "The Forest Road")
-            // pin chasers in the same deterministic 2-tick corner dance the
-            // gate was preserving. Audited single-floor parity rebaseline
+            // of position. 2026-07-10: the gate that kept this to stacked
+            // levels is REMOVED — corridor mazes (Westlands L2 "The Forest
+            // Road") pin chasers in the same deterministic 2-tick corner
+            // dance the gate was preserving. Audited parity rebaseline
             // (first-hit timing moves in the chase-heavy goldens; see the
             // docs/GAMEPLAY_FIXES_FROM_CLASSIC.md row).
             // rule: Convex-corner alignment assist: when the next hop is cardinal, the body is
@@ -231,8 +226,7 @@ void walker::follow_path_to_foe()
             //   at most the misalignment) instead of stepping, so it turns one-lane corners instead
             //   of oscillating forever; if not even one pixel of slide is possible it falls back to
             //   the normal step.
-            // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-            // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
+            // tests: ForestPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
             // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
             // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
             // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
@@ -240,8 +234,7 @@ void walker::follow_path_to_foe()
                 current_game->world != nullptr)
             {
                 // rule: Convex-corner alignment assist.
-                // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
+                // tests: ForestPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
                 // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                 // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                 // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
@@ -255,8 +248,7 @@ void walker::follow_path_to_foe()
                 {
                     int budget = static_cast<int>(stepsize());
                     // rule: Convex-corner alignment assist.
-                    // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                    // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
+                    // tests: ForestPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
                     // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                     // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                     // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
@@ -264,30 +256,26 @@ void walker::follow_path_to_foe()
                         budget = mis;
                     bool slid = false;
                     // rule: Convex-corner alignment assist.
-                    // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                    // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
+                    // tests: ForestPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
                     // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                     // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                     // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
                     const float sx = (dx != 0) ? 0.0f : -1.0f;
                     // rule: Convex-corner alignment assist.
-                    // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                    // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
+                    // tests: ForestPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
                     // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                     // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                     // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
                     const float sy = (dx != 0) ? -1.0f : 0.0f;
                     // rule: Convex-corner alignment assist.
-                    // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                    // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
+                    // tests: ForestPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
                     // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                     // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                     // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
                     for (int i = 0; i < budget; i++)
                     {
                         // rule: Convex-corner alignment assist.
-                        // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                        // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
+                        // tests: ForestPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
                         // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                         // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                         // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
@@ -298,8 +286,7 @@ void walker::follow_path_to_foe()
                         slid = true;
                     }
                     // rule: Convex-corner alignment assist.
-                    // tests: SingleFloorPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
-                    // tests: ZAxis.misaligned_walker_aligns_and_turns_a_one_lane_corner
+                    // tests: ForestPathing.misaligned_walker_aligns_into_a_one_lane_tree_gap
                     // tests: CornerAssist.a_misaligned_walker_slides_into_alignment_at_a_blocked_corner
                     // tests: CornerAssist.a_slide_blocked_at_its_first_pixel_falls_back_to_the_normal_step
                     // tests: CornerAssist.an_aligned_or_open_or_diagonal_hop_takes_the_normal_step
@@ -310,51 +297,6 @@ void walker::follow_path_to_foe()
 
             // Move toward this node and stop.
             walkstep(dx, dy);
-            break;
-        }
-
-        // Reached this node's (x,y) by our top-left corner. On a multi-floor
-        // path, a node on a different floor means this cell is the Z-stair we
-        // must take. apply_z_motion (which performs the floor change) probes our
-        // CENTER cell, not our corner — so for a sized walker the corner can sit
-        // on the stair cell while the center is one cell off, and the lift never
-        // fires (the walker deadlocks at the stair edge). Nudge until our center
-        // is over the stair cell, then wait a tick for apply_z_motion to change
-        // our floor before consuming the node. Gated on multifloor so
-        // single-floor following stays byte-identical.
-        // rule: On a multi-floor map, a reached path node on another floor is the Z-stair: the
-        //   walker nudges until its CENTER is over the stair cell and then waits (does not consume
-        //   the node) for the floor change, so sized walkers do not deadlock at the stair edge;
-        //   single-floor maps never do this.
-        // tests: ZAxis.cross_floor_ai_chases_foe_through_stair
-        // tests: ZAxis.cross_floor_ai_chases_MOVING_foe_through_stair
-        // tests: SemWalker4.a_walker_centers_on_a_stair_node_and_waits_on_a_multifloor_map
-        if (multifloor && GET_STATE_FLOOR(state) != floor())
-        {
-            const int center_cx = (xpos() + sizex() / 2) / GRID_SIZE;
-            const int center_cy = (ypos() + sizey() / 2) / GRID_SIZE;
-            int sdx = (GET_STATE_X(state) / GRID_SIZE) - center_cx;
-            int sdy = (GET_STATE_Y(state) / GRID_SIZE) - center_cy;
-            // rule: On a multi-floor map, a reached path node on another floor is the Z-stair.
-            // tests: ZAxis.cross_floor_ai_chases_foe_through_stair
-            // tests: ZAxis.cross_floor_ai_chases_MOVING_foe_through_stair
-            // tests: SemWalker4.a_walker_centers_on_a_stair_node_and_waits_on_a_multifloor_map
-            if (sdx != 0 || sdy != 0)
-            {
-                // rule: On a multi-floor map, a reached path node on another floor is the Z-stair.
-                // tests: ZAxis.cross_floor_ai_chases_foe_through_stair
-                // tests: ZAxis.cross_floor_ai_chases_MOVING_foe_through_stair
-                // tests: SemWalker4.a_walker_centers_on_a_stair_node_and_waits_on_a_multifloor_map
-                if (sdx != 0)
-                    sdx /= abs(sdx);
-                // rule: On a multi-floor map, a reached path node on another floor is the Z-stair.
-                // tests: ZAxis.cross_floor_ai_chases_foe_through_stair
-                // tests: ZAxis.cross_floor_ai_chases_MOVING_foe_through_stair
-                // tests: SemWalker4.a_walker_centers_on_a_stair_node_and_waits_on_a_multifloor_map
-                if (sdy != 0)
-                    sdy /= abs(sdy);
-                walkstep(sdx, sdy);
-            }
             break;
         }
 

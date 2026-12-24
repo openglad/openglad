@@ -14,8 +14,6 @@ og.family("weapon", {
   init_ani_type = 0,
   vz = 0.35,
   gravity = 0.05,
-  sizez = 0,
-  can_drop_floors = true,
   sprite = og.NIL,
   glyph = "'",
   glyph_ascii = "'",
@@ -26,4 +24,5 @@ og.family("weapon", {
   radar_jitter = 0,
 
   on_death = knife.on_death,
+  on_owner_leaves_level = knife.on_owner_leaves_level,
 })

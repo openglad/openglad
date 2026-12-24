@@ -28,6 +28,7 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/respawn/respawn_state.h>
 #include <openglad/gameplay/script/campaign_hooks.h>
@@ -360,48 +361,10 @@ TEST_F(SemScriptEntity, a_wrongly_typed_summon_option_summons_nothing)
 }
 
 // ===========================================================================
-// og_query_genre (bindings_entity.cpp:1448) — the floor arms, the classic
-// door arm and the door's own floor (#457) are pinned here.
+// og_query_genre — the classic door arm and the door's own level (#457) are
+// pinned here; the lookup per level is
+// SemScriptMode.the_probes_answer_for_the_level_being_run.
 // ===========================================================================
-
-TEST_F(SemScriptEntity, a_terrain_lookup_reads_floor_zero_unless_a_floor_is_named)
-{
-    TestGameWorld tw;
-    GameWorld& w = tw.world();
-    w.set_floor_count(2);
-    ASSERT_EQ(2, w.floor_count());
-    const int gw = w.grid.w;
-    const int gh = w.grid.h;
-    ASSERT_GT(gw, 8);
-    ASSERT_GT(gh, 8);
-    // Floor 0: wall at (5,4), grass at (7,4).
-    w.grid.data[static_cast<std::size_t>(4 * gw + 5)] =
-        static_cast<unsigned char>(PIX_WALL4);
-    w.grid.data[static_cast<std::size_t>(4 * gw + 7)] =
-        static_cast<unsigned char>(PIX_GRASS1);
-    // Floor 1: grass everywhere but a wall at (7,4).
-    auto* buf = new unsigned char[static_cast<std::size_t>(gw) *
-                                  static_cast<std::size_t>(gh)];
-    std::fill(buf, buf + static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh),
-              static_cast<unsigned char>(PIX_GRASS1));
-    buf[7 + 4 * gw] = static_cast<unsigned char>(PIX_WALL4);
-    w.grid_for_floor(1) = PixieData(1, static_cast<unsigned char>(gw),
-                                    static_cast<unsigned char>(gh), buf);
-    w.smoother_for_floor(1).set_target(w.grid_for_floor(1));
-
-    walker* self = w.add_ob(Order::Living, FAMILY_SOLDIER);
-    ASSERT_NE(nullptr, self);
-    run_clean("    og.log('g', og.query_genre(5, 4), og.query_genre(7, 4),\n"
-              "           og.query_genre(5, 4, 0), og.query_genre(5, 4, 1),\n"
-              "           og.query_genre(7, 4, 1), og.query_genre(-1, -1))\n",
-              self);
-    EXPECT_EQ((std::vector<std::string>{"g", to_s(TYPE_WALL), to_s(TYPE_GRASS),
-                                        to_s(TYPE_WALL), to_s(TYPE_GRASS),
-                                        to_s(TYPE_WALL), to_s(TYPE_GRASS)}),
-              logged("g"))
-        << "omitted floor = floor 0; a named floor reads that floor's "
-           "terrain; off-map reads grass";
-}
 
 // Classic (weap.cpp FAMILY_DOOR death at 7ff1654a): with no wall above, the
 // ORIGINAL writes the dying door's own facing (curdir = FACE_UP), not the new
@@ -415,7 +378,7 @@ TEST_F(SemScriptEntity, classic_a_door_with_no_wall_above_turns_itself_up_not_th
 
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    PixieData& grid = w.grid_for_floor(0);
+    PixieData& grid = w.grid;
     ASSERT_GT(grid.w, 10);
     ASSERT_GT(grid.h, 10);
     grid.data[static_cast<std::size_t>(9) * grid.w + 10] =
@@ -448,73 +411,82 @@ TEST_F(SemScriptEntity, classic_a_door_with_no_wall_above_turns_itself_up_not_th
     EXPECT_EQ(0u, guard.count()) << guard.message();
 }
 
-// #457 (this game only: the old game has one floor). A door asks about the
-// wall above it on its OWN floor (weapon_door.lua passes self:floor() to
-// og.query_genre), not floor 0's. Two floors, the tile above the door
-// (10,9): a wall on floor 1 over grass on floor 0 opens a floor-1 door
-// sideways; grass on floor 1 over a wall on floor 0 turns the floor-1 door
-// up and leaves the opening at its spawn facing.
-// Break: `og.div(self:ypos(), C.GRID_SIZE) - 1, self:floor()) == C.TYPE_WALL
-// then` -> `og.div(self:ypos(), C.GRID_SIZE) - 1) == C.TYPE_WALL then`
-// (both arms red: the door reads floor 0).
-TEST_F(SemScriptEntity, a_door_upstairs_reads_the_wall_above_it_on_its_own_floor)
+// #457 (this game only), now with levels: a door asks about the wall above
+// it in the level it stands in, which is the level being run while it dies.
+// A mission of two levels, the tile above the door (10,9): a wall in the
+// interior level over grass in the entry level opens an interior door
+// sideways; grass in the interior level over a wall in the entry level turns
+// the interior door up and leaves the opening at its spawn facing. The
+// opening is made in the door's own level.
+// Break: weapon_door.lua's lookup read through the entry level
+// (`og.query_genre(` -> `og.in_level(1, og.query_genre, `): both arms red.
+TEST_F(SemScriptEntity, a_door_in_an_interior_level_reads_the_wall_above_it_in_its_own_level)
 {
     og::test::mount_core_pack();
     const WeaponFamilyDescriptor* wfd = get_weapon_family_descriptor(FAMILY_DOOR);
     ASSERT_NE(nullptr, wfd);
     og::test::ScopedHookFailureGuard guard;
 
-    for (const bool wall_upstairs : {true, false}) {
-        SCOPED_TRACE(wall_upstairs ? "a wall above on floor 1, grass on floor 0"
-                                   : "grass above on floor 1, a wall on floor 0");
-        TestGameWorld tw;
-        GameWorld& w = tw.world();
-        w.set_floor_count(2);
-        ASSERT_EQ(2, w.floor_count());
-        const int gw = w.grid.w;
-        const int gh = w.grid.h;
-        ASSERT_GT(gw, 10);
-        ASSERT_GT(gh, 10);
-        auto* buf = new unsigned char[static_cast<std::size_t>(gw) *
-                                      static_cast<std::size_t>(gh)];
-        std::fill(buf, buf + static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh),
-                  static_cast<unsigned char>(PIX_GRASS1));
-        buf[10 + 9 * gw] = static_cast<unsigned char>(wall_upstairs ? PIX_WALL4 : PIX_GRASS1);
-        w.grid_for_floor(1) = PixieData(1, static_cast<unsigned char>(gw),
-                                        static_cast<unsigned char>(gh), buf);
-        w.smoother_for_floor(1).set_target(w.grid_for_floor(1));
-        w.grid.data[static_cast<std::size_t>(9 * gw + 10)] =
-            static_cast<unsigned char>(wall_upstairs ? PIX_GRASS1 : PIX_WALL4);
-
-        walker* probe = w.add_weap_ob(Order::FX, FAMILY_DOOR_OPEN);
-        ASSERT_NE(nullptr, probe);
-        const signed char opening_default = probe->curdir();
-        probe->set_dead(1);
-        const std::uint32_t probe_id = probe->entity_id();
-
-        walker* door = w.add_ob(Order::Weapon, FAMILY_DOOR);
-        ASSERT_NE(nullptr, door);
-        door->set_floor(1);
-        door->setxy(10 * GRID_SIZE, 10 * GRID_SIZE);
-        door->set_curdir(static_cast<signed char>(FACE_DOWN));
-        ASSERT_TRUE(og::test::on_death(*wfd, static_cast<weap*>(door)));
-
-        walker* opened = nullptr;
-        for (const auto& ob : w.weaplist) {
-            if (ob && !ob->dead() && ob->entity_id() != probe_id &&
-                ob->query_order() == Order::FX && ob->family() == FAMILY_DOOR_OPEN)
-                opened = ob.get();
+    for (const bool wall_inside : {true, false}) {
+        SCOPED_TRACE(wall_inside ? "a wall above in the interior level, grass in the entry level"
+                                 : "grass above in the interior level, a wall in the entry level");
+        TestGameWorld tw{1};
+        GameWorld& entry = tw.world();
+        auto made = std::make_unique<GameWorld>(2u * 977u);
+        made->clear();
+        made->create_new_grid();
+        made->id = 2;
+        GameWorld* inside = og::mission::make_root(entry).add_level(std::move(made));
+        ASSERT_NE(nullptr, inside);
+        for (GameWorld* level : {&entry, inside}) {
+            ASSERT_GT(level->grid.w, 10);
+            ASSERT_GT(level->grid.h, 10);
         }
-        ASSERT_NE(nullptr, opened) << "the door must leave an opened-door effect";
-        EXPECT_EQ(1, static_cast<int>(opened->floor())) << "the opening is on the door's floor";
-        if (wall_upstairs) {
+        const bool wall_in_entry = !wall_inside;
+        entry.grid.data[static_cast<std::size_t>(9 * entry.grid.w + 10)] =
+            static_cast<unsigned char>(wall_in_entry ? PIX_WALL4 : PIX_GRASS1);
+        inside->grid.data[static_cast<std::size_t>(9 * inside->grid.w + 10)] =
+            static_cast<unsigned char>(wall_inside ? PIX_WALL4 : PIX_GRASS1);
+        entry.mysmoother.set_target(entry.grid);
+        inside->mysmoother.set_target(inside->grid);
+        ASSERT_EQ(wall_in_entry ? TYPE_WALL : TYPE_GRASS, entry.mysmoother.query_genre_x_y(10, 9));
+        ASSERT_EQ(wall_inside ? TYPE_WALL : TYPE_GRASS, inside->mysmoother.query_genre_x_y(10, 9));
+
+        walker* door = nullptr;
+        walker* opened = nullptr;
+        signed char opening_default = 0;
+        {
+            og::mission::MissionLevelScope in_level(*inside);
+            walker* probe = inside->add_weap_ob(Order::FX, FAMILY_DOOR_OPEN);
+            ASSERT_NE(nullptr, probe);
+            opening_default = probe->curdir();
+            probe->set_dead(1);
+            const std::uint32_t probe_id = probe->entity_id();
+
+            door = inside->add_ob(Order::Weapon, FAMILY_DOOR);
+            ASSERT_NE(nullptr, door);
+            door->setxy(10 * GRID_SIZE, 10 * GRID_SIZE);
+            door->set_curdir(static_cast<signed char>(FACE_DOWN));
+            ASSERT_TRUE(og::test::on_death(*wfd, static_cast<weap*>(door)));
+
+            for (const auto& ob : inside->weaplist) {
+                if (ob && !ob->dead() && ob->entity_id() != probe_id &&
+                    ob->query_order() == Order::FX && ob->family() == FAMILY_DOOR_OPEN)
+                    opened = ob.get();
+            }
+        }
+        ASSERT_NE(nullptr, opened) << "the door leaves an opened-door effect in its own level";
+        for (const auto& ob : entry.weaplist)
+            EXPECT_FALSE(ob && ob->family() == FAMILY_DOOR_OPEN && ob->query_order() == Order::FX)
+                << "no opening is made in the entry level";
+        if (wall_inside) {
             EXPECT_EQ(FACE_RIGHT, static_cast<int>(opened->curdir()))
-                << "the wall above on the door's own floor opens it sideways";
+                << "the wall above in the door's own level opens it sideways";
             EXPECT_EQ(FACE_DOWN, static_cast<int>(door->curdir()))
                 << "the dying door keeps its facing";
         } else {
             EXPECT_EQ(FACE_UP, static_cast<int>(door->curdir()))
-                << "no wall above on the door's own floor: the classic quirk turns the door up";
+                << "no wall above in the door's own level: the classic quirk turns the door up";
             EXPECT_EQ(static_cast<int>(opening_default), static_cast<int>(opened->curdir()))
                 << "the opening keeps its spawn facing";
         }
@@ -898,23 +870,6 @@ struct SemModeWorld : TestGameWorld
         return marker;
     }
 
-    // Two-floor world: floor 1 is grass with a wall at grid cell (tx, ty).
-    void add_floor_one_with_wall_at(int tx, int ty)
-    {
-        GameWorld& w = world();
-        w.set_floor_count(2);
-        const int gw = w.grid.w;
-        const int gh = w.grid.h;
-        auto* buf = new unsigned char[static_cast<std::size_t>(gw) *
-                                      static_cast<std::size_t>(gh)];
-        std::fill(buf, buf + static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh),
-                  static_cast<unsigned char>(PIX_GRASS1));
-        buf[tx + ty * gw] = static_cast<unsigned char>(PIX_H_WALL1);
-        w.grid_for_floor(1) = PixieData(1, static_cast<unsigned char>(gw),
-                                        static_cast<unsigned char>(gh), buf);
-        w.smoother_for_floor(1).set_target(w.grid_for_floor(1));
-    }
-
     bool alive(std::uint32_t id)
     {
         walker* e = world().find_by_id(id);
@@ -1256,7 +1211,9 @@ TEST(SemScriptMode, a_negative_respawn_anchor_index_is_refused)
     EXPECT_EQ((std::vector<std::string>{"r", "false"}), fx.logged("r")) << fx.script_errors();
     EXPECT_TRUE(fx.logged_line("og.respawn_anchor: index -1 out of range [0, 1]"))
         << fx.script_errors();
-    EXPECT_EQ((std::vector<std::string>{"a0", "128", "96"}), fx.logged("a0"));
+    EXPECT_EQ((std::vector<std::string>{"a0", "128", "96", std::to_string(fx.world().id)}),
+              fx.logged("a0"))
+        << "x, y and the number of the anchor's level";
 }
 
 // ===========================================================================
@@ -1313,28 +1270,122 @@ TEST(SemScriptMode, the_spawn_spot_probe_eats_nothing_on_the_spot)
     EXPECT_NE(nullptr, fx.world().find_by_id(prober_id));
 }
 
-// og_query_passable / og_query_object_passable (#465): the two loud probes
-// meet bodies only on the prober's own floor (obmap's floor band), and their
-// collision route eats, opens or swings there, so they answer only for that
-// floor. Naming another floor is a script error that names the probes for
-// another floor, and it runs nothing: the drop on the spot is not eaten.
-// Naming the prober's own floor is the no-floor answer, and that route does
-// eat the drop.
-TEST_F(SemScriptEntity, a_loud_passability_probe_refuses_a_floor_not_the_probers)
+// The terrain and spot probes answer for the level being run: in the entry
+// level they read the entry level's grid, inside og.in_level(2, ...) they read
+// level 2's, and a stain scrub there kills only level 2's stain at the spot.
+// The entry level has a wall at (5,4) and grass at (7,4); level 2 has them
+// the other way round. Off the map both levels read grass.
+// Break: in og_query_genre, read the mission's entry level
+// (`world->mysmoother` -> `og::mission::root_of(*world).mysmoother`): the
+// level 2 genres read the entry level's (red).
+TEST(SemScriptMode, the_probes_answer_for_the_level_being_run)
 {
     SemModeWorld fx;
-    fx.add_floor_one_with_wall_at(20, 20);
+    GameWorld& entry = fx.world();
+    auto made = std::make_unique<GameWorld>(2u * 977u);
+    made->clear();
+    made->create_new_grid();
+    made->id = 2;
+    GameWorld* inside = og::mission::make_root(entry).add_level(std::move(made));
+    ASSERT_NE(nullptr, inside);
+    for (GameWorld* level : {&entry, inside}) {
+        ASSERT_GT(level->grid.w, 8);
+        ASSERT_GT(level->grid.h, 8);
+        const bool is_entry = level == &entry;
+        level->grid.data[static_cast<std::size_t>(4 * level->grid.w + 5)] =
+            static_cast<unsigned char>(is_entry ? PIX_WALL4 : PIX_GRASS1);
+        level->grid.data[static_cast<std::size_t>(4 * level->grid.w + 7)] =
+            static_cast<unsigned char>(is_entry ? PIX_GRASS1 : PIX_WALL4);
+        level->mysmoother.set_target(level->grid);
+    }
+
+    walker* outer = fx.spawn_living(FAMILY_SOLDIER, 0, 16, 16);
+    ASSERT_NE(nullptr, outer);
+    walker* entry_stain = entry.add_fx_ob(Order::Treasure, FAMILY_STAIN);
+    ASSERT_NE(nullptr, entry_stain);
+    entry_stain->setxy(160, 160);
+    const std::uint32_t entry_stain_num = entry_stain->entity_id();
+    walker* inner = nullptr;
+    walker* inner_stain = nullptr;
+    {
+        og::mission::MissionLevelScope in_level(*inside);
+        inner = inside->add_ob(Order::Living, FAMILY_SOLDIER);
+        ASSERT_NE(nullptr, inner);
+        inner->set_sizex(16);
+        inner->set_sizey(16);
+        inner->setxy(16, 16);
+        inner_stain = inside->add_fx_ob(Order::Treasure, FAMILY_STAIN);
+        ASSERT_NE(nullptr, inner_stain);
+        inner_stain->set_sizex(16);
+        inner_stain->set_sizey(16);
+        inner_stain->setxy(160, 160);
+    }
+    ASSERT_EQ(&entry, current_game->world);
+    const std::string outer_id = std::to_string(outer->entity_id());
+    const std::string inner_id = std::to_string(inner->entity_id());
+    const std::string entry_stain_id = std::to_string(entry_stain->entity_id());
+    const std::string inner_stain_id = std::to_string(inner_stain->entity_id());
+    const std::string wall_x = to_s(5 * GRID_SIZE);
+    const std::string grass_x = to_s(7 * GRID_SIZE);
+    const std::string row_y = to_s(4 * GRID_SIZE);
+    const std::string probes =
+        "      og.log(tag, og.level_id(), og.query_genre(5, 4), og.query_genre(7, 4),\n"
+        "             og.query_genre(-1, -1),\n"
+        "             tostring(og.query_grid_passable(" + wall_x + ", " + row_y + ", w)),\n"
+        "             tostring(og.query_grid_passable(" + grass_x + ", " + row_y + ", w)),\n"
+        "             tostring(og.spawn_spot_clear(w, " + wall_x + ", " + row_y + ")),\n"
+        "             tostring(og.spawn_spot_clear(w, " + grass_x + ", " + row_y + ")))\n";
+    fx.run_on_load(
+        "    local function probe(tag, w)\n" + probes + "    end\n"
+        "    probe('entry', og.find_by_id(" + outer_id + "))\n"
+        "    og.in_level(2, function() probe('inside', og.find_by_id(" + inner_id + ")) end)\n"
+        "    og.in_level(2, og.scrub_corpse_stain, 160, 160)\n"
+        "    og.log('scrubbed', og.find_by_id(" + entry_stain_id + "):dead(),\n"
+        "           og.in_level(2, function() return og.find_by_id(" + inner_stain_id +
+        "):dead() end))\n"
+        "    og.scrub_corpse_stain(160, 160)\n");
+
+    EXPECT_EQ((std::vector<std::string>{"entry", "42", to_s(TYPE_WALL), to_s(TYPE_GRASS),
+                                        to_s(TYPE_GRASS), "false", "true", "false", "true"}),
+              fx.logged("entry"))
+        << "the entry level reads its own grid: " << fx.script_errors();
+    EXPECT_EQ((std::vector<std::string>{"inside", "2", to_s(TYPE_GRASS), to_s(TYPE_WALL),
+                                        to_s(TYPE_GRASS), "true", "false", "true", "false"}),
+              fx.logged("inside"))
+        << "inside og.in_level(2) the probes read level 2's grid: " << fx.script_errors();
+    EXPECT_EQ((std::vector<std::string>{"scrubbed", "0", "1"}), fx.logged("scrubbed"))
+        << "a scrub run in level 2 kills level 2's stain and spares the entry level's: "
+        << fx.script_errors();
+    EXPECT_FALSE(fx.alive(entry_stain_num))
+        << "the scrub run in the entry level kills the entry level's stain";
+}
+
+// Every probe that took a trailing floor argument while a level could hold
+// stacked floors refuses it now: a call that still passes it, whatever its
+// value (nil included), is a script error that names the probe and the
+// removed argument and points at og.in_level, raised before the probe reads
+// or changes anything. The drop on the probed spot is not eaten and the
+// stain there is not scrubbed while the refusals run; the same calls without
+// the argument answer, the scrub then kills the stain, and the eating route
+// eats the drop exactly once.
+// Break: `lua_gettop(L) >= floor_arg` -> `lua_gettop(L) > floor_arg` in
+// refuse_floor_argument (every refusal arm red, and the refused
+// og.query_passable eats the drop).
+TEST_F(SemScriptEntity, every_probe_refuses_the_floor_argument_it_no_longer_takes)
+{
+    SemModeWorld fx;
     walker* prober = fx.spawn_living(FAMILY_SOLDIER, 0, 16, 16);
     ASSERT_NE(nullptr, prober);
-    ASSERT_EQ(0, prober->floor());
-    // A body on floor 1 at the probed spot, which the bodies half cannot see.
-    walker* upstairs = fx.world().add_ob(Order::Living, FAMILY_SOLDIER);
-    ASSERT_NE(nullptr, upstairs);
-    upstairs->set_floor(1);
-    upstairs->setxy(224, 224);
     walker* drop = fx.world().add_fx_ob(Order::Treasure, FAMILY_SILVER_BAR);
     ASSERT_NE(nullptr, drop);
     drop->setxy(224, 224);
+    walker* stain = fx.world().add_fx_ob(Order::Treasure, FAMILY_STAIN);
+    ASSERT_NE(nullptr, stain);
+    stain->set_sizex(16);
+    stain->set_sizey(16);
+    stain->set_dead(0);
+    stain->setxy(160, 224);
+    const std::uint32_t stain_id = stain->entity_id();
     const std::uint32_t prober_id = prober->entity_id();
     const std::string eat_hook =
         "og.register_hooks('treasure', 'core:silver_bar', {\n"
@@ -1343,46 +1394,63 @@ TEST_F(SemScriptEntity, a_loud_passability_probe_refuses_a_floor_not_the_probers
         "    return true\n"
         "  end,\n"
         "})\n";
+    const std::string soldier = to_s(FAMILY_SOLDIER);
     fx.run_on_load(
         "    local w = og.find_by_id(" + std::to_string(prober_id) + ")\n"
-        "    local ok1, e1 = pcall(og.query_passable, 224, 224, w, 1)\n"
-        "    og.log('qp', tostring(ok1), tostring(e1))\n"
-        "    local ok2, e2 = pcall(og.query_object_passable, 224, 224, w, 1)\n"
-        "    og.log('qo', tostring(ok2), tostring(e2))\n"
-        "    og.log('after_refusals')\n"
-        "    og.log('own', tostring(og.query_passable(96, 96, w)),\n"
-        "           tostring(og.query_passable(96, 96, w, 0)),\n"
+        "    local calls = {\n"
+        "      {'og.query_passable', function() return og.query_passable(224, 224, w, 0) end},\n"
+        "      {'og.query_passable', function() return og.query_passable(224, 224, w, nil) end},\n"
+        "      {'og.query_grid_passable', function() return og.query_grid_passable(224, 224, w, 0) end},\n"
+        "      {'og.query_object_passable', function() return og.query_object_passable(224, 224, w, 0) end},\n"
+        "      {'og.query_genre', function() return og.query_genre(14, 14, 0) end},\n"
+        "      {'og.spawn_spot_clear', function() return og.spawn_spot_clear(w, 224, 224, 0) end},\n"
+        "      {'og.scrub_corpse_stain', function() return og.scrub_corpse_stain(160, 224, 0) end},\n"
+        "      {'og.body_spot_near', function() return og.body_spot_near('living', " + soldier + ", 96, 96, 0, 16) end},\n"
+        "    }\n"
+        "    for i = 1, #calls do\n"
+        "      local ok, err = pcall(calls[i][2])\n"
+        "      og.log('refused' .. i, calls[i][1], tostring(ok), tostring(err))\n"
+        "    end\n"
+        "    og.log('after_refusals', tostring(og.find_by_id(" + std::to_string(stain_id) + "):dead()))\n"
+        "    local bx, by = og.body_spot_near('living', " + soldier + ", 96, 96, 16)\n"
+        "    og.log('answers', tostring(og.query_grid_passable(96, 96, w)),\n"
         "           tostring(og.query_object_passable(96, 96, w)),\n"
-        "           tostring(og.query_object_passable(96, 96, w, 0)))\n"
+        "           og.query_genre(-1, -1),\n"
+        "           tostring(og.spawn_spot_clear(w, 96, 96)), tostring(bx), tostring(by))\n"
+        "    og.scrub_corpse_stain(160, 224)\n"
         "    og.log('before_route')\n"
-        "    og.query_passable(224, 224, w, 0)\n"
+        "    og.query_passable(224, 224, w)\n"
         "    og.log('after_route')\n",
         eat_hook);
 
-    const std::vector<std::string> qp = fx.logged("qp");
-    ASSERT_EQ(3u, qp.size()) << fx.script_errors();
-    EXPECT_EQ("false", qp[1]) << "a foreign floor is a script error";
-    EXPECT_NE(std::string::npos,
-              qp[2].find("og.query_passable: floor 1 is not the prober's floor 0"))
-        << qp[2];
-    EXPECT_NE(std::string::npos, qp[2].find("og.spawn_spot_clear")) << qp[2];
-    EXPECT_NE(std::string::npos, qp[2].find("og.query_grid_passable")) << qp[2];
-    const std::vector<std::string> qo = fx.logged("qo");
-    ASSERT_EQ(3u, qo.size()) << fx.script_errors();
-    EXPECT_EQ("false", qo[1]);
-    EXPECT_NE(std::string::npos,
-              qo[2].find("og.query_object_passable: floor 1 is not the prober's floor 0"))
-        << qo[2];
-    EXPECT_EQ((std::vector<std::string>{"own", "true", "true", "true", "true"}),
-              fx.logged("own"))
-        << "naming the prober's own floor is the no-floor answer";
+    const std::vector<std::string> names = {
+        "og.query_passable", "og.query_passable", "og.query_grid_passable",
+        "og.query_object_passable", "og.query_genre", "og.spawn_spot_clear",
+        "og.scrub_corpse_stain", "og.body_spot_near"};
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        SCOPED_TRACE(names[i]);
+        const std::vector<std::string> row = fx.logged("refused" + std::to_string(i + 1));
+        ASSERT_EQ(4u, row.size()) << fx.script_errors();
+        EXPECT_EQ(names[i], row[1]);
+        EXPECT_EQ("false", row[2]) << "the floor argument is a script error";
+        EXPECT_NE(std::string::npos, row[3].find(names[i] + ": the floor argument is gone"))
+            << row[3];
+        EXPECT_NE(std::string::npos, row[3].find("og.in_level")) << row[3];
+    }
+    EXPECT_EQ((std::vector<std::string>{"after_refusals", "0"}), fx.logged("after_refusals"))
+        << "a refused scrub kills nothing: " << fx.script_errors();
+    EXPECT_EQ((std::vector<std::string>{"answers", "true", "true", to_s(TYPE_GRASS), "true",
+                                        "96", "96"}),
+              fx.logged("answers"))
+        << "without the floor argument every probe answers: " << fx.script_errors();
+    EXPECT_FALSE(fx.alive(stain_id)) << "the scrub without the floor argument kills the stain";
 
     const auto& log = fx.vm_log();
     std::size_t refusals_at = log.size(), before_route = log.size(),
                 after_route = log.size(), eaten_at = log.size();
     int eaten = 0;
     for (std::size_t i = 0; i < log.size(); i++) {
-        if (log[i] == "after_refusals") refusals_at = i;
+        if (log[i].rfind("after_refusals", 0) == 0) refusals_at = i;
         if (log[i] == "before_route") before_route = i;
         if (log[i] == "after_route") after_route = i;
         if (log[i] == "EATEN") {
@@ -1391,76 +1459,57 @@ TEST_F(SemScriptEntity, a_loud_passability_probe_refuses_a_floor_not_the_probers
         }
     }
     ASSERT_NE(log.size(), after_route) << fx.script_errors();
-    EXPECT_EQ(1, eaten) << "control: the own-floor route eats the drop exactly once";
+    EXPECT_EQ(1, eaten) << "control: the route without the floor argument eats the drop once";
     EXPECT_GT(eaten_at, refusals_at) << "a refused probe ran the collision route";
     EXPECT_GT(eaten_at, before_route);
     EXPECT_LT(eaten_at, after_route);
 }
 
-// An explicit floor answers for THAT floor, not the prober's.
-TEST(SemScriptMode, the_spawn_spot_probe_answers_for_the_floor_it_names)
+// A walker handle has no floor methods any more: floor(), set_floor(n) and
+// sizez() went with the stacked floors a level could once hold. An old pack
+// that still calls one stops at the call with a script error that names the
+// method, and the line after the call never runs. The three names read as
+// nil, like any unknown field, and w:level_id() answers the walker's level.
+// Break: put `{"set_floor", m_set_busy}` back in kWalkerMethods (the
+// set_floor row runs to its end with no error, and the name reads as a
+// function).
+TEST_F(SemScriptEntity, a_pack_calling_a_removed_floor_method_stops_with_an_error_naming_it)
 {
-    SemModeWorld fx;
-    constexpr int kTx = 6;
-    constexpr int kTy = 6;
-    fx.add_floor_one_with_wall_at(kTx, kTy);
-    walker* prober = fx.spawn_living(FAMILY_SOLDIER, 0, 16, 16);
-    ASSERT_NE(nullptr, prober);
-    prober->set_floor(0);
-    const std::uint32_t prober_id = prober->entity_id();
-    const int px = kTx * GRID_SIZE;
-    const int py = kTy * GRID_SIZE;
-    fx.run_on_load(
-        "    local w = og.find_by_id(" + std::to_string(prober_id) + ")\n"
-        "    og.log('s', tostring(og.spawn_spot_clear(w, " + to_s(px) + ", " + to_s(py) + ", 1)),\n"
-        "           tostring(og.spawn_spot_clear(w, " + to_s(px) + ", " + to_s(py) + ", 0)),\n"
-        "           tostring(og.spawn_spot_clear(w, " + to_s(px) + ", " + to_s(py) + ")))\n");
-    EXPECT_EQ((std::vector<std::string>{"s", "false", "true", "true"}), fx.logged("s"))
-        << "floor 1 is walled there, floor 0 (named or the prober's own) is open: "
-        << fx.script_errors();
-}
+    TestGameWorld tw;
+    walker* self = tw.world().add_ob(Order::Living, FAMILY_SOLDIER);
+    ASSERT_NE(nullptr, self);
+    self->setxy(160, 160);
 
-// ===========================================================================
-// og_scrub_corpse_stain (bindings_entity.cpp:3074)
-// ===========================================================================
+    const std::pair<const char*, const char*> calls[] = {
+        {"floor", "self:floor()"},
+        {"set_floor", "self:set_floor(1)"},
+        {"sizez", "self:sizez()"},
+    };
+    for (const auto& [name, call] : calls) {
+        SCOPED_TRACE(name);
+        const std::string method = name;
+        register_do_special("    og.log('before', '" + method + "')\n"
+                            "    " + call + "\n"
+                            "    og.log('after', '" + method + "')\n");
+        EXPECT_FALSE(dispatch(self).has_value()) << "calling w:" << method << " is a script error";
+        EXPECT_NE(std::string::npos,
+                  last_error().find("attempt to call a nil value (method '" + method + "')"))
+            << last_error();
+        EXPECT_EQ((std::vector<std::string>{"before", method}), logged("before"))
+            << "the hook runs up to the call";
+        const auto& log = vm_log();
+        EXPECT_EQ(0, std::count(log.begin(), log.end(), "after\t" + method))
+            << "nothing after the call runs";
+    }
 
-TEST(SemScriptMode, a_stain_scrub_with_no_floor_kills_drops_on_every_floor)
-{
-    SemModeWorld fx;
-    fx.add_floor_one_with_wall_at(20, 20);
-    walker* s0 = fx.world().add_fx_ob(Order::Treasure, FAMILY_STAIN);
-    walker* s1 = fx.world().add_fx_ob(Order::Treasure, FAMILY_STAIN);
-    ASSERT_NE(nullptr, s0);
-    ASSERT_NE(nullptr, s1);
-    s0->set_floor(0);
-    s1->set_floor(1);
-    s0->setxy(160, 160);
-    s1->setxy(160, 160);
-    const std::uint32_t id0 = s0->entity_id();
-    const std::uint32_t id1 = s1->entity_id();
-    fx.run_on_load("    og.scrub_corpse_stain(160, 160)\n");
-    EXPECT_FALSE(fx.alive(id0)) << "the floor-0 stain is scrubbed: " << fx.script_errors();
-    EXPECT_FALSE(fx.alive(id1)) << "the floor-1 stain at the same spot is scrubbed too";
-}
-
-TEST(SemScriptMode, a_stain_scrub_on_a_named_floor_spares_other_floors)
-{
-    SemModeWorld fx;
-    fx.add_floor_one_with_wall_at(20, 20);
-    walker* s0 = fx.world().add_fx_ob(Order::Treasure, FAMILY_STAIN);
-    ASSERT_NE(nullptr, s0);
-    s0->set_floor(0);
-    s0->setxy(160, 160);
-    const std::uint32_t id0 = s0->entity_id();
-    fx.run_on_load(
-        "    og.scrub_corpse_stain(160, 160, 1)\n"
-        "    og.log('after1', tostring(og.find_by_id(" + std::to_string(id0) +
-        "):dead()))\n"
-        "    og.scrub_corpse_stain(160, 160, 0)\n");
-    EXPECT_EQ((std::vector<std::string>{"after1", "0"}), fx.logged("after1"))
-        << "a floor-1 scrub at the same spot spares the floor-0 stain: "
-        << fx.script_errors();
-    EXPECT_FALSE(fx.alive(id0)) << "the floor-0 scrub kills it";
+    run_clean("    og.log('names', tostring(self.floor), tostring(self.set_floor),\n"
+              "           tostring(self.sizez), self:level_id())\n",
+              self);
+    EXPECT_EQ((std::vector<std::string>{"names", "nil", "nil", "nil",
+                                        std::to_string(tw.world().id)}),
+              logged("names"))
+        << "the three names are unknown fields; w:level_id() names the walker's level: "
+        << last_error();
 }
 
 // ===========================================================================

@@ -1,6 +1,7 @@
 -- core:ghost_scare — the effect declaration, behavior in lib/effect_ghost_scare.lua (cookbook: docs/lua-classpacks-design.md §3).
 
 local ghost_scare = og.use("effect_ghost_scare")
+local common = og.use("effect_common")
 
 og.family("effect", {
   id = "core:ghost_scare",
@@ -20,4 +21,5 @@ og.family("effect", {
 
   on_act = ghost_scare.on_act,
   on_death = ghost_scare.on_death,
+  on_owner_leaves_level = common.ends_quietly,
 })

@@ -289,7 +289,7 @@ TEST(KitPossession, undead_seat_and_linked_hosts_refuse)
     }
 }
 
-// linked, each tick: the rider follows the host (floor too) and the
+// linked, each tick: the rider follows the host and the
 // countdown runs; at 0 the possession ends, the ghost reappears where the
 // host stands, the host goes home, the tag goes back. The countdown is wired
 // into living::act: one act() is one tick off.
@@ -302,14 +302,11 @@ TEST(KitPossession, host_tick_counts_down_follows_and_releases_at_zero)
     ASSERT_NE(nullptr, host);
 
     s.orc->setxy(200, 160);
-    s.orc->set_floor(1);
     og::sim::possession_host_tick(s.tw.world(), *host);
     EXPECT_EQ(2, s.orc->possess_ticks());
     EXPECT_EQ(s.orc->xpos() + s.orc->sizex() / 2,
               s.ghost->xpos() + s.ghost->sizex() / 2) << "the rider follows";
-    EXPECT_EQ(1, s.ghost->floor()) << "floor too";
     EXPECT_FALSE(in_obmap(s.tw, s.ghost)) << "and stays out of the obmap";
-    s.orc->set_floor(0);
 
     s.orc->act();
     EXPECT_EQ(1, s.orc->possess_ticks()) << "living::act runs the host tick";

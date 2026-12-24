@@ -23,28 +23,28 @@
 
 static inline LevelEditorState& eds() { return *og::runtime::current_session->editor_; }
 
-bool are_objects_outside_area(LevelRuntimeData* level, int x, int y, int w, int h)
+bool are_objects_outside_area(const GameWorld& level, int x, int y, int w, int h)
 {
     x *= GRID_SIZE;
     y *= GRID_SIZE;
     w *= GRID_SIZE;
     h *= GRID_SIZE;
 
-    for (auto& uptr : level->world().oblist)
+    for (const auto& uptr : level.oblist)
     {
         walker* ob = uptr.get();
         if(ob && (x > ob->xpos() || ob->xpos() >= x + w || y > ob->ypos() || ob->ypos() >= y + h))
             return true;
     }
 
-    for (auto& uptr : level->world().fxlist)
+    for (const auto& uptr : level.fxlist)
     {
         walker* ob = uptr.get();
         if(ob && (x > ob->xpos() || ob->xpos() >= x + w || y > ob->ypos() || ob->ypos() >= y + h))
             return true;
     }
 
-    for (auto& uptr : level->world().weaplist)
+    for (const auto& uptr : level.weaplist)
     {
         walker* ob = uptr.get();
         if(ob && (x > ob->xpos() || ob->xpos() >= x + w || y > ob->ypos() || ob->ypos() >= y + h))

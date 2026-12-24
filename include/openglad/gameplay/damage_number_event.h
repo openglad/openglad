@@ -37,15 +37,13 @@ struct SimEventBatch;
 inline constexpr std::size_t kMaxMirrorDamageNumbers = 64;
 
 // Authority side: how many numbers one tick's lift may put on the wire.
-// serialize_event_batch_message THROWS above a 65535-byte payload
-// (world_snapshot.cpp, "payload exceeds 16-bit wire length"), and CI builds
-// with VALIDATE_SERIALIZATION=ON make even the local in-process shadow
-// serialize, so an unbounded lift is a reachable crash, not a bandwidth
-// worry. One DamageNumber event costs 28 bytes on the wire (5 x u32 + a u32
-// text length of 0 + c), so 512 x 28 = 14,336 B and the tick keeps >50 KB for
+// A tick's events go in batches of at most kMaxEventBatchEvents events, and
+// a batch above 65,535 bytes goes in parts, so an unbounded lift is no crash,
+// but it is bandwidth no player can see. One DamageNumber event costs 29
+// bytes on the wire (5 x u32 + a u32 text length of 0 + c + the level byte),
+// so 512 x 29 = 14,848 B and the tick's batch still fits one message beside
 // its other events. 512 numbers in one 1/12 s tick means 256 hits landing at
-// once, which play cannot reach: this is a crash guard, never a visible
-// limit.
+// once, which play cannot reach: this is a guard, never a visible limit.
 inline constexpr std::size_t kMaxLiftedDamageNumbersPerTick = 512;
 
 struct DecodedDamageNumber

@@ -311,7 +311,11 @@ The `og::sim` module defines typed events for decoupling game logic from renderi
 
 The enumerators live in `include/openglad/gameplay/event.h` — that enum is the
 only list; a copy here rots. `DamageNumber` is the one kind the sim never
-emits: `GameServer` lifts it from the authoritative walkers.
+emits: `GameServer` lifts it from the authoritative walkers. `LevelMove` is
+pushed by the mission, not by entity code: one for each queued move between
+levels it applies, for the mover only, telling the display the kind of move
+(stair, fall, pad, script) so the glide and the fall cue never read it from
+the tiles (docs/multi-level-design.md 6.2 and 11).
 
 ```cpp
 struct Event {
@@ -337,7 +341,8 @@ Entity code (walker::act, combat, specials, treasure pickup, ...)
        ↓
 Runtime layer (after SimWorld::tick() returns)
   → drain SimEventLog
-  → dispatch: play sounds, show notifications, apply palette/redraw requests
+  → dispatch: play sounds, show notifications, apply palette/redraw requests,
+    note level moves for the glide and the fall cue
 ```
 
 **`SimEventLog`** is owned by `GameContext` (`ctx().sim_events`), making it globally accessible to entity code without passing extra parameters through the call chain.
@@ -574,9 +579,9 @@ contribute up to 4 local seats, with up to 16 seats lobby-wide. The same
 machinery also runs single-player and local split-screen — see [Local Transport
 Shadow](#local-transport-shadow).
 
-The current network compatibility line is lobby/gameplay protocol **v23**, world
-snapshot format **v18**, and replay format **v25** (ABILITIES from the PAUSED
-menu, below).
+The current network compatibility line is lobby/gameplay protocol **v24**, world
+snapshot format **v19**, and replay format **v26** (a mission of several
+levels, below).
 Protocol v13 added the
 staged-lobby channel: `StagedMatchSetup`/`StagedMatchKeyframe` wrap a
 complete InitialSetup / keyframe snapshot of the host's staged world so every
@@ -591,8 +596,9 @@ Peers reject incompatible versions during the handshake, while snapshot and
 replay readers independently reject unsupported payload formats.
 
 New Specials (protocol v19, snapshot v15, replay v21) adds three per-entity
-snapshot fields, `possess_link` (u32, dirty bit 93), `kit_state` (u8, 94) and
-`possess_ticks` (i16, 95), plus the world's `new_specials` byte; see
+snapshot fields, `possess_link` (u32), `kit_state` (u8) and `possess_ticks`
+(i16), on what were then dirty bits 93-95 (protocol v24 moved them, below),
+plus the world's `new_specials` byte; see
 [new-specials.md](new-specials.md). The countdown each seat sees for its own
 running timed effect (`og::sim::seat_timer`, `src/gameplay/timed_effects.cpp`)
 reads only fields that already ride every snapshot (`possess_ticks`, a kit
@@ -604,8 +610,9 @@ all read it. The classic timers show with the setting off too; only the
 kit's own effects need it on.
 
 Protocol v20 (snapshot v16, replay v22) adds two more per-entity fields, a
-special's rest between casts: `special_rest_left` (i32, dirty bit 96) and
-`special_rest_slot` (i32, 97). `living::act` counts the first down; the
+special's rest between casts: `special_rest_left` (i32) and
+`special_rest_slot` (i32), on what were then dirty bits 96-97 (protocol v24
+moved them, below). `living::act` counts the first down; the
 pack's `with_rest` wrapper starts it (FREEZE TIME, HOWL, SCARE / WAIL, MIND
 CONTROL, GLIMMER). It is not a timed effect, so `seat_timer` does not show it.
 
@@ -653,6 +660,72 @@ seat). The curses client's PAUSED menu (Esc, then `a`) sends it through
 Both send only when the same body is still driven. The snapshot format stays v18:
 not one snapshot byte changes, and the protocol byte already rejects every
 v22 peer.
+
+Protocol v24 (snapshot v19, replay v26) carries a mission of several levels
+(see [multi-level-design.md](multi-level-design.md), section 10). Every
+entity record loses the floor byte and the `sizez` height of the stacked
+floors it replaces (v23's dirty bits 88 and 89, so every later bit moves down
+by two: the spawn point is 88-90, `possess_link`, `kit_state` and
+`possess_ticks` 91-93, the special's rest 94-95) and gains a `level_index`
+byte on bit 96, the index of the mission level the entity is in. The spawn
+point's third byte, `spawn_level`, is the index of the walker's home level,
+and a respawn entry's last byte is the index of the level its body lies in.
+`worldz` and `vz` (86-87) stay: they are a thrown weapon's arc.
+
+Protocol v24 also sends a message too large for one header in parts. Every
+message has a 4-byte header (the protocol byte, the type, a u16 payload
+length), so one message holds at most 65,535 bytes of payload. A larger
+keyframe, delta, sim or game-flow event batch, or staged keyframe goes as
+`MessagePart` messages (type 26: u8 carried type, u16 index, u16 count of 2
+or more, then the next piece of the payload), back to back, every one but
+the last full; a message that fits goes as before, byte for byte.
+`og::sim::frame_message` is the one sending rule and `MessagePartReceiver`
+the one receiving rule (`include/openglad/gameplay/net_transport.h`). Every
+transport keeps a receiver per connection inside `ITransport`, so the game
+client, the game server, the lobby server and the lobby clients all read a
+re-assembled message as they read a classic one. A sequence that cannot be
+completed is lost, not an offence, because one link can lose the rest of a
+message with neither end at fault (the relay replaces a host's socket
+without telling its guests when the host comes back before the relay saw the
+old socket die): a new message that begins while parts are held (an
+ordinary message or a part of index 0) drops them and is taken as usual,
+and a later part that does not continue the held sequence (an index that is
+not the next, a count or carried type that changes, or nothing held) is
+dropped with it and nothing is handed on (`MessagePartReceiver::Step::Lost`).
+The game heals the loss as it heals any lost message: the client's next
+delta does not follow its baseline, so it asks for a keyframe. A keyframe
+the client asked for and lost is made good by the server's next periodic
+keyframe (at most `KEYFRAME_INTERVAL_TICKS`), and a client whose first
+keyframe of a level is lost never confirms the level, which waits for it
+until the server cuts it at its ready deadline (`DISCONNECT_TIMEOUT_MS`),
+both exactly as when the keyframe is lost whole. A part wrong
+in itself is a malformed message from that peer: too short for its fields
+or not the length its header states, a carried type that may not travel in
+parts, a count of 0, 1 or above the bound, an index not below its count, a
+short part before the last, or re-assembled bytes above the bound. A
+receiver lives only while its peer is in the middle of a message. The parts
+of a peer that left are dropped after the poll that saw it go, and a
+transport that keeps a peer's id across a lost and re-made link (the
+WebSocket clients' one server, the relay's peers) counts the links on each
+frame (`ReceivedMessage::link`), so parts the old link cut off are never
+continued by the new link's frames.
+A payload is at most 4 MiB (`kMaxMessagePayloadBytes`). A state above it is
+never sent: the server measures every broadcast, every client's first
+keyframe of a level and every level it loads in-session, and above the
+bound ends the mission for every client sent the level's setup, as when
+they quit it, with the words "This level has grown too large to continue."
+on the level end (`EndGame`'s text), which the SDL and curses displays
+show. The end is terminal unless the withdraw hook loads a level
+in-session, and a level too large before its first tick runs no withdraw
+hook (a reload would bring it back as large). A staged match above the
+bound is refused with the same words. The measure costs no serialization
+of its own: `peek_measured_keyframe` takes the size from the serialization
+the keyframe's hash is computed over. An event batch carries at most 4096
+events (`kMaxEventBatchEvents`), the count every reader takes; the server
+sends a tick's events in as many batches as that needs. A replay stores its first keyframe
+the same way, so a replay whose first keyframe fits is unchanged. The relay
+forwards each part as it forwards any frame (a part is at most 65,539
+bytes, within its 128 KiB frame limit).
 
 ### Core components (`og_gameplay`, SDL-free)
 
@@ -774,7 +847,7 @@ tags carried on the snapshot wire), advanced as if it had played solo — see
 
 ### Structure
 
-- **Campaign** — A collection of levels with a progression order. Shipped as `.glad` packages (zip archives). The seven shipped campaigns are committed as plain source trees under `campaigns/<id>/` (campaign.yaml, scen/, pix/, icon.png); the build composes each tree into `build/<preset>/builtin/<id>.glad` with `scripts/make_glad.py` — a deterministic writer (stored members, bytewise-sorted paths, fixed timestamps), so identical trees always produce byte-identical archives. Pack-bearing campaigns (modes, concept) keep their pack Lua single-sourced under `tools/<tool>/pack/`, mapped to `packs/<pack-id>/` in the archive at composition time. The dev-only `concept` playground composes into `build/<preset>/builtin-dev/concept.glad` instead — tests, tooling and media capture load it from a build tree, but nothing installs, packages or preloads it, so it never reaches players. `tests/unit/test_builtin_archives.cpp` pins the staged archives against the source trees byte-for-byte.
+- **Campaign** — A collection of levels with a progression order. Shipped as `.glad` packages (zip archives). The seven shipped campaigns are committed as plain source trees under `campaigns/<id>/` (campaign.yaml, scen/, pix/, icon.png); the build composes each tree into `build/<preset>/builtin/<id>.glad` with `scripts/make_glad.py` — a deterministic writer (stored members, bytewise-sorted paths, fixed timestamps), so identical trees always produce byte-identical archives. Pack-bearing campaigns (modes, concept) keep their pack Lua in the same tree, under `campaigns/<id>/packs/<pack-id>/`, which the archive holds at the same path. The build composes an archive again when its tree changes in any way, a file deleted or put back with an older modification time included: each archive's input list (every file's SHA-256, size and path) is made on every build and decides, never the files' times (`cmake/OpenGladGladArchive.cmake`). The dev-only `concept` playground composes into `build/<preset>/builtin-dev/concept.glad` instead — tests, tooling and media capture load it from a build tree, but nothing installs, packages or preloads it, so it never reaches players. `tests/unit/test_builtin_archives.cpp` pins the staged archives against the source trees byte-for-byte.
 - **Level** — A single scenario file defining a tile grid, entity placements, objectives, and intro text.
 - **Scenario** — The in-game term for a level. Each has a numeric ID; the player progresses through them sequentially.
 
@@ -916,7 +989,7 @@ Loaders record the `og::resources::sprite_source_generation()` they last rebuilt
 
 The project uses CMake 3.25+ with preset-based configuration. The root
 `CMakeLists.txt` holds the options, the shared helper functions, and the
-component/executable/install rules; four modules under `cmake/` carry the bulk
+component/executable/install rules; five modules under `cmake/` carry the bulk
 and are `include()`d from it, so they run in the same scope:
 
 | Module | Contents |
@@ -925,6 +998,7 @@ and are `include()`d from it, so they run in the same scope:
 | `cmake/OpenGladDependencies.cmake` | External packages, with FetchContent as the fallback |
 | `cmake/OpenGladTests.cmake` | Test executables, groups, and CTest registrations |
 | `cmake/OpenGladCoverage.cmake` | The combined C++ + Lua coverage gate and the API stub drift check |
+| `cmake/OpenGladGladArchive.cmake` | `og_add_glad_archive`: composes a campaign archive from its tree, again whenever the tree's input list changes; `og_add_input_list`: that list, made on every build, which the web build's preload link also depends on |
 
 `GAME_SOURCES_NO_MAIN` is derived from the component lists rather than
 maintained beside them, so a file added to a component reaches every target
@@ -1054,6 +1128,8 @@ cd dist && python3 -m http.server 8080
 ```
 
 Key flags: `--use-port=sdl3`, `-sASYNCIFY`, `-sALLOW_MEMORY_GROWTH=1`, `-sINITIAL_MEMORY=67108864` (64MB).
+
+`play.data` is packed at link time from `cfg/`, `pix/`, `sound/`, `packs/` and the composed `builtin/` archives. The link depends on the archives and on an input list of every file under the four repository directories (`og_add_input_list`), so an incremental web build packs them again when any of those files is deleted, added, renamed or changed, and does not relink when none is.
 
 ---
 

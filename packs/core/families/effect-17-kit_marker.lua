@@ -19,4 +19,5 @@ og.family("effect", {
   radar_jitter = 0,
 
   on_act = km.on_act,
+  on_owner_leaves_level = km.on_owner_leaves_level,
 })

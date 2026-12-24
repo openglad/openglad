@@ -3,9 +3,12 @@
  * Covers the lifecycle: policy knobs (clamp_respawn_mode == 0, retry
  * suppression, D9 marks_level_completed == false, D10 persist_after_win),
  * dispatch through the game-mode switch, the networked-session veto,
- * fresh-run seed + prune + prefetch at GO (D8), resume heal, the
- * ensure_level_available picker hook, advance_cursor best/files/HOLD
- * semantics and its §2.4 idempotence, on_run_ended cursor-reset + the ONE
+ * fresh-run seed + prune + prefetch at GO (D8) — the prune taking every
+ * floor's upper stories, by number when the entry level is torn or gone —
+ * resume heal of a torn set of levels (never keeping an earlier run's upper
+ * story), the ensure_level_available picker hook, advance_cursor
+ * best/files/HOLD semantics (the last floor holds) and its §2.4
+ * idempotence, on_run_ended cursor-reset + the ONE
  * field-merge save0 write (best retained; Gate/foreign-campaign no-ops),
  * and the popup/summary formatters for every shape.
  *
@@ -19,6 +22,7 @@
 #include <openglad/core/irandom.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/resources/game_mode.h>
 #include <openglad/resources/io_common.h>
 #include <openglad/resources/level_file_io.h>
@@ -34,8 +38,14 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
+
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -79,10 +89,15 @@ private:
     IRandom* previous_;
 };
 
+// Every floor a test may leave, the levels of the upper stories included
+// even when their floor's entry level is gone.
 void prune_all_floors()
 {
-    for (int id = og::kTowerFirstFloorLevel; id <= 760; ++id)
-        (void)og::data::delete_tower_floor_files(id);
+    for (int floor = 1; floor <= 60; ++floor)
+    {
+        (void)og::data::delete_tower_floor_files(og::kTowerGateLevel + floor);
+        (void)og::tower::delete_upper_storey_files(floor);
+    }
 }
 
 class TowerProgressionTest : public ::testing::Test
@@ -340,88 +355,257 @@ TEST_F(TowerProgressionTest, resume_survives_prefetch_failure_and_advance_holds)
     fs::remove(next_fss, ec);
 }
 
-// --- Torn-set integrity (RC-3): files_exist sees every implied plane. -------
+// --- Torn-set integrity (RC-3): files_exist sees every level of the floor. ----
 
-TEST_F(TowerProgressionTest, torn_multifloor_set_reads_absent_and_heals)
+TEST_F(TowerProgressionTest, torn_storey_set_reads_absent_and_heals)
 {
-    // Find a genuinely multi-story floor for this seed (the fss floor_count
-    // implies "{grid}_f1.png"); the spire/moat templates produce them early.
+    // The Bailey's boss floor (5) always has two stories: the upper one is
+    // the interior level storey_level(5, 1), linked from the entry level.
     constexpr std::uint32_t kSeed = 4242u;
-    int multi_id = -1;
-    for (int f = 1; f <= 30 && multi_id < 0; ++f)
-    {
-        ASSERT_TRUE(og::tower::generate_tower_floor_to_user_dir(kSeed, f).written);
-        const int id = og::kTowerGateLevel + f;
-        const fs::path plane = fs::path(get_user_path()) / "pix" /
-                               std::format("scen{:04d}_f1.png", id);
-        if (fs::exists(plane))
-            multi_id = id;
-    }
-    ASSERT_GT(multi_id, 0) << "no multi-story floor in 1..30 for this seed";
+    constexpr int kFloor = 5;
+    const int entry = og::kTowerGateLevel + kFloor;
+    const int upper = og::tower::storey_level(kFloor, 1);
+    ASSERT_TRUE(og::tower::generate_tower_floor_to_user_dir(kSeed, kFloor).written);
 
-    const fs::path fss_path = fs::path(get_user_path()) / "scen" /
-                              std::format("scen{}.fss", multi_id);
-    const fs::path plane_path =
-        fs::path(get_user_path()) / "pix" /
-        std::format("scen{:04d}_f1.png", multi_id);
+    const fs::path user(get_user_path());
+    const fs::path entry_fss = user / "scen" / std::format("scen{}.fss", entry);
+    const fs::path upper_fss = user / "scen" / std::format("scen{}.fss", upper);
+    const fs::path upper_grid =
+        user / "pix" / (og::data::level_grid_name(upper) + ".png");
     const auto read_bytes = [](const fs::path& p) {
         std::ifstream in(p, std::ios::binary);
         return std::vector<char>((std::istreambuf_iterator<char>(in)),
                                  std::istreambuf_iterator<char>());
     };
-    const std::vector<char> fss_before = read_bytes(fss_path);
-    const std::vector<char> plane_before = read_bytes(plane_path);
-    ASSERT_FALSE(fss_before.empty());
-    ASSERT_FALSE(plane_before.empty());
-    ASSERT_TRUE(og::data::tower_floor_files_exist(multi_id));
+    const std::vector<char> entry_before = read_bytes(entry_fss);
+    const std::vector<char> upper_before = read_bytes(upper_fss);
+    const std::vector<char> grid_before = read_bytes(upper_grid);
+    ASSERT_FALSE(entry_before.empty());
+    ASSERT_FALSE(upper_before.empty()) << "the boss floor's upper story";
+    ASSERT_FALSE(grid_before.empty());
+    ASSERT_TRUE(og::data::tower_floor_files_exist(entry));
 
-    // Missing plane: absent + the loader hard-fails instead of shipping a
-    // void story.
-    std::error_code ec;
-    fs::remove(plane_path, ec);
-    EXPECT_FALSE(og::data::tower_floor_files_exist(multi_id))
-        << "a missing _fN plane must read as a torn (absent) set";
-    {
-        westlands_fixture::LoadedWestlandsLevel torn(multi_id, kSeed);
-        EXPECT_FALSE(torn.loaded)
-            << "the loader must hard-fail on a declared-but-missing plane";
-    }
-
-    // Heal regenerates the exact bytes from (seed, N).
     SaveData save;
-    init_tower_save(save, static_cast<short>(multi_id), kSeed);
-    tower().ensure_level_available(save);
-    ASSERT_TRUE(og::data::tower_floor_files_exist(multi_id));
-    EXPECT_EQ(fss_before, read_bytes(fss_path));
-    EXPECT_EQ(plane_before, read_bytes(plane_path));
+    init_tower_save(save, static_cast<short>(entry), kSeed);
+    const auto heal = [&] {
+        tower().ensure_level_available(save);
+        ASSERT_TRUE(og::data::tower_floor_files_exist(entry));
+        EXPECT_EQ(entry_before, read_bytes(entry_fss));
+        EXPECT_EQ(upper_before, read_bytes(upper_fss));
+        EXPECT_EQ(grid_before, read_bytes(upper_grid));
+    };
+
+    // The upper story's grid missing: absent, and the loader hard-fails
+    // instead of shipping a void story.
+    std::error_code ec;
+    fs::remove(upper_grid, ec);
+    EXPECT_FALSE(og::data::tower_floor_files_exist(entry))
+        << "a level of the floor without its grid must read as a torn set";
     {
-        westlands_fixture::LoadedWestlandsLevel healed(multi_id, kSeed);
-        EXPECT_TRUE(healed.loaded) << "the healed set must load again";
+        westlands_fixture::LoadedWestlandsLevel torn(entry, kSeed);
+        EXPECT_FALSE(torn.loaded)
+            << "the loader must hard-fail on a level without its grid";
     }
 
-    // Zero-byte plane (the interrupted-IDBFS shape): absent again.
+    // Heal regenerates the exact bytes of every level from (seed, N).
+    heal();
     {
-        std::ofstream truncate(plane_path,
-                               std::ios::binary | std::ios::trunc);
+        westlands_fixture::LoadedWestlandsLevel healed(entry, kSeed);
+        ASSERT_TRUE(healed.loaded) << "the healed set must load again";
+        EXPECT_EQ(2, og::mission::level_count(healed.world()));
     }
-    EXPECT_FALSE(og::data::tower_floor_files_exist(multi_id))
-        << "a zero-byte plane must read as torn";
-    tower().ensure_level_available(save);
-    EXPECT_TRUE(og::data::tower_floor_files_exist(multi_id));
-    EXPECT_EQ(plane_before, read_bytes(plane_path));
 
-    // Truncated fss (floor_count unreadable): absent, then healed.
+    // The upper story's level file missing: absent, then healed.
+    fs::remove(upper_fss, ec);
+    EXPECT_FALSE(og::data::tower_floor_files_exist(entry))
+        << "a missing level of the floor must read as torn";
+    heal();
+
+    // Zero-byte upper grid (the interrupted-IDBFS shape): absent again.
     {
-        std::ofstream truncate(fss_path, std::ios::binary | std::ios::trunc);
-        truncate.write(fss_before.data(),
-                       static_cast<std::streamsize>(fss_before.size() / 2));
+        std::ofstream truncate(upper_grid, std::ios::binary | std::ios::trunc);
     }
-    EXPECT_FALSE(og::data::tower_floor_files_exist(multi_id))
-        << "a truncated fss must read as torn";
-    tower().ensure_level_available(save);
-    EXPECT_TRUE(og::data::tower_floor_files_exist(multi_id));
-    EXPECT_EQ(fss_before, read_bytes(fss_path));
+    EXPECT_FALSE(og::data::tower_floor_files_exist(entry))
+        << "a zero-byte grid must read as torn";
+    heal();
+
+    // A truncated level file, the upper story's or the entry level's (its
+    // links unreadable): absent, then healed.
+    for (const auto& [path, before] :
+         {std::pair{upper_fss, upper_before}, std::pair{entry_fss, entry_before}})
+    {
+        SCOPED_TRACE(path.filename().string());
+        {
+            std::ofstream truncate(path, std::ios::binary | std::ios::trunc);
+            truncate.write(before.data(),
+                           static_cast<std::streamsize>(before.size() / 2));
+        }
+        EXPECT_FALSE(og::data::tower_floor_files_exist(entry))
+            << "a truncated level file must read as torn";
+        heal();
+    }
 }
+
+// A fresh run's prune takes each stale floor whole: the levels of its upper
+// stories go with its entry level.
+TEST_F(TowerProgressionTest, fresh_run_prune_takes_the_upper_stories_of_every_floor)
+{
+    // Floors 1-5 of a previous run; 5, the Bailey's boss floor, has two
+    // stories.
+    for (int f = 1; f <= 5; ++f)
+        ASSERT_TRUE(og::tower::generate_tower_floor_to_user_dir(777u, f).written);
+    const int upper = og::tower::storey_level(5, 1);
+    const fs::path user(get_user_path());
+    const fs::path upper_fss = user / "scen" / std::format("scen{}.fss", upper);
+    const fs::path upper_grid =
+        user / "pix" / (og::data::level_grid_name(upper) + ".png");
+    ASSERT_TRUE(fs::exists(upper_fss)) << "the boss floor's upper story";
+    ASSERT_TRUE(fs::exists(upper_grid));
+
+    SaveData save;
+    init_tower_save(save, og::kTowerGateLevel, 777u);
+    SeedSequence seed_draws;
+    ScopedSessionRandom scripted_seed(&seed_draws);
+    ASSERT_TRUE(tower().prepare_launch(save, /*networked_session=*/false));
+
+    EXPECT_FALSE(fs::exists(upper_fss))
+        << "the prune must take the upper story's level file with floor 5";
+    EXPECT_FALSE(fs::exists(upper_grid));
+    for (int f = 2; f <= 5; ++f)
+        EXPECT_FALSE(og::data::tower_floor_files_exist(og::kTowerGateLevel + f))
+            << "floor " << f;
+}
+
+// An entry level that is torn or gone names no level above it, so the prune
+// finds a floor's upper stories by their numbers too, and the floors past
+// that one still go.
+TEST_F(TowerProgressionTest,
+       fresh_run_prune_takes_the_upper_stories_of_a_floor_whose_entry_level_is_torn_or_gone)
+{
+    const fs::path user(get_user_path());
+    const auto fss_of = [&user](int level) {
+        return user / "scen" / std::format("scen{}.fss", level);
+    };
+    const auto grid_of = [&user](int level) {
+        return user / "pix" / (og::data::level_grid_name(level) + ".png");
+    };
+    const int entry = og::kTowerGateLevel + 5;
+    const int upper = og::tower::storey_level(5, 1);
+    const int past = og::kTowerGateLevel + 6;
+
+    for (const bool entry_gone : {false, true})
+    {
+        SCOPED_TRACE(entry_gone ? "the entry level is gone"
+                                : "the entry level is truncated");
+        prune_all_floors();
+        // Floors 1-6 of a previous run; 5, the Bailey's boss floor, has two
+        // stories.
+        for (int f = 1; f <= 6; ++f)
+            ASSERT_TRUE(og::tower::generate_tower_floor_to_user_dir(777u, f).written);
+        ASSERT_TRUE(fs::exists(fss_of(upper))) << "the boss floor's upper story";
+        ASSERT_TRUE(fs::exists(grid_of(upper)));
+        ASSERT_TRUE(fs::exists(fss_of(past)));
+
+        std::error_code ec;
+        if (entry_gone)
+        {
+            // Every file of the entry level: its level file, its grid and
+            // its decor plane.
+            fs::remove(fss_of(entry), ec);
+            const std::string grid = og::data::level_grid_name(entry);
+            std::vector<fs::path> planes;
+            for (const auto& file : fs::directory_iterator(user / "pix", ec))
+                if (file.path().filename().string().rfind(grid, 0) == 0)
+                    planes.push_back(file.path());
+            ASSERT_FALSE(planes.empty());
+            for (const fs::path& plane : planes)
+                fs::remove(plane, ec);
+        }
+        else
+        {
+            std::ifstream in(fss_of(entry), std::ios::binary);
+            const std::vector<char> whole((std::istreambuf_iterator<char>(in)),
+                                          std::istreambuf_iterator<char>());
+            in.close();
+            std::ofstream truncate(fss_of(entry), std::ios::binary | std::ios::trunc);
+            truncate.write(whole.data(),
+                           static_cast<std::streamsize>(whole.size() / 2));
+        }
+        ASSERT_FALSE(og::data::tower_floor_files_exist(entry));
+
+        SaveData save;
+        init_tower_save(save, og::kTowerGateLevel, 777u);
+        SeedSequence seed_draws;
+        ScopedSessionRandom scripted_seed(&seed_draws);
+        ASSERT_TRUE(tower().prepare_launch(save, /*networked_session=*/false));
+
+        EXPECT_FALSE(fs::exists(fss_of(upper)))
+            << "the prune must take the upper story's level file by its number";
+        EXPECT_FALSE(fs::exists(grid_of(upper)));
+        EXPECT_FALSE(fs::exists(fss_of(entry)));
+        EXPECT_FALSE(fs::exists(grid_of(entry)));
+        EXPECT_FALSE(fs::exists(fss_of(past)))
+            << "the floor past the torn one is pruned too";
+        EXPECT_FALSE(fs::exists(grid_of(past)));
+    }
+}
+
+#if !defined(_WIN32)
+// A floor is written only after the levels numbered as its upper stories are
+// removed, so the new entry level never links to a story an earlier run left.
+// Here an earlier run's floor 5 is on disk, its entry level torn and its
+// upper story's level file not writable (it can still be removed). Without
+// the removal the heal would write the new entry level, fail on the upper
+// story and leave the new entry linked to the old story: a whole floor to the
+// presence check, never generated again.
+TEST_F(TowerProgressionTest, a_heal_never_keeps_an_upper_story_an_earlier_run_left)
+{
+    ASSERT_NE(0u, ::geteuid())
+        << "run the tests as a non-root user (CI's ubuntu-latest is non-root)";
+    constexpr int kFloor = 5;
+    const int entry = og::kTowerGateLevel + kFloor;
+    const int upper = og::tower::storey_level(kFloor, 1);
+    const fs::path user(get_user_path());
+    const fs::path entry_fss = user / "scen" / std::format("scen{}.fss", entry);
+    const fs::path upper_fss = user / "scen" / std::format("scen{}.fss", upper);
+    const auto read_bytes = [](const fs::path& p) {
+        std::ifstream in(p, std::ios::binary);
+        return std::vector<char>((std::istreambuf_iterator<char>(in)),
+                                 std::istreambuf_iterator<char>());
+    };
+
+    // Floor 5 as the new run (seed 999) builds it.
+    ASSERT_TRUE(og::tower::generate_tower_floor_to_user_dir(999u, kFloor).written);
+    const std::vector<char> entry_new = read_bytes(entry_fss);
+    const std::vector<char> upper_new = read_bytes(upper_fss);
+    ASSERT_FALSE(upper_new.empty()) << "the boss floor's upper story";
+    prune_all_floors();
+
+    // Floor 5 as an earlier run (seed 4242) left it: entry level torn, upper
+    // story read-only.
+    ASSERT_TRUE(og::tower::generate_tower_floor_to_user_dir(4242u, kFloor).written);
+    const std::vector<char> entry_old = read_bytes(entry_fss);
+    ASSERT_NE(upper_new, read_bytes(upper_fss)) << "the two runs' stories differ";
+    {
+        std::ofstream truncate(entry_fss, std::ios::binary | std::ios::trunc);
+        truncate.write(entry_old.data(),
+                       static_cast<std::streamsize>(entry_old.size() / 2));
+    }
+    std::error_code ec;
+    fs::permissions(upper_fss, fs::perms::owner_read, fs::perm_options::replace, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    ASSERT_FALSE(og::data::tower_floor_files_exist(entry));
+
+    SaveData save;
+    init_tower_save(save, static_cast<short>(entry), 999u);
+    tower().ensure_level_available(save);
+
+    EXPECT_TRUE(og::data::tower_floor_files_exist(entry));
+    EXPECT_EQ(entry_new, read_bytes(entry_fss));
+    EXPECT_EQ(upper_new, read_bytes(upper_fss))
+        << "the new run's floor 5 must not keep the earlier run's upper story";
+}
+#endif
 
 // --- advance_cursor. ---------------------------------------------------------------
 
@@ -480,6 +664,50 @@ TEST_F(TowerProgressionTest, advance_holds_cursor_when_write_fails)
         << "the floor was REACHED even though provisioning failed (§5.5)";
 
     fs::remove(scen_dir, ec); // heal the squatter for the next test
+}
+
+// The tower ends at its last floor: the floor above it is never written (its
+// level numbers would run into the interior levels' numbers), so the win on
+// the last floor holds the cursor there.
+TEST_F(TowerProgressionTest, the_win_on_the_last_floor_holds_the_cursor)
+{
+    constexpr int kLast = og::tower::kTowerLastFloor;
+    const short last_id = static_cast<short>(og::kTowerGateLevel + kLast);
+    const short above_id = static_cast<short>(last_id + 1);
+    const fs::path user(get_user_path());
+    const auto files_of = [&user](int floor) {
+        std::vector<fs::path> paths;
+        for (const int level : {og::kTowerGateLevel + floor,
+                                og::tower::storey_level(floor, 1),
+                                og::tower::storey_level(floor, 2)})
+        {
+            paths.push_back(user / "scen" / std::format("scen{}.fss", level));
+            paths.push_back(user / "pix" / (og::data::level_grid_name(level) + ".png"));
+        }
+        return paths;
+    };
+
+    GameWorld world(0);
+    world.id = last_id;
+    SaveData save;
+    init_tower_save(save, last_id, 555u, /*best=*/static_cast<short>(kLast));
+    EXPECT_EQ(last_id, tower().advance_cursor(save, world, above_id))
+        << "nothing lies above the last floor: replay it";
+    for (const fs::path& path : files_of(kLast + 1))
+        EXPECT_FALSE(fs::exists(path)) << path;
+
+    // The paired control: the last floor itself is written and the cursor
+    // moves onto it.
+    world.id = last_id - 1;
+    init_tower_save(save, static_cast<short>(last_id - 1), 555u,
+                    /*best=*/static_cast<short>(kLast - 1));
+    EXPECT_EQ(last_id, tower().advance_cursor(save, world, last_id));
+    EXPECT_TRUE(og::data::tower_floor_files_exist(last_id));
+    EXPECT_TRUE(fs::exists(user / "scen" / "scen9999.fss"));
+
+    // The fixture's prune stops at floor 60.
+    (void)og::data::delete_tower_floor_files(last_id);
+    (void)og::tower::delete_upper_storey_files(kLast);
 }
 
 // --- on_run_ended (D10). --------------------------------------------------------------

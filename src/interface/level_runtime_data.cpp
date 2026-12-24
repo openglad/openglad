@@ -29,6 +29,7 @@
 #include <openglad/gameplay/smooth.h>
 #include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/gameplay_context.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/core/constants.h>
 #include <openglad/core/util.h>
 
@@ -51,6 +52,10 @@ void LevelRuntimeData::set_sim_context(SaveData* save,
     sim_context_events_ = events;
     sim_context_config_ = config;
     world().set_gameplay_context_bindings(save, events, config);
+    // The other levels of the world's mission take the new bindings too: a
+    // launch that took a staged level rewires it here, and its levels must
+    // not keep the stage's save and event log.
+    og::mission::rebind_levels(world());
 }
 
 static EntityFactory make_default_entity_factory()
@@ -241,10 +246,6 @@ void replace_loaded_world_state(LevelRuntimeData* level, GameWorld& loaded_world
     level->delete_objects();
     dst.delete_grid();
 
-    dst.title = std::move(loaded_world.title);
-    dst.type = loaded_world.type;
-    dst.par_value = loaded_world.par_value;
-    dst.time_bonus_limit = loaded_world.time_bonus_limit;
     dst.difficulty = loaded_world.difficulty;
     dst.level_done = loaded_world.level_done;
     dst.game_ended = loaded_world.game_ended;
@@ -285,30 +286,12 @@ void replace_loaded_world_state(LevelRuntimeData* level, GameWorld& loaded_world
     // Fresh worlds carry WeatherKind::None: every level load resets the
     // weather; only the authoritative side re-rolls it afterwards.
     dst.set_weather(loaded_world.weather());
-    dst.move_entities_from(loaded_world);
-    dst.living_count = loaded_world.living_count;
-    dst.grid = std::move(loaded_world.grid);
-    // Floor-0 decor plane rides along with its grid (extra-floor decor moves
-    // inside extra_floors_ below). dst.decor was released by delete_grid().
-    dst.decor = std::move(loaded_world.decor);
-    dst.pixmaxx = loaded_world.pixmaxx;
-    dst.pixmaxy = loaded_world.pixmaxy;
-    dst.myobmap = std::move(loaded_world.myobmap);
+    // The level's own content (its title, rules, links, planes, entities and
+    // collision map), then its mission: loaded_world is a stack local of
+    // LevelRuntimeData::load that dies the moment this returns.
+    dst.take_level_content_from(loaded_world);
     if (!dst.myobmap)
         dst.myobmap = std::make_unique<obmap>();
-    // Z-axis: carry the loaded stacked floors across too.
-    dst.extra_floors_ = std::move(loaded_world.extra_floors_);
-    // Re-bind BOTH borrowed pointers of every smoother, floor 0 and stacked,
-    // to dst. The span must follow the moved buffer, and the RNG must follow
-    // the OWNER: set_floor_count bound the stacked smoothers to
-    // loaded_world.rng_, and loaded_world is a stack local of
-    // LevelRuntimeData::load that dies the moment this returns. Leaving that
-    // binding in place strands every stacked floor on a destroyed world's
-    // RNG, so the next grass/carpet stroke on floor >= 1 -- terrain brush,
-    // "Resmooth terrain", any autotile branch that draws a variant -- reads
-    // through a dangling pointer. Same borrowed-pointer bug as the stale grid
-    // target in issue #12, one member over.
-    dst.rebind_smoothers();
 }
 
 
@@ -580,6 +563,8 @@ void LevelRuntimeData::attach_world(GameWorld* world)
         next_world->par_value = old_world->par_value;
         next_world->time_bonus_limit = old_world->time_bonus_limit;
         next_world->difficulty = old_world->difficulty;
+        next_world->below_link = old_world->below_link;
+        next_world->above_link = old_world->above_link;
         next_world->level_done = old_world->level_done;
         next_world->game_ended = old_world->game_ended;
         next_world->completion_events_emitted = old_world->completion_events_emitted;
@@ -648,6 +633,10 @@ void LevelRuntimeData::attach_world(GameWorld* world)
         install_world_detach_callback(world_, this);
     else
         world_->set_detach_callback({});
+    // The old world's mission comes along with its content, once the new
+    // world holds its services, bindings and settings. (A world is always
+    // attached: the constructor attaches the owned one.)
+    og::mission::carry_mission(*old_world, *world_);
 }
 
 walker* LevelRuntimeData::add_ob(Order order, std::int32_t family, bool atstart)
@@ -795,13 +784,16 @@ bool save_grid_file(const char* gridname, const PixieData& grid)
 
 bool LevelRuntimeData::load()
 {
+    return load(og::data::MissionLoadMode::Strict, nullptr);
+}
+
+bool LevelRuntimeData::load(og::data::MissionLoadMode mode,
+                            og::data::MissionLoadReport* report)
+{
 	TRACE("game", "LevelRuntimeData::load id=%d headless=%d", world().id, headless_ ? 1 : 0);
     last_io_error_ = IoError::None;
 
     wire_world_entity_services(world_, this, hooks_);
-
-    // Build up the file name (scen#.fss)
-    std::string thefile = std::format("scen{}.fss", world().id);
 
     og::data::LevelFileMetadata loaded_metadata;
     loaded_metadata.grid_file = grid_file;
@@ -820,10 +812,28 @@ bool LevelRuntimeData::load()
     wire_world_entity_services(&loaded_world, this, hooks_);
     world_binding.bind(&loaded_world);
 
-    og::data::LevelFileIoError io_error = og::data::LevelFileIoError::None;
-    if (!og::data::load_level(thefile, loaded_world, loaded_metadata, &io_error))
+    // The level (scen#.fss) and every other level of its mission; a level
+    // with none loads alone, as before.
+    og::data::MissionLoadReport local_report;
+    og::data::MissionLoadReport& mission_report =
+        (report != nullptr) ? *report : local_report;
+    if (!og::data::load_mission(world().id, loaded_world, loaded_metadata, &mission_report,
+                                mode))
     {
-        last_io_error_ = map_level_file_error(io_error);
+        // A broken mission (a stack link to a missing or non-interior level,
+        // two ends that disagree, too many levels) is a level that will not
+        // parse. (A file that did not load has said why already.)
+        if (mission_report.error == og::data::MissionLoadError::LevelFile)
+        {
+            last_io_error_ = map_level_file_error(mission_report.file_error);
+        }
+        else
+        {
+            LogError("Mission of level {} did not load: error {} at level {}, link to {}\n",
+                     world().id, static_cast<int>(mission_report.error),
+                     mission_report.level_id, mission_report.target_id);
+            last_io_error_ = IoError::ParseFailed;
+        }
         return false;
     }
 

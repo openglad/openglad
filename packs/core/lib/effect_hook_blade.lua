@@ -42,7 +42,7 @@ local function retire(self)
   self:death()
 end
 
--- The first living foe on the blade's floor whose box the blade touches.
+-- The first living foe whose box the blade touches.
 -- The blade's box is grown 4 px each side, so at full reach (where one
 -- step of the circle is about 24 px) a foe cannot slip between two steps.
 local function touched_foe(self)
@@ -51,19 +51,17 @@ local function touched_foe(self)
   for i = 1, #foes do
     local w = foes[i]
     local living = w:order() == C.ORDER_LIVING
-    local same_floor = w:floor() == self:floor()
-    -- rule: The blade snags the first living foe on its floor whose box touches the blade's box
-    --   grown 4 px each side (so a foe cannot slip between two orbit steps); generators and
-    --   other-floor foes are never snagged.
+    -- rule: The blade snags the first living foe whose box touches the blade's box grown 4 px each
+    --   side (so a foe cannot slip between two orbit steps); generators are never snagged.
     -- tests: KitCaptain.hook_reels_the_foe_to_the_captains_feet
     -- tests: KitCaptain.a_late_snag_still_reels_home, KitCaptain.hook_spirals_out_and_back
-    -- tests: SemHookBlade.the_blade_snags_living_foes_on_its_floor_never_a_generator_or_another_floor
-    if living and same_floor then
-      -- rule: The blade snags the first living foe on its floor whose box touches the blade's box
-      --   grown 4 px each side (so a foe cannot slip between two orbit steps).
+    -- tests: SemHookBlade.the_blade_snags_living_foes_never_a_generator
+    if living then
+      -- rule: The blade snags the first living foe whose box touches the blade's box grown 4 px
+      --   each side (so a foe cannot slip between two orbit steps).
       -- tests: KitCaptain.hook_reels_the_foe_to_the_captains_feet
       -- tests: KitCaptain.a_late_snag_still_reels_home, KitCaptain.hook_spirals_out_and_back
-      -- tests: SemHookBlade.the_blade_snags_living_foes_on_its_floor_never_a_generator_or_another_floor
+      -- tests: SemHookBlade.the_blade_snags_living_foes_never_a_generator
       if hits(self:xpos() - 4, self:ypos() - 4, self:sizex() + 8, self:sizey() + 8,
               w:xpos(), w:ypos(), w:sizex(), w:sizey()) then
         return w
@@ -90,15 +88,15 @@ end
 -- hook_reel_step px a tick (each axis) toward the captain's centre, the
 -- blade riding it in. When the step would bring it to the captain it takes
 -- the clear spot beside him (if that is no further than a step away) and
--- the blade goes. A foe that died (effect::act lets go of a dead leader), a
--- captain on another floor, or a step that is not clear (a wall, another
--- walker) ends the reel where the foe stands.
+-- the blade goes. A foe that died (effect::act lets go of a dead leader) or a
+-- step that is not clear (a wall, another walker) ends the reel where the
+-- foe stands.
 local function reel(self, owner, t)
   local foe = self:leader()
-  -- rule: A reel ends where the foe stands when the snagged foe has died (effect::act let go of it)
-  --   or the captain is on another floor.
-  -- tests: KitCaptain.reel_ends_when_the_foe_falls_or_the_captain_leaves_the_floor
-  if not foe or foe:floor() ~= owner:floor() then
+  -- rule: A reel ends where the foe stands when the snagged foe has died (effect::act let go of
+  --   it).
+  -- tests: KitCaptain.reel_ends_when_the_foe_falls
+  if not foe then
     retire(self)
     return true
   end

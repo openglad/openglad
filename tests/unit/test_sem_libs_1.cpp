@@ -441,28 +441,24 @@ TEST(SemLibsBomb, a_blast_with_nobody_in_reach_scorches_its_centre_and_answers_f
     EXPECT_EQ(0u, guard.count()) << guard.message();
 }
 
-// effect_bomb.lua:66: the blast's loop skips walkers on another floor (no
-// shove queued, no wound), treasure and effects (never blown about) and the
-// dead. A live foe on the blast's floor is the control: shoved 2 + 15 / 15 =
-// 3 steps east. The old game filters !dead, treasure and fx the same way
-// (effect.cpp FAMILY_EXPLOSION); it has one floor.
-TEST(SemLibsBomb, a_blast_leaves_other_floors_treasure_effects_and_the_dead_alone)
+// effect_bomb.lua:66: the blast's loop skips treasure and effects (never
+// blown about) and the dead. A live foe beside them is the control: shoved
+// 2 + 15 / 15 = 3 steps east. The old game filters !dead, treasure and fx the
+// same way (effect.cpp FAMILY_EXPLOSION).
+TEST(SemLibsBomb, a_blast_leaves_treasure_effects_and_the_dead_alone)
 {
     og::test::mount_core_pack();
     og::test::ScopedHookFailureGuard guard;
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    w.set_floor_count(2);
     walker* owner = put_living(w, FAMILY_THIEF, 600, 600, 0, 15);
     walker* control = put_living(w, FAMILY_ORC, 210, 200, 1);
-    walker* upstairs = put_living(w, FAMILY_ORC, 210, 200, 1);
     walker* corpse = put_living(w, FAMILY_ORC, 210, 205, 1);
     walker* gold = put(w, Order::Treasure, FAMILY_GOLD_BAR, 205, 200, 1);
     walker* cloud = put(w, Order::FX, FAMILY_CLOUD, 205, 205, 1);
     walker* blast = put(w, Order::FX, FAMILY_EXPLOSION, 200, 200, 0);
-    ASSERT_TRUE(owner && control && upstairs && corpse && gold && cloud && blast);
+    ASSERT_TRUE(owner && control && corpse && gold && cloud && blast);
     control->stats()->set_bit_flags(BIT_INVINCIBLE, 1);
-    upstairs->set_floor(1);
     corpse->set_dead(1);
     for (walker* ob : {gold, cloud})
         ob->stats()->clear_command();
@@ -472,9 +468,7 @@ TEST(SemLibsBomb, a_blast_leaves_other_floors_treasure_effects_and_the_dead_alon
     blast->set_dead(1);
 
     ASSERT_TRUE(og::test::on_death(efd_of(FAMILY_EXPLOSION), static_cast<effect*>(blast)));
-    EXPECT_TRUE(forced_walk(control, 3, 1, 0)) << "the control on the blast's floor is shoved";
-    EXPECT_FALSE(upstairs->stats()->has_commands()) << "arm 'other floor': no shove queued";
-    EXPECT_FLOAT_EQ(500.0f, hp(upstairs)) << "arm 'other floor': no wound";
+    EXPECT_TRUE(forced_walk(control, 3, 1, 0)) << "the live control is shoved";
     EXPECT_FALSE(gold->stats()->has_commands()) << "arm 'treasure': never blown about";
     EXPECT_EQ(205, gold->xpos());
     EXPECT_EQ(0, gold->dead());
@@ -960,34 +954,9 @@ TEST(SemLibsChain, a_strike_forks_only_with_a_foe_in_reach_and_children_over_20)
     EXPECT_EQ(0u, guard.count()) << guard.message();
 }
 
-// effect_chain.lua:76: a foe on another floor gets no fork and does not use
-// the budget. Owner level 1 (one fork); the other-floor foe is listed first.
-TEST(SemLibsChain, chain_lightning_never_forks_to_another_floor_nor_spends_a_fork_there)
-{
-    og::test::mount_core_pack();
-    og::test::ScopedHookFailureGuard guard;
-    TestGameWorld tw;
-    GameWorld& w = tw.world();
-    w.set_floor_count(2);
-    walker* owner = put_living(w, FAMILY_SOLDIER, 50, 600, 0, 1);
-    walker* upstairs = put_living(w, FAMILY_ORC, 130, 100, 1);
-    walker* same_floor = put_living(w, FAMILY_ORC, 160, 100, 1);
-    walker* leader = put_living(w, FAMILY_ORC, 100, 100, 1);
-    walker* bolt = bolt_at(w, 100, 100, 0, owner, leader, 100.0f);
-    ASSERT_TRUE(owner && upstairs && same_floor && leader && bolt);
-    upstairs->set_floor(1);
-
-    ASSERT_TRUE(bolt->act());
-    const auto made = forks(w);
-    ASSERT_EQ(1u, made.size()) << "arm 'other floor': skipped without spending the fork";
-    EXPECT_EQ(same_floor, made[0]->leader());
-    EXPECT_EQ(0, made[0]->floor());
-    EXPECT_EQ(0u, guard.count()) << guard.message();
-}
-
 // effect_chain.lua:77: a fork never goes to the struck foe nor to one immune
 // (skip_exit >= 1), yet each such foe still spends a fork; a child carries
-// the bolt's level and floor. The old game: the loop's `e++, numfoes--`
+// the bolt's level. The old game: the loop's `e++, numfoes--`
 // counts every foe, `if (w != leader && w->skip_exit < 1)` decides the bolt.
 TEST(SemLibsChain, a_fork_skips_the_struck_and_the_immune_but_they_spend_the_budget)
 {
@@ -998,15 +967,12 @@ TEST(SemLibsChain, a_fork_skips_the_struck_and_the_immune_but_they_spend_the_bud
         SCOPED_TRACE("budget 3: [immune, fresh, leader] -> one fork, to the fresh foe");
         TestGameWorld tw;
         GameWorld& w = tw.world();
-        w.set_floor_count(2);
         walker* owner = put_living(w, FAMILY_SOLDIER, 50, 600, 0, 3);
         walker* immune = put_living(w, FAMILY_ORC, 120, 100, 1);
         walker* fresh = put_living(w, FAMILY_ORC, 130, 100, 1);
         walker* leader = put_living(w, FAMILY_ORC, 100, 100, 1);
         walker* bolt = bolt_at(w, 100, 100, 0, owner, leader, 100.0f, 4);
         ASSERT_TRUE(owner && immune && fresh && leader && bolt);
-        for (walker* ob : {owner, immune, fresh, leader, bolt})
-            ob->set_floor(1);
         immune->set_skip_exit(2);
         w.rng_.state_ = state_where_draws_are({3}, {2});
         const short bx = bolt->xpos();
@@ -1017,8 +983,7 @@ TEST(SemLibsChain, a_fork_skips_the_struck_and_the_immune_but_they_spend_the_bud
         ASSERT_EQ(1u, made.size()) << "arm 'non-leader foe with skip_exit >= 1': no child";
         walker* f = made[0];
         EXPECT_EQ(fresh, f->leader());
-        EXPECT_EQ(4, f->stats()->level()) << "arm '(level, floor)': the bolt's level";
-        EXPECT_EQ(1, f->floor()) << "arm '(level, floor)': the bolt's floor";
+        EXPECT_EQ(4, f->stats()->level()) << "arm '(level)': the bolt's level";
         EXPECT_EQ(owner, f->owner());
         EXPECT_EQ(0, f->team_num());
         EXPECT_NE(0, f->stats()->query_bit_flags(BIT_MAGICAL)) << "a fork is magical";
@@ -1432,19 +1397,16 @@ TEST(SemLibsDoorOpen, an_opening_door_plays_its_animation_before_it_settles)
     EXPECT_EQ(0u, guard.count()) << guard.message();
 }
 
-// effect_door_open.lua:27 arm "copy spawned (floor)": the settled copy stays
-// on the door's floor (a door upstairs stays upstairs), with the spot,
-// facing, ignore and walk animation of the original, which retires.
-TEST(SemLibsDoorOpen, a_settled_door_stays_on_the_floor_it_opened_on)
+// effect_door_open.lua:27 arm "copy spawned": the settled copy takes the
+// spot, facing, ignore and walk animation of the original, which retires.
+TEST(SemLibsDoorOpen, a_settled_door_keeps_the_spot_and_facing_it_opened_with)
 {
     og::test::mount_core_pack();
     og::test::ScopedHookFailureGuard guard;
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    w.set_floor_count(2);
     walker* door = w.add_fx_ob(Order::FX, FAMILY_DOOR_OPEN);
     ASSERT_NE(nullptr, door);
-    door->set_floor(1);
     door->setworldxy(200.0f, 120.0f);
     door->set_curdir(static_cast<signed char>(FACE_RIGHT));
     door->set_ani_type(static_cast<char>(ANI_WALK));
@@ -1455,7 +1417,6 @@ TEST(SemLibsDoorOpen, a_settled_door_stays_on_the_floor_it_opened_on)
     const auto copies = live_of(w, Order::FX, FAMILY_DOOR_OPEN);
     ASSERT_EQ(1u, copies.size());
     walker* open = copies[0];
-    EXPECT_EQ(1, open->floor()) << "arm 'copy spawned (floor)'";
     EXPECT_FLOAT_EQ(200.0f, open->worldx());
     EXPECT_FLOAT_EQ(120.0f, open->worldy());
     EXPECT_EQ(FACE_RIGHT, static_cast<int>(open->curdir()));
@@ -1509,11 +1470,11 @@ walker* centred_on(GameWorld& w, Order order, int family, const walker* ember)
 
 }  // namespace
 
-// effect_ember.lua:23: the burn touches living foes on its own floor only: a
-// foe's generator and a foe upstairs, both squarely on the ember, are not
-// burned while a foe on the ember's floor is (36 left: a pulse tick). The
-// ember does not read the setting; both values of New Specials agree.
-TEST(SemLibsEmber, an_ember_burns_only_living_foes_on_its_own_floor)
+// effect_ember.lua:23: the burn touches living foes only: a foe's
+// generator, squarely on the ember, is not burned while a foe on the ember
+// is (36 left: a pulse tick). The ember does not read the setting; both
+// values of New Specials agree.
+TEST(SemLibsEmber, an_ember_burns_only_living_foes)
 {
     og::test::mount_core_pack();
     og::test::ScopedHookFailureGuard guard;
@@ -1523,20 +1484,16 @@ TEST(SemLibsEmber, an_ember_burns_only_living_foes_on_its_own_floor)
         TestGameWorld tw;
         GameWorld& w = tw.world();
         w.new_specials = ns;
-        w.set_floor_count(2);
         walker* ember = ember_at(w, 37);
         ASSERT_NE(nullptr, ember);
         walker* crosser = centred_on(w, Order::Living, FAMILY_SOLDIER, ember);
-        walker* upstairs = centred_on(w, Order::Living, FAMILY_SOLDIER, ember);
         walker* tent = centred_on(w, Order::Generator, FAMILY_TENT, ember);
-        ASSERT_TRUE(crosser && upstairs && tent);
-        upstairs->set_floor(1);
+        ASSERT_TRUE(crosser && tent);
 
         ASSERT_TRUE(ember->act());
         ASSERT_EQ(36, ember->lifetime());
         ASSERT_LT(hp(crosser), 100.0f) << "premise: a pulse tick burns the foe on the ember";
         EXPECT_FLOAT_EQ(100.0f, hp(tent)) << "arm 'generator foe': not burned";
-        EXPECT_FLOAT_EQ(100.0f, hp(upstairs)) << "arm 'other floor': not burned";
     }
     EXPECT_EQ(0u, guard.count()) << guard.message();
 }

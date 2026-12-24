@@ -453,13 +453,12 @@ og.family("weapon", {
   flags = {},
   init_lifetime = 0,
   init_ani_type = 0,
-  vz = 0.35, gravity = 0.05, sizez = 0,
-  can_drop_floors = true,
+  vz = 0.35, gravity = 0.05,
   hp = 50,                           -- base hitpoints; see the note below
   rally_radius = 0,                  -- px; >0: friends this close never flee
                                      --   (New Specials setting on only)
-  blocks_placement = false,          -- true: no teleport, respawn or floor
-                                     --   landing puts a walker on it
+  blocks_placement = false,          -- true: no teleport, respawn or move
+                                     --   between levels lands a walker on it
 })
 
 og.family("effect", {                -- "fx" is accepted as an alias

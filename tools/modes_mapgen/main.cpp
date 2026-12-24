@@ -32,6 +32,7 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/mapgen/builders.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/pixie_data.h>
 #include <openglad/core/util.h>
 #include <openglad/gameplay/script/family_hooks.h>
@@ -321,7 +322,7 @@ void self_check_level(const ExpectedLevel& row)
     const auto where = std::format("self-check scen{}", row.id);
 
     // 1. Structure: the scripted type byte ONLY (no CAN_EXIT/SAVE_ALL/CTF/
-    // tower bits), exact title/par/dims, single floor.
+    // tower bits), exact title/par/dims, a mission of one level.
     if (world.type != SCEN_TYPE_SCRIPTED)
         fail(std::format("{}: type {} != SCEN_TYPE_SCRIPTED", where,
                          static_cast<int>(world.type)));
@@ -333,9 +334,9 @@ void self_check_level(const ExpectedLevel& row)
     if (world.par_value != row.par)
         fail(std::format("{}: par {} != {}", where, world.par_value,
                          row.par));
-    if (world.floor_count() != 1)
-        fail(std::format("{}: floor_count {} != 1", where,
-                         world.floor_count()));
+    if (og::mission::level_count(world) != 1)
+        fail(std::format("{}: a mission of {} levels, not one", where,
+                         og::mission::level_count(world)));
     if (world.grid.w != row.grid_w || world.grid.h != row.grid_h)
         fail(std::format("{}: grid {}x{} != {}x{}", where, world.grid.w,
                          world.grid.h, row.grid_w, row.grid_h));

@@ -5,6 +5,7 @@
 #include <openglad/interface/ability_icons.h>
 #include <openglad/interface/belt_touch.h>
 #include <openglad/gameplay/walker.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/families/classpack_data.h>
 #include <openglad/gameplay/families/family_descriptor.h>
@@ -59,10 +60,12 @@ short score_panel(screen* scr, short do_it);
 short new_score_panel(screen* scr, short do_it);
 // From score_panel.cpp (B5). pending = dormant delayed-spawn hostiles
 // (alive, so subtractable from remaining_foes); pending_respawn = hostile
-// classic-respawn queue entries (corpses, display-only).
+// classic-respawn queue entries (corpses, display-only); counts_down = there
+// is a countdown (a waiting foe in a level that sleeps gives none).
 void pending_hostile_wave_counts(const GameWorld& world, walker* viewer,
                                  short& pending, short& pending_respawn,
-                                 std::uint32_t& next_wake_ticks);
+                                 std::uint32_t& next_wake_ticks,
+                                 bool& counts_down);
 // From score_panel.cpp: forced-flee (scared) countdown source.
 int hud_scared_flee_ticks(walker* viewer);
 
@@ -1399,6 +1402,55 @@ struct HudObListSwap {
     }
 };
 
+// A stack of `count` levels with the session world at the bottom, for the
+// FLR row: the label counts the levels of the stack from the bottom. Going,
+// it drops the mission (its levels and every walker in them) and gives the
+// session world back its own id and no link above; the session world's own
+// objects stay.
+class HudStack
+{
+public:
+    explicit HudStack(int count)
+        : world_(og::runtime::current_session->myscreen_->world())
+        , saved_id_(world_.id)
+    {
+        world_.id = 900;
+        levels_.push_back(&world_);
+        for (int i = 1; i < count; ++i)
+        {
+            auto made = std::make_unique<GameWorld>(1u);
+            made->clear();
+            made->create_new_grid();
+            made->id = 900 + i;
+            GameWorld* const added = og::mission::make_root(world_).add_level(std::move(made));
+            EXPECT_NE(nullptr, added) << "level " << i << " of the stack";
+            if (added == nullptr)
+                return;
+            GameWorld* const below = levels_.back();
+            below->above_link = GameWorld::StackLink{static_cast<short>(added->id), 0, 0};
+            added->below_link = GameWorld::StackLink{static_cast<short>(below->id), 0, 0};
+            levels_.push_back(added);
+        }
+    }
+    ~HudStack()
+    {
+        GameWorld lone(0);
+        og::mission::carry_mission(lone, world_);
+        world_.above_link = GameWorld::StackLink{};
+        world_.id = saved_id_;
+    }
+    HudStack(const HudStack&) = delete;
+    HudStack& operator=(const HudStack&) = delete;
+
+    // Story `place` of the stack (0 is the bottom, the session world).
+    GameWorld& level(int place) { return *levels_.at(static_cast<std::size_t>(place)); }
+
+private:
+    GameWorld& world_;
+    int saved_id_;
+    std::vector<GameWorld*> levels_;
+};
+
 // The frozen-time probes below drive shared display state (the world's freeze
 // counter, one view's HUD prefs, the split-screen view count). Restore it from
 // destructors so a failing ASSERT cannot leak any of it into the next test.
@@ -1484,27 +1536,31 @@ TEST_F(GladHud, pending_hostile_wave_counts_splits_dormant_and_counts_down)
     short pending = 0;
     short respawn = 0;
     std::uint32_t ticks = 0;
-    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks);
+    bool counts_down = false;
+    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks, counts_down);
     EXPECT_EQ(2, static_cast<int>(pending));
     EXPECT_EQ(0, static_cast<int>(respawn));
+    EXPECT_TRUE(counts_down) << "a lone level is awake: its clock runs";
     EXPECT_EQ(49u, ticks);
 
     // Dead dormant hostiles are not pending; the min moves to delay 100.
     wave2p->set_dead(1);
-    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks);
+    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks, counts_down);
     EXPECT_EQ(1, static_cast<int>(pending));
     EXPECT_EQ(89u, ticks);
 
     // Past the wake tick already: the countdown clamps to zero.
     world.set_level_tick_count(500);
-    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks);
+    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks, counts_down);
     EXPECT_EQ(1, static_cast<int>(pending));
+    EXPECT_TRUE(counts_down) << "0 ticks is a countdown that has run out";
     EXPECT_EQ(0u, ticks);
 
     // Null viewer guard.
-    pending_hostile_wave_counts(world, nullptr, pending, respawn, ticks);
+    pending_hostile_wave_counts(world, nullptr, pending, respawn, ticks, counts_down);
     EXPECT_EQ(0, static_cast<int>(pending));
     EXPECT_EQ(0, static_cast<int>(respawn));
+    EXPECT_FALSE(counts_down);
     EXPECT_EQ(0u, ticks);
 
     world.set_level_tick_count(saved_ltc);
@@ -1556,7 +1612,8 @@ TEST_F(GladHud, pending_hostile_wave_counts_includes_classic_respawn_queue)
     short pending = 0;
     short respawn = 0;
     std::uint32_t ticks = 0;
-    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks);
+    bool counts_down = false;
+    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks, counts_down);
     EXPECT_EQ(1, static_cast<int>(pending)) << "the dormant foe";
     EXPECT_EQ(2, static_cast<int>(respawn))
         << "both different-color entries are hostile";
@@ -1564,13 +1621,13 @@ TEST_F(GladHud, pending_hostile_wave_counts_includes_classic_respawn_queue)
 
     // PVP seating mode cannot change the hostility result.
     world.allied_mode = 0;
-    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks);
+    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks, counts_down);
     EXPECT_EQ(2, static_cast<int>(respawn));
     EXPECT_EQ(3u, ticks);
 
     // Engine off: leftover queue entries are ignored entirely.
     world.respawn_mode = 0;
-    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks);
+    pending_hostile_wave_counts(world, controlp, pending, respawn, ticks, counts_down);
     EXPECT_EQ(1, static_cast<int>(pending));
     EXPECT_EQ(0, static_cast<int>(respawn));
     EXPECT_EQ(89u, ticks);
@@ -1969,28 +2026,7 @@ TEST_F(GladHud, way_clear_notice_fires_once_per_level_and_rearms_on_new_level)
 TEST(FloorHudLabel, empty_on_single_floor)
 {
     GameWorld w(0);
-    ASSERT_EQ(1, w.floor_count());
-    EXPECT_EQ("", floor_hud_label(w, 0));
-}
-
-TEST(FloorHudLabel, multifloor_is_one_indexed)
-{
-    GameWorld w(0);
-    w.set_floor_count(3);
-    EXPECT_EQ("FLR: 1/3", floor_hud_label(w, 0))
-        << "floor 0 reads as 1/3 (players count from one)";
-    EXPECT_EQ("FLR: 2/3", floor_hud_label(w, 1));
-    EXPECT_EQ("FLR: 3/3", floor_hud_label(w, 2));
-}
-
-TEST(FloorHudLabel, clamps_out_of_range_walker_floor)
-{
-    // Mirror int8 safety: walker_floor is attacker-controllable on a network
-    // mirror, so the label clamps instead of printing garbage.
-    GameWorld w(0);
-    w.set_floor_count(3);
-    EXPECT_EQ("FLR: 1/3", floor_hud_label(w, -5));
-    EXPECT_EQ("FLR: 3/3", floor_hud_label(w, 99));
+    EXPECT_EQ("", floor_hud_label(w));
 }
 
 TEST(FloorHudLabel, tower_single_story_shows_absolute_floor)
@@ -1998,18 +2034,7 @@ TEST(FloorHudLabel, tower_single_story_shows_absolute_floor)
     GameWorld w(0);
     w.type = SCEN_TYPE_TOWER;
     w.id = 723; // Tower floor 23 (id = kTowerGateLevel + N)
-    ASSERT_EQ(1, w.floor_count());
-    EXPECT_EQ("FLR: 23", floor_hud_label(w, 0));
-}
-
-TEST(FloorHudLabel, tower_multi_story_combines_floor_and_story)
-{
-    GameWorld w(0);
-    w.type = SCEN_TYPE_TOWER;
-    w.id = 723;
-    w.set_floor_count(3);
-    EXPECT_EQ("F23: 2/3", floor_hud_label(w, 1))
-        << "8 chars for 2-digit floors -- fits the classic 8-glyph box";
+    EXPECT_EQ("FLR: 23", floor_hud_label(w));
 }
 
 TEST(FloorHudLabel, tower_gate_is_unlabeled)
@@ -2019,21 +2044,20 @@ TEST(FloorHudLabel, tower_gate_is_unlabeled)
     GameWorld w(0);
     w.type = SCEN_TYPE_TOWER;
     w.id = og::kTowerGateLevel;
-    ASSERT_EQ(1, w.floor_count());
-    EXPECT_EQ("", floor_hud_label(w, 0));
+    EXPECT_EQ("", floor_hud_label(w));
 }
 
 // ---------------------------------------------------------------------------
 // The FLR row in the PREF_FOES box (feature B, SDL surface).
 
-TEST_F(GladHud, score_panel_shows_floor_indicator_on_multifloor)
+TEST_F(GladHud, score_panel_shows_floor_indicator_in_a_stack)
 {
     screen* s = og::runtime::current_session->myscreen_;
     viewscreen* v = s->viewob[0].get();
     ASSERT_TRUE(v != nullptr);
 
     HudObListSwap swap;
-    GameWorld& world = s->world();
+    HudStack stack(3);
 
     auto control = make_player(0);
     ASSERT_TRUE(control != nullptr);
@@ -2042,10 +2066,7 @@ TEST_F(GladHud, score_panel_shows_floor_indicator_on_multifloor)
     controlp->stats()->set_max_hitpoints(100);
     controlp->stats()->set_magicpoints(30);
     controlp->stats()->set_max_magicpoints(80);
-    world.oblist.push_back(std::move(control));
-
-    world.set_floor_count(3);
-    controlp->set_floor(1);
+    stack.level(1).oblist.push_back(std::move(control)); // the middle story
 
     walker* const old_control = v->control;
     const char old_pref_life = v->prefs[PREF_LIFE];
@@ -2062,7 +2083,7 @@ TEST_F(GladHud, score_panel_shows_floor_indicator_on_multifloor)
     s->clearbuffer();
     ASSERT_EQ(1, (int)new_score_panel(s, 1));
     EXPECT_TRUE(trace_contains("hud", "FLR: 2/3"))
-        << "the shared label for floor 1 of 3 reaches the panel";
+        << "the shared label for the middle level of 3 reaches the panel";
 
     // The box grows one row (bottom edge 16 -> 24) and the FLR text renders
     // in the new last row: pixels must appear in the extension band.
@@ -2087,13 +2108,11 @@ TEST_F(GladHud, score_panel_shows_floor_indicator_on_multifloor)
     v->prefs[PREF_SCORE] = old_pref_score;
     v->prefs[PREF_FOES] = old_pref_foes;
     v->prefs[PREF_OVERLAY] = old_pref_overlay;
-    controlp->set_floor(0);
-    world.set_floor_count(1);
 }
 
 TEST_F(GladHud, score_panel_floor_row_absent_single_floor)
 {
-    // Byte-identity witness: on a single-floor level the label is empty, the
+    // Byte-identity witness: on a level outside a stack the label is empty, the
     // box keeps its classic 16px height, and the extension band stays clean.
     screen* s = og::runtime::current_session->myscreen_;
     viewscreen* v = s->viewob[0].get();
@@ -2101,7 +2120,7 @@ TEST_F(GladHud, score_panel_floor_row_absent_single_floor)
 
     HudObListSwap swap;
     GameWorld& world = s->world();
-    ASSERT_EQ(1, world.floor_count()) << "fixture must be single-floor";
+    ASSERT_EQ("", floor_hud_label(world)) << "fixture must be a lone level";
 
     auto control = make_player(0);
     ASSERT_TRUE(control != nullptr);
@@ -2127,7 +2146,7 @@ TEST_F(GladHud, score_panel_floor_row_absent_single_floor)
     s->clearbuffer();
     ASSERT_EQ(1, (int)new_score_panel(s, 1));
     EXPECT_FALSE(trace_contains("hud", "floor "))
-        << "no floor row trace on single-floor levels";
+        << "no FLR row trace on a level outside a stack";
 
     const auto frame = capture_rendered_frame(*s);
     // Zero overscan in the default build: tm == yloc == 0, rm == 320.
@@ -2138,7 +2157,7 @@ TEST_F(GladHud, score_panel_floor_row_absent_single_floor)
             ASSERT_EQ(0, static_cast<int>(
                           frame[static_cast<std::size_t>(y * 320 + x)]))
                 << "pixel at (" << x << "," << y
-                << ") must stay clean: single-floor frames are byte-identical";
+                << ") must stay clean: a lone level's frames are byte-identical";
 
     v->control = old_control;
     v->prefs[PREF_LIFE] = old_pref_life;
@@ -2163,7 +2182,7 @@ TEST_F(GladHud, team_row_sits_at_the_pane_top)
 
     HudObListSwap swap;
     GameWorld& world = s->world();
-    ASSERT_EQ(1, world.floor_count()) << "no FLR row: the box keeps its 16px height";
+    ASSERT_EQ("", floor_hud_label(world)) << "no FLR row: the box keeps its 16px height";
 
     auto control = make_player(0);
     ASSERT_NE(nullptr, control);
@@ -2273,7 +2292,7 @@ TEST_F(GladHud, ffa_band_team_row_counts_the_fighter_band_not_team_zero)
 
     HudObListSwap swap;
     GameWorld& world = s->world();
-    ASSERT_EQ(1, world.floor_count()) << "no FLR row: the box keeps its 16px height";
+    ASSERT_EQ("", floor_hud_label(world)) << "no FLR row: the box keeps its 16px height";
 
     constexpr unsigned char kBandTeam =
         static_cast<unsigned char>(kFfaTeamBase + 1);
@@ -2361,8 +2380,8 @@ TEST_F(GladHud, ffa_band_team_row_counts_the_fighter_band_not_team_zero)
 
 TEST_F(GladHud, fps_overlay_clears_extended_foes_counter)
 {
-    // Clone of fps_overlay_clears_foes_counter on a 2-floor fixture: the FLR
-    // row grows the counter box to tm+24, and the dynamically-placed FPS
+    // Clone of fps_overlay_clears_foes_counter on a stack of two levels: the
+    // FLR row grows the counter box to tm+24, and the dynamically-placed FPS
     // overlay must move strictly below the taller box.
     struct ShowFpsGuard {
         ~ShowFpsGuard() { og::runtime::current_session->show_fps_ = false; }
@@ -2373,6 +2392,7 @@ TEST_F(GladHud, fps_overlay_clears_extended_foes_counter)
     ASSERT_TRUE(v != nullptr);
 
     HudObListSwap swap;
+    HudStack stack(2);
     GameWorld& world = s->world();
 
     auto control = make_player(0);
@@ -2383,9 +2403,6 @@ TEST_F(GladHud, fps_overlay_clears_extended_foes_counter)
     controlp->stats()->set_magicpoints(30);
     controlp->stats()->set_max_magicpoints(80);
     world.oblist.push_back(std::move(control));
-
-    world.set_floor_count(2);
-    controlp->set_floor(0);
 
     walker* const old_control = v->control;
     const char old_pref_life = v->prefs[PREF_LIFE];
@@ -2434,7 +2451,6 @@ TEST_F(GladHud, fps_overlay_clears_extended_foes_counter)
     v->prefs[PREF_SCORE] = old_pref_score;
     v->prefs[PREF_FOES] = old_pref_foes;
     v->prefs[PREF_OVERLAY] = old_pref_overlay;
-    world.set_floor_count(1);
 }
 
 
@@ -3115,14 +3131,6 @@ struct LevelTickGuard
     ~LevelTickGuard() { world.set_level_tick_count(saved); }
 };
 
-struct FloorCountGuard
-{
-    GameWorld& world;
-    int saved;
-    explicit FloorCountGuard(GameWorld& w) : world(w), saved(w.floor_count()) {}
-    ~FloorCountGuard() { world.set_floor_count(saved); }
-};
-
 // One viewport mode, undone from a destructor (the ViewResize idiom of
 // tests/integration/test_view_resize.cpp).  The pref and the pane geometry
 // move TOGETHER: score_panel draws inside a ScopedGameplayUiViewLayout, which
@@ -3211,7 +3219,7 @@ TEST_F(GladHud, zz_capture_pending_wave_counter_box)
 
     HudObListSwap swap;
     GameWorld& world = s->world();
-    ASSERT_EQ(1, world.floor_count()) << "no FLR row in this scene";
+    ASSERT_EQ("", floor_hud_label(world)) << "no FLR row in this scene";
     LevelTickGuard tick_guard(world);
     HudPrefRestore restore(v);
     ViewModeGuard view_mode(v, static_cast<char>(PREF_VIEW_FULL));
@@ -3300,7 +3308,7 @@ TEST_F(GladHud, counter_box_drops_labels_in_the_108px_pane)
 
     HudObListSwap swap;
     GameWorld& world = s->world();
-    ASSERT_EQ(1, world.floor_count()) << "no FLR row in this scene";
+    ASSERT_EQ("", floor_hud_label(world)) << "no FLR row in this scene";
     LevelTickGuard tick_guard(world);
     HudPrefRestore restore(v);
     ViewModeGuard view_mode(v, static_cast<char>(PREF_VIEW_3));
@@ -3375,21 +3383,20 @@ TEST_F(GladHud, counter_box_widens_for_a_two_digit_floor_label)
     ASSERT_EQ(0, static_cast<int>(v->mynum)) << "pane 0 of the layout";
 
     HudObListSwap swap;
-    GameWorld& world = s->world();
-    FloorCountGuard floor_guard(world);
+    HudStack stack(12);
     HudPrefRestore restore(v);
     ViewModeGuard view_mode(v, static_cast<char>(PREF_VIEW_FULL));
 
+    // The control stands in story 9 of 12, which reads as floor 10 of 12
+    // (players count from one), with one foe beside it.
+    GameWorld& level = stack.level(9);
     auto control = make_player(0);
     ASSERT_NE(nullptr, control);
     walker* const controlp = control.get();
-    world.oblist.push_back(std::move(control));
+    level.oblist.push_back(std::move(control));
     auto foe = make_living(FAMILY_ORC, 1);
     ASSERT_NE(nullptr, foe);
-    world.oblist.push_back(std::move(foe));
-
-    world.set_floor_count(12);
-    controlp->set_floor(9); // reads as floor 10 of 12 (players count from one)
+    level.oblist.push_back(std::move(foe));
 
     v->control = controlp;
     v->prefs[PREF_LIFE] = PREF_LIFE_OFF;
@@ -3410,7 +3417,7 @@ TEST_F(GladHud, counter_box_widens_for_a_two_digit_floor_label)
     const auto actual = capture_rendered_frame(*s);
 
     EXPECT_TRUE(trace_contains("hud", "floor FLR: 10/12"))
-        << "the shared floor_hud_label for floor 9 of 12";
+        << "the shared floor_hud_label for story 9 of 12";
     EXPECT_FALSE(trace_contains("hud", "next_wave"))
         << "no pending wave: the FLR row is the third row, at tm+18";
 
@@ -3431,6 +3438,97 @@ TEST_F(GladHud, counter_box_widens_for_a_two_digit_floor_label)
     // rm-57; nothing may sit left of the widened box on the floor row.
     expect_band_clean(actual, lm + 64, box_left - 1, tm + 17, tm + 24,
                       "two-digit floor counter box");
+}
+
+// A foe waiting in a level nobody of the players' side has entered: that
+// level's clock does not run, so the panel keeps the foe in the "+1" of FOES
+// and draws no WAVE row (a figure that never moves would hide the countdown
+// of the level being played). Once the level is awake its countdown shows.
+// The FOES text and the WAVE row are chosen by two separate conditions, so
+// both are read off the drawn box, pixel for pixel, not off a trace.
+// Break: the WAVE row keyed on the waiting count again (it reads "WAVE: 0s"
+// while the level sleeps), or the FOES row keyed on the countdown (it reads
+// "FOES: 1" and the waiting foe is not shown at all).
+TEST_F(GladHud, score_panel_leaves_the_wave_row_out_for_a_foe_waiting_in_a_sleeping_level)
+{
+    screen* s = og::runtime::current_session->myscreen_;
+    viewscreen* v = s->viewob[0].get();
+    ASSERT_NE(nullptr, v);
+    ASSERT_EQ(1, static_cast<int>(s->numviews))
+        << "the pane geometry below assumes the single-view layout";
+
+    ASSERT_EQ(0, static_cast<int>(v->mynum)) << "pane 0 of the layout";
+
+    HudObListSwap swap;
+    HudStack stack(2);
+    HudPrefRestore restore(v);
+    ViewModeGuard view_mode(v, static_cast<char>(PREF_VIEW_FULL));
+    GameWorld& world = s->world();
+    GameWorld& upstairs = stack.level(1);
+    ASSERT_FALSE(og::mission::is_awake(upstairs)) << "a level added to a mission sleeps";
+
+    auto control = make_player(0);
+    ASSERT_NE(nullptr, control);
+    walker* const controlp = control.get();
+    world.oblist.push_back(std::move(control));
+    auto wave = make_living(FAMILY_ORC, 1);
+    ASSERT_NE(nullptr, wave);
+    wave->set_spawn_delay(60);
+    wave->set_dormant(true);
+    upstairs.oblist.push_back(std::move(wave));
+
+    v->control = controlp;
+    v->prefs[PREF_LIFE] = PREF_LIFE_OFF;
+    v->prefs[PREF_SCORE] = PREF_SCORE_OFF; // the count-up consumes rng()
+    v->prefs[PREF_FOES] = PREF_FOES_ON;
+    v->prefs[PREF_OVERLAY] = PREF_OVERLAY_ON;
+
+    const int tm = v->yloc;
+    const int rm = v->endx;
+    ASSERT_EQ(0, tm);
+    ASSERT_EQ(320, rm) << "the full classic pane";
+
+    trace_clear();
+    s->clearbuffer();
+    ASSERT_EQ(1, static_cast<int>(new_score_panel(s, 1)));
+    const auto asleep = capture_rendered_frame(*s);
+    EXPECT_TRUE(trace_contains("hud", "pending_foes awake=0 pending=1"))
+        << "the waiting foe upstairs is in the FOES row's +1";
+    EXPECT_FALSE(trace_contains("hud", "next_wave"))
+        << "a sleeping level's foe gives no countdown";
+    EXPECT_TRUE(trace_contains("hud", "floor FLR: 1/2"))
+        << "the crew stands in the bottom level of two";
+
+    // Rows: "TEAM: 1" (7), "FOES: 0+1" (9), "FLR: 1/2" (8). Widest 9 ->
+    // left = rm - 4 - 6*9 = rm - 58, text column rm - 56. With no WAVE row
+    // the FLR row is the third, at tm+18, and the box ends at tm+24.
+    expect_counter_box_pixels(
+        s, asleep, rm - 58, tm + 1, rm - 2, tm + 24,
+        {{rm - 56, tm + 2, "TEAM: 1"},
+         {rm - 56, tm + 10, "FOES: 0+1"},
+         {rm - 56, tm + 18, "FLR: 1/2"}},
+        "a foe waiting in a sleeping level");
+
+    // The level wakes (a mirror writes the flag its snapshot carries) and
+    // has run 12 ticks: the foe wakes in 49, 4 s at 12 Hz.
+    og::mission::make_root(world).set_awake(1, true);
+    upstairs.set_level_tick_count(12);
+    trace_clear();
+    s->clearbuffer();
+    ASSERT_EQ(1, static_cast<int>(new_score_panel(s, 1)));
+    const auto awake = capture_rendered_frame(*s);
+    EXPECT_TRUE(trace_contains("hud", "next_wave awake=0 pending=1 secs=4"))
+        << "an awake level's waiting foe counts down on its clock";
+
+    // "WAVE: 4s" joins as the third row, the FLR row moves down to tm+26 and
+    // the box ends at tm+32.
+    expect_counter_box_pixels(
+        s, awake, rm - 58, tm + 1, rm - 2, tm + 32,
+        {{rm - 56, tm + 2, "TEAM: 1"},
+         {rm - 56, tm + 10, "FOES: 0+1"},
+         {rm - 56, tm + 18, "WAVE: 4s"},
+         {rm - 56, tm + 26, "FLR: 1/2"}},
+        "a foe waiting in an awake level");
 }
 
 // ---------------------------------------------------------------------------

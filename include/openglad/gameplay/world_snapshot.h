@@ -32,9 +32,11 @@ namespace og::sim {
 inline constexpr std::size_t kEntitySnapshotDirtyMaskWords = 2;
 inline constexpr std::int32_t kNoGuyId = -1;
 inline constexpr std::uint8_t kNoPausePlayerIndex = 0xff;
-// Stays 18 at protocol v23: BeltChange is a new client -> server message and
-// changes no snapshot byte (see the v23 note in net_transport.h).
-inline constexpr std::uint8_t kSnapshotFormatVersion = 18;
+// Stayed 18 at protocol v23: BeltChange is a new client -> server message and
+// changed no snapshot byte (see the v23 note in net_transport.h). 19 at
+// protocol v24: the entity level byte and the levels' tail, and no entity
+// floor or sizez byte.
+inline constexpr std::uint8_t kSnapshotFormatVersion = 19;
 inline constexpr std::uint8_t kSnapshotProtocolVersion = kNetworkProtocolVersion;
 inline constexpr std::uint8_t kDeltaPayloadUncompressedFlag = 0x01;
 inline constexpr std::size_t kDeltaPayloadHeaderSize = 1;
@@ -142,32 +144,37 @@ struct EntitySnapshot {
 
     std::int32_t do_bounce = 0;
 
-    // Z-axis / multi-floor (dirty bits 86-89). Defaults 0 so single-floor
-    // capture + serialization is byte-identical to pre-Z. floor is uint8 (caps
-    // at 255 floors, saves a wire byte) and is clamped to the valid range on
-    // apply for untrusted-peer safety.
+    // Height (dirty bits 86-87): how high above the ground the entity is
+    // drawn and how fast that changes, the arc of a thrown weapon. Defaults 0,
+    // the height of everything that is not in the air.
     float worldz = 0.0f;
     float vz = 0.0f;
-    std::int16_t sizez = 0;
-    std::uint8_t floor = 0;
 
-    // Level-entry spawn point (dirty bits 90-92). Defaults match the walker
-    // defaults (-1/-1 x/y sentinel = never recorded, floor 0), so capturing a
-    // pre-feature walker produces the sentinel and apply restores it exactly.
+    // Level-entry spawn point (dirty bits 88-90). Defaults match the walker
+    // defaults (-1/-1 x/y sentinel = never recorded, home level 0), so
+    // capturing a pre-feature walker produces the sentinel and apply restores
+    // it exactly. spawn_level is the home level: the index, in its mission,
+    // of the level the spawn point lies in (0 in a world that is no mission).
     std::int16_t spawn_x = -1;
     std::int16_t spawn_y = -1;
-    std::uint8_t spawn_floor = 0;
+    std::uint8_t spawn_level = 0;
 
-    // New Specials entity state (dirty bits 93-95, snapshot v15). All 0 on
+    // New Specials entity state (dirty bits 91-93, snapshot v15). All 0 on
     // every walker a New Specials kit never touched.
     std::uint32_t possess_link = 0;
     std::uint8_t kit_state = 0;
     std::int16_t possess_ticks = 0;
 
-    // A special's rest between casts (dirty bits 96-97, snapshot v16): ticks
+    // A special's rest between casts (dirty bits 94-95, snapshot v16): ticks
     // left and the 1-based rested slot (0 = none).
     std::int32_t special_rest_left = 0;
     std::int32_t special_rest_slot = 0;
+
+    // The level of the mission the entity is in (dirty bit 96, snapshot
+    // v19): the level's index in its mission (og::mission), 0 for the entry
+    // level and for a world that is no mission. A record whose index is not
+    // below the mirror's level count is dropped on apply.
+    std::uint8_t level_index = 0;
 };
 
 struct GuySnapshot {
@@ -210,11 +217,38 @@ struct GridTileSnapshot {
     std::uint8_t value = 0;
 };
 
+// One level of a mission other than its entry level (snapshot v19), in the
+// tail every keyframe and delta ends with, asleep or awake: its number,
+// whether it is awake, its own random stream, the ticks it has run, its
+// living count and its grid. The grid block has the layout and the rules of
+// the entry level's (WorldSnapshot below): a keyframe carries the full grid,
+// a delta the level's dirty tiles or a full resend.
+struct MemberSnapshot {
+    std::int16_t level_id = 0;
+    bool awake = false;
+    std::uint32_t rng_state = 0;
+    std::uint32_t level_tick_count = 0;
+    std::int32_t living_count = 0;
+
+    std::uint8_t grid_width = 0;
+    std::uint8_t grid_height = 0;
+    bool grid_dirty = false;
+    bool grid_full_resend = false;
+    std::vector<std::uint8_t> full_grid_data;
+    std::vector<GridTileSnapshot> grid_dirty_tiles;
+};
+
 struct SimEventBatch {
     // Phase 6 reuses the producing tick as a monotonic batch sequence.
     std::uint32_t sequence = 0;
     std::vector<Event> events;
 };
+
+// The most events one sim or game-flow event batch carries, on both ends: the
+// server sends a tick's events in batches of at most this many, the
+// *_event_batch_message_frames forms send no larger batch, and a reader
+// refuses a larger count.
+inline constexpr std::size_t kMaxEventBatchEvents = 4096;
 
 using GameFlowEventBatch = SimEventBatch;
 
@@ -311,6 +345,12 @@ struct WorldSnapshot {
 
     // Present for delta serialization even though keyframes can ignore it.
     std::vector<std::uint32_t> removed_entity_ids;
+
+    // Snapshot v19: every level of the mission but the entry level, in
+    // index order (index 1 first). Empty for a world that is no mission, so
+    // a lone world's payload ends with a zero member count. Everything above
+    // is the entry level's (the root's), which holds the mission's state.
+    std::vector<MemberSnapshot> members;
 };
 
 struct EntitySnapshotFieldDesc {
@@ -507,16 +547,12 @@ inline constexpr EntitySnapshotFieldDesc kEntitySnapshotFields[] = {
      static_cast<std::uint16_t>(offsetof(EntitySnapshot, worldz))},
     {og::dirty::BIT_VZ, sizeof(float),
      static_cast<std::uint16_t>(offsetof(EntitySnapshot, vz))},
-    {og::dirty::BIT_SIZEZ, sizeof(std::int16_t),
-     static_cast<std::uint16_t>(offsetof(EntitySnapshot, sizez))},
-    {og::dirty::BIT_FLOOR, sizeof(std::uint8_t),
-     static_cast<std::uint16_t>(offsetof(EntitySnapshot, floor))},
     {og::dirty::BIT_SPAWN_X, sizeof(std::int16_t),
      static_cast<std::uint16_t>(offsetof(EntitySnapshot, spawn_x))},
     {og::dirty::BIT_SPAWN_Y, sizeof(std::int16_t),
      static_cast<std::uint16_t>(offsetof(EntitySnapshot, spawn_y))},
-    {og::dirty::BIT_SPAWN_FLOOR, sizeof(std::uint8_t),
-     static_cast<std::uint16_t>(offsetof(EntitySnapshot, spawn_floor))},
+    {og::dirty::BIT_SPAWN_LEVEL, sizeof(std::uint8_t),
+     static_cast<std::uint16_t>(offsetof(EntitySnapshot, spawn_level))},
     {og::dirty::BIT_POSSESS_LINK, sizeof(std::uint32_t),
      static_cast<std::uint16_t>(offsetof(EntitySnapshot, possess_link))},
     {og::dirty::BIT_KIT_STATE, sizeof(std::uint8_t),
@@ -527,6 +563,8 @@ inline constexpr EntitySnapshotFieldDesc kEntitySnapshotFields[] = {
      static_cast<std::uint16_t>(offsetof(EntitySnapshot, special_rest_left))},
     {og::dirty::BIT_SPECIAL_REST_SLOT, sizeof(std::int32_t),
      static_cast<std::uint16_t>(offsetof(EntitySnapshot, special_rest_slot))},
+    {og::dirty::BIT_LEVEL_INDEX, sizeof(std::uint8_t),
+     static_cast<std::uint16_t>(offsetof(EntitySnapshot, level_index))},
 };
 
 inline constexpr std::size_t kEntitySnapshotTableFieldCount =
@@ -594,6 +632,18 @@ WorldSnapshot capture_keyframe_snapshot(GameWorld& world);
 // preserve entity dirty masks and transient bookkeeping in the live world.
 WorldSnapshot peek_snapshot(GameWorld& world);
 WorldSnapshot peek_keyframe_snapshot(GameWorld& world);
+// A keyframe (as capture_keyframe_snapshot or peek_keyframe_snapshot takes
+// it) with the size of its payload before compression, snapshot_payload_size:
+// what the bound kMaxMessagePayloadBytes is measured against. The size comes
+// from the serialization the keyframe's hash is computed over, which is the
+// keyframe's payload without its removed ids and its grids' dirty tiles, so
+// measuring costs no second serialization.
+struct MeasuredKeyframe {
+    WorldSnapshot snapshot;
+    std::size_t payload_bytes = 0;
+};
+MeasuredKeyframe capture_measured_keyframe(GameWorld& world);
+MeasuredKeyframe peek_measured_keyframe(GameWorld& world);
 // Returns false when the snapshot could not be faithfully applied — a
 // full-grid resend whose payload size mismatches the target world's grid
 // (the world is running a DIFFERENT map than the sender: the unrecoverable
@@ -602,6 +652,11 @@ WorldSnapshot peek_keyframe_snapshot(GameWorld& world);
 // signal instead of rubber-banding forever.
 bool apply_snapshot(GameWorld& world, const WorldSnapshot& snapshot);
 std::uint32_t compute_snapshot_hash(const WorldSnapshot& snapshot);
+// The size of a keyframe's payload before compression: what the bound
+// kMaxMessagePayloadBytes is measured against.
+std::size_t snapshot_payload_size(const WorldSnapshot& snapshot);
+// The single-message forms: they throw when the payload does not fit one
+// header (a larger state goes in parts through the *_message_frames forms).
 std::vector<std::uint8_t> serialize_snapshot(const WorldSnapshot& snapshot);
 WorldSnapshot deserialize_snapshot(std::span<const std::uint8_t> data);
 std::vector<std::uint8_t> serialize_delta(const WorldSnapshot& delta);
@@ -610,6 +665,29 @@ std::vector<std::uint8_t> serialize_sim_event_batch(const SimEventBatch& batch);
 SimEventBatch deserialize_sim_event_batch(std::span<const std::uint8_t> data);
 std::vector<std::uint8_t> serialize_game_flow_event_batch(const SimEventBatch& batch);
 SimEventBatch deserialize_game_flow_event_batch(std::span<const std::uint8_t> data);
+// The forms that are sent: the one classic message, or its parts when the
+// payload does not fit one header (frame_message, net_transport.h). Empty
+// when the payload before compression is above kMaxMessagePayloadBytes, or a
+// batch holds more than kMaxEventBatchEvents events: such a message cannot be
+// sent.
+MessageFrames snapshot_message_frames(const WorldSnapshot& snapshot);
+MessageFrames delta_message_frames(const WorldSnapshot& delta);
+MessageFrames sim_event_batch_message_frames(const SimEventBatch& batch);
+MessageFrames game_flow_event_batch_message_frames(const SimEventBatch& batch);
+// The readers of a payload without its header (a re-assembled message); the
+// deserialize_* forms above check the header and read the payload through
+// these.
+WorldSnapshot deserialize_snapshot_message_payload(
+    std::span<const std::uint8_t> payload);
+WorldSnapshot deserialize_delta_message_payload(std::span<const std::uint8_t> payload);
+SimEventBatch deserialize_sim_event_batch_message_payload(
+    std::span<const std::uint8_t> payload);
+SimEventBatch deserialize_game_flow_event_batch_message_payload(
+    std::span<const std::uint8_t> payload);
+// A stored keyframe: its one message, or its parts back to back (a staged
+// keyframe's inner bytes, a replay's first keyframe). Throws
+// std::runtime_error when they are not one whole keyframe.
+WorldSnapshot deserialize_snapshot_frames(std::span<const std::uint8_t> frames);
 bool is_game_flow_event(EventKind kind) noexcept;
 void normalize_endgame_event_order(GameFlowEventBatch& batch);
 void split_event_batches(const SimEventBatch& source,

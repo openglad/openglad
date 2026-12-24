@@ -10,8 +10,8 @@
  *   - v<=10 files load with invalid (absent) decor planes;
  *   - hostile-file hardening: dim-mismatched planes are dropped, bytes
  *     >= DECOR_MAX clamp to DECOR_NONE;
- *   - the version gate: v12 refuses cleanly (the same refusal an OLD engine
- *     gives a v11 file — the whole point of the version tick).
+ *   - the version gate: v13 refuses cleanly (the same refusal an OLD engine
+ *     gives a v12 file — the whole point of the version tick).
  */
 #include "../test_game_world_fixture.h"
 
@@ -19,6 +19,7 @@
 #include <openglad/core/decordefs.h>
 #include <openglad/core/pixdefs.h>
 #include <openglad/gameplay/pixie_data.h>
+#include <openglad/gameplay/walker.h>
 #include <openglad/resources/filesystem.h>
 #include <openglad/resources/io_common.h>
 #include <openglad/resources/level_file_io.h>
@@ -44,34 +45,18 @@ namespace {
 using og::data::LevelFileIoError;
 using og::data::LevelFileMetadata;
 
-// Allocate (zero-filled) the decor plane for `floor`, sized to that floor's
-// grid — the editor brush's lazy-allocation shape.
-PixieData& alloc_decor(GameWorld& w, int floor)
+// Allocate (zero-filled) the level's decor plane, sized to its grid — the
+// editor brush's lazy-allocation shape.
+PixieData& alloc_decor(GameWorld& w)
 {
-    const PixieData& fg = w.grid_for_floor(floor);
-    PixieData& dp = w.decor_for_floor(floor);
+    const PixieData& fg = w.grid;
+    PixieData& dp = w.decor;
     dp.frames = 1;
     dp.w = fg.w;
     dp.h = fg.h;
     dp.data = std::make_unique<unsigned char[]>(
         static_cast<std::size_t>(fg.w) * static_cast<std::size_t>(fg.h));
     return dp;
-}
-
-// Give stacked floor `floor` a grass grid matching floor 0's footprint
-// (mirrors the editor's add_floor allocation).
-void alloc_floor_grid(GameWorld& w, int floor)
-{
-    PixieData& fg = w.grid_for_floor(floor);
-    fg.frames = 1;
-    fg.w = w.grid.w;
-    fg.h = w.grid.h;
-    const std::size_t n =
-        static_cast<std::size_t>(fg.w) * static_cast<std::size_t>(fg.h);
-    fg.data = std::make_unique<unsigned char[]>(n);
-    for (std::size_t i = 0; i < n; ++i)
-        fg.data[i] = PIX_GRASS1;
-    w.smoother_for_floor(floor).set_target(fg);
 }
 
 // Save through the FULL writer (payload + grid/decor PNGs into the PhysFS
@@ -157,10 +142,11 @@ protected:
 
 // The parity pin: decor-free levels keep today's exact bytes. An ALLOCATED
 // but all-zero plane counts as "no decor" — erasing decor in the editor
-// downgrades the format again (v9 single-floor, v10 multifloor).
+// downgrades the format again (to v9; a level writes no floors, so there is
+// no other rung below v11 for decor to fall to).
 TEST_F(DecorFormatTest, writer_downgrade_cascade_and_byte_identity_when_decor_empty)
 {
-    // Single-floor, no decor -> v9.
+    // No decor -> v9.
     TestGameWorld tw;
     GameWorld& w = tw.world();
     ASSERT_EQ(9, save_level_and_read_version(w, "dfmt_v9a.fss", "dfmt9a"));
@@ -169,82 +155,69 @@ TEST_F(DecorFormatTest, writer_downgrade_cascade_and_byte_identity_when_decor_em
     ASSERT_FALSE(v9_bytes.empty());
 
     // All-zero plane: still v9, byte-identical payload.
-    alloc_decor(w, 0);
+    alloc_decor(w);
     ASSERT_EQ(9, save_level_and_read_version(w, "dfmt_v9b.fss", "dfmt9a"));
     EXPECT_EQ(v9_bytes, read_saved_scenario_bytes("dfmt_v9b.fss"))
         << "an allocated all-zero decor plane must not change one byte";
 
-    // Multifloor, empty decor: v10, and again byte-identical to pre-decor.
-    w.set_floor_count(2);
-    alloc_floor_grid(w, 1);
-    ASSERT_EQ(10, save_level_and_read_version(w, "dfmt_v10a.fss", "dfmt10a"));
-    const std::vector<std::uint8_t> v10_bytes =
-        read_saved_scenario_bytes("dfmt_v10a.fss");
-    alloc_decor(w, 1);
-    ASSERT_EQ(10, save_level_and_read_version(w, "dfmt_v10b.fss", "dfmt10a"));
-    EXPECT_EQ(v10_bytes, read_saved_scenario_bytes("dfmt_v10b.fss"));
-
-    // One nonzero decor byte anywhere -> v11; zeroing it -> v10 again.
-    w.decor_for_floor(1).data[7] = DECOR_TORCH1;
+    // One nonzero decor byte anywhere -> v11; zeroing it -> v9 again, to the
+    // same bytes.
+    w.decor.data[7] = DECOR_TORCH1;
     ASSERT_EQ(11, save_level_and_read_version(w, "dfmt_v11.fss", "dfmt11a"));
-    w.decor_for_floor(1).data[7] = DECOR_NONE;
-    ASSERT_EQ(10, save_level_and_read_version(w, "dfmt_v10c.fss", "dfmt10a"));
+    w.decor.data[7] = DECOR_NONE;
+    ASSERT_EQ(9, save_level_and_read_version(w, "dfmt_v9c.fss", "dfmt9a"));
+    EXPECT_EQ(v9_bytes, read_saved_scenario_bytes("dfmt_v9c.fss"));
 }
 
-// Full v11 round-trip through the production writer + reader: three floors,
-// decor on floors 0 and 2, nothing on floor 1. Presence flags steer exactly
-// which "_dN" planes exist on disk and which planes come back valid.
-TEST_F(DecorFormatTest, v11_round_trip_multifloor_planes_and_presence_flags)
+// Full v11 round-trip through the production writer + reader: the level's
+// one decor plane, flagged as present after a floor count of 1. The flag
+// steers whether "{grid}_d0" is written; no other plane is ever written.
+TEST_F(DecorFormatTest, v11_round_trip_writes_and_reads_the_one_decor_plane)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    w.set_floor_count(3);
-    alloc_floor_grid(w, 1);
-    alloc_floor_grid(w, 2);
 
-    PixieData& d0 = alloc_decor(w, 0);
+    PixieData& d0 = alloc_decor(w);
     d0.data[static_cast<std::size_t>(3 + d0.w * 4)] = DECOR_TORCH1;
     d0.data[static_cast<std::size_t>(5 + d0.w * 5)] = DECOR_SHRUB;
-    PixieData& d2 = alloc_decor(w, 2);
-    d2.data[static_cast<std::size_t>(7 + d2.w * 8)] = DECOR_BOULDER_2;
 
     ASSERT_EQ(11, save_level_and_read_version(w, "dfmt_rt.fss", "dfmtrt"));
+    const std::vector<std::uint8_t> bytes = read_saved_scenario_bytes("dfmt_rt.fss");
+    ASSERT_GE(bytes.size(), 2u);
+    EXPECT_EQ(1, bytes[bytes.size() - 2]) << "the floor count is 1";
+    EXPECT_EQ(1, bytes.back()) << "the one decor flag is set";
 
     EXPECT_TRUE(og::resources::exists("temp/pix/dfmtrt_d0.png"));
-    EXPECT_FALSE(og::resources::exists("temp/pix/dfmtrt_d1.png"))
-        << "empty-plane floors write nothing";
-    EXPECT_TRUE(og::resources::exists("temp/pix/dfmtrt_d2.png"));
+    EXPECT_FALSE(og::resources::exists("temp/pix/dfmtrt_d1.png"));
+    EXPECT_FALSE(og::resources::exists("temp/pix/dfmtrt_f1.png"));
 
     ScopedTempMount mount;
     ASSERT_TRUE(mount.ok());
     GameWorld loaded(0);
     ASSERT_TRUE(load_saved_level("dfmt_rt.fss", loaded));
 
-    ASSERT_EQ(3, loaded.floor_count());
-    ASSERT_TRUE(loaded.decor_for_floor(0).valid());
-    EXPECT_FALSE(loaded.decor_for_floor(1).valid())
-        << "unflagged floors stay decor-free";
-    ASSERT_TRUE(loaded.decor_for_floor(2).valid());
-
-    const PixieData& l0 = loaded.decor_for_floor(0);
+    EXPECT_EQ(nullptr, loaded.mission()) << "one floor is one level";
+    ASSERT_TRUE(loaded.decor.valid());
+    const PixieData& l0 = loaded.decor;
     EXPECT_EQ(DECOR_TORCH1, l0.data[static_cast<std::size_t>(3 + l0.w * 4)]);
     EXPECT_EQ(DECOR_SHRUB, l0.data[static_cast<std::size_t>(5 + l0.w * 5)]);
     EXPECT_EQ(DECOR_NONE, l0.data[0]);
-    const PixieData& l2 = loaded.decor_for_floor(2);
-    EXPECT_EQ(DECOR_BOULDER_2, l2.data[static_cast<std::size_t>(7 + l2.w * 8)]);
 
     EXPECT_EQ(static_cast<int>(loaded.grid.w), static_cast<int>(l0.w));
     EXPECT_EQ(static_cast<int>(loaded.grid.h), static_cast<int>(l0.h));
 }
 
-// v<=10 files never reach the decor arm: planes stay invalid after load.
+// v<=10 files never reach the decor arm: planes stay invalid after load. (A
+// level writes v10 for its placed walkers' extras.)
 TEST_F(DecorFormatTest, v10_and_older_files_load_with_absent_decor)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
     ASSERT_EQ(9, save_level_and_read_version(w, "dfmt_old9.fss", "dfmto9"));
-    w.set_floor_count(2);
-    alloc_floor_grid(w, 1);
+    walker* guard = w.add_ob(Order::Living, FAMILY_SOLDIER);
+    ASSERT_NE(nullptr, guard);
+    guard->setxy(32, 32);
+    guard->set_guard_hold_post(true);
     ASSERT_EQ(10, save_level_and_read_version(w, "dfmt_old10.fss", "dfmto10"));
 
     ScopedTempMount mount;
@@ -252,13 +225,13 @@ TEST_F(DecorFormatTest, v10_and_older_files_load_with_absent_decor)
 
     GameWorld loaded9(0);
     ASSERT_TRUE(load_saved_level("dfmt_old9.fss", loaded9));
-    EXPECT_FALSE(loaded9.decor_for_floor(0).valid());
+    EXPECT_FALSE(loaded9.decor.valid());
 
-    GameWorld loaded10(0);
+    TestGameWorld tw10;
+    GameWorld& loaded10 = tw10.world();
     ASSERT_TRUE(load_saved_level("dfmt_old10.fss", loaded10));
-    ASSERT_EQ(2, loaded10.floor_count());
-    EXPECT_FALSE(loaded10.decor_for_floor(0).valid());
-    EXPECT_FALSE(loaded10.decor_for_floor(1).valid());
+    EXPECT_EQ(1u, loaded10.oblist.size());
+    EXPECT_FALSE(loaded10.decor.valid());
 }
 
 // Hostile-file hardening, part 1: a plane whose dims mismatch the floor's
@@ -267,7 +240,7 @@ TEST_F(DecorFormatTest, dim_mismatched_decor_plane_is_dropped_on_load)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    PixieData& d0 = alloc_decor(w, 0);
+    PixieData& d0 = alloc_decor(w);
     d0.data[11] = DECOR_PEBBLES;
     ASSERT_EQ(11, save_level_and_read_version(w, "dfmt_mm.fss", "dfmtmm"));
 
@@ -286,7 +259,7 @@ TEST_F(DecorFormatTest, dim_mismatched_decor_plane_is_dropped_on_load)
     GameWorld loaded(0);
     ASSERT_TRUE(load_saved_level("dfmt_mm.fss", loaded))
         << "a bad decor plane must not take the level down with it";
-    EXPECT_FALSE(loaded.decor_for_floor(0).valid())
+    EXPECT_FALSE(loaded.decor.valid())
         << "mismatched plane is dropped, not adopted";
 }
 
@@ -297,7 +270,7 @@ TEST_F(DecorFormatTest, decor_bytes_beyond_registry_clamp_to_none)
 {
     TestGameWorld tw;
     GameWorld& w = tw.world();
-    PixieData& d0 = alloc_decor(w, 0);
+    PixieData& d0 = alloc_decor(w);
     d0.data[static_cast<std::size_t>(2 + d0.w * 2)] = DECOR_PEBBLES;
     d0.data[static_cast<std::size_t>(3 + d0.w * 3)] = 200; // hostile byte, >= DECOR_MAX
     ASSERT_EQ(11, save_level_and_read_version(w, "dfmt_cl.fss", "dfmtcl"));
@@ -306,30 +279,30 @@ TEST_F(DecorFormatTest, decor_bytes_beyond_registry_clamp_to_none)
     ASSERT_TRUE(mount.ok());
     GameWorld loaded(0);
     ASSERT_TRUE(load_saved_level("dfmt_cl.fss", loaded));
-    ASSERT_TRUE(loaded.decor_for_floor(0).valid());
-    const PixieData& l0 = loaded.decor_for_floor(0);
+    ASSERT_TRUE(loaded.decor.valid());
+    const PixieData& l0 = loaded.decor;
     EXPECT_EQ(DECOR_PEBBLES, l0.data[static_cast<std::size_t>(2 + l0.w * 2)]) << "valid byte survives";
     EXPECT_EQ(DECOR_NONE, l0.data[static_cast<std::size_t>(3 + l0.w * 3)])
         << "byte >= DECOR_MAX must clamp to DECOR_NONE (registry index "
            "would be OOB)";
 }
 
-// The version gate. kScenarioVersion is now 11: a v11 header passes the gate
-// (round-trip test above proves it), and a v12 file refuses cleanly with
-// UnsupportedVersion — the exact refusal a v10-era engine gives our v11
-// files, which is why decor levels tick the version instead of silently
-// losing their blocking decor on old engines.
-TEST_F(DecorFormatTest, version_12_refused_cleanly_version_11_is_current)
+// The version gate. kScenarioVersion is now 12 (the stack links of a level
+// of a mission; test_mission_files.cpp round-trips it): a v13 file refuses
+// cleanly with UnsupportedVersion — the exact refusal a v10-era engine gives
+// our v11 files, which is why decor levels tick the version instead of
+// silently losing their blocking decor on old engines.
+TEST_F(DecorFormatTest, version_13_refused_cleanly_version_12_is_current)
 {
     create_dir(get_user_path() + "scen");
-    const unsigned char v12[] = {'F', 'S', 'S', 12};
-    ASSERT_TRUE(og::resources::write_file("scen/dfmt_v12.fss", v12,
-                                          sizeof(v12)));
+    const unsigned char v13[] = {'F', 'S', 'S', 13};
+    ASSERT_TRUE(og::resources::write_file("scen/dfmt_v13.fss", v13,
+                                          sizeof(v13)));
 
     GameWorld loaded(0);
     LevelFileMetadata metadata;
     LevelFileIoError err = LevelFileIoError::None;
-    EXPECT_FALSE(og::data::load_level("dfmt_v12.fss", loaded, metadata, &err));
+    EXPECT_FALSE(og::data::load_level("dfmt_v13.fss", loaded, metadata, &err));
     EXPECT_EQ(LevelFileIoError::UnsupportedVersion, err)
         << "one version past current must refuse with the clean log path";
 }

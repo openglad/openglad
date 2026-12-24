@@ -20,34 +20,41 @@ local FAIR_NAMES = { "Stallkeeper", "Potboy" }
 local CARRIED_NAMES = { "The Carried" }
 
 -- One leveled soldier, the classic-fire spawn recipe (level, then the
--- family set_difficulty scaling, then heal to the scaled maximum).
-local function spawn_soldier(team, level, name, floor, tx, ty)
-  local w = og.add_ob("living", FAM_SOLDIER)
-  if w == nil then
-    return nil
-  end
-  w:set_team_num(team)
-  w:set_real_team_num(team)
-  w.level = level
-  w:set_difficulty(level)
-  w:s_set_hitpoints(w:s_max_hitpoints())
-  w:s_set_name(name)
-  w:s_set_bit_flags(C.BIT_NAMED, 1)
-  w:set_floor(floor)
-  w:setxy(tx * C.GRID_SIZE, ty * C.GRID_SIZE)
-  return w
+-- family set_difficulty scaling, then heal to the scaled maximum), at tile
+-- (tx, ty) of level level_id of the mission. A guard is posted on its
+-- spot (ACT_GUARD; the on_tick re-pin keeps it there). The handle never
+-- leaves the level it was made in.
+local function spawn_soldier(level_id, team, level, name, tx, ty, guard)
+  og.in_level(level_id, function()
+    local w = og.add_ob("living", FAM_SOLDIER)
+    if w == nil then
+      return
+    end
+    w:set_team_num(team)
+    w:set_real_team_num(team)
+    w.level = level
+    w:set_difficulty(level)
+    w:s_set_hitpoints(w:s_max_hitpoints())
+    w:s_set_name(name)
+    w:s_set_bit_flags(C.BIT_NAMED, 1)
+    w:setxy(tx * C.GRID_SIZE, ty * C.GRID_SIZE)
+    if guard then
+      w:set_act_type(C.ACT_GUARD)
+    end
+  end)
 end
 
-local function spawn_treasure(fam, floor, tx, ty)
-  local t = og.add_fx_ob("treasure", fam)
-  if t == nil then
-    return nil
-  end
-  t:set_team_num(0)
-  t:set_real_team_num(0)
-  t:set_floor(floor)
-  t:setxy(tx * C.GRID_SIZE, ty * C.GRID_SIZE)
-  return t
+-- One treasure at tile (tx, ty) of level level_id of the mission.
+local function spawn_treasure(level_id, fam, tx, ty)
+  og.in_level(level_id, function()
+    local t = og.add_fx_ob("treasure", fam)
+    if t == nil then
+      return
+    end
+    t:set_team_num(0)
+    t:set_real_team_num(0)
+    t:setxy(tx * C.GRID_SIZE, ty * C.GRID_SIZE)
+  end)
 end
 
 -- Scripted hold-post. npc_flags bit 1 (the loader's hold-post policy) is
@@ -98,12 +105,12 @@ local function crate_delivery(lvl)
   end
   for i = 1, meals do
     local spot = spots.tiles[i]
-    spawn_treasure(FAM_DRUMSTICK, spots.floor, spot[1], spot[2])
+    spawn_treasure(spots.level_id, FAM_DRUMSTICK, spot[1], spot[2])
   end
   if kind == 3 then
     for i = 9, 10 do
       local spot = spots.tiles[i]
-      spawn_treasure(FAM_SILVER_BAR, spots.floor, spot[1], spot[2])
+      spawn_treasure(spots.level_id, FAM_SILVER_BAR, spot[1], spot[2])
     end
   end
 end
@@ -116,15 +123,12 @@ local function fair_round_help()
   end
   for i = 1, #D.FAIR.helpers do
     local h = D.FAIR.helpers[i]
-    local w = spawn_soldier(0, D.FAIR.helper_level, h[3], D.FAIR.floor,
-                            h[1], h[2])
-    if w ~= nil then
-      w:set_act_type(C.ACT_GUARD)
-    end
+    spawn_soldier(D.FAIR.level_id, 0, D.FAIR.helper_level, h[3], h[1], h[2],
+                  true)
   end
   for i = 1, #D.FAIR.food do
     local spot = D.FAIR.food[i]
-    spawn_treasure(FAM_DRUMSTICK, D.FAIR.floor, spot[1], spot[2])
+    spawn_treasure(D.FAIR.level_id, FAM_DRUMSTICK, spot[1], spot[2])
   end
 end
 
@@ -136,8 +140,9 @@ local function collectors_call()
   end
   for i = 1, #D.COLLECTORS.tiles do
     local spot = D.COLLECTORS.tiles[i]
-    spawn_soldier(D.COLLECTORS.team, D.COLLECTORS.level, D.COLLECTORS.name,
-                  D.COLLECTORS.floor, spot[1], spot[2])
+    spawn_soldier(D.COLLECTORS.level_id, D.COLLECTORS.team,
+                  D.COLLECTORS.level, D.COLLECTORS.name, spot[1], spot[2],
+                  false)
   end
 end
 
@@ -154,11 +159,8 @@ local function the_carried()
   end
   for i = 1, count do
     local spot = D.CARRIED.tiles[i]
-    local w = spawn_soldier(0, D.CARRIED.level, D.CARRIED.name,
-                            D.CARRIED.floor, spot[1], spot[2])
-    if w ~= nil then
-      w:set_act_type(C.ACT_GUARD)
-    end
+    spawn_soldier(D.CARRIED.level_id, 0, D.CARRIED.level, D.CARRIED.name,
+                  spot[1], spot[2], true)
   end
 end
 
@@ -168,7 +170,7 @@ local function door_coin()
   if og.campaign_var("coin_kept") == 0 then
     return
   end
-  spawn_treasure(FAM_SILVER_BAR, D.DOOR_COIN.floor, D.DOOR_COIN.tile[1],
+  spawn_treasure(D.DOOR_COIN.level_id, FAM_SILVER_BAR, D.DOOR_COIN.tile[1],
                  D.DOOR_COIN.tile[2])
 end
 

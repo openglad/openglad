@@ -222,7 +222,7 @@ TEST(LevelDataCoverage, swimming_grants_water_passage_but_not_obstacle_passage)
     world.pixmaxx = GRID_SIZE;
     world.pixmaxy = GRID_SIZE;
     world.grid.data = std::make_unique<unsigned char[]>(1);
-    PixieData& decor = world.decor_for_floor(0);
+    PixieData& decor = world.decor;
     decor.frames = 1;
     decor.w = 1;
     decor.h = 1;

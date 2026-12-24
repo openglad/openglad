@@ -1,3 +1,4 @@
+#include <openglad/gameplay/world_snapshot.h>
 #include <openglad/platform/net_transport_emscripten_ws.h>
 #include <openglad/platform/net_transport_relay_ws.h>
 
@@ -1542,6 +1543,102 @@ TEST_F(EmscriptenWebSocketTransportTest,
               error.find("failed to open ws://example.test/zero-handle"));
     EXPECT_NE(std::string::npos, error.find("EMSCRIPTEN_RESULT_SUCCESS (0)"));
     EXPECT_EQ(1, backend_.create_calls);
+}
+
+// A keyframe of tick `tick` too large for one message: 90 guys, each named
+// with 1000 characters drawn from `seed` (about 90 KB compressed).
+og::sim::WorldSnapshot keyframe_too_large_for_one_message(
+    std::uint32_t tick = 31u, std::uint32_t seed = 0x2545f491u)
+{
+    og::sim::WorldSnapshot snapshot;
+    snapshot.tick_count = tick;
+    std::uint32_t state = seed;
+    for (std::int32_t guy_id = 0; guy_id < 90; ++guy_id)
+    {
+        og::sim::GuySnapshot guy;
+        guy.guy_id = guy_id;
+        guy.name.resize(1000);
+        for (char& character : guy.name)
+        {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            character = static_cast<char>(state >> 24);
+        }
+        snapshot.guy_snapshots.push_back(std::move(guy));
+    }
+    return snapshot;
+}
+
+// Rule (emscripten relay link_of): a peer keeps its id when it leaves the room
+// and comes back, so its frames are counted by link. Peer 9 sent the first
+// part of a keyframe before it left. After it is back, the rest of another
+// keyframe, which would fit that sequence (same type, same count, the next
+// index), continues nothing and is lost, and the keyframe it sends next
+// arrives whole: one Snapshot and nothing else, all read in one poll.
+// Break: the relay's BinaryMessage arm not stamping the frame's link (the
+// other keyframe's rest continues the old first part, the joined bytes do not
+// read: a Malformed message before the keyframe).
+TEST_F(EmscriptenWebSocketTransportTest,
+       relay_drops_the_parts_a_peer_left_behind_when_it_comes_back)
+{
+    RelayWebSocketTransport relay(
+        "ws://relay.example/api/room/GLAD-PARTS", make_relay_options());
+    const WebSocketHandle socket = connect_relay_with_peer(relay);
+    const og::sim::WorldSnapshot keyframe = keyframe_too_large_for_one_message();
+    const og::sim::MessageFrames parts = og::sim::snapshot_message_frames(keyframe);
+    ASSERT_GE(parts.size(), 2u);
+    const og::sim::MessageFrames other = og::sim::snapshot_message_frames(
+        keyframe_too_large_for_one_message(47u, 0x9e3779b9u));
+    ASSERT_EQ(parts.size(), other.size())
+        << "the other keyframe's rest fits the held sequence";
+
+    ASSERT_TRUE(backend_.emit_message(socket, relay_frame_from(9u, parts[0])));
+    ASSERT_TRUE(backend_.emit_message(
+        socket, as_bytes(R"({"type":"peer_left","peer_id":9})"), true));
+    ASSERT_TRUE(backend_.emit_message(
+        socket, as_bytes(R"({"type":"peer_joined","peer_id":9,"is_host":false})"), true));
+    for (std::size_t index = 1; index < other.size(); ++index)
+        ASSERT_TRUE(backend_.emit_message(socket, relay_frame_from(9u, other[index])));
+    for (const std::vector<std::uint8_t>& part : parts)
+        ASSERT_TRUE(backend_.emit_message(socket, relay_frame_from(9u, part)));
+
+    const std::vector<og::sim::TypedReceivedMessage> messages = relay.poll_typed();
+    ASSERT_EQ(1u, messages.size());
+    EXPECT_EQ(9u, messages[0].peer_id);
+    ASSERT_EQ(og::sim::TypedReceivedMessageKind::Snapshot, messages[0].kind);
+    ASSERT_NE(nullptr, messages[0].snapshot);
+    ASSERT_EQ(keyframe.guy_snapshots.size(), messages[0].snapshot->guy_snapshots.size());
+    EXPECT_EQ(keyframe.guy_snapshots.back().name,
+              messages[0].snapshot->guy_snapshots.back().name);
+    EXPECT_EQ(0u, relay.peers_in_mid_message());
+    EXPECT_EQ((std::vector<PeerId>{9u}), relay.connected_peers());
+}
+
+// Rule (emscripten_ws poll): the server keeps its peer id from one link to
+// the next, so the links are counted: frames on one link carry the same link
+// number, and a frame on the link made after the first dropped another.
+// Break: the Connect arm not counting the link.
+TEST_F(EmscriptenWebSocketTransportTest, direct_transport_counts_its_links)
+{
+    EmscriptenWebSocketTransport direct("ws://example.test/links", make_options());
+    const WebSocketHandle first = connect_transport(direct);
+    const std::array<std::uint8_t, 2> payload = {0x01u, 0x02u};
+    ASSERT_TRUE(backend_.emit_message(first, payload));
+    ASSERT_TRUE(backend_.emit_message(first, payload));
+    const std::vector<og::sim::ReceivedMessage> on_first = direct.poll();
+    ASSERT_EQ(2u, on_first.size());
+    EXPECT_EQ(on_first[0].link, on_first[1].link);
+
+    ASSERT_TRUE(backend_.emit_close(first));
+    EXPECT_TRUE(direct.poll().empty());
+    const WebSocketHandle second = connect_transport(direct);
+    ASSERT_NE(first, second);
+    ASSERT_TRUE(backend_.emit_message(second, payload));
+    const std::vector<og::sim::ReceivedMessage> on_second = direct.poll();
+    ASSERT_EQ(1u, on_second.size());
+    EXPECT_EQ(42u, on_second[0].peer_id);
+    EXPECT_NE(on_first[0].link, on_second[0].link);
 }
 
 } // namespace

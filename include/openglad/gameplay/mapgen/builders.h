@@ -13,8 +13,8 @@
  * rand(), no ctx().rng. Helpers that scatter by position hash take an
  * explicit std::uint32_t seed mixed into the hash; everything else is a
  * pure function of its arguments. Genre smoothing (smooth_world) draws
- * ONLY the scratch world's own SimRandom (GameWorld(seed) wires every
- * floor smoother to world.rng_), so a whole build is a pure function of
+ * ONLY the scratch world's own SimRandom (GameWorld(seed) wires its
+ * smoother to world.rng_), so a whole build is a pure function of
  * the construction seed — callers must not have a gameplay-RNG override
  * installed while building.
  *
@@ -43,6 +43,7 @@
 #include <array>
 #include <cstdint>
 #include <initializer_list>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -70,33 +71,30 @@ void paint_rect(PixieData& g, int tx0, int ty0, int tx1, int ty1,
 // Fill every tile whose center distance from (cx, cy) lies in [r0, r1).
 void paint_ring(PixieData& g, double cx, double cy, double r0, double r1,
                 unsigned char tile);
-// A vertically-aligned Z-stair pair: UP on floor f, DOWN on floor f+1 at the
-// SAME cell (Z-stairs are positional; see docs/z-axis-design.md).
-void stair_pair(GameWorld& w, int f, int tx, int ty);
+// The world forms below build in one world, a level of its own.
 // DECOR plane authoring (BASE + DECOR tile layering, .fss v11): set the
-// decor id at a tile, leaving the base byte alone. Allocates the floor's
+// decor id at a tile, leaving the base byte alone. Allocates the level's
 // plane lazily. Refuses (returns false) out-of-grid tiles, out-of-range
 // decor ids, and decor over air / Z-stair / void bases: decor floating over
 // a hole is nonsense and the passability composition (base AND decor) would
 // be misleading there.
-bool paint_decor(GameWorld& w, int floor, int tx, int ty,
-                 unsigned char decor_id);
-// Run the genre autotiler over every floor (grass/water/tree/wall/cobble/
+bool paint_decor(GameWorld& w, int tx, int ty, unsigned char decor_id);
+// Run the genre autotiler over the world (grass/water/tree/wall/cobble/
 // carpet shaping). Draws only the world's own SimRandom (see header note).
 void smooth_world(GameWorld& w);
 
 // --- Level bootstrap. ----------------------------------------------------------
-// Common world bootstrap: N floors all sized tw x th, floor 0 filled grass;
-// extra floors filled grass too (callers paint specials). Note: the tool's
-// original takes a LevelRuntimeData& (an interface-component type invisible
-// to og_gameplay); the library operates on the wrapped GameWorld directly.
-void init_world(GameWorld& world, int floors, int tw, int th);
+// Common world bootstrap: a level of tw x th tiles filled with grass
+// (callers paint specials). Note: the tool's original takes a
+// LevelRuntimeData& (an interface-component type invisible to og_gameplay);
+// the library operates on the wrapped GameWorld directly.
+void init_world(GameWorld& world, int tw, int th);
 
 // --- Entity placement. --------------------------------------------------------
 // Returns nullptr when the world refuses the entity (no failure callback:
 // callers audit / reroll).
-walker* place(GameWorld& world, Order order, int family, int team, int floor,
-              int tx, int ty);
+walker* place(GameWorld& world, Order order, int family, int team, int tx,
+              int ty);
 // `guard` posts the living (ACT_GUARD): an ambush post that wakes into the
 // hunt AI at true sight (walker::act_guard). `hold_post` (npc_flags bit 1,
 // meaningful only with guard) makes it the classic never-move sentry
@@ -104,34 +102,28 @@ walker* place(GameWorld& world, Order order, int family, int team, int floor,
 // CALLER's: team number implies nothing (an earlier revision stamped
 // hold-post on every team<=1 guard — a Westlands allied-escort convention
 // that froze the Imaginations campaign's team-1 enemy garrison solid).
-walker* place_living(GameWorld& w, int family, int team, int floor, int tx,
-                     int ty, int level, bool guard = false,
-                     bool hold_post = false, bool specials_disabled = false,
-                     int spawn_delay = 0);
-walker* place_generator(GameWorld& w, int family, int team, int floor, int tx,
-                        int ty, int level);
+walker* place_living(GameWorld& w, int family, int team, int tx, int ty,
+                     int level, bool guard = false, bool hold_post = false,
+                     bool specials_disabled = false, int spawn_delay = 0);
+walker* place_generator(GameWorld& w, int family, int team, int tx, int ty,
+                        int level);
 // A team-0 player START MARKER (Order::Special, FAMILY_RESERVED_TEAM). At
 // level load the game deploys one team character per marker, consuming
 // markers in oblist order — so place the formation's lead position first.
 // Markers are 32x32 (2x2 tiles) — anchors need shoulder room.
-void place_start(GameWorld& w, int floor, int tx, int ty);
+void place_start(GameWorld& w, int tx, int ty);
 // An exit that names its destination level (campaign chaining).
-void place_exit(GameWorld& w, int floor, int tx, int ty, int destination);
-// True when the tile (tx, ty) on 'floor' is covered by (or within 'margin'
-// tiles of) any already-placed entity's footprint.
-[[nodiscard]] bool cell_near_entity(const GameWorld& w, int floor, int tx,
-                                    int ty, int margin);
+void place_exit(GameWorld& w, int tx, int ty, int destination);
 
 // --- Seeded scatters. ----------------------------------------------------------
+// The scatters run in a storey of a draft (scatter_boulders, scatter_litter
+// and scatter_decor below): every generator that scatters builds its levels
+// in a draft, so there is no form for one world.
 // Boulder / jagged-litter scatter over a rectangle. Runs AFTER army placement
 // and keeps one tile of clearance around every entity (and never covers a
 // Z-stair or mines a fall landing). Boulders are DECOR over the existing
-// biome ground (base-tile boulders only over AIR, sealing upper-floor
+// biome ground (base-tile boulders only over AIR, sealing upper-storey
 // holes); jagged litter stays a BASE tile.
-void scatter_boulders(GameWorld& w, std::uint32_t seed, int floor, int tx0,
-                      int ty0, int tx1, int ty1, int modulus);
-void scatter_litter(GameWorld& w, std::uint32_t seed, int floor, int tx0,
-                    int ty0, int tx1, int ty1, int modulus);
 // Ambience-decor scatter: NON-BLOCKING set dressing — pebbles, bones,
 // shrubs — hashed over a rectangle, restricted to the ground classes the art
 // reads on. Returns false (and paints nothing) for a blocking decor id.
@@ -150,10 +142,6 @@ enum class ScatterGround : unsigned char
     Pavement,   // dressed stone floors
     Cobble,     // street cobbles
 };
-bool scatter_decor(GameWorld& w, std::uint32_t seed, int floor, int tx0,
-                   int ty0, int tx1, int ty1, int modulus,
-                   unsigned char decor_id,
-                   std::initializer_list<ScatterGround> grounds);
 
 // --- Standability primitives (shared by the scatters and the audits). ---------
 // Single-cell ground passability: the Living arm of query_grid_passable with
@@ -162,31 +150,111 @@ bool scatter_decor(GameWorld& w, std::uint32_t seed, int floor, int tx0,
 // landings; PIX_AIR deliberately is not (the fall audit chases air columns).
 [[nodiscard]] bool ground_cell_standable(unsigned char tile) noexcept;
 // Base tile AND decor plane both standable for a ground walker.
-[[nodiscard]] bool cell_standable(const GameWorld& world, int floor, int tx,
+[[nodiscard]] bool cell_standable(const GameWorld& world, int tx, int ty);
+
+// --- A stack built level by level (docs/multi-level-design.md 3.5). ----------
+// A draft holds one level per storey, bottom (0) to top, all of one size. Each
+// builder below that takes a draft and a storey does in that storey's level
+// what its world form above does in one world (the scatters have no world
+// form: their rules are in the scatter notes above);
+// og::mapgen::finish_stack (resources/mapgen/stack_files.h) makes the draft a
+// mission and writes its levels.
+class StackDraft
+{
+public:
+    // The storeys make their entities through `services`' entity services and
+    // take its settings; the genre smoothing of every storey draws one random
+    // stream, which starts where `services`' stands. `services` must outlive
+    // init_world.
+    explicit StackDraft(const GameWorld& services);
+    ~StackDraft();
+    StackDraft(const StackDraft&) = delete;
+    StackDraft& operator=(const StackDraft&) = delete;
+
+    [[nodiscard]] int storey_count() const noexcept;
+    // The level of storey k (0 = the bottom one).
+    [[nodiscard]] GameWorld& storey(int k) const;
+    // Storey k's grid.
+    [[nodiscard]] PixieData& grid(int k) const;
+    // Hands the storeys over, bottom to top, each one's smoothers drawing its
+    // own level's stream; the draft is left with none.
+    [[nodiscard]] std::vector<std::unique_ptr<GameWorld>> take_storeys();
+
+private:
+    friend void init_world(StackDraft& draft, int storeys, int tw, int th);
+    const GameWorld& services_;
+    std::vector<std::unique_ptr<GameWorld>> storeys_;
+};
+
+// N storeys, each a level of tw x th tiles filled with grass, as init_world
+// fills one world.
+void init_world(StackDraft& draft, int storeys, int tw, int th);
+// A vertically-aligned Z-stair pair: UP on storey s, DOWN on storey s+1 at
+// the same cell (Z-stairs are positional).
+void stair_pair(StackDraft& draft, int s, int tx, int ty);
+bool paint_decor(StackDraft& draft, int storey, int tx, int ty,
+                 unsigned char decor_id);
+// Smooths the storeys bottom to top, drawing the draft's one stream.
+void smooth_world(StackDraft& draft);
+// An entity placed in a storey's level stands on that level's map.
+walker* place(StackDraft& draft, Order order, int family, int team, int storey,
+              int tx, int ty);
+walker* place_living(StackDraft& draft, int family, int team, int storey,
+                     int tx, int ty, int level, bool guard = false,
+                     bool hold_post = false, bool specials_disabled = false,
+                     int spawn_delay = 0);
+walker* place_generator(StackDraft& draft, int family, int team, int storey,
+                        int tx, int ty, int level);
+void place_start(StackDraft& draft, int storey, int tx, int ty);
+void place_exit(StackDraft& draft, int storey, int tx, int ty, int destination);
+// True when the tile (tx, ty) of a storey is covered by (or within 'margin'
+// tiles of) the footprint of an entity already placed in that storey's level.
+[[nodiscard]] bool cell_near_entity(const StackDraft& draft, int storey, int tx,
+                                    int ty, int margin);
+void scatter_boulders(StackDraft& draft, std::uint32_t seed, int storey,
+                      int tx0, int ty0, int tx1, int ty1, int modulus);
+void scatter_litter(StackDraft& draft, std::uint32_t seed, int storey, int tx0,
+                    int ty0, int tx1, int ty1, int modulus);
+bool scatter_decor(StackDraft& draft, std::uint32_t seed, int storey, int tx0,
+                   int ty0, int tx1, int ty1, int modulus,
+                   unsigned char decor_id,
+                   std::initializer_list<ScatterGround> grounds);
+[[nodiscard]] bool cell_standable(const StackDraft& draft, int storey, int tx,
                                   int ty);
-// True when (tx, ty) on 'floor' is the LANDING cell of some fall line above.
-[[nodiscard]] bool cell_is_fall_landing(const GameWorld& w, int floor, int tx,
-                                        int ty);
+// A fall from the storeys above lands on (tx, ty) of this one.
+[[nodiscard]] bool cell_is_fall_landing(const StackDraft& draft, int storey,
+                                        int tx, int ty);
 
 // --- Audits (audits.cpp). Each returns failure strings; empty = pass. ---------
+// Each audit takes a lone world (a mission of one level), or the root of a
+// mission of several levels; it audits every level, follows the stack links
+// at their offsets where it looks across levels (the stairs, the fall lines,
+// the walk from the start), crosses the exit pads that lead to another level
+// of the mission where it walks, and names a level by its number
+// ("level 7001").
 // Footing/standability: every entity stands on ground its own footprint can
 // occupy; no ground troop over air or on blocking decor.
 [[nodiscard]] std::vector<std::string> audit_footing(GameWorld& world);
-// Stair alignment + clearance: every floor boundary has >= 1 vertically
+// Stair alignment + clearance: every level boundary has >= 1 vertically
 // aligned UP/DOWN pair (when require_every_boundary), and no immobile post
 // (ACT_GUARD, generator, blocking decor) seals a stair cell or its
-// 4-neighborhood arrival cells on either floor of a pair.
+// 4-neighborhood arrival cells on either level of a pair, and no living is
+// placed on a stair that leads to another level (it would be carried off at
+// once).
 [[nodiscard]] std::vector<std::string> audit_stairs(
     GameWorld& world, bool require_every_boundary = true);
 // Fall lines: any AIR cell a ground walker can step into must land its
 // faller on standable ground (base AND decor), and the fall must drop at
-// most max_fall_depth stories. Falling past floor 0 is a pit death — a
-// designed mechanic — and stays legal.
+// most max_fall_depth stories. Falling past the bottom level is a pit death —
+// a designed mechanic — and stays legal.
 [[nodiscard]] std::vector<std::string> audit_fall_lines(
     GameWorld& world, int max_fall_depth = 4);
 // A*-reachability: every non-flying living, every generator and every exit
 // must be reachable from the crew's lead start marker by a ground probe,
-// respecting passability, air holes, lava and Z-stairs. Needs an installed
+// respecting passability, air holes, lava and Z-stairs. In a mission the lead
+// marker is the entry level's first; the walk goes up and down stairs to the
+// levels they lead to, and through exit pads to the levels of the mission
+// they lead to (landing where a walker coming through would). Needs an installed
 // GameplayContext and the world's obmap (see header note); the probe is
 // removed again, leaving the entity lists exactly as found.
 [[nodiscard]] std::vector<std::string> audit_reachability(GameWorld& world);
@@ -211,7 +279,9 @@ struct SpawnExit
 // Spawn-egress audit: for every live generator, classify the eight positions
 // above. A position is USABLE when the spawn's own body fits there (terrain
 // plus the durable obstructions below) and CONNECTED when a ground route
-// runs from it to the crew's lead start marker. Three failures:
+// runs from it to the crew's lead start marker (up and down stairs, and in a
+// mission through the exit pads into its other levels, as the reachability
+// walk goes). Three failures of the eight:
 //   * "no usable spawn exit" -- all eight blocked, so nothing is ever born
 //     and the generator is dead scenery;
 //   * "every spawn exit is cut off from the lead start marker" -- spawns

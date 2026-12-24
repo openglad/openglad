@@ -25,6 +25,8 @@
 #include <openglad/gameplay/families/family_registries.h>
 #include <openglad/gameplay/families/effect_family_descriptor.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
+#include <openglad/gameplay/mission_routes.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/sim_emit.h>
 #include <openglad/core/test_trace.h>
@@ -61,6 +63,31 @@ bool positional_sound_visible(const walker* source, std::uint32_t sound_id)
             source, sound_id, current_game->positional_sound_visible_user))
         return false;
     return true;
+}
+
+// The walker whose record a blow pays (design 6.4): past a chain head whose
+// owner it left behind in another level, while he lives, that owner's chain
+// head, hop after hop (each hop is a level change, so a mission bounds the
+// climb). `credit` takes the topmost living past the first hop, when there
+// is one.
+walker* pay_past_left_owners(walker* head, walker*& credit)
+{
+    // plumbing: one hop per owner left behind, at most one per level of the mission
+    for (int hop = 0; hop < og::mission::kMaxLevels; ++hop)
+    {
+        walker* const left = head->owner_left_elsewhere();
+        // plumbing: a head with no owner left behind ends the climb (owner_left_elsewhere's rule)
+        if (left == nullptr)
+            break;
+        head = left->chain_head();
+        walker* const top = left->credit_head();
+        // rule: Credit follows the remembered owner (design 6.4): the kill stamp and on_kill name the
+        //   topmost living past the owner left behind, when his chain has one.
+        // tests: MissionBelongings.a_meteor_rain_left_behind_runs_out_its_time_and_its_kills_are_credited
+        if (top != nullptr)
+            credit = top;
+    }
+    return head;
 }
 
 } // namespace
@@ -162,8 +189,8 @@ void walker::do_hit_effects(walker* attacker, walker* target, short tempdamage)
     if (target->stats()->hitpoints() < 0)
         tempdamage = static_cast<short>(static_cast<float>(tempdamage) + target->stats()->hitpoints());
 
-    // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, on the victim's floor,
-    //   random ani 1..3 from the cosmetic stream) except a hit dealt by an effect whose family says
+    // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, random ani 1..3 from
+    //   the cosmetic stream) except a hit dealt by an effect whose family says
     //   creates_hit_effect=false (boomerang, marker, chain, ghost scare); a melee hit's flash is
     //   centred on the victim, a projectile's halfway between the projectile and the victim's
     //   centre.
@@ -171,22 +198,21 @@ void walker::do_hit_effects(walker* attacker, walker* target, short tempdamage)
     if (current_game != nullptr && current_game->world != nullptr)
     {
         // Create hit effect
-        // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, on the victim's
-        //   floor, random ani 1..3 from the cosmetic stream) except a hit dealt by an effect whose
-        //   family says creates_hit_effect=false (boomerang, marker, chain, ghost scare).
+        // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, random ani 1..3
+        //   from the cosmetic stream) except a hit dealt by an effect whose family says
+        //   creates_hit_effect=false (boomerang, marker, chain, ghost scare).
         // tests: SemWalker3.every_hit_spawns_a_hit_flash_except_from_a_quiet_effect
         const auto* efd = (query_order() == Order::FX) ? get_effect_family_descriptor(family()) : nullptr;
-        // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, on the victim's
-        //   floor, random ani 1..3 from the cosmetic stream) except a hit dealt by an effect whose
-        //   family says creates_hit_effect=false (boomerang, marker, chain, ghost scare).
+        // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, random ani 1..3
+        //   from the cosmetic stream) except a hit dealt by an effect whose family says
+        //   creates_hit_effect=false (boomerang, marker, chain, ghost scare).
         // tests: SemWalker3.every_hit_spawns_a_hit_flash_except_from_a_quiet_effect
         if(query_order() != Order::FX || (efd && efd->creates_hit_effect))
         {
             walker* newob = current_game->world->add_ob(Order::FX, FAMILY_HIT);
-            // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, on the
-            //   victim's floor, random ani 1..3 from the cosmetic stream) except a hit dealt by an
-            //   effect whose family says creates_hit_effect=false (boomerang, marker, chain, ghost
-            //   scare).
+            // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, random ani 1..3
+            //   from the cosmetic stream) except a hit dealt by an effect whose family says
+            //   creates_hit_effect=false (boomerang, marker, chain, ghost scare).
             // tests: SemWalker3.every_hit_spawns_a_hit_flash_except_from_a_quiet_effect
             if (newob)
             {
@@ -194,7 +220,6 @@ void walker::do_hit_effects(walker* attacker, walker* target, short tempdamage)
                 newob->set_team_num(team_num());
                 newob->stats()->set_level(1);
                 newob->set_damage(0);
-                newob->set_floor(target->floor());  // hit flash at the impact floor (A8)
                 // Cosmetic FX animation type: master draws it from libc rand
                 // (`1 + rand()%3`), NOT world.rng_. Production draws from
                 // world.rng_ for snapshot/replay determinism; the parity
@@ -205,10 +230,9 @@ void walker::do_hit_effects(walker* attacker, walker* target, short tempdamage)
                 // the override or &world->rng_ (gameplay_context.cpp).
                 IRandom* ani_rng = cosmetic_rng();
                 newob->set_ani_type(static_cast<char>(1 + ani_rng->next(3)));
-                // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, on the
-                //   victim's floor, random ani 1..3 from the cosmetic stream) except a hit dealt by
-                //   an effect whose family says creates_hit_effect=false (boomerang, marker, chain,
-                //   ghost scare).
+                // rule: Every hit spawns a hit flash (FAMILY_HIT fx, team of the hitter, random ani
+                //   1..3 from the cosmetic stream) except a hit dealt by an effect whose family says
+                //   creates_hit_effect=false (boomerang, marker, chain, ghost scare).
                 // tests: SemWalker3.every_hit_spawns_a_hit_flash_except_from_a_quiet_effect
                 if(attacker == this)
                 {
@@ -380,6 +404,22 @@ bool walker::attack(walker  *target)
     // tests: GameplayFixesChain.a_dead_charmed_casters_summon_and_knife_fight_for_the_colour_they_wear_with_the_setting_on
     // tests: KitPossession.a_possessed_tent_troop_fights_for_the_ghosts_side
     headguy = chain_head();
+    // rule: Credit follows the remembered owner (design 6.4): past a chain head whose owner it left
+    //   behind in another level, while he lives, the blow's payments (the score gate's hero,
+    //   experience, kills, the kill stamp) go to that owner's chain head and topmost living. The
+    //   victim's answer and the owner's new foe stay with the walkers of the level.
+    // tests: MissionBelongings.an_arrow_that_kills_after_its_archer_took_a_stair_credits_him
+    // tests: MissionBelongings.a_meteor_rain_left_behind_runs_out_its_time_and_its_kills_are_credited
+    walker* paid_credit = nullptr;
+    walker* const paid = pay_past_left_owners(headguy, paid_credit);
+    // rule: Credit follows the remembered owner (design 6.4): a thing whose owner left its level
+    //   counts its hits and shots on his record while he lives.
+    // tests: MissionBelongings.an_arrow_that_kills_after_its_archer_took_a_stair_credits_him
+    walker* const left_attacker =
+        attacker->query_order() != Order::Living ? attacker->owner_left_elsewhere() : nullptr;
+    // rule: (the same rule: the hit tally is the attacker's own otherwise)
+    // tests: MissionBelongings.an_arrow_that_kills_after_its_archer_took_a_stair_credits_him
+    walker* const tally = left_attacker != nullptr ? left_attacker : attacker;
 
     // Score and kill semantics follow the actual attacker's team. The legacy
     // red-only checks made non-red company heroes deal damage without normal
@@ -394,7 +434,7 @@ bool walker::attack(walker  *target)
     // tests: WalkerCombat.attack_rewards_single_credit_weapon_hit
     // tests: WalkerCombat.company_kill_credit_is_directional_for_every_team_pair
     // tests: SemWalker3.an_npc_fight_off_the_players_team_scores_nothing
-    if (headguy->myguy != nullptr ||
+    if (paid->myguy != nullptr ||
         playerteam == current_game->world->my_team)
     {
         getscore = 1;
@@ -412,10 +452,10 @@ bool walker::attack(walker  *target)
             //   scen_hits).
             // tests: WalkerMore.walker_friendliness_and_a_hostile_attack_lands_its_damage
             // tests: SemWalker3.a_hit_by_a_walker_with_no_record_credits_no_hit
-            if (attacker->myguy)
+            if (tally->myguy)
             {
-                attacker->myguy->total_hits++;
-                attacker->myguy->scen_hits++;
+                tally->myguy->total_hits++;
+                tally->myguy->scen_hits++;
             }
 
             // rule: Magical attacks are scaled by the victim family's magic_damage_modifier (slimes
@@ -445,10 +485,10 @@ bool walker::attack(walker  *target)
             //   scen_shots--).
             // tests: WalkerCombat.walker_attack_weapon_owner_chain_and_nonliving_target
             // tests: SemWalker3.a_non_living_hit_by_a_walker_with_no_record_refunds_no_shot
-            if (attacker->myguy)
+            if (tally->myguy)
             {
-                attacker->myguy->total_shots--; // since we already counted it
-                attacker->myguy->scen_shots--;
+                tally->myguy->total_shots--; // since we already counted it
+                tally->myguy->scen_shots--;
             }
             break;
     } // end of checking orders
@@ -483,7 +523,7 @@ bool walker::attack(walker  *target)
     if (gated_damage < 0)
         return 0;
     const short tempdamage_i = gated_damage;
-    walker* const credit = credit_head();  // kill attribution (server-only transients)
+    walker* const credit = paid_credit != nullptr ? paid_credit : credit_head();  // kill attribution (server-only transients)
     // rule: Only a blow that lands positive damage stamps the victim's last attacker for the modes'
     //   kill attribution: the walker is the topmost living on the hitter's chain (credit_head: a
     //   weapon's thrower, a summon's caster, a tent's troop itself); the team is the colour the
@@ -540,8 +580,8 @@ bool walker::attack(walker  *target)
         // tests: WalkerCombat.attack_rewards_single_credit_melee_kill
         // tests: WalkerMore.walker_friendliness_and_a_hostile_attack_lands_its_damage
         // tests: SemWalker3.the_victim_turns_on_whoever_is_behind_the_blow
-        if (headguy->myguy)
-            headguy->myguy->exp += static_cast<std::uint32_t>(attack_exp);
+        if (paid->myguy)
+            paid->myguy->exp += static_cast<std::uint32_t>(attack_exp);
     }
     else  //melee combat, set target to hit_response to us
     {
@@ -567,6 +607,11 @@ bool walker::attack(walker  *target)
                 award_score(score_team(), static_cast<std::uint32_t>(tempdamage_i)
                                         + static_cast<std::uint32_t>(target->stats()->level()));
         }
+        else if (order() != Order::Living && paid->myguy)  // rule: Credit follows the remembered
+            //   owner (design 6.4): a thing whose owner left its level pays him the attack
+            //   experience while he lives, as an owned thing does above.
+            // tests: MissionBelongings.a_meteor_rain_left_behind_runs_out_its_time_and_its_kills_are_credited
+            paid->myguy->exp += static_cast<std::uint32_t>(attack_exp);
     }
 
     // rule: A projectile is worn by what it hits: it loses hit points equal to the damage it dealt
@@ -608,7 +653,7 @@ bool walker::attack(walker  *target)
     // tests: SemWalker3.a_bombs_blast_pays_its_thief_the_experience_of_one_blow_with_the_setting_on
     // tests: GameplayFixesChain.a_shot_thrown_before_its_caster_was_charmed_hits_and_pays_its_own_colour
     // tests: SemWalker3.a_bombs_blast_pays_the_colour_the_bomb_took_from_its_thief_with_the_setting_on
-    if (owner() && targetorder != Order::Weapon && playerteam != target->team_num())
+    if ((owner() || paid != headguy) && targetorder != Order::Weapon && playerteam != target->team_num())
     {
         // rule: An owned hitter (a projectile or a summoned living) striking any non-weapon of
         //   another team than its side scores for the blow's score team (that side with Gameplay
@@ -630,8 +675,8 @@ bool walker::attack(walker  *target)
         // tests: SemWalker3.a_summons_blow_pays_its_heros_experience_and_a_weapon_victim_scores_nothing
         if ((current_game->world->gameplay_fixes != 0 ? order() == Order::Living
                                                       : order() != Order::Weapon)
-            && headguy->myguy)
-            headguy->myguy->exp += static_cast<std::uint32_t>(attack_exp);
+            && paid->myguy)
+            paid->myguy->exp += static_cast<std::uint32_t>(attack_exp);
     }
 
     // Unconditional: how much damage the hit applied does not matter here.
@@ -709,7 +754,7 @@ bool walker::attack(walker  *target)
                 // tests: GameplayFixesChain.a_shot_thrown_before_its_caster_was_charmed_hits_and_pays_its_own_colour
                 // tests: SemWalker3.a_blast_that_kills_its_charmed_thrower_credits_him_no_kill_on_both_settings
                 if (playerteam != target->team_num() &&
-                    (current_game->world->gameplay_fixes == 0 || headguy != target))
+                    (current_game->world->gameplay_fixes == 0 || paid != target))
                 {
                     // rule: Killing a living of another team than the killer's side credits the
                     //   head's hero with the kill bonus alone (#440).
@@ -717,12 +762,12 @@ bool walker::attack(walker  *target)
                     // tests: WalkerCombat.company_kill_credit_is_directional_for_every_team_pair
                     // tests: SemWalker3.an_npc_kill_off_the_players_team_credits_no_score
                     // tests: SemWalker3.a_kill_adds_the_kill_bonus_alone_to_its_heros_experience
-                    if (headguy->myguy)  // headguy can == this
+                    if (paid->myguy)  // headguy can == this
                     {
-                        headguy->myguy->exp += static_cast<std::uint32_t>(exp_from_action(ExpAction::Kill, this, target, 0));
-                        headguy->myguy->kills++;
-                        headguy->myguy->scen_kills++;
-                        headguy->myguy->level_kills += target->stats()->level();
+                        paid->myguy->exp += static_cast<std::uint32_t>(exp_from_action(ExpAction::Kill, this, target, 0));
+                        paid->myguy->kills++;
+                        paid->myguy->scen_kills++;
+                        paid->myguy->level_kills += target->stats()->level();
                     }
                     //else if (myguy)
                     //{
@@ -827,8 +872,8 @@ bool walker::attack(walker  *target)
             /* Blood splats at death */
             // Make temporary stain:
             blood = current_game->world->add_ob(Order::Weapon, FAMILY_BLOOD);
-            // rule: A living's death leaves a blood stain (FAMILY_BLOOD weapon) on its spot and
-            //   floor, in the victim's team, walk-over (ignore), growing.
+            // rule: A living's death leaves a blood stain (FAMILY_BLOOD weapon) on its spot, in the
+            //   victim's team, walk-over (ignore), growing.
             // tests: WalkerCombat.walker_attack_basic
             // tests: SemWalker4.a_living_death_leaves_a_blood_stain_unless_none_can_be_made
             if (blood)
@@ -836,7 +881,6 @@ bool walker::attack(walker  *target)
                 blood->set_team_num(target->team_num());
                 blood->set_ani_type(ANI_GROW);
                 blood->set_ignore(1); // so that we can be walked over .. ?
-                blood->set_floor(target->floor());  // splat where the victim died (A8)
                 blood->setxy(target->xpos(),target->ypos());
             }
         }
@@ -865,11 +909,13 @@ bool walker::attack(walker  *target)
         // got back up inside death() (a warded skeleton) was not killed.
         // rule: The killer's family hears of a kill (on_kill hook, e.g. skeleton LEGION raising the
         //   dead) only after death() left the corpse, only if the victim stayed dead, and only if a
-        //   living heads the hitter's chain.
+        //   living heads the hitter's chain and stands in the victim's level (a credited owner in
+        //   another level is paid, design 6.4, but its family hears nothing).
         // tests: KitSeamsSmall.on_kill_fires_for_melee_projectile_and_explosion_kills_of_a_declaring_family
         // tests: KitSkeleton.warded_victim_is_not_a_kill
+        // tests: MissionBelongings.a_meteor_rain_left_behind_runs_out_its_time_and_its_kills_are_credited
         if (targetorder == Order::Living && target->dead() &&
-            credit != nullptr)
+            credit != nullptr && !og::mission::in_other_level(*credit, *target))
             og::script::hooks::on_kill(
                 get_family_descriptor(static_cast<int>(
                     static_cast<unsigned char>(credit->family()))),

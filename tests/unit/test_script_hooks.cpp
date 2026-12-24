@@ -38,6 +38,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "unit_pack_store_guard.h"
@@ -1342,7 +1343,6 @@ TEST_F(ScriptBindingTest, scenario_title_uses_the_installed_provider)
 
 TEST_F(ScriptBindingTest, walker_field_rows_round_trip_through_the_members)
 {
-    spawn->set_sizez(7);
     spawn->set_worldz(3.0f);
 
     run("spawn:set_death_called(1)\n"
@@ -1354,7 +1354,7 @@ TEST_F(ScriptBindingTest, walker_field_rows_round_trip_through_the_members)
         "spawn:set_save_all_protected(true)\n"
         // og.trunc keeps float-valued rows out of Lua's float formatting so
         // the expectation is exact on every platform.
-        "og.log('ints', spawn:sizez(), spawn:death_called(),\n"
+        "og.log('ints', spawn:death_called(),\n"
         "               spawn:default_weapon(), spawn:cycle())\n"
         "og.log('floats', og.trunc(spawn:worldz()),\n"
         "                 og.trunc(spawn:fire_frequency()),\n"
@@ -1362,7 +1362,7 @@ TEST_F(ScriptBindingTest, walker_field_rows_round_trip_through_the_members)
         "og.log('bools', spawn:summoned(), spawn:save_all_protected())\n");
 
     ASSERT_EQ(3u, vm_log().size());
-    EXPECT_EQ("ints\t7\t1\t3\t2", vm_log()[0]);
+    EXPECT_EQ("ints\t1\t3\t2", vm_log()[0]);
     EXPECT_EQ("floats\t3\t4\t2", vm_log()[1]);
     EXPECT_EQ("bools\ttrue\ttrue", vm_log()[2]);
 
@@ -1962,43 +1962,47 @@ TEST_F(ScriptHooksTest, bind_pass_binds_a_specials_list_both_passes_agree_on)
 }
 
 // ---------------------------------------------------------------------------
-// A pack weapon's declared cylinder height reaches every weapon the loader
-// builds of that family: `sizez = 12` in the declaration becomes the spawned
-// walker's sizez. Control: a core weapon declared with sizez = 0 keeps the
-// walker's 0 sentinel ("full height", sim_entity.h).
+// A weapon's cylinder height (`sizez`) and whether it dropped through floors
+// (`can_drop_floors`) went with the stacked floors a level once held: they
+// are no keys of a weapon, and a declaration that carries one is refused as
+// an unknown key, by name, and installs nothing. Control: the same weapon
+// without the key is declared.
+// Break: put "sizez" and "can_drop_floors" back among the weapon's accepted
+// keys in family_decl.cpp (the declarations load: red).
 // ---------------------------------------------------------------------------
 
-TEST_F(ScriptHooksTest, pack_weapon_sizez_reaches_every_spawned_weapon)
-{
-    og::data::ClasspackData data;
-    register_pack_family_chunk(
-        {"gldz", "gldz/families/tallbolt.lua",
-         "og.family('weapon', { id = 'gldz:tallbolt', name = 'TALLBOLT',\n"
-         "                      sizez = 12 })\n"});
-    const DeclareResult declared = declare_pack_families("gldz", data);
-    clear_pack_family_chunks();
-    ASSERT_TRUE(declared.ok) << declared.error;
-    ASSERT_EQ(1u, data.weapons.size());
-    ASSERT_EQ(1, og::resources::install_classpack_data(std::move(data)));
-    const int tallbolt =
-        og::families::resolve_family_string_id(Order::Weapon, "gldz:tallbolt");
-    ASSERT_GE(tallbolt, 0) << "the pack weapon must be installed";
-    const int rock =
-        og::families::resolve_family_string_id(Order::Weapon, "core:rock");
-    ASSERT_GE(rock, 0);
+namespace {
 
-    loader game_loader{EntityFactory{}};
-    for (int spawn = 0; spawn < 2; ++spawn) {
-        std::unique_ptr<walker> bolt =
-            game_loader.create_walker_owned(Order::Weapon, tallbolt);
-        ASSERT_NE(nullptr, bolt);
-        game_loader.set_walker(bolt.get(), Order::Weapon, tallbolt);
-        EXPECT_EQ(12, bolt->sizez()) << "spawn " << spawn;
+// Declares the pack weapon 'gldz:oldbolt' with `keys` added to its table.
+DeclareResult declare_oldbolt(const std::string& keys, og::data::ClasspackData& data)
+{
+    init_all_registries();
+    register_pack_family_chunk(
+        {"gldz", "gldz/families/oldbolt.lua",
+         "og.family('weapon', { id = 'gldz:oldbolt', name = 'OLDBOLT'" + keys + " })\n"});
+    DeclareResult declared = declare_pack_families("gldz", data);
+    clear_pack_family_chunks();
+    return declared;
+}
+
+} // namespace
+
+TEST_F(ScriptHooksTest, a_weapon_declaring_a_retired_height_key_is_refused_and_named)
+{
+    for (const auto& [key, value] : {std::pair<std::string, std::string>{"sizez", "12"},
+                                     std::pair<std::string, std::string>{"can_drop_floors", "true"}})
+    {
+        SCOPED_TRACE(key);
+        og::data::ClasspackData data;
+        const DeclareResult declared = declare_oldbolt(",\n  " + key + " = " + value, data);
+        EXPECT_FALSE(declared.ok);
+        EXPECT_NE(std::string::npos, declared.error.find("unknown key '" + key + "'"))
+            << declared.error;
+        EXPECT_TRUE(data.weapons.empty()) << "the refused declaration installs no weapon";
     }
 
-    std::unique_ptr<walker> stone =
-        game_loader.create_walker_owned(Order::Weapon, rock);
-    ASSERT_NE(nullptr, stone);
-    game_loader.set_walker(stone.get(), Order::Weapon, rock);
-    EXPECT_EQ(0, stone->sizez()) << "control: sizez = 0 keeps the sentinel";
+    og::data::ClasspackData data;
+    const DeclareResult control = declare_oldbolt("", data);
+    EXPECT_TRUE(control.ok) << control.error;
+    EXPECT_EQ(1u, data.weapons.size());
 }

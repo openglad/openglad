@@ -8,8 +8,8 @@
 
 // The two probes the Gameplay Fixes casts and bot gates ask with.
 //
-// 1. The quiet passability probe: GameWorld::query_passable(x, y, ob, floor,
-//    true) asks what the loud call asks and changes nothing. The loud call is
+// 1. The quiet passability probe: GameWorld::query_passable(x, y, ob, true)
+//    asks what the loud call asks and changes nothing. The loud call is
 //    the walker's own step: it eats the treasure it touches, opens a door it
 //    holds the key to, posts "Key N needed!", calls collide() on the body it
 //    meets (a living starts a swing) and rolls the weapon-vs-weapon miss and
@@ -183,12 +183,11 @@ protected:
         return place(w, x, y, sx, sy);
     }
 
-    walker* stain_at(short x, short y, int floor = 0)
+    walker* stain_at(short x, short y)
     {
         walker* w = world().add_fx_ob(Order::Treasure, FAMILY_STAIN);
         if (w == nullptr)
             return nullptr;
-        w->set_floor(static_cast<short>(floor));
         return place(w, x, y, 16, 16);
     }
 
@@ -379,7 +378,7 @@ TEST_F(QuietProbe, every_blocker_answers_like_the_loud_probe_and_changes_nothing
         const float y = static_cast<float>(b.prober->ypos());
         const WorldState before = state(b.prober, b.watched);
         const bool quiet =
-            world().query_passable(x, y, b.prober, b.prober->floor(), true);
+            world().query_passable(x, y, b.prober, true);
         const WorldState after_quiet = state(b.prober, b.watched);
         EXPECT_EQ(before, after_quiet)
             << "before " << before.describe() << "\nafter  "
@@ -416,14 +415,14 @@ TEST_F(QuietProbe, a_door_is_neither_opened_nor_announced_by_a_quiet_probe)
     ASSERT_NE(nullptr, door);
     door->stats()->set_level(2);
 
-    EXPECT_FALSE(world().query_passable(321.0f, 320.0f, soldier, 0, true));
+    EXPECT_FALSE(world().query_passable(321.0f, 320.0f, soldier, true));
     EXPECT_EQ(0u, tw_->events.size()) << "no notice from a quiet probe";
     EXPECT_FALSE(world().query_passable(321.0f, 320.0f, soldier));
     EXPECT_EQ(1u, tw_->events.size()) << "the loud probe's Key 2 needed!";
 
     soldier->set_keys(static_cast<std::uint32_t>(1u << 2));
     soldier->set_skip_exit(0);
-    EXPECT_FALSE(world().query_passable(321.0f, 320.0f, soldier, 0, true));
+    EXPECT_FALSE(world().query_passable(321.0f, 320.0f, soldier, true));
     EXPECT_EQ(0, door->dead()) << "a quiet probe opens nothing";
     EXPECT_FALSE(world().query_passable(321.0f, 320.0f, soldier));
     EXPECT_EQ(1, door->dead()) << "the loud probe opens the keyed door";
@@ -457,10 +456,10 @@ TEST_F(QuietProbe, an_enemy_weapon_in_flight_passes_a_quiet_probe_without_a_draw
 
     world().rng_.state_ = seed;
     const WorldState before = state(rock, {arrow});
-    EXPECT_TRUE(world().query_passable(300.0f, 300.0f, rock, 0, true));
+    EXPECT_TRUE(world().query_passable(300.0f, 300.0f, rock, true));
     EXPECT_EQ(before, state(rock, {arrow})) << "no draw, nothing touched";
 
-    EXPECT_FALSE(world().query_object_passable(300.0f, 300.0f, rock, 0, true, true))
+    EXPECT_FALSE(world().query_object_passable(300.0f, 300.0f, rock, true, true))
         << "asked strictly (weapons_block, Gameplay Fixes AV) the roll is taken as lost";
     EXPECT_EQ(before, state(rock, {arrow})) << "the strict probe draws nothing either";
 
@@ -722,7 +721,7 @@ TEST_F(QuietProbe, a_quiet_probe_meets_an_enemy_door_as_the_loud_one_does_with_t
         ASSERT_NE(nullptr, rock);
         rock->set_owner(elf);
         const WorldState with_rock = state(elf, {door});
-        EXPECT_EQ(!fixes, world().query_object_passable(px, py, rock, 0, true)) << "the quiet rock";
+        EXPECT_EQ(!fixes, world().query_object_passable(px, py, rock, true)) << "the quiet rock";
         EXPECT_EQ(with_rock, state(elf, {door})) << "the quiet questions change nothing";
         EXPECT_EQ(before.rng, world().rng_.state_) << "and draw nothing";
         EXPECT_EQ(0, door->dead());
@@ -772,17 +771,17 @@ TEST_F(QuietProbe, an_arrow_slit_passes_a_quiet_weapon_probe_and_draws_nothing)
     tile(21, 20, PIX_WALL_ARROW_GRASS);
 
     const std::uint32_t start = world().rng_.state_;
-    EXPECT_TRUE(world().query_passable(337.0f, 325.0f, rock, 0, true));
+    EXPECT_TRUE(world().query_passable(337.0f, 325.0f, rock, true));
     EXPECT_EQ(start, world().rng_.state_) << "the quiet probe rolls nothing";
     EXPECT_TRUE(world().query_passable(337.0f, 325.0f, rock));
     EXPECT_NE(start, world().rng_.state_)
         << "the control: the loud gamble at 17 px rolls next(1)";
 
-    EXPECT_FALSE(world().query_passable(321.0f, 320.0f, elf, 0, true))
+    EXPECT_FALSE(world().query_passable(321.0f, 320.0f, elf, true))
         << "a living never passes a slit";
     walker* stray = weapon_at(FAMILY_ROCK, 2, 337, 340);
     ASSERT_NE(nullptr, stray);
-    EXPECT_FALSE(world().query_passable(337.0f, 325.0f, stray, 0, true))
+    EXPECT_FALSE(world().query_passable(337.0f, 325.0f, stray, true))
         << "an ownerless weapon is refused as before";
 }
 
@@ -797,7 +796,7 @@ TEST_F(QuietProbe, a_quiet_probe_keeps_the_collide_ob_it_found)
     ASSERT_NE(nullptr, foe);
     soldier->set_collide_ob(foe);
     // One pixel right: the foe shares the obmap cell but not the box.
-    EXPECT_TRUE(world().query_passable(321.0f, 320.0f, soldier, 0, true));
+    EXPECT_TRUE(world().query_passable(321.0f, 320.0f, soldier, true));
     EXPECT_EQ(foe, soldier->collide_ob()) << "the quiet probe";
     EXPECT_TRUE(world().query_passable(321.0f, 320.0f, soldier));
     EXPECT_EQ(nullptr, soldier->collide_ob()) << "the loud probe clears it";
@@ -1349,25 +1348,25 @@ TEST_F(QuietProbe, body_spot_clear_asks_the_placement_rule_with_the_bodys_box)
 
     const WorldState before = state(nullptr, {food});
     EXPECT_TRUE(og::sim::body_spot_clear(world(), Order::Living, skeleton,
-                                         300, 300, 0)) << "open grass";
+                                         300, 300)) << "open grass";
     EXPECT_TRUE(og::sim::body_spot_clear(world(), Order::Living, skeleton,
-                                         400, 400, 0)) << "on a drumstick";
+                                         400, 400)) << "on a drumstick";
     EXPECT_FALSE(og::sim::body_spot_clear(world(), Order::Living, skeleton,
-                                          static_cast<short>(160 - bw + 1), 160, 0))
+                                          static_cast<short>(160 - bw + 1), 160))
         << "one pixel of the box on the wall tile";
     EXPECT_TRUE(og::sim::body_spot_clear(world(), Order::Living, skeleton,
-                                         static_cast<short>(160 - bw), 160, 0))
+                                         static_cast<short>(160 - bw), 160))
         << "the box just left of the wall tile";
     EXPECT_FALSE(og::sim::body_spot_clear(world(), Order::Living, skeleton,
-                                          600 + 15, 600 + 15, 0))
+                                          600 + 15, 600 + 15))
         << "one pixel on the orc";
     EXPECT_TRUE(og::sim::body_spot_clear(world(), Order::Living, skeleton,
-                                         600 + 16, 600, 0))
+                                         600 + 16, 600))
         << "touching the orc's right side";
     EXPECT_FALSE(og::sim::body_spot_clear(world(), Order::Living, skeleton,
-                                          700, 600, 0)) << "on the tent";
+                                          700, 600)) << "on the tent";
     EXPECT_FALSE(og::sim::body_spot_clear(world(), Order::Living, skeleton,
-                                          500, 700, 0))
+                                          500, 700))
         << "on a delayed spawn";
     EXPECT_EQ(before, state(nullptr, {food})) << before.describe();
 }
@@ -1520,7 +1519,7 @@ TEST_F(QuietProbe, pad_room_asks_the_casts_question_with_the_summoned_body)
     ASSERT_NE(nullptr, world().configure_existing_entity(body16, Order::Living, FAMILY_SOLDIER));
     body16.set_sizex(16);
     body16.set_sizey(16);
-    ASSERT_FALSE(world().query_grid_passable(sx, sy, &body16, 0, true))
+    ASSERT_FALSE(world().query_grid_passable(sx, sy, &body16, true))
         << "precondition: a 16x16 box on the spot meets the wall";
     EXPECT_TRUE(druid->pad_room(Order::Living, faerie_family))
         << "the faerie's own box fits (#423)";
@@ -1546,7 +1545,7 @@ TEST_F(QuietProbe, body_spot_near_tries_the_corner_then_the_ring_in_order)
 
     // An open corner: the corner itself.
     EXPECT_TRUE(og::sim::body_spot_near(world(), Order::Living, skeleton, 400,
-                                        400, 0, 16, sx, sy));
+                                        400, 16, sx, sy));
     EXPECT_EQ(400, sx);
     EXPECT_EQ(400, sy);
 
@@ -1567,7 +1566,7 @@ TEST_F(QuietProbe, body_spot_near_tries_the_corner_then_the_ring_in_order)
         const int r = bw - p;
         ASSERT_EQ(r, p + w);
         EXPECT_TRUE(og::sim::body_spot_near(world(), Order::Living, skeleton,
-                                            400, 400, 0, 16, sx, sy));
+                                            400, 400, 16, sx, sy));
         EXPECT_EQ(400 - r, sx) << "a tie: (-r,0) first";
         EXPECT_EQ(400, sy);
     }
@@ -1575,7 +1574,7 @@ TEST_F(QuietProbe, body_spot_near_tries_the_corner_then_the_ring_in_order)
         // Left nearer than right.
         ASSERT_NE(nullptr, post(static_cast<short>(bw - 3), 6));
         EXPECT_TRUE(og::sim::body_spot_near(world(), Order::Living, skeleton,
-                                            400, 400, 0, 16, sx, sy));
+                                            400, 400, 16, sx, sy));
         EXPECT_EQ(400 - 3, sx) << "left clears at r = 3";
         EXPECT_EQ(400, sy);
     }
@@ -1583,7 +1582,7 @@ TEST_F(QuietProbe, body_spot_near_tries_the_corner_then_the_ring_in_order)
         // Right nearer than left: the post sits on the corner's left edge.
         ASSERT_NE(nullptr, post(0, 2));
         EXPECT_TRUE(og::sim::body_spot_near(world(), Order::Living, skeleton,
-                                            400, 400, 0, 16, sx, sy));
+                                            400, 400, 16, sx, sy));
         EXPECT_EQ(402, sx) << "right clears at r = 2";
         EXPECT_EQ(400, sy);
     }
@@ -1594,7 +1593,7 @@ TEST_F(QuietProbe, body_spot_near_tries_the_corner_then_the_ring_in_order)
         fresh_world();
         ASSERT_NE(nullptr, living_at(FAMILY_ORC, 2, 360, 400, 100, 16));
         EXPECT_TRUE(og::sim::body_spot_near(world(), Order::Living, skeleton,
-                                            400, 400, 0, 16, sx, sy));
+                                            400, 400, 16, sx, sy));
         EXPECT_EQ(400, sx);
         EXPECT_EQ(400 - bh, sy) << "(0,-r) at r = bh";
     }
@@ -1605,17 +1604,15 @@ TEST_F(QuietProbe, body_spot_near_tries_the_corner_then_the_ring_in_order)
         sx = 7;
         sy = 8;
         EXPECT_FALSE(og::sim::body_spot_near(world(), Order::Living, skeleton,
-                                             400, 400, 0, 16, sx, sy));
+                                             400, 400, 16, sx, sy));
         EXPECT_EQ(7, sx);
         EXPECT_EQ(8, sy);
     }
 }
 
 // find_blood_in_reach: every live stain under the finder's 800 (squared
-// centre distance), on the asker's floor, nearest first, ties in fxlist
-// order; a dead stain, a stain on another floor and one at 800 or more are
-// left out. Its first answer is find_nearest_blood's when every stain is on
-// the asker's floor.
+// centre distance), nearest first, ties in fxlist order; a dead stain and
+// one at 800 or more are left out. Its first answer is find_nearest_blood's.
 // RED (planted): the sort's compare turned around (a.first > b.first).
 TEST_F(QuietProbe, find_blood_in_reach_walks_the_finders_stains_nearest_first)
 {
@@ -1630,8 +1627,7 @@ TEST_F(QuietProbe, find_blood_in_reach_walks_the_finders_stains_nearest_first)
     walker* edge = stain_at(428, 400);         // 784, still in
     walker* out = stain_at(400, 429);          // 841, out
     walker* dead = stain_at(401, 400);         // 1, but dead
-    walker* upstairs = stain_at(400, 401, 1);  // 1, another floor
-    for (walker* w : {far, tie_a, near, tie_b, edge, out, dead, upstairs})
+    for (walker* w : {far, tie_a, near, tie_b, edge, out, dead})
         ASSERT_NE(nullptr, w);
     dead->set_dead(1);
 
@@ -1642,8 +1638,6 @@ TEST_F(QuietProbe, find_blood_in_reach_walks_the_finders_stains_nearest_first)
     EXPECT_EQ(want, got);
     EXPECT_TRUE(world().find_blood_in_reach(nullptr).empty());
 
-    // #456: the 1-px stain upstairs is on another floor, so the nearest
-    // finder skips it (it never hides the stain on the cleric's floor).
     EXPECT_EQ(near, world().find_nearest_blood(cleric));
 }
 
@@ -1690,10 +1684,10 @@ TEST_F(QuietProbe, the_lua_doors_answer_what_the_engine_answers)
         "    og.log('open', og.quiet_passable(100, 100, self) and 1 or 0)\n"
         "    og.log('wall', og.quiet_passable(150, 160, self) and 1 or 0)\n"
         "    local x, y = og.body_spot_near('living',"
-        " og.family_id('living', 'core:skeleton'), 600, 600, 0, 16)\n"
+        " og.family_id('living', 'core:skeleton'), 600, 600, 16)\n"
         "    og.log('spot', tostring(x) .. ',' .. tostring(y))\n"
         "    local nx = og.body_spot_near('living',"
-        " og.family_id('living', 'core:skeleton'), 335, 320, 0, 0)\n"
+        " og.family_id('living', 'core:skeleton'), 335, 320, 0)\n"
         "    og.log('none', tostring(nx))\n"
         "    og.log('quiet_front', self:s_forward_blocked(true) and 1 or 0)\n"
         "    og.log('busy_after_quiet', self:busy() == 0 and 'idle' or 'busy')\n"

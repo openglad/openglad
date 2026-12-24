@@ -280,13 +280,17 @@ TEST(GameContext, inprocess_mismatch_diagnostics_render_enum_and_signed_byte)
     EXPECT_NE(std::string::npos, diagnostics[1].find("expected -2"));
     EXPECT_NE(std::string::npos, diagnostics[1].find("got 7"));
 
-    const std::array<std::string_view, 14> remaining_fields{
+    const std::array<std::string_view, 15> remaining_fields{
         "boolean", "integer", "tick", "quit_requested",
         "timer_wait_request", "players[0].held[0]",
         "players[0].pressed[0]", "sequence", "events.size",
         "events[0].tick", "events[0].kind", "events[0].a",
-        "events[0].b", "events[0].text",
+        "events[0].b", "events[0].text", "events[0].level",
     };
+    // An event whose level byte was lost on the wire is a mismatch, named
+    // with both numbers: entry level 0 against interior level 3.
+    EXPECT_NE(std::string::npos, diagnostics[16].find("expected 0"));
+    EXPECT_NE(std::string::npos, diagnostics[16].find("got 3"));
     for (std::size_t index = 0; index < remaining_fields.size(); ++index)
     {
         EXPECT_NE(std::string::npos,

@@ -82,40 +82,40 @@ void paint_lava(PixieData& g, int tx0, int ty0, int tx1, int ty1)
 void build_dead_marshes(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(19, true, &hooks);
-    init_world(level, 1, 90, 50);
-    GameWorld& w = level.world();
+    Stack w(level.world());
+    init_world(w, 1, 90, 50);
     w.type = static_cast<char>(SCEN_TYPE_CAN_EXIT | SCEN_TYPE_SAVE_ALL);
 
-    paint_rect(w.grid, 2, 2, 14, 12, PIX_GRASS_LIGHT_1); // firm start shelf NW
-    paint_rect(w.grid, 4, 20, 12, 27, PIX_TREE_M1);      // drowned snag-woods
-    paint_rect(w.grid, 20, 2, 30, 6, PIX_TREE_M1);
-    paint_rect(w.grid, 70, 2, 80, 8, PIX_TREE_M1);
-    paint_rect(w.grid, 78, 40, 87, 47, PIX_TREE_M1);
-    paint_rect(w.grid, 10, 12, 28, 24, PIX_WATER1);      // the meres: P1
-    paint_rect(w.grid, 38, 4, 58, 22, PIX_WATER1);       // P2, the great mere
-    paint_rect(w.grid, 6, 30, 26, 44, PIX_WATER1);       // P3
-    paint_rect(w.grid, 40, 34, 58, 46, PIX_WATER1);      // P4
-    paint_rect(w.grid, 68, 18, 84, 24, PIX_WATER1);      // P5
-    paint_rect(w.grid, 68, 30, 86, 44, PIX_WATER1);      // P6
-    paint_rect(w.grid, 16, 16, 20, 20, PIX_GRASS_DARK_1); // bog islands: I1
-    paint_rect(w.grid, 46, 10, 50, 14, PIX_GRASS_DARK_1); // I2
-    paint_rect(w.grid, 46, 38, 50, 42, PIX_GRASS_DARK_1); // I3
-    paint_rect(w.grid, 74, 34, 78, 38, PIX_GRASS_DARK_1); // I4
+    paint_rect(w.grid(0), 2, 2, 14, 12, PIX_GRASS_LIGHT_1); // firm start shelf NW
+    paint_rect(w.grid(0), 4, 20, 12, 27, PIX_TREE_M1);      // drowned snag-woods
+    paint_rect(w.grid(0), 20, 2, 30, 6, PIX_TREE_M1);
+    paint_rect(w.grid(0), 70, 2, 80, 8, PIX_TREE_M1);
+    paint_rect(w.grid(0), 78, 40, 87, 47, PIX_TREE_M1);
+    paint_rect(w.grid(0), 10, 12, 28, 24, PIX_WATER1);      // the meres: P1
+    paint_rect(w.grid(0), 38, 4, 58, 22, PIX_WATER1);       // P2, the great mere
+    paint_rect(w.grid(0), 6, 30, 26, 44, PIX_WATER1);       // P3
+    paint_rect(w.grid(0), 40, 34, 58, 46, PIX_WATER1);      // P4
+    paint_rect(w.grid(0), 68, 18, 84, 24, PIX_WATER1);      // P5
+    paint_rect(w.grid(0), 68, 30, 86, 44, PIX_WATER1);      // P6
+    paint_rect(w.grid(0), 16, 16, 20, 20, PIX_GRASS_DARK_1); // bog islands: I1
+    paint_rect(w.grid(0), 46, 10, 50, 14, PIX_GRASS_DARK_1); // I2
+    paint_rect(w.grid(0), 46, 38, 50, 42, PIX_GRASS_DARK_1); // I3
+    paint_rect(w.grid(0), 74, 34, 78, 38, PIX_GRASS_DARK_1); // I4
     smooth_world(w);
     // The marsh drowns whatever plain grass the smoother left standing.
-    marsh_over_grass(w.grid, 0, 0, 89, 49);
+    marsh_over_grass(w.grid(0), 0, 0, 89, 49);
     // The causeway — Sneak's secret way, a worn track snaking west to east
     // between the meres.
-    paint_path(w.grid, 4, 6, 34, 8);    // seg A, east from the shelf
-    paint_path(w.grid, 32, 9, 34, 30);  // seg B, south between P1 and P2
-    paint_path(w.grid, 35, 28, 64, 30); // seg C, east between P2 and P4
-    paint_path(w.grid, 62, 12, 64, 27); // seg D, north between P2 and P5
-    paint_path(w.grid, 65, 12, 87, 14); // seg E, east to the far mouth
+    paint_path(w.grid(0), 4, 6, 34, 8);    // seg A, east from the shelf
+    paint_path(w.grid(0), 32, 9, 34, 30);  // seg B, south between P1 and P2
+    paint_path(w.grid(0), 35, 28, 64, 30); // seg C, east between P2 and P4
+    paint_path(w.grid(0), 62, 12, 64, 27); // seg D, north between P2 and P5
+    paint_path(w.grid(0), 65, 12, 87, 14); // seg E, east to the far mouth
     // Marsh necks: wading bars from causeway ground to each generator island.
-    paint_marsh(w.grid, 18, 21, 19, 24); // I1, south to the P1 shore
-    paint_marsh(w.grid, 48, 15, 49, 22); // I2, south to the ground north of C
-    paint_marsh(w.grid, 48, 34, 49, 37); // I3, north to the ground south of C
-    paint_marsh(w.grid, 76, 39, 77, 44); // I4, south to the P6 south shore
+    paint_marsh(w.grid(0), 18, 21, 19, 24); // I1, south to the P1 shore
+    paint_marsh(w.grid(0), 48, 15, 49, 22); // I2, south to the ground north of C
+    paint_marsh(w.grid(0), 48, 34, 49, 37); // I3, north to the ground south of C
+    paint_marsh(w.grid(0), 76, 39, 77, 44); // I4, south to the P6 south shore
 
     // Marsh-lights (team 2): ghosts drifting over every mere, levels 1 to 3,
     // with one elder light in the great mere and one in P6 (eased below).
@@ -235,36 +235,36 @@ void build_dead_marshes(const LevelDataHooks& hooks)
 void build_crossroads(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(20, true, &hooks);
-    init_world(level, 1, 80, 50);
-    GameWorld& w = level.world();
+    Stack w(level.world());
+    init_world(w, 1, 80, 50);
     // Kill-all win stays; SAVE_ALL protects the named cargo (Burden's Road).
     w.type = static_cast<char>(SCEN_TYPE_SAVE_ALL);
 
-    paint_rect(w.grid, 0, 0, 79, 49, PIX_TREE_M1);  // forest everywhere
-    paint_rect(w.grid, 30, 18, 50, 32, PIX_GRASS1); // the crossroads clearing
-    paint_rect(w.grid, 6, 20, 16, 30, PIX_GRASS1);  // W ambush glade (player)
-    paint_rect(w.grid, 62, 20, 72, 30, PIX_GRASS1); // E ranger glade
-    paint_rect(w.grid, 18, 6, 26, 12, PIX_GRASS1);  // NW glade
-    paint_rect(w.grid, 52, 38, 60, 44, PIX_GRASS1); // SE glade
-    paint_rect(w.grid, 44, 4, 54, 12, PIX_GRASS1);  // N pond glade
-    paint_rect(w.grid, 34, 44, 46, 48, PIX_GRASS1); // S camp clearing
-    paint_rect(w.grid, 37, 0, 42, 49, PIX_GRASS1);  // N-S road bed
-    paint_rect(w.grid, 0, 23, 79, 27, PIX_GRASS1);  // E-W road bed
+    paint_rect(w.grid(0), 0, 0, 79, 49, PIX_TREE_M1);  // forest everywhere
+    paint_rect(w.grid(0), 30, 18, 50, 32, PIX_GRASS1); // the crossroads clearing
+    paint_rect(w.grid(0), 6, 20, 16, 30, PIX_GRASS1);  // W ambush glade (player)
+    paint_rect(w.grid(0), 62, 20, 72, 30, PIX_GRASS1); // E ranger glade
+    paint_rect(w.grid(0), 18, 6, 26, 12, PIX_GRASS1);  // NW glade
+    paint_rect(w.grid(0), 52, 38, 60, 44, PIX_GRASS1); // SE glade
+    paint_rect(w.grid(0), 44, 4, 54, 12, PIX_GRASS1);  // N pond glade
+    paint_rect(w.grid(0), 34, 44, 46, 48, PIX_GRASS1); // S camp clearing
+    paint_rect(w.grid(0), 37, 0, 42, 49, PIX_GRASS1);  // N-S road bed
+    paint_rect(w.grid(0), 0, 23, 79, 27, PIX_GRASS1);  // E-W road bed
     // Picket trails: the NW glade drops to the E-W road, the SE glade
     // joins the rear camp — the glades hang OFF the road net, no picket
     // is sealed behind trees (the trapped-orc fix).
-    paint_rect(w.grid, 22, 13, 23, 22, PIX_GRASS1);
-    paint_rect(w.grid, 47, 43, 51, 44, PIX_GRASS1);
-    paint_rect(w.grid, 46, 6, 52, 10, PIX_WATER1);  // the pond
+    paint_rect(w.grid(0), 22, 13, 23, 22, PIX_GRASS1);
+    paint_rect(w.grid(0), 47, 43, 51, 44, PIX_GRASS1);
+    paint_rect(w.grid(0), 46, 6, 52, 10, PIX_WATER1);  // the pond
     smooth_world(w);
-    paint_path(w.grid, 38, 0, 41, 49); // the north-south road
-    paint_path(w.grid, 0, 24, 79, 26); // the east-west road
-    paint_path(w.grid, 22, 13, 23, 22); // the picket trails, worn like the
-    paint_path(w.grid, 47, 43, 51, 44); // roads that feed them
+    paint_path(w.grid(0), 38, 0, 41, 49); // the north-south road
+    paint_path(w.grid(0), 0, 24, 79, 26); // the east-west road
+    paint_path(w.grid(0), 22, 13, 23, 22); // the picket trails, worn like the
+    paint_path(w.grid(0), 47, 43, 51, 44); // roads that feed them
     // The old crossroads king: broken paving at the crossing, the headless
     // plinth, and the fallen, crowned head on the east verge.
-    paint_pavement(w.grid, 37, 23, 42, 27);
-    paint(w.grid, 36, 22, PIX_COLUMN1);
+    paint_pavement(w.grid(0), 37, 23, 42, 27);
+    paint(w.grid(0), 36, 22, PIX_COLUMN1);
     paint_decor(w, 0, 43, 28, DECOR_BOULDER_2);
 
     // The southron column (team 2), marching north up the road. The
@@ -383,30 +383,30 @@ void build_crossroads(const LevelDataHooks& hooks)
 void build_pass_of_the_spider(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(21, true, &hooks);
-    init_world(level, 1, 90, 40);
-    GameWorld& w = level.world();
+    Stack w(level.world());
+    init_world(w, 1, 90, 40);
     w.type = static_cast<char>(SCEN_TYPE_CAN_EXIT | SCEN_TYPE_SAVE_ALL);
 
     // The defile is carved OUT of cliff: bury everything, then cut the way.
-    paint_rect(w.grid, 0, 0, 89, 39, PIX_DIRT_DARK_1);
-    paint_rect(w.grid, 0, 0, 89, 39, PIX_WALL2);
-    paint_rect(w.grid, 0, 16, 12, 25, PIX_DIRT_DARK_1);  // C1 west mouth
-    paint_rect(w.grid, 13, 18, 28, 23, PIX_DIRT_DARK_1); // C2 corridor east
-    paint_rect(w.grid, 20, 6, 25, 17, PIX_DIRT_DARK_1);  // C3 north branch
-    paint_rect(w.grid, 16, 2, 31, 8, PIX_DIRT_DARK_1);   // L, the web larder
-    paint_rect(w.grid, 26, 24, 31, 34, PIX_DIRT_DARK_1); // C4 south turn
-    paint_rect(w.grid, 32, 29, 52, 34, PIX_DIRT_DARK_1); // C5 low corridor
-    paint_rect(w.grid, 50, 12, 68, 30, PIX_DIRT_DARK_1); // H, the Hollow
-    paint_rect(w.grid, 69, 18, 83, 23, PIX_DIRT_DARK_1); // C7 exit throat
-    paint_rect(w.grid, 84, 16, 89, 25, PIX_DIRT_DARK_1); // east mouth
+    paint_rect(w.grid(0), 0, 0, 89, 39, PIX_DIRT_DARK_1);
+    paint_rect(w.grid(0), 0, 0, 89, 39, PIX_WALL2);
+    paint_rect(w.grid(0), 0, 16, 12, 25, PIX_DIRT_DARK_1);  // C1 west mouth
+    paint_rect(w.grid(0), 13, 18, 28, 23, PIX_DIRT_DARK_1); // C2 corridor east
+    paint_rect(w.grid(0), 20, 6, 25, 17, PIX_DIRT_DARK_1);  // C3 north branch
+    paint_rect(w.grid(0), 16, 2, 31, 8, PIX_DIRT_DARK_1);   // L, the web larder
+    paint_rect(w.grid(0), 26, 24, 31, 34, PIX_DIRT_DARK_1); // C4 south turn
+    paint_rect(w.grid(0), 32, 29, 52, 34, PIX_DIRT_DARK_1); // C5 low corridor
+    paint_rect(w.grid(0), 50, 12, 68, 30, PIX_DIRT_DARK_1); // H, the Hollow
+    paint_rect(w.grid(0), 69, 18, 83, 23, PIX_DIRT_DARK_1); // C7 exit throat
+    paint_rect(w.grid(0), 84, 16, 89, 25, PIX_DIRT_DARK_1); // east mouth
     smooth_world(w);
     // The worn track, mouth to mouth.
-    paint_path(w.grid, 13, 20, 28, 21); // through C2
-    paint_path(w.grid, 28, 24, 29, 34); // down C4
-    paint_path(w.grid, 32, 31, 52, 32); // along C5
-    paint_path(w.grid, 51, 24, 52, 30); // up into H from the C5 junction
-    paint_path(w.grid, 52, 21, 68, 22); // across H
-    paint_path(w.grid, 69, 20, 89, 21); // out C7 to the east mouth
+    paint_path(w.grid(0), 13, 20, 28, 21); // through C2
+    paint_path(w.grid(0), 28, 24, 29, 34); // down C4
+    paint_path(w.grid(0), 32, 31, 52, 32); // along C5
+    paint_path(w.grid(0), 51, 24, 52, 30); // up into H from the C5 junction
+    paint_path(w.grid(0), 52, 21, 68, 22); // across H
+    paint_path(w.grid(0), 69, 20, 89, 21); // out C7 to the east mouth
     paint_decor(w, 0, 12, 17, DECOR_TORCH1);  // guttering torches at the
     paint_decor(w, 0, 12, 24, DECOR_TORCH1);  // C1 -> C2 narrowing
     paint_decor(w, 0, 69, 18, DECOR_TORCH1);  // and at the Hollow -> C7
@@ -498,8 +498,8 @@ void build_pass_of_the_spider(const LevelDataHooks& hooks)
                      4, 5000);
 }
 
-// 22 THE TOWER OF THE MOON: a pale 4-floor tower in a walled court — the
-// small-squad infiltration (eight markers only). Each floor is a small
+// 22 THE TOWER OF THE MOON: a pale 4-storey tower in a walled court — the
+// small-squad infiltration (eight markers only). Each storey is a small
 // elite room fight; two TOWER alarm generators thicken the answer behind a
 // slow squad; the Moon Warden (archmage, specials ENABLED — his teleport IS
 // the fight) waits on the glass moon-disc. CAN_EXIT + SAVE_ALL: climb
@@ -507,80 +507,80 @@ void build_pass_of_the_spider(const LevelDataHooks& hooks)
 void build_tower_of_the_moon(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(22, true, &hooks);
-    init_world(level, 4, 60, 50);
-    GameWorld& w = level.world();
+    Stack w(level.world());
+    init_world(w, 4, 60, 50);
     w.type = static_cast<char>(SCEN_TYPE_CAN_EXIT | SCEN_TYPE_SAVE_ALL);
 
-    // Floor 0, the pale court: dead land outside the walls, the bailey
+    // Storey 0, the pale court: dead land outside the walls, the bailey
     // ring, withered garths, and the solid tower footprint.
-    paint_rect(w.grid, 0, 0, 59, 49, PIX_DIRT_DARK_1);
-    paint_rect(w.grid, 2, 2, 6, 10, PIX_TREE_M1);   // dead woods
-    paint_rect(w.grid, 53, 30, 58, 44, PIX_TREE_M1);
-    paint_rect(w.grid, 8, 6, 51, 7, PIX_WALL2);     // the bailey wall ring
-    paint_rect(w.grid, 8, 42, 51, 43, PIX_WALL2);
-    paint_rect(w.grid, 8, 8, 9, 41, PIX_WALL2);
-    paint_rect(w.grid, 50, 8, 51, 41, PIX_WALL2);
-    paint_rect(w.grid, 10, 8, 49, 41, PIX_DIRT_DARK_1); // the court floor
-    paint_rect(w.grid, 12, 10, 18, 14, PIX_GRASS_DARK_1); // withered garths
-    paint_rect(w.grid, 41, 10, 47, 14, PIX_GRASS_DARK_1);
-    paint_rect(w.grid, 12, 35, 18, 39, PIX_GRASS_DARK_1);
-    paint_rect(w.grid, 41, 35, 47, 39, PIX_GRASS_DARK_1);
-    paint_rect(w.grid, 22, 16, 37, 31, PIX_WALL2);  // the tower, solid
-    // Floors 1-3: air everywhere except the tower shaft; the scriptorium
-    // carpet on floor 2 autotiles inside its ring.
+    paint_rect(w.grid(0), 0, 0, 59, 49, PIX_DIRT_DARK_1);
+    paint_rect(w.grid(0), 2, 2, 6, 10, PIX_TREE_M1);   // dead woods
+    paint_rect(w.grid(0), 53, 30, 58, 44, PIX_TREE_M1);
+    paint_rect(w.grid(0), 8, 6, 51, 7, PIX_WALL2);     // the bailey wall ring
+    paint_rect(w.grid(0), 8, 42, 51, 43, PIX_WALL2);
+    paint_rect(w.grid(0), 8, 8, 9, 41, PIX_WALL2);
+    paint_rect(w.grid(0), 50, 8, 51, 41, PIX_WALL2);
+    paint_rect(w.grid(0), 10, 8, 49, 41, PIX_DIRT_DARK_1); // the court floor
+    paint_rect(w.grid(0), 12, 10, 18, 14, PIX_GRASS_DARK_1); // withered garths
+    paint_rect(w.grid(0), 41, 10, 47, 14, PIX_GRASS_DARK_1);
+    paint_rect(w.grid(0), 12, 35, 18, 39, PIX_GRASS_DARK_1);
+    paint_rect(w.grid(0), 41, 35, 47, 39, PIX_GRASS_DARK_1);
+    paint_rect(w.grid(0), 22, 16, 37, 31, PIX_WALL2);  // the tower, solid
+    // Storeys 1-3: air everywhere except the tower shaft; the scriptorium
+    // carpet on storey 2 autotiles inside its ring.
     for (int f = 1; f <= 3; ++f)
     {
-        paint_rect(w.grid_for_floor(f), 0, 0, 59, 49, PIX_AIR);
-        paint_rect(w.grid_for_floor(f), 22, 16, 37, 31, PIX_WALL2);
+        paint_rect(w.grid(f), 0, 0, 59, 49, PIX_AIR);
+        paint_rect(w.grid(f), 22, 16, 37, 31, PIX_WALL2);
     }
-    paint_rect(w.grid_for_floor(2), 26, 20, 33, 27, PIX_CARPET_M);
+    paint_rect(w.grid(2), 26, 20, 33, 27, PIX_CARPET_M);
     smooth_world(w);
     // Court pavement: frame rects around the four garths and the tower.
-    paint_pavement(w.grid, 10, 8, 49, 9);
-    paint_pavement(w.grid, 10, 10, 11, 14);
-    paint_pavement(w.grid, 19, 10, 40, 14);
-    paint_pavement(w.grid, 48, 10, 49, 14);
-    paint_pavement(w.grid, 10, 15, 49, 15);
-    paint_pavement(w.grid, 10, 16, 21, 31);
-    paint_pavement(w.grid, 38, 16, 49, 31);
-    paint_pavement(w.grid, 10, 32, 49, 34);
-    paint_pavement(w.grid, 10, 35, 11, 39);
-    paint_pavement(w.grid, 19, 35, 40, 39);
-    paint_pavement(w.grid, 48, 35, 49, 39);
-    paint_pavement(w.grid, 10, 40, 49, 41);
-    paint_pavement(w.grid, 28, 42, 31, 43); // the south gate gap
-    paint_pavement(w.grid, 28, 31, 31, 31); // the tower door, south face
+    paint_pavement(w.grid(0), 10, 8, 49, 9);
+    paint_pavement(w.grid(0), 10, 10, 11, 14);
+    paint_pavement(w.grid(0), 19, 10, 40, 14);
+    paint_pavement(w.grid(0), 48, 10, 49, 14);
+    paint_pavement(w.grid(0), 10, 15, 49, 15);
+    paint_pavement(w.grid(0), 10, 16, 21, 31);
+    paint_pavement(w.grid(0), 38, 16, 49, 31);
+    paint_pavement(w.grid(0), 10, 32, 49, 34);
+    paint_pavement(w.grid(0), 10, 35, 11, 39);
+    paint_pavement(w.grid(0), 19, 35, 40, 39);
+    paint_pavement(w.grid(0), 48, 35, 49, 39);
+    paint_pavement(w.grid(0), 10, 40, 49, 41);
+    paint_pavement(w.grid(0), 28, 42, 31, 43); // the south gate gap
+    paint_pavement(w.grid(0), 28, 31, 31, 31); // the tower door, south face
     paint_decor(w, 0, 27, 41, DECOR_BRAZIER);    // moon braziers at the gate
     paint_decor(w, 0, 32, 41, DECOR_BRAZIER);
     // Torches flanking the door, mounted on the tower's face (Wave E5:
     // the court row y 32 lies in the moon-court roof's fall shadow — a
     // blocking torch there would be a wedged landing for whatever steps
-    // off the parapet three floors up; the wall cells cannot be landed on
+    // off the parapet three storeys up; the wall cells cannot be landed on
     // or walked at all, so the sconces are safe there).
     paint_decor(w, 0, 27, 31, DECOR_TORCH1);
     paint_decor(w, 0, 32, 31, DECOR_TORCH1);
-    paint_path(w.grid, 28, 44, 31, 47); // the approach road, south from the
-    paint_path(w.grid, 2, 46, 31, 47);  // gate, west along the pass road
-    // Tower interiors: pavement halls on floors 0 and 1; floor 2's pavement
+    paint_path(w.grid(0), 28, 44, 31, 47); // the approach road, south from the
+    paint_path(w.grid(0), 2, 46, 31, 47);  // gate, west along the pass road
+    // Tower interiors: pavement halls on storeys 0 and 1; storey 2's pavement
     // frames the scriptorium carpet.
-    paint_pavement(w.grid, 23, 17, 36, 30);
-    paint_pavement(w.grid_for_floor(1), 23, 17, 36, 30);
+    paint_pavement(w.grid(0), 23, 17, 36, 30);
+    paint_pavement(w.grid(1), 23, 17, 36, 30);
     paint_decor(w, 1, 24, 18, DECOR_BRAZIER);
     paint_decor(w, 1, 35, 29, DECOR_BRAZIER);
-    paint_pavement(w.grid_for_floor(2), 23, 17, 36, 19);
-    paint_pavement(w.grid_for_floor(2), 23, 28, 36, 30);
-    paint_pavement(w.grid_for_floor(2), 23, 20, 25, 27);
-    paint_pavement(w.grid_for_floor(2), 34, 20, 36, 27);
+    paint_pavement(w.grid(2), 23, 17, 36, 19);
+    paint_pavement(w.grid(2), 23, 28, 36, 30);
+    paint_pavement(w.grid(2), 23, 20, 25, 27);
+    paint_pavement(w.grid(2), 34, 20, 36, 27);
     paint_decor(w, 2, 24, 29, DECOR_BRAZIER);
     paint_decor(w, 2, 35, 18, DECOR_BRAZIER);
-    // Floor 3, the moon-court: an open roof, the glass moon-disc looking
+    // Storey 3, the moon-court: an open roof, the glass moon-disc looking
     // down into the scriptorium, corner finials.
-    paint_pavement(w.grid_for_floor(3), 22, 16, 37, 31);
-    paint_rect(w.grid_for_floor(3), 27, 21, 32, 26, PIX_GLASS);
-    paint(w.grid_for_floor(3), 22, 16, PIX_COLUMN1);
-    paint(w.grid_for_floor(3), 37, 31, PIX_COLUMN1);
-    paint(w.grid_for_floor(3), 37, 16, PIX_COLUMN2);
-    paint(w.grid_for_floor(3), 22, 31, PIX_COLUMN2);
+    paint_pavement(w.grid(3), 22, 16, 37, 31);
+    paint_rect(w.grid(3), 27, 21, 32, 26, PIX_GLASS);
+    paint(w.grid(3), 22, 16, PIX_COLUMN1);
+    paint(w.grid(3), 37, 31, PIX_COLUMN1);
+    paint(w.grid(3), 37, 16, PIX_COLUMN2);
+    paint(w.grid(3), 22, 31, PIX_COLUMN2);
     stair_pair(w, 0, 23, 17); // the spiral, corner to corner: NW,
     stair_pair(w, 1, 36, 17); // then NE,
     stair_pair(w, 2, 36, 30); // then SE up to the moon-court
@@ -600,10 +600,10 @@ void build_tower_of_the_moon(const LevelDataHooks& hooks)
     place_living(w, FAMILY_MAGE, 2, 0, 26, 20, 5, true);  // the ground hall
     place_living(w, FAMILY_MAGE, 2, 0, 33, 20, 5, true);
     place_living(w, FAMILY_MAGE, 2, 0, 29, 27, 5, true);
-    static constexpr int first_floor[4][2] = {{26, 19}, {33, 19}, {26, 28},
+    static constexpr int first_storey[4][2] = {{26, 19}, {33, 19}, {26, 28},
                                               {33, 28}};
     for (int i = 0; i < 4; ++i)
-        place_living(w, FAMILY_MAGE, 2, 1, first_floor[i][0], first_floor[i][1],
+        place_living(w, FAMILY_MAGE, 2, 1, first_storey[i][0], first_storey[i][1],
                      5 + (i / 2), true);
     static constexpr int scriptorium[4][2] = {{25, 18}, {34, 18}, {25, 29},
                                               {34, 29}};
@@ -624,6 +624,19 @@ void build_tower_of_the_moon(const LevelDataHooks& hooks)
     // old alarms QUADRUPLED the garrison over a run, 31 foes to 110+, and
     // the spillover hunted the road-side Bearer; the alarm should punish
     // lingering, not make the tower stronger than the act's field armies.)
+    // (The alarms stand on the first and second storeys, levels of their
+    // own, 1221 and 1222, which would sleep until the squad climbed into
+    // them. The campaign pack wakes both from the court's on_load
+    // (westlands.fire, lib/sieges.lua), so they muster from the first tick
+    // and send their mages down to the court. Each alarm's roll and its
+    // stop at MAXOBS count the livings of every level of the mission, as
+    // in the tower of four floors: played on to tick 6,000 the tower holds
+    // 67.7 foes on average, against 51.8 as one map and 113.2 while each
+    // storey counted its own. The rest is not the alarms': as one map a
+    // mage's blink could put it on another floor, mostly over the air
+    // beside the tower, and its falls killed 37 of the tower's mages a run,
+    // nearly all once the squad was gone. A blink now lands in its own
+    // level. The fire pack's README, Sieges, has the counts.)
     place_generator(w, FAMILY_TOWER, 2, 1, 29, 23, 3);
     place_generator(w, FAMILY_TOWER, 2, 2, 29, 23, 4);
 
@@ -690,35 +703,35 @@ void build_tower_of_the_moon(const LevelDataHooks& hooks)
 void build_ash_plains(const LevelDataHooks& hooks)
 {
     LevelRuntimeData level(23, true, &hooks);
-    init_world(level, 1, 90, 50);
-    GameWorld& w = level.world();
+    Stack w(level.world());
+    init_world(w, 1, 90, 50);
     w.type = static_cast<char>(SCEN_TYPE_CAN_EXIT | SCEN_TYPE_SAVE_ALL);
 
     // No pre-smooth features: the base grass is buried whole. The smoothing
     // pass is kept for builder uniformity.
     smooth_world(w);
-    paint_ash(w.grid, 0, 0, 89, 49);
-    paint_lava(w.grid, 27, 0, 30, 49); // fire-river 1, north-south
-    paint_lava(w.grid, 57, 0, 60, 49); // fire-river 2, north-south
-    paint_lava(w.grid, 61, 6, 89, 9);  // the NE tributary
-    paint_lava(w.grid, 0, 40, 26, 43); // the SW tributary (walls off the
+    paint_ash(w.grid(0), 0, 0, 89, 49);
+    paint_lava(w.grid(0), 27, 0, 30, 49); // fire-river 1, north-south
+    paint_lava(w.grid(0), 57, 0, 60, 49); // fire-river 2, north-south
+    paint_lava(w.grid(0), 61, 6, 89, 9);  // the NE tributary
+    paint_lava(w.grid(0), 0, 40, 26, 43); // the SW tributary (walls off the
                                        // corner behind the start)
     // The crossings: trodden crusts over the fire, shared by patrols and
     // party alike.
-    paint_path(w.grid, 27, 14, 30, 17); // river 1, north ford
-    paint_path(w.grid, 27, 36, 30, 39); // river 1, south ford
-    paint_path(w.grid, 57, 8, 60, 11);  // river 2, north ford
-    paint_path(w.grid, 57, 30, 60, 33); // river 2, south ford
-    paint_path(w.grid, 74, 6, 77, 9);   // NE tributary ford
-    paint_path(w.grid, 12, 40, 14, 43); // SW tributary ford
+    paint_path(w.grid(0), 27, 14, 30, 17); // river 1, north ford
+    paint_path(w.grid(0), 27, 36, 30, 39); // river 1, south ford
+    paint_path(w.grid(0), 57, 8, 60, 11);  // river 2, north ford
+    paint_path(w.grid(0), 57, 30, 60, 33); // river 2, south ford
+    paint_path(w.grid(0), 74, 6, 77, 9);   // NE tributary ford
+    paint_path(w.grid(0), 12, 40, 14, 43); // SW tributary ford
     // The patrol lanes: the enemy's marching ruts.
-    paint_path(w.grid, 12, 4, 14, 45);  // west lane
-    paint_path(w.grid, 44, 2, 46, 47);  // central lane
-    paint_path(w.grid, 74, 12, 76, 47); // east lane
-    paint_path(w.grid, 15, 15, 43, 16); // connector A (river 1 north ford)
-    paint_path(w.grid, 15, 37, 43, 38); // connector B (river 1 south ford)
-    paint_path(w.grid, 47, 9, 73, 10);  // connector C (river 2 north ford)
-    paint_path(w.grid, 47, 31, 73, 32); // connector D (river 2 south ford)
+    paint_path(w.grid(0), 12, 4, 14, 45);  // west lane
+    paint_path(w.grid(0), 44, 2, 46, 47);  // central lane
+    paint_path(w.grid(0), 74, 12, 76, 47); // east lane
+    paint_path(w.grid(0), 15, 15, 43, 16); // connector A (river 1 north ford)
+    paint_path(w.grid(0), 15, 37, 43, 38); // connector B (river 1 south ford)
+    paint_path(w.grid(0), 47, 9, 73, 10);  // connector C (river 2 north ford)
+    paint_path(w.grid(0), 47, 31, 73, 32); // connector D (river 2 south ford)
     // The host's banner-poles: torch standards along the central lane.
     paint_decor(w, 0, 43, 8, DECOR_TORCH1);
     paint_decor(w, 0, 47, 14, DECOR_TORCH1);
@@ -847,16 +860,20 @@ void build_act3b(const LevelDataHooks& hooks)
 
 std::vector<ExpectedLevel> act3b_expectations()
 {
-    // {id, floors, title, starts, t0 liv/gen, t1 liv/gen, t2 liv/gen,
+    // {id, levels, title, starts, t0 liv/gen, t1 liv/gen, t2 liv/gen,
     //  delayed spawns, specials-disabled, stairs-every-boundary, exit dests}
     return {
-        {19, 1, "The Dead Marshes", 10, 1, 0, 0, 0, 45, 4, 6, 1, true, {20, 12}},
-        {20, 1, "The Crossroads", 12, 9, 0, 0, 0, 33, 1, 18, 1, true, {21, 19}},
-        {21, 1, "The Pass of the Spider", 9, 1, 0, 0, 0, 28, 1, 0, 2, true,
+        {19, {19}, "The Dead Marshes",
+         10, 1, 0, 0, 0, 45, 4, 6, 1, true, {20, 12}},
+        {20, {20}, "The Crossroads",
+         12, 9, 0, 0, 0, 33, 1, 18, 1, true, {21, 19}},
+        {21, {21}, "The Pass of the Spider", 9, 1, 0, 0, 0, 28, 1, 0, 2, true,
          {22, 20}},
-        {22, 4, "The Tower of the Moon", 8, 3, 0, 0, 0, 23, 2, 2, 1, true,
+        {22, {22, 1221, 1222, 1223}, "The Tower of the Moon",
+         8, 3, 0, 0, 0, 23, 2, 2, 1, true,
          {23, 21}},
-        {23, 1, "The Ash Plains", 9, 3, 0, 0, 0, 57, 3, 6, 1, true, {24, 22}},
+        {23, {23}, "The Ash Plains",
+         9, 3, 0, 0, 0, 57, 3, 6, 1, true, {24, 22}},
     };
 }
 

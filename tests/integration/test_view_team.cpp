@@ -121,6 +121,7 @@ void picker_testing_apply_row_states(const MenuScreenSpec& spec,
 #endif
 
 #include <openglad/interface/ui/picker_ui_state.h>
+#include "walker_list_view.h"
 static inline PickerState& pks() { return *og::runtime::current_session->picker_; }
 
 // From picker_input.cpp (repo pattern: consumers declare locally).
@@ -1417,7 +1418,7 @@ TEST(ViewTeam, base_camp_win_fold_rederives_rows_and_guards_stale_clicks)
         survivor->set_dead(0);
         survivor->set_owned_myguy(std::move(survivor_guy));
         oblist.push_back(std::move(survivor));
-        save.update_guys(oblist);
+        save.update_guys(walkers_of(oblist));
     }
     ASSERT_EQ(2, static_cast<int>(save.team_size));
 

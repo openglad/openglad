@@ -317,16 +317,15 @@ local function ai_teleport(self)
   return yes and not lc.mid_teleport(self)
 end
 
--- CHAIN LIGHTNING wants a foe inside its reach on the archmage's floor, HEARTBURST one inside its
+-- CHAIN LIGHTNING wants a foe inside its reach, HEARTBURST one inside its
 -- own: the coin's arm is kept when it has a target, swapped when only the other has one, else refused.
 ai_burst_or_chain = function(self)
-  -- rule: Gameplay Fixes: a bot's slot-2 cast keeps the coin's arm when that arm has a foe in the cast's reach (heartburst 80+2L
-  --   on any floor; chain 200+Int/2+2L a hero, 200+5L+2L a monster, on its own floor), swaps when only the other has one, else (or busy) refused.
+  -- rule: Gameplay Fixes: a bot's slot-2 cast keeps the coin's arm when that arm has a foe in the cast's reach (heartburst 80+2L;
+  --   chain 200+Int/2+2L a hero, 200+5L+2L a monster), swaps when only the other has one, else (or busy) refused.
   -- tests: GameplayFixesBots.archmage_burst_or_chain_takes_the_arm_with_a_target_with_the_setting_on
   -- tests: GameplayFixesBots.a_busy_bot_never_rolls_a_busy_cast_with_the_setting_on
   -- tests: SemArchmage.a_bot_archmage_whose_chain_coin_has_only_a_burst_target_swaps_to_heartburst
   -- tests: SemArchmage.a_bot_heros_chain_rule_reaches_what_its_cast_reaches
-  -- tests: SemArchmage.a_bot_archmages_chain_wants_a_foe_on_its_own_floor
   if not gf.on() then
     return true
   end
@@ -340,14 +339,13 @@ ai_burst_or_chain = function(self)
   if self:has_guy() then
     reach = self:g_intelligence() // 2
   end
-  local in_chain = #G.on_floor(og.find_foes_in_range("ob", t.chain_radius_base + reach + bonus, self), self:floor())
+  local in_chain = #og.find_foes_in_range("ob", t.chain_radius_base + reach + bonus, self)
   if self:shifter_down() ~= 0 then
     -- rule: Gameplay Fixes: a bot's slot-2 cast keeps the coin's arm when that arm has a foe in the cast's reach (heartburst
-    --   80+2L on any floor; chain 200+Int/2+2L a hero, 200+5L+2L a monster, on its own floor), swaps when only the other has one.
+    --   80+2L; chain 200+Int/2+2L a hero, 200+5L+2L a monster), swaps when only the other has one.
     -- tests: GameplayFixesBots.archmage_burst_or_chain_takes_the_arm_with_a_target_with_the_setting_on
     -- tests: SemArchmage.a_bot_archmage_whose_chain_coin_has_only_a_burst_target_swaps_to_heartburst
     -- tests: SemArchmage.a_bot_heros_chain_rule_reaches_what_its_cast_reaches
-    -- tests: SemArchmage.a_bot_archmages_chain_wants_a_foe_on_its_own_floor
     if in_chain >= 1 then
       return true
     end
@@ -390,7 +388,7 @@ local function ai_summon(self)
   end
   summon_shift(self)
   if self:shifter_down() ~= 0 then
-    return G.foes_within(self, 1, SUMMON_GATE_RANGE, false)
+    return G.foes_within(self, 1, SUMMON_GATE_RANGE)
   end
   local hurt
   if self:has_guy() then
@@ -476,11 +474,11 @@ local function teleport(self)
   -- plumbing: oblist scan for this caster's live marker; rule row below
   for i = 1, #obs do
     local ob = obs[i]
-    -- rule: An archmage has at most one marker: placing a new one retires its own previous live
-    --   marker (and only its own), costing 8 extra busy ticks.
+    -- rule: An archmage has at most one marker in each level: placing one retires its own live
+    --   marker in its level (only its own; one in another level stays), costing 8 extra busy ticks.
     -- tests: PackLuaArchmage.a_second_teleport_marker_retires_the_first
     -- tests: WalkerSpecials.archmage_marker_needs_75_int_then_chain_and_summon_are_one_each
-    -- tests: SemArchmage.a_new_marker_retires_only_its_own_casters_old_marker
+    -- tests: SemArchmage.a_new_marker_retires_only_its_own_casters_old_marker, MissionExits.a_seated_archmage_keeps_one_marker_in_each_level
     if ob
         and ob:order() == C.ORDER_FX
         and ob:family() == FX_MARKER
@@ -509,7 +507,6 @@ local function teleport(self)
     return false, "COULD NOT CREATE MARKER"
   end
   marker:set_owner(self)
-  marker:set_floor(self:floor())  -- marker stays on the caster's floor
   marker:center_on(self)
   -- rule: A marker's number of uses is a hero's intelligence / 33, a monster's level / 4 + 1.
   -- tests: WalkerSpecials.archmage_marker_needs_75_int_then_chain_and_summon_are_one_each
@@ -574,7 +571,7 @@ local function burst_or_chain(self)
     return false, "NO FOE IN RANGE"
   end
   -- rule: HEARTBURST splits its MP pool evenly over every foe in reach, one magical explosion
-  --   centred on each (on that foe's floor), spending the pool share per foe; CHAIN LIGHTNING
+  --   centred on each, spending the pool share per foe; CHAIN LIGHTNING
   --   spends the pool once on a single bolt.
   -- tests: WalkerSpecials.archmage_chain_lightning_spawns_one_leashed_bolt
   -- tests: SemArchmage.heartburst_splits_its_pool_evenly_into_one_explosion_on_each_foe_in_reach
@@ -603,9 +600,6 @@ local function burst_or_chain(self)
       end
       burst:s_set_bit_flags(C.BIT_MAGICAL, 1)
       burst.damage = pool
-      -- Burst materializes on the acquired foe; taking its floor keeps
-      -- blast damage on that floor.
-      burst:set_floor(foe:floor())
       burst:center_on(foe)
       og.emit_positional_sound(self, C.SOUND_EXPLODE)
       burst.ani_type = C.ANI_EXPLODE
@@ -617,11 +611,6 @@ local function burst_or_chain(self)
     return true
   end
   -- chain lightning
-  -- rule: CHAIN LIGHTNING with no foe in reach on the archmage's own floor fails free.
-  -- tests: SemArchmage.chain_lightning_with_foes_only_on_another_floor_fails_free
-  if #G.on_floor(foes, self:floor()) == 0 then
-    return false, "NO FOE IN RANGE"
-  end
   -- busy is a C++ float: per-op rounding.
   self.busy = og.fadd(self:busy(), 5.0)
   -- rule: A hero's HEARTBURST counts one shot per foe it bursts; its CHAIN LIGHTNING counts one
@@ -647,19 +636,13 @@ local function burst_or_chain(self)
   -- plumbing: first-strike search over the foes; rule row below
   for i = 1, #foes do
     local foe = foes[i]
-    -- rule: CHAIN LIGHTNING's first strike is the nearest foe (centre distance) on the archmage's
-    --   own floor; it cannot arc through floors.
+    local dist = self:distance_to_ob_center(foe)
+    -- rule: CHAIN LIGHTNING's first strike is the nearest foe (centre distance).
     -- tests: WalkerSpecials.archmage_chain_lightning_spawns_one_leashed_bolt
-    -- tests: SemArchmage.chain_lightning_strikes_first_the_nearest_foe_on_its_own_floor
-    if foe:floor() == self:floor() then
-      local dist = self:distance_to_ob_center(foe)
-      -- rule: CHAIN LIGHTNING's first strike is the nearest foe (centre distance) on its floor.
-      -- tests: WalkerSpecials.archmage_chain_lightning_spawns_one_leashed_bolt
-      -- tests: SemArchmage.chain_lightning_strikes_first_the_nearest_foe_on_its_own_floor
-      if best_dist > dist then
-        best_dist = dist
-        bolt:set_leader(foe)
-      end
+    -- tests: SemArchmage.chain_lightning_strikes_first_the_nearest_foe
+    if best_dist > dist then
+      best_dist = dist
+      bolt:set_leader(foe)
     end
   end
   return true
@@ -708,9 +691,6 @@ local function summon_image(self)
     if not elemental then
       return false, "COULD NOT SUMMON"
     end
-    -- Set the caster's floor before placement probes and setxy so both use
-    -- the right floor.
-    elemental:set_floor(self:floor())
     elemental:set_summoned(true)  -- ammunition: never a SAVE_ALL loss
     -- Placement scan: i outer, j inner, skip (0,0), and skip the rest of
     -- the grid once placed (the C++ `generic` latch) — query_passable is
@@ -877,8 +857,7 @@ local function summon_image(self)
   if not phantom then
     return false, "COULD NOT MAKE ILLUSION"
   end
-  -- Place the illusion beside the caster on the caster's floor.
-  phantom:set_floor(self:floor())
+  -- Place the illusion beside the caster.
   -- Named "Phantom" below, but conjured ammunition must never fail a
   -- SAVE_ALL mission when it expires.
   phantom:set_summoned(true)

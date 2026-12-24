@@ -125,23 +125,17 @@ Cmd back_of(const walker* w)
     return f;
 }
 
-// A path node's cell, in pixels, and its floor.
+// A path node's cell, in pixels.
 struct Cell
 {
     int x = -1;
     int y = -1;
-    int floor = -1;
     bool operator==(const Cell&) const = default;
 };
 
 Cell cell_of(PathState s)
 {
-    return Cell{GET_STATE_X(s), GET_STATE_Y(s), GET_STATE_FLOOR(s)};
-}
-
-std::string describe(const Cell& c)
-{
-    return "(" + std::to_string(c.x) + "," + std::to_string(c.y) + " floor " + std::to_string(c.floor) + ")";
+    return Cell{GET_STATE_X(s), GET_STATE_Y(s)};
 }
 
 // The unit step of each facing (UP, UR, R, DR, D, DL, L, UL).
@@ -180,21 +174,6 @@ protected:
         w.rng_.state_ = 12345u;
     }
 
-    // Two floors: floor 1 a second field of grass of the same size.
-    unsigned char* two_floors()
-    {
-        GameWorld& w = world();
-        w.set_floor_count(2);
-        const int gw = w.grid.w;
-        const int gh = w.grid.h;
-        auto* buf = new unsigned char[static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh)];
-        std::fill(buf, buf + static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh),
-                  static_cast<unsigned char>(PIX_GRASS1));
-        w.grid_for_floor(1) = PixieData(1, static_cast<unsigned char>(gw), static_cast<unsigned char>(gh), buf);
-        w.smoother_for_floor(1).set_target(w.grid_for_floor(1));
-        return w.grid_for_floor(1).data.get();
-    }
-
     GameWorld& world() { return tw_->world(); }
 
     void tile(int tx, int ty, unsigned char pix)
@@ -216,8 +195,8 @@ protected:
     }
 
     // A level-4 bot (ACT_RANDOM, no seat), 400 hp, 500 MP, no regeneration,
-    // walking, facing right, on `floor`.
-    walker* living_at(int family, unsigned char team, short x, short y, short floor = 0)
+    // walking, facing right.
+    walker* living_at(int family, unsigned char team, short x, short y)
     {
         walker* w = world().add_ob(Order::Living, family);
         if (w == nullptr)
@@ -234,7 +213,6 @@ protected:
         w->stats()->set_heal_per_round(0.0f);
         w->set_busy(0.0f);
         w->set_ani_type(ANI_WALK);
-        w->set_floor(floor);
         face(w, FACE_RIGHT);
         return place(w, x, y);
     }
@@ -493,32 +471,28 @@ TEST_F(SemAi4, a_right_walker_with_no_facing_ambles_nowhere)
 // box inside both probes' boxes. With every gate passing (the control) the
 // quiet probe bumps it: collide_ob the foe, busy 7 (the orc's fire delay),
 // the attack row. Each failing gate leaves it alone: (a) no foe, (b) the
-// foe dead, (c) the foe on another floor, (d) the foe friendly. In every
-// case the walk turns left (enddir LEFT, curdir UP_LEFT), stands at
-// (320,320), draws nothing, and the foe keeps its 400 hp.
-TEST_F(SemAi4, a_quiet_probe_bumps_only_a_live_hostile_foe_on_the_bots_floor)
+// foe dead, (c) the foe friendly. In every case the walk turns left (enddir
+// LEFT, curdir UP_LEFT), stands at (320,320), draws nothing, and the foe
+// keeps its 400 hp.
+TEST_F(SemAi4, a_quiet_probe_bumps_only_a_live_hostile_foe)
 {
-    enum class Gate { Passes, NoFoe, Dead, OtherFloor, Friendly };
+    enum class Gate { Passes, NoFoe, Dead, Friendly };
     const auto name = [](Gate g) {
         switch (g) {
             case Gate::Passes: return "every gate passes";
             case Gate::NoFoe: return "(a) no foe";
             case Gate::Dead: return "(b) the foe is dead";
-            case Gate::OtherFloor: return "(c) the foe is on another floor";
-            case Gate::Friendly: return "(d) the foe is friendly";
+            case Gate::Friendly: return "(c) the foe is friendly";
         }
         return "?";
     };
-    for (Gate g : {Gate::Passes, Gate::NoFoe, Gate::Dead, Gate::OtherFloor, Gate::Friendly}) {
+    for (Gate g : {Gate::Passes, Gate::NoFoe, Gate::Dead, Gate::Friendly}) {
         SCOPED_TRACE(name(g));
         fresh_world(1);
-        if (g == Gate::OtherFloor)
-            two_floors();
         tile(20, 19, PIX_H_WALL1);
         tile(21, 19, PIX_H_WALL1);
         walker* bot = living_at(FAMILY_ORC, 1, 320, 320);
-        walker* foe = living_at(FAMILY_ORC, g == Gate::Friendly ? 1 : 2, 320, 305,
-                                g == Gate::OtherFloor ? 1 : 0);
+        walker* foe = living_at(FAMILY_ORC, g == Gate::Friendly ? 1 : 2, 320, 305);
         ASSERT_TRUE(bot && foe);
         ASSERT_TRUE(bot->stats()->query_bit_flags(BIT_NO_RANGED));
         face(bot, FACE_UP);
@@ -676,70 +650,7 @@ TEST_F(SemAi4, a_straight_chase_slides_along_the_open_axis_when_the_diagonal_is_
 }
 
 // ---------------------------------------------------------------------------
-// path_toward_stair (stats.cpp:1253)
-// ---------------------------------------------------------------------------
-
-// A soldier on floor 0 at cell (4,4) whose foe is above. Two up-stairs: one
-// at (12,2), first in row-major order but 10 cells away, and one at (7,4),
-// 3 cells away. The route goes to the NEAREST: path_toward_stair(1) is true
-// and the path ends on cell (7,4) of floor 0.
-TEST_F(SemAi4, a_walker_heads_for_the_nearest_up_stair_when_its_foe_is_above)
-{
-    two_floors();
-    tile(12, 2, PIX_ZSTAIR_UP);
-    tile(7, 4, PIX_ZSTAIR_UP);
-    walker* w = living_at(FAMILY_SOLDIER, 0, 64, 64);
-    ASSERT_NE(nullptr, w);
-
-    EXPECT_TRUE(w->stats()->path_toward_stair(1));
-
-    ASSERT_FALSE(w->path_to_foe.empty());
-    EXPECT_EQ((Cell{112, 64, 0}), cell_of(w->path_to_foe.back()))
-        << "the path ends on the nearest up-stair, got " << describe(cell_of(w->path_to_foe.back()));
-}
-
-// The down arm. A soldier on floor 1 at cell (4,4) whose foe is below
-// (floor 0): with one down-stair on floor 1 at (9,4) the route ends there;
-// with only an UP stair at (9,4) there is no stair leading down: false and
-// no path.
-TEST_F(SemAi4, a_walker_heads_for_a_down_stair_when_its_foe_is_below)
-{
-    unsigned char* upper = two_floors();
-    upper[9 + 4 * world().grid.w] = static_cast<unsigned char>(PIX_ZSTAIR_DOWN);
-    walker* w = living_at(FAMILY_SOLDIER, 0, 64, 64, 1);
-    ASSERT_NE(nullptr, w);
-    ASSERT_EQ(1, w->floor());
-
-    EXPECT_TRUE(w->stats()->path_toward_stair(0));
-    ASSERT_FALSE(w->path_to_foe.empty());
-    EXPECT_EQ((Cell{144, 64, 1}), cell_of(w->path_to_foe.back()))
-        << "the path ends on the down-stair, got " << describe(cell_of(w->path_to_foe.back()));
-
-    w->path_to_foe.clear();
-    upper[9 + 4 * world().grid.w] = static_cast<unsigned char>(PIX_ZSTAIR_UP);
-    EXPECT_FALSE(w->stats()->path_toward_stair(0)) << "an up-stair does not lead down";
-    EXPECT_TRUE(w->path_to_foe.empty());
-}
-
-// The stair is there but A* cannot reach it: an up-stair at (9,4) walled in
-// on all eight sides. path_toward_stair(1) is false and leaves no path.
-TEST_F(SemAi4, a_stair_with_no_route_to_it_gives_no_stair_route)
-{
-    two_floors();
-    tile(9, 4, PIX_ZSTAIR_UP);
-    for (int ty = 3; ty <= 5; ++ty)
-        for (int tx = 8; tx <= 10; ++tx)
-            if (tx != 9 || ty != 4)
-                tile(tx, ty, PIX_H_WALL1);
-    walker* w = living_at(FAMILY_SOLDIER, 0, 64, 64);
-    ASSERT_NE(nullptr, w);
-
-    EXPECT_FALSE(w->stats()->path_toward_stair(1)) << "the only up-stair cannot be reached";
-    EXPECT_TRUE(w->path_to_foe.empty());
-}
-
-// ---------------------------------------------------------------------------
-// walk_to_foe (stats.cpp:1284, 1330, 1351, 1368, 1410, 1426)
+// walk_to_foe (stats.cpp:1284, 1351, 1368, 1410, 1426)
 // ---------------------------------------------------------------------------
 
 // stats.cpp:1284. Both arms reset the 'closest ever' memory (last and
@@ -773,44 +684,6 @@ TEST_F(SemAi4, a_chase_with_no_foe_or_the_one_in_300_draw_resets_its_memory_and_
             EXPECT_EQ(state_after(s, {300}), world().rng_.state_) << "the one draw";
         else
             EXPECT_EQ(s, world().rng_.state_) << "no foe: nothing drawn";
-    }
-}
-
-// stats.cpp:1330, the cross-floor exception. Two floors joined by a stair
-// pair at cell (10,8); a team-1 skeleton on floor 0 at cell (5,5) with its
-// re-plan counter at 10 and no path; its foe a team-0 soldier on floor 1 at
-// cell (3,3). The counter only falls to 9, but a cross-floor foe with no
-// path forces the re-plan now: the counter is redrawn (5 + rng(10), pinned
-// to 3: 8) and a stair-aware path is laid. Control: the foe on floor 0, 300
-// px away: no re-plan (counter 9, no path).
-TEST_F(SemAi4, a_chaser_whose_foe_is_on_another_floor_replans_at_once)
-{
-    const std::uint32_t s = state_where({{300, kNonZero}, {10, 3}});
-    for (bool cross : {true, false}) {
-        SCOPED_TRACE(cross ? "the foe on floor 1" : "control: the foe on floor 0");
-        fresh_world();
-        unsigned char* upper = two_floors();
-        tile(10, 8, PIX_ZSTAIR_UP);
-        upper[10 + 8 * world().grid.w] = static_cast<unsigned char>(PIX_ZSTAIR_DOWN);
-        walker* skel = living_at(FAMILY_SKELETON, 1, 80, 80);
-        walker* foe = cross ? living_at(FAMILY_SOLDIER, 0, 48, 48, 1) : living_at(FAMILY_SOLDIER, 0, 380, 80);
-        ASSERT_TRUE(skel && foe);
-        skel->set_foe(foe);
-        skel->set_path_check_counter(10);
-        world().rng_.state_ = s;
-
-        EXPECT_TRUE(skel->stats()->walk_to_foe());
-
-        if (cross) {
-            EXPECT_EQ(8, skel->path_check_counter()) << "re-planned now: 5 + rng(10) = 8";
-            ASSERT_FALSE(skel->path_to_foe.empty());
-            EXPECT_EQ((Cell{48, 48, 1}), cell_of(skel->path_to_foe.back()))
-                << "the stair-aware path ends on the foe's cell, got "
-                << describe(cell_of(skel->path_to_foe.back()));
-        } else {
-            EXPECT_EQ(9, skel->path_check_counter()) << "control: throttled";
-            EXPECT_TRUE(skel->path_to_foe.empty());
-        }
     }
 }
 
@@ -1222,166 +1095,6 @@ TEST_F(SemAi4, a_chaser_facing_its_near_foe_swings_along_its_facing_not_a_stale_
     }
 }
 
-// #447, #512 (this game only, both settings), stats.cpp statistics::near_adopts.
-// Two floors. A team-1 ghost (it flies; melee only) at (320,320) on floor 0
-// facing down, holding `above`, a team-0 soldier on floor 1; `beside`, a
-// second team-0 soldier; a SEARCH(9) queued, re-plan due. A flyer keeps the
-// floor-blind chase (it never changes floors), so the re-plan finds `above`
-// within 100 px and enters the near branch, where the quick foe search
-// (find_near_foe: floor-keyed, about five map cells round the bot, then the
-// full scan, which answers a flyer the nearest foe on its own floor when
-// there is one) answers a foe; the staging asserts that answer first.
-//  * the scene: `above` at (320,340) on floor 1 (corner distance 20),
-//    `beside` at (320,400) on floor 0 (80: not nearer). The search answers
-//    `beside`, on the ghost's own floor: the ghost takes it and queues its
-//    ATTACK order;
-//  * control, no foe on the ghost's floor: `above` at (320,337) and `beside`
-//    at (320,400), both on floor 1. The search finds nobody on floor 0 and
-//    the full scan answers `above`: the ghost keeps it, and since its pad (on
-//    floor 0) is clear it starts no swing on either setting (busy 0, the walk
-//    animation): a flyer swings at no foe on another floor. With nobody on
-//    its floor the ghost is left as it was before #512 (the rule of floors):
-//    the same ATTACK order of 30 + rng(25) rounds and the same three draws;
-//  * a foe on the ghost's floor beyond the quick search (#512): `beside` at
-//    (320,620) on floor 0, 300 px off. The spiral never reaches it; the full
-//    scan answers a flyer the nearest foe on its own floor, `beside`, and the
-//    ghost takes it and queues its ATTACK order, as in the first scene;
-//  * control, another foe on the other floor at the same distance: `twin`, a
-//    third team-0 soldier at (320,300) on floor 1, made before `above`
-//    (320,340); both 20 px off, `beside` at (320,400) on floor 1. The search
-//    finds nobody on floor 0 and the full scan, which keeps the earlier
-//    walker on a tie, answers `twin`: not nearer than `above` and not on the
-//    ghost's floor, so the ghost keeps `above`. Only this scene tells "take
-//    the foe on its own floor" from "take whatever the search answers": in
-//    the control with no foe on the ghost's floor the search answers the
-//    held foe itself;
-//  * control, a ground walker: an orc (it does not fly) in the ghost's place,
-//    the first scene's soldiers. A ground walker whose foe is on another
-//    floor heads for a stair and never enters the near branch: it keeps
-//    `above`. The near branch therefore never asks the rule for it, so the
-//    scene asks near_adopts itself, with the flyer flag walk_to_foe gives a
-//    walker that does not fly: no, though `beside` stands on its floor;
-//  * control, the held foe on the ghost's own floor (after the loop): the
-//    ghost holds `held` at (288,320) on floor 0, 32 px off, and `first` at
-//    (352,352) on floor 0 is 64 px off. The quick search answers the first
-//    foe in spiral order, not the nearest: it reaches `first`'s cell on its
-//    second step, `held`'s on its fifth. `first` is on the ghost's floor but
-//    the held foe is too, so the flyer rule does not apply and #320's alone
-//    decides: not nearer, the ghost keeps `held` and queues its ATTACK order
-//    (the near branch ran, so the rule was asked). Only this scene tells
-//    "the held foe is on another floor" from "the ghost flies".
-// The four controls assert the foe (the ground walker may step; that is not
-// this rule).
-TEST_F(SemAi4, a_flyer_whose_foe_is_on_another_floor_takes_the_foe_on_its_own_floor)
-{
-    enum class Scene { OwnFloorFoe, NoFoeOnItsFloor, BeyondTheSearch, TieOnTheOtherFloor, GroundWalker };
-    const std::uint32_t s = state_where({{300, kNonZero}, {10, kAny}, {25, kAny}});
-    for (short fixes : {short{0}, short{1}}) {
-        for (Scene sc : {Scene::OwnFloorFoe, Scene::NoFoeOnItsFloor, Scene::BeyondTheSearch,
-                         Scene::TieOnTheOtherFloor, Scene::GroundWalker}) {
-            const char* scene = sc == Scene::OwnFloorFoe          ? "a foe on the ghost's floor"
-                                : sc == Scene::NoFoeOnItsFloor    ? "control: no foe on the ghost's floor"
-                                : sc == Scene::BeyondTheSearch    ? "a foe on the ghost's floor beyond the quick search"
-                                : sc == Scene::TieOnTheOtherFloor ? "control: another foe on the other floor at the same distance"
-                                                                  : "control: a ground walker";
-            SCOPED_TRACE(std::string(fixes ? "Gameplay Fixes on, " : "Gameplay Fixes off, ") + scene);
-            fresh_world(fixes);
-            two_floors();
-            const bool both_above = sc == Scene::NoFoeOnItsFloor || sc == Scene::TieOnTheOtherFloor;
-            walker* bot = living_at(sc == Scene::GroundWalker ? FAMILY_ORC : FAMILY_GHOST, 1, 320, 320, 0);
-            // Made before `above`, so the full scan meets it first.
-            walker* twin = sc == Scene::TieOnTheOtherFloor ? living_at(FAMILY_SOLDIER, 0, 320, 300, 1) : nullptr;
-            const short above_y = sc == Scene::NoFoeOnItsFloor ? 337 : 340;
-            walker* above = living_at(FAMILY_SOLDIER, 0, 320, above_y, 1);
-            walker* beside = living_at(FAMILY_SOLDIER, 0, 320, sc == Scene::BeyondTheSearch ? 620 : 400,
-                                       both_above ? 1 : 0);
-            ASSERT_TRUE(bot && above && beside);
-            ASSERT_EQ(sc == Scene::TieOnTheOtherFloor, twin != nullptr);
-            ASSERT_EQ(sc != Scene::GroundWalker, bot->stats()->query_bit_flags(BIT_FLYING) != 0)
-                << "the staging: the ghost flies, the orc does not";
-            face(bot, FACE_DOWN);
-            bot->set_foe(above);
-            if (sc != Scene::GroundWalker) {
-                walker* const answered = world().find_near_foe(bot);
-                walker* const expected = sc == Scene::OwnFloorFoe || sc == Scene::BeyondTheSearch ? beside
-                                         : sc == Scene::TieOnTheOtherFloor                         ? twin
-                                                                                                   : above;
-                ASSERT_EQ(expected, answered) << "the staging: the quick foe search's answer";
-            }
-            if (sc == Scene::TieOnTheOtherFloor) {
-                ASSERT_EQ(bot->distance_to_ob(above), bot->distance_to_ob(twin))
-                    << "the staging: `twin` is exactly as far as `above`, so it is not nearer";
-                ASSERT_EQ(twin->floor(), above->floor()) << "the staging: `twin` stands on the other floor too";
-            }
-            if (sc == Scene::NoFoeOnItsFloor) {
-                ASSERT_TRUE(walker::PadAnswer::Clear == bot->fire_pad_answer())
-                    << "the staging: `above` stands on floor 1, the ghost's pad on floor 0 is clear";
-            }
-            if (sc == Scene::GroundWalker) {
-                EXPECT_FALSE(bot->stats()->near_adopts(beside, static_cast<std::uint32_t>(bot->distance_to_ob(above)),
-                                                       /*flyer=*/false))
-                    << "asked by itself, the rule takes no foe for a walker that does not fly";
-            }
-            bot->stats()->add_command(COMMAND_SEARCH, 9, 0, 0);
-            bot->set_path_check_counter(0);
-            world().rng_.state_ = s;
-
-            EXPECT_TRUE(bot->stats()->walk_to_foe());
-
-            if (sc == Scene::OwnFloorFoe || sc == Scene::BeyondTheSearch) {
-                EXPECT_EQ(beside, bot->foe()) << "the foe on its own floor is taken, though it is farther";
-                EXPECT_EQ(COMMAND_ATTACK, front_of(bot).type) << "and attacked";
-            } else {
-                EXPECT_EQ(above, bot->foe()) << "the held foe is kept";
-            }
-            if (sc == Scene::NoFoeOnItsFloor) {
-                EXPECT_FLOAT_EQ(0.0f, bot->busy()) << "no swing at a foe on another floor";
-                EXPECT_EQ(ANI_WALK, bot->ani_type()) << "no swing at a foe on another floor";
-                // The ruling, exactly: the order and the draws of the game before #512.
-                og::sim::SimRandom duration(s);
-                (void)duration.next(300);
-                (void)duration.next(10);
-                const int rounds = 30 + static_cast<int>(duration.next(25));
-                const Cmd f = front_of(bot);
-                EXPECT_EQ(1u, f.size) << "the SEARCH was wiped";
-                EXPECT_EQ(COMMAND_ATTACK, f.type) << "the near branch queues its ATTACK order";
-                EXPECT_EQ(rounds, f.count) << "30 + rng(25), the third draw";
-                EXPECT_EQ(1, f.com1);
-                EXPECT_EQ(1, f.com2);
-                EXPECT_EQ(state_after(s, {300, 10, 25}), world().rng_.state_)
-                    << "rng(300), the cadence rng(10), the duration rng(25): nothing more";
-            }
-        }
-    }
-    for (short fixes : {short{0}, short{1}}) {
-        SCOPED_TRACE(std::string(fixes ? "Gameplay Fixes on, " : "Gameplay Fixes off, ") +
-                     "control: the held foe on the ghost's own floor, another the search meets first");
-        fresh_world(fixes);
-        two_floors();
-        walker* ghost = living_at(FAMILY_GHOST, 1, 320, 320, 0);
-        walker* held = living_at(FAMILY_SOLDIER, 0, 288, 320, 0);
-        walker* first = living_at(FAMILY_SOLDIER, 0, 352, 352, 0);
-        ASSERT_TRUE(ghost && held && first);
-        ASSERT_NE(0, ghost->stats()->query_bit_flags(BIT_FLYING)) << "the staging: the ghost flies";
-        ASSERT_EQ(ghost->floor(), held->floor()) << "the staging: the held foe stands on the ghost's floor";
-        ASSERT_EQ(ghost->floor(), first->floor()) << "the staging: `first` stands on the ghost's floor";
-        ASSERT_EQ(32, ghost->distance_to_ob(held)) << "the staging: the held foe is within 100 px";
-        ASSERT_EQ(64, ghost->distance_to_ob(first)) << "the staging: `first` is not nearer than the held foe";
-        face(ghost, FACE_DOWN);
-        ghost->set_foe(held);
-        ASSERT_EQ(first, world().find_near_foe(ghost))
-            << "the staging: the quick foe search meets `first` before the nearer held foe";
-        ghost->stats()->add_command(COMMAND_SEARCH, 9, 0, 0);
-        ghost->set_path_check_counter(0);
-        world().rng_.state_ = s;
-
-        EXPECT_TRUE(ghost->stats()->walk_to_foe());
-
-        EXPECT_EQ(COMMAND_ATTACK, front_of(ghost).type) << "the near branch ran, so the rule was asked";
-        EXPECT_EQ(held, ghost->foe()) << "the held foe on the ghost's own floor is kept: `first` is not nearer";
-    }
-}
-
 // stats.cpp:1351, the crowded map. 201 team-0 soldiers stacked in the far
 // corner put the obmap past 200 objects, so the re-plan skips A* even for a
 // foe 400 px away; no foe is within 100 px, so the current order is ended
@@ -1418,7 +1131,7 @@ TEST_F(SemAi4, a_crowded_map_skips_pathing_and_ends_the_order_when_no_foe_is_nea
         } else {
             EXPECT_EQ(9, f.count) << "control: the order stands";
             ASSERT_FALSE(w->path_to_foe.empty()) << "control: A* ran";
-            EXPECT_EQ((Cell{496, 96, 0}), cell_of(w->path_to_foe.back()));
+            EXPECT_EQ((Cell{496, 96}), cell_of(w->path_to_foe.back()));
         }
     }
 }
@@ -1500,25 +1213,22 @@ TEST_F(SemAi4, a_chaser_follows_its_path_or_charges_when_closer_than_ever)
     }
 }
 
-// stats.cpp:1426 (triaged a classic quirk: on one floor the line is reached
-// only when find_foes_in_range finds no hostile in 100 px). Three arms; (a)
-// and (c) match the old game (7ff1654a stats.cpp:1340), (b) is the current
-// game's multifloor guard (the old game has no !cross_floor term):
-//  (a) same floor, re-plan tick, no orders queued, the held foe an ignored
-//      hostile object 20 px east (a mode's attack objective, the soccer
-//      ball's shape): find_foes_in_range counts only livings and generators,
-//      so the short circuit counts nobody, while fire_check's ray sees the
-//      ignored foe's box; direct_walk queues ATTACK(30+rng(25)) and this line
-//      ends it at once (front count 0).
-//  (b) cross-floor, the foe on floor 1 10 px away in 2D, SEARCH(9) queued,
-//      re-plan tick: the order stands (count 9).
-//  (c) same floor, throttled tick (counter 5), a friendly held foe 20 px
-//      east, SEARCH(9): tempdistance is unmeasured, the order stands.
-TEST_F(SemAi4, a_chaser_within_30_px_ends_its_order_only_on_a_replan_tick_on_its_floor)
+// stats.cpp:1426 (triaged a classic quirk: the line is reached only when
+// find_foes_in_range finds no hostile in 100 px). Two arms, both matching the
+// old game (7ff1654a stats.cpp:1340):
+//  (a) re-plan tick, no orders queued, the held foe an ignored hostile
+//      object 20 px east (a mode's attack objective, the soccer ball's
+//      shape): find_foes_in_range counts only livings and generators, so the
+//      short circuit counts nobody, while fire_check's ray sees the ignored
+//      foe's box; direct_walk queues ATTACK(30+rng(25)) and this line ends it
+//      at once (front count 0).
+//  (b) throttled tick (counter 5), a friendly held foe 20 px east,
+//      SEARCH(9): tempdistance is unmeasured, the order stands.
+TEST_F(SemAi4, a_chaser_within_30_px_ends_its_order_only_on_a_replan_tick)
 {
     const std::uint32_t s = state_where({{300, kNonZero}, {10, kAny}, {4, kAny}, {25, 5}});
     {
-        SCOPED_TRACE("(a) same floor, re-plan tick");
+        SCOPED_TRACE("(a) re-plan tick");
         fresh_world();
         walker* w = living_at(FAMILY_SOLDIER, 0, 320, 320);
         walker* ball = treasure_at(FAMILY_STAIN, 340, 320, 16, 16);
@@ -1539,27 +1249,7 @@ TEST_F(SemAi4, a_chaser_within_30_px_ends_its_order_only_on_a_replan_tick_on_its
         EXPECT_EQ(state_after(s, {300, 10, 4, 25}), world().rng_.state_);
     }
     {
-        SCOPED_TRACE("(b) cross-floor");
-        fresh_world();
-        two_floors();
-        walker* w = living_at(FAMILY_SOLDIER, 0, 320, 320);
-        walker* orc = living_at(FAMILY_ORC, 1, 330, 320, 1);
-        ASSERT_TRUE(w && orc);
-        w->set_foe(orc);
-        w->stats()->add_command(COMMAND_SEARCH, 9, 0, 0);
-        w->set_path_check_counter(0);
-        w->stats()->set_last_distance(15000);
-        world().rng_.state_ = s;
-
-        EXPECT_TRUE(w->stats()->walk_to_foe());
-
-        const Cmd f = front_of(w);
-        EXPECT_EQ(1u, f.size);
-        EXPECT_EQ(COMMAND_SEARCH, f.type);
-        EXPECT_EQ(9, f.count) << "a cross-floor chase never ends on 2D proximity";
-    }
-    {
-        SCOPED_TRACE("(c) throttled tick");
+        SCOPED_TRACE("(b) throttled tick");
         fresh_world();
         walker* w = living_at(FAMILY_SOLDIER, 0, 320, 320);
         walker* friend_ = living_at(FAMILY_SOLDIER, 0, 340, 320);
@@ -1912,12 +1602,12 @@ TEST_F(SemAi4, a_point_walk_replans_on_its_cadence_and_paths_only_far_uncrowded_
         if (c == Case::NotDue) {
             EXPECT_EQ(4, w->path_check_counter());
             ASSERT_FALSE(w->path_to_foe.empty());
-            EXPECT_EQ((Cell{400, 400, 0}), cell_of(w->path_to_foe.back())) << "the old path stands";
+            EXPECT_EQ((Cell{400, 400}), cell_of(w->path_to_foe.back())) << "the old path stands";
         } else {
             EXPECT_EQ(8, w->path_check_counter()) << "5 + rng(10) = 8";
             if (c == Case::Far) {
                 ASSERT_FALSE(w->path_to_foe.empty());
-                EXPECT_EQ((Cell{400, 96, 0}), cell_of(w->path_to_foe.back()));
+                EXPECT_EQ((Cell{400, 96}), cell_of(w->path_to_foe.back()));
             } else {
                 EXPECT_TRUE(w->path_to_foe.empty()) << "no A* for a near goal or on a crowded map";
             }

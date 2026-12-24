@@ -25,8 +25,8 @@ enum class WeatherKind : unsigned char {
 
 namespace og {
 
-// Terrain override: a level whose grids carry at least this many snow tiles
-// (any floor, PIX_SNOW1/2 combined) is blizzard country — always snowing.
+// Terrain override: a mission whose levels carry at least this many snow
+// tiles together (PIX_SNOW1/2 combined) is blizzard country — always snowing.
 inline constexpr int kSnowWeatherTileThreshold = 40;
 
 // Decile residue -> kind: 0-4 None (50%), 5-7 Clouds (30%), 8-9 Rain (20%).

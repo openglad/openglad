@@ -2,6 +2,7 @@
 -- Copyright (C) 1995-2002 FSGames; ported by Sean Ford and Yan Shosh.
 
 local C, gf = og.C, og.use("gameplay_fixes")
+local common = og.use("effect_common")
 local WEAP_KNIFE = assert(og.family_id("weapon", "core:knife"))
 
 -- knife_back_on_act: walk the blade back toward its thrower one stepsize at a
@@ -51,13 +52,12 @@ local function on_act(self)
     probe:set_owner(owner)
     probe.team = self.team
     probe:set_death_called(1)  -- the probe must not spawn its own knife_back
-    probe:set_floor(self:floor())  -- collision probe on our floor
     probe:setworldxy(self:worldx(), self:worldy())
     -- xd/yd may be the float stepsize: the probe point sums in C float.
     -- query_object_passable draws (obmap miss roll), and attack draws too.
     -- rule: A returning knife still cuts whatever it passes through on the way home: an object in
-    --   its next step is struck at the knife's damage (by a throwaway probe knife on its floor and
-    --   team), and each strike quarters the knife's remaining damage.
+    --   its next step is struck at the knife's damage (by a throwaway probe knife of its team), and
+    --   each strike quarters the knife's remaining damage.
     -- tests: SemKnifeBack.a_returning_knife_cuts_what_it_passes_and_quarters_its_damage
     if not og.query_object_passable(og.fadd(self:xpos(), xd),
                                     og.fadd(self:ypos(), yd), probe) then
@@ -74,8 +74,20 @@ local function on_act(self)
   return true
 end
 
+-- knife_back_on_owner_leaves_level: a blade on its way home whose thrower
+-- leaves the level (design 6.4) ends at the move and gives the throw back.
+local function on_owner_leaves_level(self, owner)
+  -- rule: A returning blade whose thrower leaves for another level of the mission ends at the move,
+  --   quietly, and gives him the throw back (weapons_left + 1) exactly once, as if caught.
+  -- tests: MissionBelongings.a_soldier_whose_blade_is_flying_home_takes_a_stair_and_gets_the_throw_back_once
+  owner:set_weapons_left(owner:weapons_left() + 1)
+  return common.ends_quietly(self)
+end
+
 -- The declarations that reference this module (packs/core/families/):
 --   core:knife_back  on_act = knife_back.on_act
+--   core:knife_back  on_owner_leaves_level = knife_back.on_owner_leaves_level
 return {
   on_act = on_act,
+  on_owner_leaves_level = on_owner_leaves_level,
 }

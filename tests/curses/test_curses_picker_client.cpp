@@ -5696,7 +5696,7 @@ bool author_clear_user_level(int id, const char* title)
     headless_level_data_hooks().wire_world_entity_services(&authored, nullptr);
     authored.create_new_grid();
     authored.title = title;
-    og::mapgen::place_start(authored, 0, 6, 10);
+    og::mapgen::place_start(authored, 6, 10);
     og::data::LevelFileMetadata metadata; // grid defaults to scen{id:04}
     og::data::LevelFileIoError error = og::data::LevelFileIoError::None;
     const bool written =

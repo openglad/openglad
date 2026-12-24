@@ -32,6 +32,10 @@ class SaveData;
 class cfg_store;
 struct LevelDataHooks;
 namespace og::sim { class SimEventLog; }
+namespace og::data {
+enum class MissionLoadMode : std::uint8_t;
+struct MissionLoadReport;
+}
 
 #include <openglad/gameplay/pixie_data.h>
 #include <openglad/gameplay/walker.h>
@@ -224,7 +228,14 @@ public:
                      og::gameplay::ILevelVisuals* visuals);
     ~LevelRuntimeData();
 
+    // Loads level world().id and its mission strictly, as play does: any
+    // broken link fails the load.
     bool load();
+    // The same load with the mission loader's mode, its report written to
+    // `report` (when not null): the level editor opens a mission leniently,
+    // a broken link dropped and named in the report, whose member_metadata
+    // holds every other level's grid name and description.
+    bool load(og::data::MissionLoadMode mode, og::data::MissionLoadReport* report);
     bool save();
     [[nodiscard]] IoError save_with_error();
     [[nodiscard]] IoError load_with_error();
@@ -246,8 +257,7 @@ public:
     // Entity search (moved from screen)
     // Return the first foe met by the obmap spiral, with a nearest-scan fallback.
     walker* find_near_foe(walker* ob);
-    // Return the nearest live foe from the full-list scan (floor-blind except
-    // for a flyer on a level with floors, #512).
+    // Return the nearest live foe from the full-list scan.
     walker* find_nearest_foe(walker* ob);
     walker* find_nearest_blood(walker* who);
     walker* find_nearest_player(walker* ob);
@@ -301,8 +311,10 @@ private:
 std::string get_scenario_title(const char* filename);
 
 // Move a fully-loaded world's content into `level`'s attached world: entity
-// lists (with their owned guys), grid + decor + obmap + stacked floors, mode/
-// respawn state and the level scalars. This is LevelRuntimeData::load()'s own
+// lists (with their owned guys), grid + decor + obmap, mode/
+// respawn state, the level scalars and stack links, and last its mission (the
+// other levels, each handed the attached world's services, bindings and
+// settings; og::mission::carry_mission). This is LevelRuntimeData::load()'s own
 // commit step, exported for the staged-lobby adoption (og::server::
 // adopt_staged_world): screen::world_ is a reference, so a launch can only
 // adopt a staged world by CONTENT transfer through this same primitive.

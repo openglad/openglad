@@ -40,7 +40,7 @@ end
 
 -- The stain the cast raises and the spot its body stands on, or nil and the
 -- refusal. The stains find_nearest_blood would answer (squared centre
--- distance under 800, the finder's own cap) on the caster's floor, nearest
+-- distance under 800, the finder's own cap), nearest
 -- first; the first inside `range` (Manhattan, the cast's compare) with room
 -- for the body within NUDGE px wins. Draw-free and eat-free: og.body_spot_near
 -- probes a detached body with its own box and flags, and the caster blocks
@@ -49,7 +49,7 @@ end
 function M.raise_spot(self, range, body)
   local stains = og.blood_in_reach(self)
   -- rule: With Gameplay Fixes on, a raise with no stain within the finder's own cap (squared centre
-  --   distance < 800 on the caster's floor) refuses NO CORPSE NEARBY and spends nothing.
+  --   distance < 800) refuses NO CORPSE NEARBY and spends nothing.
   -- tests: GameplayFixesClericRaise.refusals_spend_nothing_on_both_values
   -- tests: GameplayFixesClericRaise.a_blocked_near_stain_does_not_hide_a_usable_far_one
   if #stains == 0 then
@@ -70,7 +70,7 @@ function M.raise_spot(self, range, body)
     -- tests: GameplayFixesClericRaise.refusals_spend_nothing_on_both_values
     if self:distance_to_ob(blood) < range then
       local fam = body_for(self, blood, body)
-      local sx, sy = og.body_spot_near("living", fam, blood:xpos(), blood:ypos(), blood:floor(), M.NUDGE)
+      local sx, sy = og.body_spot_near("living", fam, blood:xpos(), blood:ypos(), M.NUDGE)
       -- rule: With Gameplay Fixes on, a raise takes the NEAREST stain inside the cast's Manhattan
       --   range that has room for the risen body within 16 px of the corpse corner.
       -- tests: GameplayFixesClericRaise.a_blocked_near_stain_does_not_hide_a_usable_far_one

@@ -1,15 +1,18 @@
 // Per-level weather roll (core/weather.h + GameWorld::roll_weather):
 // deterministic distribution pins, residue boundary mapping, the process-wide
-// nonce, and the world-side accessors. Pure headless logic — the roll never
-// touches the sim RNG stream and nothing in the sim reads the result.
+// nonce, the world-side accessors, and the snow count over a mission's levels.
+// Pure headless logic — the roll never touches the sim RNG stream and nothing
+// in the sim reads the result.
 #include <gtest/gtest.h>
 
 #include <openglad/core/pixdefs.h>
 #include <openglad/core/weather.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -37,17 +40,17 @@ private:
     std::uint32_t saved_seq_;
 };
 
-// Give a bare GameWorld a 32x32 grass floor-`floor` grid carrying
-// `snow_tiles` PIX_SNOW bytes (alternating SNOW1/SNOW2 to prove the count
-// is joint across both variants).
-void paint_snow_grid(GameWorld& world, int floor, int snow_tiles)
+// Give a bare GameWorld a 32x32 grass grid carrying `snow_tiles` PIX_SNOW
+// bytes (alternating SNOW1/SNOW2 to prove the count is joint across both
+// variants).
+void paint_snow_grid(GameWorld& world, int snow_tiles)
 {
     constexpr int kW = 32, kH = 32;
     auto* buf = new unsigned char[kW * kH];
     std::fill(buf, buf + kW * kH, static_cast<unsigned char>(PIX_GRASS1));
     for (int i = 0; i < snow_tiles; i++)
         buf[i] = static_cast<unsigned char>((i % 2) ? PIX_SNOW2 : PIX_SNOW1);
-    world.grid_for_floor(floor) = PixieData(1, kW, kH, buf);
+    world.grid = PixieData(1, kW, kH, buf);
 }
 
 } // namespace
@@ -250,7 +253,7 @@ TEST(Weather, snowy_grid_overrides_any_base_roll_to_snow)
     {
         GameWorld world;
         world.id = id;
-        paint_snow_grid(world, 0, og::kSnowWeatherTileThreshold);
+        paint_snow_grid(world, og::kSnowWeatherTileThreshold);
         og::set_weather_roll_sequence(0u);
         world.roll_weather();
         EXPECT_EQ(WeatherKind::Snow, world.weather())
@@ -266,34 +269,46 @@ TEST(Weather, below_threshold_snow_count_keeps_the_base_roll)
 
     GameWorld world;
     world.id = 7;
-    paint_snow_grid(world, 0, og::kSnowWeatherTileThreshold - 1);
+    paint_snow_grid(world, og::kSnowWeatherTileThreshold - 1);
     og::set_weather_roll_sequence(0u);
     world.roll_weather();
     EXPECT_EQ(WeatherKind::Rain, world.weather())
         << "39 snow tiles are scenery, not blizzard country";
 }
 
-// The count is summed across floors: 25 + 15 tiles split over two floors
-// reach the threshold together.
-TEST(Weather, snow_tiles_count_jointly_across_floors)
+// A mission has one weather, rolled by its entry level: the snow of all its
+// levels is counted together. 25 snow tiles in the entry level and 15 in an
+// interior level reach the threshold together; 25 + 14 stay below it (the
+// base roll, Rain for id 7, stands); an interior level alone can bring it.
+TEST(Weather, snow_tiles_count_together_over_the_levels_of_a_mission)
 {
     WeatherNonceGuard guard;
     og::set_weather_roll_nonce(0u);
 
-    GameWorld world;
-    world.id = 7;
-    world.set_floor_count(2);
-    paint_snow_grid(world, 0, 25);
-    paint_snow_grid(world, 1, 15);
-    og::set_weather_roll_sequence(0u);
-    world.roll_weather();
-    EXPECT_EQ(WeatherKind::Snow, world.weather());
+    GameWorld entry;
+    entry.id = 7;
+    GameWorld* interior =
+        og::mission::make_root(entry).add_level(std::make_unique<GameWorld>());
+    ASSERT_NE(nullptr, interior);
+    ASSERT_EQ(2, og::mission::level_count(entry));
 
-    // 25 + 14 stays below the threshold: base roll (Rain for id 7).
-    paint_snow_grid(world, 1, 14);
+    paint_snow_grid(entry, 25);
+    paint_snow_grid(*interior, 15);
     og::set_weather_roll_sequence(0u);
-    world.roll_weather();
-    EXPECT_EQ(WeatherKind::Rain, world.weather());
+    entry.roll_weather();
+    EXPECT_EQ(WeatherKind::Snow, entry.weather()) << "25 + 15 snow tiles over two levels";
+
+    paint_snow_grid(*interior, 14);
+    og::set_weather_roll_sequence(0u);
+    entry.roll_weather();
+    EXPECT_EQ(WeatherKind::Rain, entry.weather()) << "25 + 14 snow tiles keep the base roll";
+
+    paint_snow_grid(entry, 0);
+    paint_snow_grid(*interior, og::kSnowWeatherTileThreshold);
+    og::set_weather_roll_sequence(0u);
+    entry.roll_weather();
+    EXPECT_EQ(WeatherKind::Snow, entry.weather())
+        << "a snowy interior level snows over an entry level with none";
 }
 
 // The override happens AFTER the roll: the golden-ratio sequence is consumed
@@ -306,7 +321,7 @@ TEST(Weather, override_still_consumes_the_roll_sequence)
 
     GameWorld world;
     world.id = 7;
-    paint_snow_grid(world, 0, og::kSnowWeatherTileThreshold);
+    paint_snow_grid(world, og::kSnowWeatherTileThreshold);
     world.roll_weather();
     EXPECT_EQ(WeatherKind::Snow, world.weather());
     EXPECT_EQ(1u, og::weather_roll_sequence())

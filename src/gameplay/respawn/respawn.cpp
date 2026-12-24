@@ -14,6 +14,7 @@
 #include <openglad/core/constants.h>
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/obmap.h>
 #include <openglad/gameplay/script/family_hooks.h>
@@ -29,11 +30,41 @@ namespace og::sim {
 
 namespace {
 
-walker* classic_fire_respawn(GameWorld& world, const RespawnEntry& entry);
+// Whether a revived hero may be moved home to a spawn point in another level:
+// a respawn during play brings it home, the flush at the end of a mission
+// revives it where it lies.
+enum class HomeMove : std::uint8_t
+{
+    AcrossLevels,
+    WithinLevel,
+};
+
+walker* classic_fire_respawn(GameWorld& world, const RespawnEntry& entry,
+                             HomeMove home_move = HomeMove::AcrossLevels);
 
 [[nodiscard]] bool is_score_team(unsigned char team)
 {
     return team < SCORE_TEAM_COUNT;
+}
+
+// A mission of several levels (og::mission): the engine runs once a tick on
+// the level that holds the mission's state and reads every level. A lone
+// world (and a root whose mission holds no other level) takes none of the
+// mission paths below, so its bytes and its order stay today's.
+[[nodiscard]] bool in_mission(const GameWorld& world)
+{
+    return og::mission::level_count(world) > 1;
+}
+
+// What a respawn entry's level byte holds for a body with no spawn point lying
+// in `level`: the index of that level in its mission (0 in a lone world).
+[[nodiscard]] std::uint8_t entry_level_byte(const GameWorld& level)
+{
+    // rule: The level byte of a respawn entry for a body with no spawn point holds the index of the
+    //   level the body lies in (0 in a lone world).
+    // tests: MissionTeam.a_hero_with_no_spawn_point_is_queued_in_the_level_it_lies_in
+    // tests: ClassicRespawn.entry_records_death_position_without_a_spawn_point
+    return static_cast<std::uint8_t>(og::mission::index_of(level));
 }
 
 } // namespace
@@ -94,13 +125,14 @@ namespace {
 
 [[nodiscard]] bool spawn_spot_clear(GameWorld& world, walker* w, short x, short y)
 {
-    // rule: A spawn spot with no floor channel (floor < 0, the walker's own grid floor and floor-0
-    //   buckets) is clear only when the ground under the walker's box is passable for that walker
-    //   AND no blocking body overlaps it, including bodies registered only in a neighbouring 32px
-    //   bucket the box straddles. Probing never eats treasure and never grows the obmap.
+    // rule: A spawn or respawn spot is clear only when the ground under the walker's box is
+    //   passable for that walker AND no blocking body overlaps it, including bodies registered
+    //   only in a neighbouring 32px bucket the box straddles. Probing never eats treasure and
+    //   never grows the obmap.
     // tests: RespawnEngine.spawn_probe_rejects_doors_and_cross_bucket_blockers
     // tests: RespawnEngine.exported_probes_hold_null_and_impassable_guards
     // tests: RespawnEngine.spawn_probes_make_no_empty_pile
+    // tests: ClassicRespawn.hero_revives_in_place_when_spawn_point_is_blocked
     if (!world.query_grid_passable(x, y, w))
         return false;
     // plumbing: null obmap (no world map yet) answers clear; a bucket with no pile is skipped
@@ -128,13 +160,13 @@ namespace {
             //   above / above
             for (walker* other : *pile)
             {
-                // rule: A spawn spot with no floor channel (floor < 0, the walker's own grid floor
-                //   and floor-0 buckets) is clear only when the ground under the walker's box is
-                //   passable for that walker AND no blocking body overlaps it, including bodies
-                //   registered only in a neighbouring 32px bucket the box straddles.
+                // rule: A spawn or respawn spot is clear only when the ground under the walker's
+                //   box is passable for that walker AND no blocking body overlaps it, including
+                //   bodies registered only in a neighbouring 32px bucket the box straddles.
                 // tests: RespawnEngine.spawn_probe_rejects_doors_and_cross_bucket_blockers
                 // tests: RespawnEngine.exported_probes_hold_null_and_impassable_guards
                 // tests: RespawnEngine.spawn_probes_make_no_empty_pile
+                // tests: ClassicRespawn.hero_revives_in_place_when_spawn_point_is_blocked
                 if (spawn_spot_blocked_by(other, w, x, y))
                     return false;
             }
@@ -194,22 +226,20 @@ void revive_player_walker(GameWorld& world, walker* w, int team)
     // tests: RespawnEngine.player_corpse_revives_in_place_with_control_preserved
     if (w->user() != -1)
     {
-        // plumbing: oblist scan for a conflicting controller; rule is above
-        for (const auto& uptr : world.oblist)
+        // The player's other body may stand in any level of the mission.
+        const walker* const holder = og::mission::find_object(world, [w](const walker& other) {
+            return &other != w && !other.dead() && other.query_order() == Order::Living &&
+                   other.user() == w->user() && other.act_type() == ACT_CONTROL;
+        });
+        // rule: If the player switched to another body while dead, the revived body does not
+        //   steal the seat back, whichever level of the mission that body stands in.
+        // tests: RespawnEngine.user_conflict_demotes_revived_walker_to_ai
+        // tests: RespawnEngine.player_corpse_revives_in_place_with_control_preserved
+        // tests: MissionTeam.a_revived_hero_whose_player_drives_a_body_in_another_level_joins_the_ai
+        if (holder != nullptr)
         {
-            walker* other = uptr.get();
-            // rule: If the player switched to another body while dead, the revived body does not
-            //   steal the seat back.
-            // tests: RespawnEngine.user_conflict_demotes_revived_walker_to_ai
-            // tests: RespawnEngine.player_corpse_revives_in_place_with_control_preserved
-            if (other != nullptr && other != w && !other->dead() &&
-                other->query_order() == Order::Living &&
-                other->user() == w->user() && other->act_type() == ACT_CONTROL)
-            {
-                w->set_user(-1);
-                w->set_act_type(ACT_RANDOM);
-                break;
-            }
+            w->set_user(-1);
+            w->set_act_type(ACT_RANDOM);
         }
     }
 }
@@ -246,34 +276,22 @@ void revive_player_walker(GameWorld& world, walker* w, int team)
                                          const walker* corpse)
 {
     // rule: A hero whose character is already walking again (a cleric resurrect, a save merge,
-    //   another door) is never revived or rescheduled; character identity is the guy id together
-    //   with its owning player and save slot, so another player's same-numbered guy does not count.
-    //   AI walkers (no guy) never have duplicates.
+    //   another door), in any level of the mission, is never revived or rescheduled; character
+    //   identity is the guy id together with its owning player and save slot, so another player's
+    //   same-numbered guy does not count. AI walkers (no guy) never have duplicates.
     // tests: RespawnEngine.live_duplicate_character_cancels_the_revive
     // tests: RespawnEngine.fire_time_live_duplicate_cancels_the_revive
     // tests: RespawnEngine.same_guy_id_under_a_different_owner_does_not_block_revive
     // tests: ClassicRespawn.live_duplicate_hero_corpse_is_never_rescheduled
     // tests: RespawnEngine.ai_respawn_spawns_fresh_walker_of_same_family_level_team
+    // tests: MissionTeam.a_character_walking_in_another_level_is_never_scheduled_again
     if (corpse->myguy == nullptr)
         return false;
-    // plumbing: oblist scan; rule above
-    for (const auto& uptr : world.oblist)
-    {
-        walker* other = uptr.get();
-        // rule: A hero whose character is already walking again (a cleric resurrect, a save merge,
-        //   another door) is never revived or rescheduled.
-        // tests: RespawnEngine.live_duplicate_character_cancels_the_revive
-        // tests: RespawnEngine.fire_time_live_duplicate_cancels_the_revive
-        // tests: RespawnEngine.same_guy_id_under_a_different_owner_does_not_block_revive
-        // tests: ClassicRespawn.live_duplicate_hero_corpse_is_never_rescheduled
-        // tests: RespawnEngine.ai_respawn_spawns_fresh_walker_of_same_family_level_team
-        if (other != nullptr && other != corpse && !other->dead() &&
-            same_guy_identity(other->myguy, corpse->myguy))
-        {
-            return true;
-        }
-    }
-    return false;
+    // Every level of the mission: the character may walk again in another one.
+    return og::mission::find_object(world, [corpse](const walker& other) {
+               return &other != corpse && !other.dead() &&
+                      same_guy_identity(other.myguy, corpse->myguy);
+           }) != nullptr;
 }
 
 enum class CorpseDropScrub
@@ -299,14 +317,14 @@ enum class CorpseDropScrub
 // True when this stain is the still-pending corpse of ANY queued respawn.
 // Every scheduled corpse — player and AI — stays in oblist until its entry
 // fires, so entry.walker_entity_id resolves it through find_by_id and the
-// stain pairs by the same identity/team/floor/exact-position rule for both
+// stain pairs by the same identity/team/exact-position rule for both
 // kinds (guy triple for players, guy-less matching guy-less for AI).
 [[nodiscard]] bool stain_belongs_to_pending_respawn(const GameWorld& world,
                                                     const walker* stain)
 {
     // rule: A mode's positional corpse scrub (og.respawn_scrub_stains_at) never removes the stain
     //   of a fighter whose respawn is still pending, player or AI; only an exact corpse location
-    //   with the same identity, team and floor is protected.
+    //   with the same identity and team is protected.
     // tests: RespawnEngine.positional_scrub_preserves_pending_ai_stains
     // tests: RespawnEngine.positional_scrub_preserves_only_pending_player_stains
     // tests: RespawnEngine.positional_scrub_matches_pending_stain_location
@@ -321,7 +339,6 @@ enum class CorpseDropScrub
         if (corpse != nullptr &&
             stain_matches_corpse_identity(stain, corpse) &&
             stain->team_num() == corpse->team_num() &&
-            stain->floor() == corpse->floor() &&
             stain->xpos() == corpse->xpos() &&
             stain->ypos() == corpse->ypos())
         {
@@ -337,7 +354,7 @@ enum class CorpseDropScrub
 // fighter that fell this very tick (mode_run_tick fires the timers before
 // on_mode_tick can schedule it; classic mode 2 orders its scan the same
 // way), and both keep their stain until their own fire. Pairing is the
-// pending rule's: identity, team, floor, exact corner.
+// pending rule's: identity, team, exact corner.
 [[nodiscard]] bool stain_belongs_to_another_corpse(const GameWorld& world,
                                                    const walker* stain,
                                                    const walker* firing)
@@ -359,7 +376,6 @@ enum class CorpseDropScrub
             other->query_order() == Order::Living &&
             stain_matches_corpse_identity(stain, other) &&
             stain->team_num() == other->team_num() &&
-            stain->floor() == other->floor() &&
             stain->xpos() == other->xpos() &&
             stain->ypos() == other->ypos())
         {
@@ -383,11 +399,10 @@ void scrub_corpse_drops_in(const GameWorld& world,
     // rule: Scheduling a respawn immediately removes the corpse's LIFE_GEM (so respawn cycles
     //   cannot farm the time-limit tiebreaker) but leaves its bloodstain for the countdown (visible
     //   corpse, cleric raises); firing (or cancelling) removes both. Only drops on the corpse's own
-    //   team and floor are touched.
+    //   team are touched.
     // tests: RespawnEngine.scheduling_scrubs_the_corpse_life_gem
     // tests: RespawnEngine.player_corpse_stain_survives_until_the_respawn_fires
     // tests: RespawnEngine.ai_corpse_stain_survives_until_the_respawn_fires
-    // tests: RespawnEngine.respawn_fire_scrubs_only_the_corpses_floor
     // tests: SemRespawn.a_respawn_fire_leaves_another_teams_drop
     for (const auto& uptr : list)
     {
@@ -398,15 +413,13 @@ void scrub_corpse_drops_in(const GameWorld& world,
         // tests: RespawnEngine.scheduling_scrubs_the_corpse_life_gem
         // tests: RespawnEngine.player_corpse_stain_survives_until_the_respawn_fires
         // tests: RespawnEngine.ai_corpse_stain_survives_until_the_respawn_fires
-        // tests: RespawnEngine.respawn_fire_scrubs_only_the_corpses_floor
         // tests: SemRespawn.a_respawn_fire_leaves_another_teams_drop
         if (fx == nullptr || fx->dead() ||
             fx->query_order() != Order::Treasure ||
             (fx->family() != FAMILY_LIFE_GEM &&
              (scrub != CorpseDropScrub::All ||
               fx->family() != FAMILY_STAIN)) ||
-            fx->team_num() != corpse->team_num() ||
-            fx->floor() != corpse->floor())
+            fx->team_num() != corpse->team_num())
         {
             continue;
         }
@@ -540,26 +553,32 @@ void schedule_respawn(GameWorld& world, walker* corpse)
     // Classic respawn location: the corpse's recorded spawn point when set,
     // else where it fell. CTF fire paths ignore these (anchor rotation stays
     // authoritative for CTF).
+    GameWorld& body_level = og::mission::level_holding(world, corpse);
     // rule: A respawn goes back to the walker's recorded (level-authored or inherited) spawn point
-    //   and floor when it has one, else to where it fell.
+    //   when it has one, in the level the spawn point names (in a mission the level it was
+    //   authored or placed in, whatever level the body lies in); else to where it fell, in the
+    //   level the body lies in.
     // tests: ClassicRespawn.hero_scheduled_on_death_and_revives_at_spawn_point
     // tests: ClassicRespawn.entry_records_death_position_without_a_spawn_point
-    // tests: SemRespawn.a_respawn_is_queued_on_the_floor_of_its_spawn_point_or_of_its_fall
+    // tests: SemRespawn.a_respawn_is_queued_at_its_spawn_point_or_where_it_fell
+    // tests: MissionTeam.a_foe_that_follows_the_crew_down_a_stair_respawns_at_its_post_in_the_entry_level
+    // tests: MissionTeam.a_foe_authored_below_that_dies_above_respawns_below
+    // tests: MissionTeam.a_hero_with_no_spawn_point_is_queued_in_the_level_it_lies_in
     if (corpse->spawn_x() >= 0 && corpse->spawn_y() >= 0)
     {
         entry.x = corpse->spawn_x();
         entry.y = corpse->spawn_y();
-        entry.floor = corpse->spawn_floor();
+        entry.level_index = corpse->spawn_level();
     }
     else
     {
         entry.x = corpse->xpos();
         entry.y = corpse->ypos();
-        entry.floor = static_cast<std::uint8_t>(corpse->floor());
+        entry.level_index = entry_level_byte(body_level);
     }
     respawn.respawn_queue.push_back(entry);
 
-    scrub_corpse_drops(world, corpse, CorpseDropScrub::LifeGemOnly);
+    scrub_corpse_drops(body_level, corpse, CorpseDropScrub::LifeGemOnly);
 }
 
 } // namespace
@@ -613,13 +632,20 @@ void respawn_run_timers(GameWorld& world)
         if (scripted)
         {
             // rule: In a scripted mode a fired respawn calls the level's on_respawn hook with the
-            //   revived walker (alive, at its recorded spot) so the mode can place it.
+            //   revived walker (alive, at its recorded spot) so the mode can place it. In a mission
+            //   of several levels the hook runs in the level that holds the walker once it stands
+            //   up (after a hero's move home), so its handle reads there.
             // tests: ModeTick.respawn_fires_in_place_and_dispatches_hook
             // tests: SemRespawn.on_respawn_runs_only_for_a_scripted_fire_that_revived_someone
             // tests: SemRespawn.a_full_queue_refuses_a_player_and_fields_an_evicted_bot_at_once
             // tests: SemRespawn.the_win_flush_fields_queued_bots_and_restores_true_teams_without_lua
+            // tests: MissionScripts.on_respawn_reads_a_hero_revived_in_an_interior_level
             if (walker* revived = classic_fire_respawn(world, fired))
+            {
+                og::mission::LevelScopeInMission in_level(
+                    og::mission::level_holding(world, revived));
                 og::script::hooks::level_respawn(&world, revived);
+            }
         }
         else
             classic_fire_respawn(world, fired);
@@ -713,62 +739,29 @@ bool respawn_suppress_team_wipe_endgame(const GameWorld& world,
 
 namespace {
 
-// Floor-explicit spawn probe: classic respawn targets can sit on any floor,
-// while spawn_spot_clear probes the walker's own grid floor and the floor-0
-// obmap buckets (fine for CTF anchors, which carry no floor channel).
-[[nodiscard]] bool classic_spot_clear(GameWorld& world, walker* w,
-                                      short x, short y, int floor)
-{
-    // rule: A respawn target on an explicit floor is clear only when that floor's ground is
-    //   passable for the walker and no blocking body on THAT floor overlaps the box (same blocker
-    //   rule as above).
-    // tests: ClassicRespawn.hero_revives_in_place_when_spawn_point_is_blocked
-    // tests: ClassicRespawn.hero_revives_across_floors_at_its_spawn_floor
-    // tests: RespawnEngine.exported_probes_hold_null_and_impassable_guards
-    if (!world.query_grid_passable(x, y, w, floor))
-        return false;
-    // plumbing: null obmap answers clear; empty bucket skipped
-    if (world.myobmap == nullptr)
-        return true;
-    // Same bucket sweep as spawn_spot_clear, keyed to the target floor.
-    constexpr int kBucket = 32;
-    // plumbing: floor-keyed bucket sweep; rule above
-    for (int bx = x; bx < x + w->sizex() + kBucket; bx += kBucket)
-    {
-        // plumbing: floor-keyed bucket sweep; rule above
-        for (int by = y; by < y + w->sizey() + kBucket; by += kBucket)
-        {
-            const std::list<walker*>* pile = world.myobmap->find_list(
-                static_cast<short>(bx), static_cast<short>(by), floor);
-            // plumbing: null obmap answers clear; empty bucket skipped
-            if (pile == nullptr)
-                continue;
-            // plumbing: floor-keyed bucket sweep; rule above
-            for (walker* other : *pile)
-            {
-                // rule: A respawn target on an explicit floor is clear only when that floor's
-                //   ground is passable for the walker and no blocking body on THAT floor overlaps
-                //   the box (same blocker rule as above).
-                // tests: ClassicRespawn.hero_revives_in_place_when_spawn_point_is_blocked
-                // tests: ClassicRespawn.hero_revives_across_floors_at_its_spawn_floor
-                // tests: RespawnEngine.exported_probes_hold_null_and_impassable_guards
-                if (spawn_spot_blocked_by(other, w, x, y))
-                    return false;
-            }
-        }
-    }
-    return true;
-}
-
 // Classic player fire: revive the corpse in place (its position is already
 // legal), then move it home when its own recorded spawn point is clear. No
 // teleport() fallback — the classic engine never draws world.rng_.
 // Returns the revived walker (nullptr when nothing revived) so the scripted
 // fire arm can dispatch on_respawn.
-walker* classic_fire_player_respawn(GameWorld& world,
-                                    const RespawnEntry& entry)
+// The level a hero's spawn point lies in. A lone world is its own home. In a
+// mission the spawn point's level byte holds the index of the home level
+// (null when the mission holds no level of that index).
+[[nodiscard]] GameWorld* spawn_home(GameWorld& world, const walker& w)
 {
-    walker* w = world.find_by_id(entry.walker_entity_id);
+    // rule: A hero's home is its spawn point: in a mission the spot in the level its spawn point
+    //   names, else the spot in the world.
+    // tests: MissionTeam.a_hero_who_dies_in_an_interior_level_respawns_at_home_when_the_spot_is_clear
+    // tests: ClassicRespawn.hero_scheduled_on_death_and_revives_at_spawn_point
+    if (!in_mission(world))
+        return &world;
+    return og::mission::level_at(world, w.spawn_level());
+}
+
+walker* classic_fire_player_respawn(GameWorld& world,
+                                    const RespawnEntry& entry, HomeMove home_move)
+{
+    walker* w = og::mission::find_by_id(world, entry.walker_entity_id);
     // rule: A hero's respawn fire is a no-op if the body is gone or already alive again (a cleric
     //   beat the timer: no second heal) but the entry is still consumed; before reviving it always
     //   clears the corpse's stain and gem, and if the character walks again elsewhere the revive is
@@ -779,25 +772,39 @@ walker* classic_fire_player_respawn(GameWorld& world,
     // tests: SemRespawn.a_fire_for_a_hero_already_alive_does_not_heal_it_again
     if (w == nullptr || !w->dead() || w->query_order() != Order::Living)
         return nullptr;
-    scrub_corpse_drops(world, w, CorpseDropScrub::All);
-    if (live_duplicate_exists(world, w))
-        return nullptr;
-    revive_player_walker(world, w, entry.team);
-    // rule: A revived hero goes home to its spawn point (and spawn floor) when that spot is clear,
-    //   otherwise it stands up where it fell; no random teleport.
-    // tests: ClassicRespawn.hero_scheduled_on_death_and_revives_at_spawn_point
-    // tests: ClassicRespawn.hero_revives_in_place_when_spawn_point_is_blocked
-    // tests: ClassicRespawn.entry_records_death_position_without_a_spawn_point
-    // tests: ClassicRespawn.hero_revives_across_floors_at_its_spawn_floor
-    if (w->spawn_x() >= 0 && w->spawn_y() >= 0 &&
-        classic_spot_clear(world, w, w->spawn_x(), w->spawn_y(),
-                           static_cast<int>(w->spawn_floor())))
+    GameWorld& level = og::mission::level_holding(world, w);
+    GameWorld* const home = spawn_home(world, *w);
+    const bool has_spawn_point = w->spawn_x() >= 0 && w->spawn_y() >= 0;
     {
-        // set_floor BEFORE setxy: the obmap is floor-keyed.
-        w->set_floor(static_cast<short>(w->spawn_floor()));
-        w->setxy(w->spawn_x(), w->spawn_y());
+        // The revive runs in the level the body lies in.
+        og::mission::LevelScopeInMission in_level(level);
+        scrub_corpse_drops(level, w, CorpseDropScrub::All);
+        // rule: (the rule above: a character walking again elsewhere cancels the revive)
+        // tests: RespawnEngine.fire_time_live_duplicate_cancels_the_revive
+        if (live_duplicate_exists(level, w))
+            return nullptr;
+        revive_player_walker(level, w, entry.team);
+        // rule: A revived hero goes home to its spawn point when that spot is clear, otherwise it
+        //   stands up where it fell; no random teleport. In a mission this is the case of a home
+        //   in the level the body lies in.
+        // tests: ClassicRespawn.hero_scheduled_on_death_and_revives_at_spawn_point
+        // tests: ClassicRespawn.hero_revives_in_place_when_spawn_point_is_blocked
+        // tests: ClassicRespawn.entry_records_death_position_without_a_spawn_point
+        // tests: MissionTeam.a_hero_who_dies_in_its_home_level_respawns_at_home_there
+        if (has_spawn_point && home == &level &&
+            spawn_spot_clear(level, w, w->spawn_x(), w->spawn_y()))
+            w->setxy(w->spawn_x(), w->spawn_y());
+        ensure_obmap_registration(level, w);
     }
-    ensure_obmap_registration(world, w);
+    // rule: A hero who died in another level than its home is moved home at once when its spawn
+    //   spot there is clear (the move between levels, with no landing search) and revived there;
+    //   otherwise it stands up where it fell. The flush at the end of a mission never moves it.
+    // tests: MissionTeam.a_hero_who_dies_in_an_interior_level_respawns_at_home_when_the_spot_is_clear
+    // tests: MissionTeam.a_hero_whose_home_spot_is_taken_respawns_where_it_fell
+    // tests: MissionTeam.the_end_flush_revives_heroes_where_they_lie_in_every_level
+    if (home_move == HomeMove::AcrossLevels && has_spawn_point && home != nullptr &&
+        home != &level && spawn_spot_clear(*home, w, w->spawn_x(), w->spawn_y()))
+        og::mission::move_now(*w, *home, w->spawn_x(), w->spawn_y());
     return w;
 }
 
@@ -820,37 +827,44 @@ walker* classic_fire_ai_respawn(GameWorld& world, const RespawnEntry& entry)
     // rule: A bot's respawn fields a FRESH walker of the same family, team (uncharmed) and level at
     //   its recorded spot when clear; the replacement inherits that spot as its own spawn point;
     //   the old body (if still dead) loses its stain and is retired; an entry naming a live walker
-    //   never retires it.
+    //   never retires it. In a mission the entry names the level (this one: the level of the
+    //   spawn point, or the one the body lay in when it had none).
     // tests: ClassicRespawn.mode2_respawns_fresh_ai_walker_at_authored_spot
     // tests: RespawnEngine.ai_corpse_stain_survives_until_the_respawn_fires
     // tests: RespawnEngine.fired_entry_for_a_live_walker_id_does_not_retire_it
+    // tests: MissionTeam.a_bot_respawns_in_its_own_level
+    // tests: MissionTeam.a_foe_that_follows_the_crew_down_a_stair_respawns_at_its_post_in_the_entry_level
     if (entry.x >= 0 && entry.y >= 0 &&
-        classic_spot_clear(world, w, entry.x, entry.y,
-                           static_cast<int>(entry.floor)))
+        spawn_spot_clear(world, w, entry.x, entry.y))
     {
-        w->set_floor(static_cast<short>(entry.floor));
         w->setxy(entry.x, entry.y);
         ensure_obmap_registration(world, w);
         // Keep the placement durable: the replacement inherits the spawn
         // point, so its own later deaths respawn at the authored spot.
-        w->set_spawn_point(entry.x, entry.y, entry.floor);
+        w->set_spawn_point(entry.x, entry.y, entry.level_index);
         // The dude respawned: if the corpse it left is still there, delete
         // it — scrub its stain (a raised or eaten stain is already dead;
         // the scan then matches nothing) and retire the body the dead sweep
         // has been holding for this entry. The dead()/Living guards keep a
         // crafted or restored queue entry naming a live walker's id from
         // retiring that walker.
-        walker* corpse = world.find_by_id(entry.walker_entity_id);
+        walker* corpse = og::mission::find_by_id(world, entry.walker_entity_id);
         // rule: A bot's respawn fields a FRESH walker of the same family, team (uncharmed) and
-        //   level at its recorded spot when clear.
+        //   level at its recorded spot when clear. The body is looked for in every level of the
+        //   mission, and its stain is scrubbed and it is retired in the level it lies in, under
+        //   that level's scope (in a mission it may lie in another level than its spawn point's).
         // tests: ClassicRespawn.mode2_respawns_fresh_ai_walker_at_authored_spot
         // tests: RespawnEngine.ai_corpse_stain_survives_until_the_respawn_fires
         // tests: RespawnEngine.fired_entry_for_a_live_walker_id_does_not_retire_it
+        // tests: MissionTeam.a_foe_that_follows_the_crew_down_a_stair_respawns_at_its_post_in_the_entry_level
+        // tests: MissionTeam.a_foe_authored_below_that_dies_above_respawns_below
         if (corpse != nullptr && corpse->dead() &&
             corpse->query_order() == Order::Living)
         {
-            scrub_corpse_drops(world, corpse, CorpseDropScrub::All);
-            world.retire_corpse(corpse);
+            GameWorld& body_level = og::mission::level_holding(world, corpse);
+            og::mission::LevelScopeInMission in_body_level(body_level);
+            scrub_corpse_drops(body_level, corpse, CorpseDropScrub::All);
+            body_level.retire_corpse(corpse);
         }
         return w;
     }
@@ -874,15 +888,33 @@ walker* classic_fire_ai_respawn(GameWorld& world, const RespawnEntry& entry)
     return nullptr;
 }
 
-walker* classic_fire_respawn(GameWorld& world, const RespawnEntry& entry)
+// The level a bot's respawn is fielded in: the level its entry names (in a
+// mission the level of the bot's spawn point, or the level the body lay in
+// when it had none; an index the mission holds no level of names the entry
+// level), which for a lone world is always the world itself.
+[[nodiscard]] GameWorld& bot_entry_level(GameWorld& world, const RespawnEntry& entry)
+{
+    GameWorld* const level = og::mission::level_at(world, entry.level_index);
+    // rule: A bot's respawn is fielded in the level its entry names; an entry naming a level the
+    //   mission does not hold (and every entry of a lone world) fields it in the entry level.
+    // tests: MissionTeam.a_bot_respawns_in_its_own_level
+    // tests: MissionTeam.a_bot_entry_naming_no_level_of_the_mission_respawns_in_the_entry_level
+    // tests: ClassicRespawn.mode2_respawns_fresh_ai_walker_at_authored_spot
+    return (level != nullptr) ? *level : og::mission::root_of(world);
+}
+
+walker* classic_fire_respawn(GameWorld& world, const RespawnEntry& entry,
+                             HomeMove home_move)
 {
     // rule: Heroes are revived as the same walker (same entity id, keeps its guy and seat); bots
-    //   are replaced by a fresh walker.
+    //   are replaced by a fresh walker, fielded under the scope of its level.
     // tests: RespawnEngine.player_corpse_revives_in_place_with_control_preserved
     // tests: RespawnEngine.ai_respawn_spawns_fresh_walker_of_same_family_level_team
     if (entry.kind == 0)
-        return classic_fire_player_respawn(world, entry);
-    return classic_fire_ai_respawn(world, entry);
+        return classic_fire_player_respawn(world, entry, home_move);
+    GameWorld& level = bot_entry_level(world, entry);
+    og::mission::LevelScopeInMission in_level(level);
+    return classic_fire_ai_respawn(level, entry);
 }
 
 // Classic scheduling eligibility: every dead hero (myguy) for mode 1, Team 1
@@ -894,7 +926,7 @@ walker* classic_fire_respawn(GameWorld& world, const RespawnEntry& entry)
 // orphans as permanent respawners; the spawn_x() gate keeps "endless battle"
 // scoped to walkers with an authored placement (classic AI respawn copies
 // inherit theirs).
-[[nodiscard]] bool classic_respawn_corpse_eligible(GameWorld& world, walker* w)
+[[nodiscard]] bool classic_respawn_corpse_eligible(GameWorld& world, const walker* w)
 {
     // rule: Which corpses the classic respawn modes bring back: mode 1 every dead hero; mode 3 only
     //   Team 1 (internal team 0) heroes, judged by true team; mode 2 heroes plus ownerless bots
@@ -932,21 +964,19 @@ walker* classic_fire_respawn(GameWorld& world, const RespawnEntry& entry)
 // the classic eligibility above.
 void classic_run_death_scan(GameWorld& world)
 {
-    // plumbing: oblist death scan; rule above
-    for (const auto& uptr : world.oblist)
-    {
-        walker* w = uptr.get();
-        // rule: Which corpses the classic respawn modes bring back.
-        // tests: ClassicRespawn.team_one_heroes_mode_filters_corpses_and_control_retention
-        // tests: ClassicRespawn.mode1_does_not_respawn_unowned_ai_even_when_authored
-        // tests: ClassicRespawn.generator_owned_and_summoned_walkers_never_respawn
-        // tests: ClassicRespawn.runtime_spawns_without_authored_placement_never_respawn
-        // tests: ClassicRespawn.live_duplicate_hero_corpse_is_never_rescheduled
-        // tests: ClassicRespawn.hero_scheduled_on_death_and_revives_at_spawn_point
-        if (!classic_respawn_corpse_eligible(world, w))
-            continue;
-        schedule_respawn(world, w);
-    }
+    // Every level of the mission, asleep or awake, in index order.
+    // rule: Which corpses the classic respawn modes bring back, in every level of the mission.
+    // tests: ClassicRespawn.team_one_heroes_mode_filters_corpses_and_control_retention
+    // tests: ClassicRespawn.mode1_does_not_respawn_unowned_ai_even_when_authored
+    // tests: ClassicRespawn.generator_owned_and_summoned_walkers_never_respawn
+    // tests: ClassicRespawn.runtime_spawns_without_authored_placement_never_respawn
+    // tests: ClassicRespawn.live_duplicate_hero_corpse_is_never_rescheduled
+    // tests: ClassicRespawn.hero_scheduled_on_death_and_revives_at_spawn_point
+    // tests: MissionTeam.a_hero_who_dies_in_an_interior_level_respawns_at_home_when_the_spot_is_clear
+    og::mission::for_each_object(world, [&world](walker& w) {
+        if (classic_respawn_corpse_eligible(world, &w))
+            schedule_respawn(world, &w);
+    });
 }
 
 // The classic-effective team of a corpse / queue entry (schedule_respawn's
@@ -1046,7 +1076,7 @@ void classic_respawn_flush_pending(GameWorld& world)
         // tests: ClassicRespawn.same_tick_mutual_kill_still_revives_the_hero
         // tests: ClassicRespawn.end_driven_completion_flushes_and_drops_pending_ai
         if (entry.kind == 0)
-            classic_fire_player_respawn(world, entry);
+            classic_fire_player_respawn(world, entry, HomeMove::WithinLevel);
     }
 }
 
@@ -1084,29 +1114,22 @@ bool classic_respawn_pending_hostile_foe(GameWorld& world)
             return true;
     }
     // Corpses that died this very tick: the death scan runs AFTER the
-    // completion decision, so the last foe's corpse has no entry yet.
-    for (const auto& uptr : world.oblist)
-    {
-        walker* w = uptr.get();
-        // rule: Under classic respawn the level is not won by extermination while a hostile fighter
-        //   is coming back.
-        // tests: ClassicRespawn.pending_hostile_foe_truth_table
-        // tests: ClassicRespawn.mode2_pending_hostile_ai_blocks_extermination_win
-        // tests: ClassicRespawn.runtime_spawns_without_authored_placement_never_respawn
-        if (!classic_respawn_corpse_eligible(world, w))
-            continue;
-        const std::uint8_t team = (w->real_team_num() != 255)
-                                      ? w->real_team_num()
-                                      : w->team_num();
-        // rule: Under classic respawn the level is not won by extermination while a hostile fighter
-        //   is coming back.
-        // tests: ClassicRespawn.pending_hostile_foe_truth_table
-        // tests: ClassicRespawn.mode2_pending_hostile_ai_blocks_extermination_win
-        // tests: ClassicRespawn.runtime_spawns_without_authored_placement_never_respawn
-        if (classic_team_hostile(world, team))
-            return true;
-    }
-    return false;
+    // completion decision, so the last foe's corpse has no entry yet. Every
+    // level of the mission, asleep or awake.
+    // rule: Under classic respawn the level is not won by extermination while a hostile fighter is
+    //   coming back, in any level of the mission.
+    // tests: ClassicRespawn.pending_hostile_foe_truth_table
+    // tests: ClassicRespawn.mode2_pending_hostile_ai_blocks_extermination_win
+    // tests: ClassicRespawn.runtime_spawns_without_authored_placement_never_respawn
+    // tests: MissionTeam.a_hostile_corpse_due_to_respawn_in_another_level_keeps_the_mission_open
+    return og::mission::find_object(world, [&world](const walker& w) {
+               if (!classic_respawn_corpse_eligible(world, &w))
+                   return false;
+               const std::uint8_t team = (w.real_team_num() != 255)
+                                             ? w.real_team_num()
+                                             : w.team_num();
+               return classic_team_hostile(world, team);
+           }) != nullptr;
 }
 
 // ===========================================================================
@@ -1125,28 +1148,28 @@ void respawn_scan_anchors(GameWorld& world)
     // plumbing: anchor array reset and oblist scan; rule below
     for (int t = 0; t < 4; ++t)
         respawn.anchor_count[t] = 0;
-    for (const auto& uptr : world.oblist)
-    {
-        walker* w = uptr.get();
-        // rule: A scripted mode's respawn anchors per team are the level's team start markers
-        //   (consumed/dead ones included), in list order, teams 0-3 only, up to the per-team cap;
-        //   markers of other teams and extras beyond the cap are ignored.
-        // tests: ModeTick.stage_init_activates_without_a_tick
-        // tests: ModeBindings.respawn_anchors_read_back_and_validate
-        // tests: SemRespawn.respawn_anchors_take_score_team_markers_up_to_the_cap
-        if (w == nullptr || w->query_order() != Order::Special ||
-            w->family() != FAMILY_RESERVED_TEAM)
-        {
-            continue;
-        }
-        const unsigned char team = w->team_num();
+    // Every level of the mission, in index order.
+    // rule: A scripted mode's respawn anchors per team are the team start markers of every level of
+    //   the mission (consumed/dead ones included), each with the index of its level, in level index
+    //   order and list order, teams 0-3 only, up to the per-team cap; markers of other teams and
+    //   extras beyond the cap are ignored.
+    // tests: ModeTick.stage_init_activates_without_a_tick
+    // tests: ModeBindings.respawn_anchors_read_back_and_validate
+    // tests: SemRespawn.respawn_anchors_take_score_team_markers_up_to_the_cap
+    // tests: MissionTeam.respawn_anchors_are_the_start_markers_of_every_level
+    og::mission::for_each_object(world, [&world, &respawn](walker& w) {
+        if (w.query_order() != Order::Special || w.family() != FAMILY_RESERVED_TEAM)
+            return;
+        const unsigned char team = w.team_num();
         if (!is_score_team(team) ||
             respawn.anchor_count[team] >= kRespawnMaxAnchorsPerTeam)
-            continue;
-        respawn.anchor_x[team][respawn.anchor_count[team]] = w->xpos();
-        respawn.anchor_y[team][respawn.anchor_count[team]] = w->ypos();
+            return;
+        respawn.anchor_x[team][respawn.anchor_count[team]] = w.xpos();
+        respawn.anchor_y[team][respawn.anchor_count[team]] = w.ypos();
+        respawn.anchor_level[team][respawn.anchor_count[team]] = static_cast<std::uint8_t>(
+            og::mission::index_of(og::mission::level_holding(world, &w)));
         respawn.anchor_count[team]++;
-    }
+    });
 }
 
 void respawn_flush_revive_all(GameWorld& world)
@@ -1171,7 +1194,7 @@ void respawn_flush_revive_all(GameWorld& world)
     //   first), so the flush never meets an unqueued band hero (triaged unreachable); every other
     //   missing arm is asserted
     for (const RespawnEntry& entry : pending)
-        classic_fire_respawn(world, entry);
+        classic_fire_respawn(world, entry, HomeMove::WithinLevel);
     respawn.respawn_queue.clear();
 
     // Then: revive still-unqueued eligible player corpses in place (a hero
@@ -1185,42 +1208,51 @@ void respawn_flush_revive_all(GameWorld& world)
     // tests: RespawnEngine.win_latch_flush_revives_an_unqueued_player_and_scrubs_stain
     // tests: RespawnEngine.win_latch_flush_scrubs_an_unqueued_duplicate_corpse
     // tests: SemRespawn.the_win_flush_fields_queued_bots_and_restores_true_teams_without_lua
-    for (const auto& uptr : world.oblist)
+    // tests: MissionScripts.a_winner_declared_on_the_mode_tick_counts_a_hero_in_an_interior_level
+    // tests: MissionScripts.a_winner_declared_in_an_interior_levels_turn_names_the_level_after_the_entry
+    // tests: MissionScripts.a_level_ended_in_an_interior_levels_turn_revives_its_dead_where_they_lay
+    for (int index = 0; index < og::mission::level_count(world); ++index)
     {
-        walker* w = uptr.get();
-        // rule: When a scripted match is decided every queued respawn fires at once (heroes
-        //   revived, bots REPLACED with fresh walkers) and every other dead hero is revived in
-        //   place on its true team, so the roster merge never sees a corpse.
-        // tests: RespawnEngine.win_latch_flush_revives_all_player_corpses
-        // tests: RespawnEngine.win_latch_flush_revives_an_unqueued_player_and_scrubs_stain
-        // tests: RespawnEngine.win_latch_flush_scrubs_an_unqueued_duplicate_corpse
-        // tests: SemRespawn.the_win_flush_fields_queued_bots_and_restores_true_teams_without_lua
-        if (w == nullptr || !w->dead() ||
-            w->query_order() != Order::Living || w->myguy == nullptr)
-            continue;
-        scrub_corpse_drops(world, w, CorpseDropScrub::All);
-        // rule: When a scripted match is decided every queued respawn fires at once (heroes
-        //   revived, bots REPLACED with fresh walkers) and every other dead hero is revived in
-        //   place on its true team, so the roster merge never sees a corpse.
-        // tests: RespawnEngine.win_latch_flush_revives_all_player_corpses
-        // tests: RespawnEngine.win_latch_flush_revives_an_unqueued_player_and_scrubs_stain
-        // tests: RespawnEngine.win_latch_flush_scrubs_an_unqueued_duplicate_corpse
-        // tests: SemRespawn.the_win_flush_fields_queued_bots_and_restores_true_teams_without_lua
-        if (live_duplicate_exists(world, w))
-            continue;
-        const unsigned char raw_team = (w->real_team_num() != 255)
-            ? w->real_team_num()
-            : w->team_num();
-        // rule: When a scripted match is decided every queued respawn fires at once (heroes
-        //   revived, bots REPLACED with fresh walkers) and every other dead hero is revived in
-        //   place on its true team, so the roster merge never sees a corpse.
-        // tests: RespawnEngine.win_latch_flush_revives_all_player_corpses
-        // tests: RespawnEngine.win_latch_flush_revives_an_unqueued_player_and_scrubs_stain
-        // tests: RespawnEngine.win_latch_flush_scrubs_an_unqueued_duplicate_corpse
-        // tests: SemRespawn.the_win_flush_fields_queued_bots_and_restores_true_teams_without_lua
-        const int team = is_score_team(raw_team) ? raw_team : 0;
-        revive_player_walker(world, w, team);
-        ensure_obmap_registration(world, w);
+        GameWorld& level = *og::mission::level_at(world, index);
+        og::mission::LevelScopeInMission in_level(level);
+        // plumbing: the level's object list in its order; the rule is above
+        for (const auto& uptr : level.oblist)
+        {
+            walker* w = uptr.get();
+            // rule: When a scripted match is decided every queued respawn fires at once (heroes
+            //   revived, bots REPLACED with fresh walkers) and every other dead hero is revived in
+            //   place on its true team, so the roster merge never sees a corpse.
+            // tests: RespawnEngine.win_latch_flush_revives_all_player_corpses
+            // tests: RespawnEngine.win_latch_flush_revives_an_unqueued_player_and_scrubs_stain
+            // tests: RespawnEngine.win_latch_flush_scrubs_an_unqueued_duplicate_corpse
+            // tests: SemRespawn.the_win_flush_fields_queued_bots_and_restores_true_teams_without_lua
+            if (w == nullptr || !w->dead() ||
+                w->query_order() != Order::Living || w->myguy == nullptr)
+                continue;
+            scrub_corpse_drops(level, w, CorpseDropScrub::All);
+            // rule: When a scripted match is decided every queued respawn fires at once (heroes
+            //   revived, bots REPLACED with fresh walkers) and every other dead hero is revived in
+            //   place on its true team, so the roster merge never sees a corpse.
+            // tests: RespawnEngine.win_latch_flush_revives_all_player_corpses
+            // tests: RespawnEngine.win_latch_flush_revives_an_unqueued_player_and_scrubs_stain
+            // tests: RespawnEngine.win_latch_flush_scrubs_an_unqueued_duplicate_corpse
+            // tests: SemRespawn.the_win_flush_fields_queued_bots_and_restores_true_teams_without_lua
+            if (live_duplicate_exists(level, w))
+                continue;
+            const unsigned char raw_team = (w->real_team_num() != 255)
+                ? w->real_team_num()
+                : w->team_num();
+            // rule: When a scripted match is decided every queued respawn fires at once (heroes
+            //   revived, bots REPLACED with fresh walkers) and every other dead hero is revived in
+            //   place on its true team, so the roster merge never sees a corpse.
+            // tests: RespawnEngine.win_latch_flush_revives_all_player_corpses
+            // tests: RespawnEngine.win_latch_flush_revives_an_unqueued_player_and_scrubs_stain
+            // tests: RespawnEngine.win_latch_flush_scrubs_an_unqueued_duplicate_corpse
+            // tests: SemRespawn.the_win_flush_fields_queued_bots_and_restores_true_teams_without_lua
+            const int team = is_score_team(raw_team) ? raw_team : 0;
+            revive_player_walker(level, w, team);
+            ensure_obmap_registration(level, w);
+        }
     }
 }
 
@@ -1283,28 +1315,25 @@ int respawn_pending_count(const GameWorld& world, int team)
     return count;
 }
 
-bool respawn_spot_clear(GameWorld& world, walker* w, short x, short y,
-                        int floor)
+bool respawn_spot_clear(GameWorld& world, walker* w, short x, short y)
 {
-    // rule: The exported spawn probe (og.spawn_spot_clear) asks the walker's own floor when no
-    //   floor is given, and the named floor otherwise; a null walker is never clear.
+    // rule: The exported spawn probe (og.spawn_spot_clear) asks the spawn rule above; a null
+    //   walker is never clear.
     // tests: RespawnEngine.exported_probes_hold_null_and_impassable_guards
     // tests: RespawnEngine.spawn_probes_make_no_empty_pile
     // tests: RespawnEngine.spawn_probe_rejects_doors_and_cross_bucket_blockers
     if (w == nullptr)
         return false;
-    if (floor < 0)
-        return spawn_spot_clear(world, w, x, y);
-    return classic_spot_clear(world, w, x, y, floor);
+    return spawn_spot_clear(world, w, x, y);
 }
 
 namespace {
 
 // The detached body both probes below ask with: a walker of (order,
-// family) at (x, y) on `floor`, never in a list or the obmap. False for a
-// family the loader cannot make.
+// family) at (x, y), never in a list or the obmap. False for a family the
+// loader cannot make.
 [[nodiscard]] bool make_body_probe(GameWorld& world, walker& probe, Order order,
-                                   std::int32_t family, short x, short y, int floor)
+                                   std::int32_t family, short x, short y)
 {
     const PixieData* data = world.configure_existing_entity(probe, order, family);
     // The loader stands a family 0 in for an id with no slot and a soldier in
@@ -1321,25 +1350,23 @@ namespace {
         static_cast<std::int32_t>(probe.family()) != family)
         return false;
     probe.set_data(*data);
-    probe.set_floor(static_cast<short>(floor));
     probe.set_xpos(x);      // SimEntity's plain setters: never setxy, which
     probe.set_ypos(y);      // would register the probe in the obmap
     return true;
 }
 
 // The ground rule: the grid with the body's own box and flags, as
-// spawn_spot_clear and classic_spot_clear ask it (the probe's floor is
-// `floor`, so the two arms read the same grid).
+// spawn_spot_clear asks it.
 [[nodiscard]] bool probe_ground_clear(GameWorld& world, walker& probe,
-                                      short x, short y, int floor)
+                                      short x, short y)
 {
-    return world.query_grid_passable(x, y, &probe, floor);
+    return world.query_grid_passable(x, y, &probe);
 }
 
 } // namespace
 
 bool body_ground_clear(GameWorld& world, Order order, std::int32_t family,
-                       short x, short y, int floor)
+                       short x, short y)
 {
     walker probe(walker::WeaponProfileProbeTag{});
     // rule: Asking whether a body of a family fits somewhere answers no for a family the loader
@@ -1349,9 +1376,9 @@ bool body_ground_clear(GameWorld& world, Order order, std::int32_t family,
     // tests: RespawnEngine.body_ground_clear_asks_the_grid_with_the_bodys_own_flags
     // tests: SemRespawn.a_body_probe_answers_no_for_a_family_slot_the_loader_cannot_make
     // tests: SemRespawn.a_body_probe_answers_no_for_an_id_past_the_family_byte_or_a_living_with_no_family
-    if (!make_body_probe(world, probe, order, family, x, y, floor))
+    if (!make_body_probe(world, probe, order, family, x, y))
         return false;
-    return probe_ground_clear(world, probe, x, y, floor);
+    return probe_ground_clear(world, probe, x, y);
 }
 
 // Probed with a detached walker (walker.h, WeaponProfileProbeTag: never in a
@@ -1362,7 +1389,7 @@ bool body_ground_clear(GameWorld& world, Order order, std::int32_t family,
 // entered the world yet. The ground is body_ground_clear's question, asked
 // first; respawn_spot_clear asks the same grid again before its bodies.
 bool body_spot_clear(GameWorld& world, Order order, std::int32_t family,
-                     short x, short y, int floor)
+                     short x, short y)
 {
     walker probe(walker::WeaponProfileProbeTag{});
     // rule: Asking whether a body of a family fits somewhere answers no for a family the loader
@@ -1372,7 +1399,7 @@ bool body_spot_clear(GameWorld& world, Order order, std::int32_t family,
     // tests: RespawnEngine.body_ground_clear_asks_the_grid_with_the_bodys_own_flags
     // tests: SemRespawn.a_body_probe_answers_no_for_a_family_slot_the_loader_cannot_make
     // tests: SemRespawn.a_body_probe_answers_no_for_an_id_past_the_family_byte_or_a_living_with_no_family
-    if (!make_body_probe(world, probe, order, family, x, y, floor))
+    if (!make_body_probe(world, probe, order, family, x, y))
         return false;
     // rule: A body of a family fits at a spot only when the ground takes that family's box and
     //   movement flags (a flyer fits over water, a walker does not), no blocking body overlaps it,
@@ -1380,23 +1407,23 @@ bool body_spot_clear(GameWorld& world, Order order, std::int32_t family,
     //   and nothing is filed.
     // tests: RespawnEngine.body_ground_clear_asks_the_grid_with_the_bodys_own_flags
     // tests: QuietProbe.body_spot_clear_asks_the_placement_rule_with_the_bodys_box
-    if (!probe_ground_clear(world, probe, x, y, floor))
+    if (!probe_ground_clear(world, probe, x, y))
         return false;
     // Reads the grid a second time: the same answer, and no draw.
-    if (!respawn_spot_clear(world, &probe, x, y, floor))
+    if (!respawn_spot_clear(world, &probe, x, y))
         return false;
     return !world.dormant_occupies_spot(&probe);
 }
 
 bool body_spot_near(GameWorld& world, Order order, std::int32_t family,
-                    short x, short y, int floor, int radius,
+                    short x, short y, int radius,
                     short& out_x, short& out_y)
 {
     // rule: Placing a body near a spot takes the spot itself when it fits, else the nearest pixel
     //   ring position that fits, trying left, right, up, down, then the four diagonals at each
     //   distance; if nothing fits within the radius it answers no and leaves the outputs alone.
     // tests: QuietProbe.body_spot_near_tries_the_corner_then_the_ring_in_order
-    if (body_spot_clear(world, order, family, x, y, floor))
+    if (body_spot_clear(world, order, family, x, y))
     {
         out_x = x;
         out_y = y;
@@ -1418,7 +1445,7 @@ bool body_spot_near(GameWorld& world, Order order, std::int32_t family,
             //   pixel ring position that fits, trying left, right, up, down, then the four
             //   diagonals at each distance.
             // tests: QuietProbe.body_spot_near_tries_the_corner_then_the_ring_in_order
-            if (body_spot_clear(world, order, family, sx, sy, floor))
+            if (body_spot_clear(world, order, family, sx, sy))
             {
                 out_x = sx;
                 out_y = sy;
@@ -1438,23 +1465,22 @@ bool summon_room_at(GameWorld& world, walker& owner, Order order, std::int32_t f
                     short x, short y)
 {
     walker probe(walker::WeaponProfileProbeTag{});
-    const int floor = static_cast<int>(owner.floor());
     // rule: Asking whether a body of a family fits somewhere answers no for a family the loader
     //   cannot make: an empty slot, an id outside the family byte, or a living with no family
     //   (never a soldier stand-in); the configured body must be the order and family asked for.
     // tests: QuietProbe.body_spot_clear_asks_the_placement_rule_with_the_bodys_box
     // tests: SemRespawn.a_body_probe_answers_no_for_a_family_slot_the_loader_cannot_make
     // tests: QuietProbe.pad_room_asks_the_casts_question_with_the_summoned_body
-    if (!make_body_probe(world, probe, order, family, x, y, floor))
+    if (!make_body_probe(world, probe, order, family, x, y))
         return false;
     probe.set_owner(&owner);              // the summon's chain: is_friendly reads it
     probe.set_team_num(owner.team_num());
     // The cast's own question, asked quietly: no draw, nothing eaten, opened
     // or struck. For a living prober the quiet answer is the loud one.
-    return world.query_passable(x, y, &probe, floor, /*quiet=*/true);
+    return world.query_passable(x, y, &probe, /*quiet=*/true);
 }
 
-void respawn_scrub_stains_at(GameWorld& world, short x, short y, int floor)
+void respawn_scrub_stains_at(GameWorld& world, short x, short y)
 {
     // The corpse-relative rule of scrub_corpse_drops_in, keyed by position:
     // (x, y) is the corpse's top-left, treated as a 16px family footprint
@@ -1468,12 +1494,12 @@ void respawn_scrub_stains_at(GameWorld& world, short x, short y, int floor)
             walker* fx = uptr.get();
             // rule: A mode can clear a corpse's drops by position (og.respawn_scrub_stains_at):
             //   every live bloodstain and life gem whose centre is within 8px of a 16px body at
-            //   that corner, on that floor (any floor when none is given), of any team, is removed,
-            //   except a stain that belongs to a still-pending respawn.
+            //   that corner, of any team, is removed, except a stain that belongs to a
+            //   still-pending respawn.
             // tests: RespawnEngine.positional_scrub_preserves_pending_ai_stains
             // tests: RespawnEngine.positional_scrub_preserves_only_pending_player_stains
             // tests: RespawnEngine.positional_scrub_matches_pending_stain_location
-            // tests: SemRespawn.a_positional_scrub_takes_gems_and_every_floor_when_none_is_named
+            // tests: SemRespawn.a_positional_scrub_takes_gems_and_stains_of_any_team
             if (fx == nullptr || fx->dead() ||
                 fx->query_order() != Order::Treasure ||
                 (fx->family() != FAMILY_STAIN &&
@@ -1481,8 +1507,6 @@ void respawn_scrub_stains_at(GameWorld& world, short x, short y, int floor)
             {
                 continue;
             }
-            if (floor >= 0 && static_cast<int>(fx->floor()) != floor)
-                continue;
             const int dx = std::abs((fx->xpos() + fx->sizex() / 2) - (x + 8));
             const int dy = std::abs((fx->ypos() + fx->sizey() / 2) - (y + 8));
             if (dx + dy > 8)

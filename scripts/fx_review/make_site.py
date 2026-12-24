@@ -215,7 +215,7 @@ SCENES = [
      "Warm halos around the fire elemental and fireball, painted with the stable (non-cycled) fire color. The glow breathes slowly — a fast ~1s pulse over a slower swell — instead of strobing."),
     ("trails", "Projectile trails",
      "Fading dot trails behind the flying projectiles: fire-colored behind the fireball, pale behind the knife."),
-    ("dust", "Falling dust (multifloor)",
+    ("dust", "Falling dust (stacked levels)",
      "The camera is on the lower floor; someone pacing on the floor above sheds grey specks that drift down into your space — a cross-floor presence cue."),
     ("screen_shake", "Screen shake",
      "A detonation is active mid-screen: the whole camera jitters 1-2px with deterministic decaying jolts while the explosion lives."),
@@ -327,7 +327,7 @@ def main():
          cards_for(GAMEPLAY)),
         ("Effect close-ups (real renderer, scripted scenes)", '',
          cards_for(SCENES)),
-        ("Depth effects (multifloor, one setting — four looks)", DEPTH_INTRO,
+        ("Depth effects (stacked levels, one setting — four looks)", DEPTH_INTRO,
          cards_for(DEPTH)),
     ]
     section_html = ''.join(
@@ -342,7 +342,7 @@ def main():
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenGlad — Multifloor FX Review</title>
+<title>OpenGlad — Stacked Levels FX Review</title>
 <style>
   body {{ background:#14161a; color:#e8e6e0; font-family: Georgia, serif; margin:0; padding:2rem; }}
   h1 {{ text-align:center; font-weight:normal; letter-spacing:.06em; }}
@@ -356,7 +356,7 @@ def main():
 </style>
 </head>
 <body>
-<h1>OpenGlad &mdash; Multifloor Special Effects Review</h1>
+<h1>OpenGlad &mdash; Special Effects of Stacked Levels Review</h1>
 <p style="text-align:center;margin:0.2rem 0 0.8rem;">
   <a href="play/play.html" style="display:inline-block;background:#f0c060;color:#14161a;
      font-weight:bold;padding:0.55rem 1.6rem;border-radius:6px;text-decoration:none;

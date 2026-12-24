@@ -24,6 +24,7 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/input_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mapgen/builders.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/walker.h>
@@ -36,6 +37,7 @@
 #include <openglad/server/match_stage.h>
 
 #include "curses_mount_restore.h"
+#include "mission_play_files.h"
 #include "test_ability_select_scope.h"
 #include "test_match_seed.h"
 #include "test_settings_file.h"
@@ -997,11 +999,10 @@ bool author_foeless_user_level(int id, bool with_exit, int exit_destination,
     headless_level_data_hooks().wire_world_entity_services(&authored, nullptr);
     authored.create_new_grid();
     authored.title = title;
-    og::mapgen::place_start(authored, 0, kAuthoredStartTileX,
-                            kAuthoredStartTileY);
+    og::mapgen::place_start(authored, kAuthoredStartTileX, kAuthoredStartTileY);
     if (with_exit)
-        og::mapgen::place_exit(authored, 0, kAuthoredExitTileX,
-                               kAuthoredStartTileY, exit_destination);
+        og::mapgen::place_exit(authored, kAuthoredExitTileX, kAuthoredStartTileY,
+                               exit_destination);
     og::data::LevelFileMetadata metadata; // grid defaults to scen{id:04}
     og::data::LevelFileIoError error = og::data::LevelFileIoError::None;
     const bool written =
@@ -1754,4 +1755,90 @@ TEST(CursesGameRuntimeLocal, game_settings_ability_select_on_reaches_the_next_mi
     ASSERT_NO_FATAL_FAILURE(answer_ability_select_prompt("on"));
     EXPECT_EQ("on", cfg.get_setting("effects", "new_ability_select"));
     ASSERT_NO_FATAL_FAILURE(expect_next_mission_follows(true));
+}
+
+// A local game of a mission follows its hero into an interior level. The
+// player's input walks the hero onto the entry level's up stair; from then on
+// the client draws the level above (its down stair where the hero arrived,
+// the label of the top of the stack) and the player's input moves the hero
+// there.
+// Break: the renderer drawing the entry level's tiles whatever level holds
+// the followed hero (the up stair is drawn where the down stair stands).
+TEST(CursesGameRuntimeLocal, a_hero_up_the_stair_is_drawn_and_driven_in_the_level_above)
+{
+    using namespace og::test::mission_play;
+    MountRestore mount_restore;
+    ASSERT_EQ(CampaignPackageIoError::None, mount_campaign_package_with_error("gladiator"));
+    ScopedPlayMount files;
+    ASSERT_TRUE(files.mounted());
+    ASSERT_TRUE(write_play_mission());
+
+    SaveData save;
+    init_test_save(save);
+    save.scen_num = static_cast<short>(kEntry);
+    save.current_levels["gladiator"] = static_cast<short>(kEntry);
+    std::string err;
+    auto session = make_local_session(save, 1, &err);
+    ASSERT_NE(session, nullptr) << err;
+    GameWorld& mirror = session->mirror_world();
+    ASSERT_EQ(4, og::mission::level_count(mirror));
+    GameWorld* const above = og::mission::level_by_id(mirror, kAbove);
+    ASSERT_NE(nullptr, above);
+    const std::uint32_t id = session->followed_entity_id();
+    ASSERT_NE(0u, id);
+
+    const auto centre_cell = [](const walker& w) {
+        return std::pair<int, int>{(w.xpos() + w.sizex() / 2) / GRID_SIZE,
+                                   (w.ypos() + w.sizey() / 2) / GRID_SIZE};
+    };
+    const auto step = [&session](InputAction dir, bool first) {
+        InputState st;
+        st.players[0].held[held(dir)] = true;
+        st.players[0].pressed[held(dir)] = first;
+        session->send_input(st);
+        session->advance();
+    };
+    int frames = 0;
+    InputAction last = InputAction::MoveUp;
+    while (frames < 600)
+    {
+        const walker* const hero = og::mission::find_by_id(mirror, id);
+        ASSERT_NE(nullptr, hero) << "the hero left the mirror at frame " << frames;
+        if (og::mission::level_of(*hero) == above)
+            break;
+        const auto [cx, cy] = centre_cell(*hero);
+        const InputAction dir = cy < kStairUpY ? InputAction::MoveDown : InputAction::MoveRight;
+        ASSERT_LE(cx, kStairUpX) << "walked past the stair";
+        step(dir, dir != last);
+        last = dir;
+        ++frames;
+    }
+    const walker* hero = og::mission::find_by_id(mirror, id);
+    ASSERT_NE(nullptr, hero);
+    ASSERT_EQ(above, og::mission::level_of(*hero)) << "after " << frames << " frames";
+    EXPECT_EQ(id, session->followed_entity_id()) << "the client follows the hero up";
+
+    // The player's input moves the hero in the level above, off the stair.
+    const int arrived_x = hero->xpos();
+    for (int i = 0; i < 60 && hero->xpos() < (kStairUpX + 2) * GRID_SIZE; ++i)
+    {
+        step(InputAction::MoveRight, i == 0);
+        hero = og::mission::find_by_id(mirror, id);
+        ASSERT_NE(nullptr, hero);
+    }
+    ASSERT_EQ(above, og::mission::level_of(*hero));
+    ASSERT_GE(hero->xpos(), (kStairUpX + 2) * GRID_SIZE) << "from x " << arrived_x;
+
+    HeadlessTerminal term(21, 60);
+    term.set_unicode(false);
+    CursesRenderer renderer;
+    renderer.draw(term, mirror, session->followed_entity_id());
+    const int vp_top = 2;
+    const int vp_h = 21 - 2 - 6;
+    const int stair_row = vp_top + vp_h / 2 + (kStairUpY - hero->ypos() / GRID_SIZE);
+    const int stair_col = 60 / 2 + (kStairUpX - hero->xpos() / GRID_SIZE);
+    EXPECT_EQ(U'@', term.char_at(vp_top + vp_h / 2, 60 / 2)) << term.dump();
+    EXPECT_EQ(U'>', term.char_at(stair_row, stair_col))
+        << "the level above's down stair, not the entry level's up stair\n" << term.dump();
+    EXPECT_NE(term.text_row(1).find("FLR: 3/3"), std::string::npos) << term.text_row(1);
 }

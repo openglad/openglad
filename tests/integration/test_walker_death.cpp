@@ -128,8 +128,6 @@ static void check_family_death(const char* label, char family, unsigned char tea
         << label << ": gem value is query_heart_value() * 0.75 / 2";
     ASSERT_EQ(static_cast<int>(team), static_cast<int>(gem->team_num()))
         << label << ": the gem inherits the dead walker's team";
-    ASSERT_EQ(static_cast<int>(w->floor()), static_cast<int>(gem->floor()))
-        << label << ": the gem drops on the floor we died on";
     ASSERT_EQ(w->xpos() + w->sizex() / 2 - gem->sizex() / 2, gem->xpos())
         << label << ": the gem is centred on the corpse (x)";
     ASSERT_EQ(w->ypos() + w->sizey() / 2 - gem->sizey() / 2, gem->ypos())
@@ -250,7 +248,7 @@ TEST(WalkerDeath, small_slime)
 
 
 // medium_slime_on_death -> split_on_death(LIVING_SMALL_SLIME): exactly one
-// small-slime offspring, team/level/floor copied, centred on the corpse, and
+// small-slime offspring, team/level copied, centred on the corpse, and
 // the dying blob's hp restored to max.
 TEST(WalkerDeath, medium_slime)
 {
@@ -274,8 +272,6 @@ TEST(WalkerDeath, medium_slime)
     ASSERT_NE(nullptr, child) << "the offspring must be in oblist";
     ASSERT_EQ(2, static_cast<int>(child->team_num())) << "the offspring inherits the team";
     ASSERT_EQ(4, child->stats()->level()) << "the offspring inherits the level";
-    ASSERT_EQ(static_cast<int>(w->floor()), static_cast<int>(child->floor()))
-        << "the offspring stays on our floor";
     ASSERT_EQ(w->xpos() + w->sizex() / 2 - child->sizex() / 2, child->xpos())
         << "the offspring is centred on the corpse";
     ASSERT_FLOAT_EQ(max_hp, w->stats()->hitpoints())
@@ -329,7 +325,7 @@ TEST(WalkerDeath, ghost)
 }
 
 
-// The heart is the `if (myguy)` arm of walker::death(): value, team, floor and
+// The heart is the `if (myguy)` arm of walker::death(): value, team and
 // position, plus the keep_fallen_heroes halving and the no-myguy control.
 TEST(WalkerDeath, myguy_present)
 {
@@ -351,8 +347,6 @@ TEST(WalkerDeath, myguy_present)
     ASSERT_FLOAT_EQ(heart * 0.375f, gem->stats()->hitpoints())
         << "permadeath on: heart value is query_heart_value() * 0.75 / 2";
     ASSERT_EQ(3, static_cast<int>(gem->team_num())) << "the heart inherits our team";
-    ASSERT_EQ(static_cast<int>(w->floor()), static_cast<int>(gem->floor()))
-        << "the heart drops on the floor we died on";
     ASSERT_EQ(w->xpos() + w->sizex() / 2 - gem->sizex() / 2, gem->xpos())
         << "the heart is centred on the corpse (x)";
     ASSERT_EQ(w->ypos() + w->sizey() / 2 - gem->sizey() / 2, gem->ypos())

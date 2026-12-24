@@ -1,18 +1,18 @@
-// B1 regression: the stair direction affordance. PIX_ZSTAIR_UP/DOWN tiles on
-// the CAMERA floor get a soft alpha-pulsed chevron blended over the tile art
-// (under the sprites) so the player can tell which way stairs go. Core
+// B1 regression: the stair direction affordance. PIX_ZSTAIR_UP/DOWN tiles of
+// the CAMERA's level get a soft alpha-pulsed chevron blended over the tile
+// art (under the sprites) so the player can tell which way stairs go. Core
 // usability, deliberately NOT an "effects" cfg toggle. Guarantees pinned
 // here:
 //   - chevron pixels appear over stair tiles and pulse with the render tick;
 //   - scenes without stair tiles render byte-identically (the overlay pass
 //     touches zero pixels);
-//   - only the camera floor's stairs get the overlay;
-//   - the level editor's floor-override draw never shows it (authoring view
-//     stays exact).
+//   - only the stairs of the camera's level of a stack get the overlay;
+//   - the level editor's authoring view never shows it (it stays exact).
 #include <openglad/interface/render/effects.h>
 #include <openglad/interface/render/radar.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/interface/render/view.h>
 #include <openglad/interface/screen.h>
 #include <openglad/core/pixdefs.h>
@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -53,9 +54,7 @@ void prepare_world()
 void restore_world(viewscreen* vs)
 {
     vs->control = nullptr;
-    vs->editor_floor_override_ = -1;
     scr()->world().delete_objects();
-    scr()->world().set_floor_count(1);
     scr()->world().set_weather(WeatherKind::None);
 }
 
@@ -109,17 +108,44 @@ void fill_camera_grid(unsigned char tile)
     std::fill(world.grid.data.get(), world.grid.data.get() + cells, tile);
 }
 
-// Give floor f an own grid filled with `tile` (multifloor test worlds).
-void fill_floor_grid(GameWorld& world, int f, unsigned char tile)
+// Stacks a level filled with `tile` over the session world, at offset 0:
+// a stack of two whose bottom is the session world. The session world's own
+// id and link come back when the stack goes (restore_world drops the
+// mission and its level).
+class StackOfTwo
 {
-    const int gw = world.grid.w;
-    const int gh = world.grid.h;
-    auto* buf = new unsigned char[static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh)];
-    std::fill(buf, buf + static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh), tile);
-    world.grid_for_floor(f) = PixieData(1, static_cast<unsigned char>(gw),
-                                        static_cast<unsigned char>(gh), buf);
-    world.smoother_for_floor(f).set_target(world.grid_for_floor(f));
-}
+public:
+    explicit StackOfTwo(unsigned char tile)
+        : saved_id_(scr()->world().id)
+    {
+        GameWorld& world = scr()->world();
+        world.id = 900;
+        auto level = std::make_unique<GameWorld>(1u);
+        level->clear();
+        level->create_new_grid();
+        level->id = 901;
+        top_ = og::mission::make_root(world).add_level(std::move(level));
+        EXPECT_NE(nullptr, top_);
+        const std::size_t cells = static_cast<std::size_t>(top_->grid.w) * top_->grid.h;
+        std::fill(top_->grid.data.get(), top_->grid.data.get() + cells, tile);
+        top_->mysmoother.set_target(top_->grid);
+        top_->below_link = GameWorld::StackLink{static_cast<short>(world.id), 0, 0};
+        world.above_link = GameWorld::StackLink{static_cast<short>(top_->id), 0, 0};
+    }
+    ~StackOfTwo()
+    {
+        scr()->world().above_link = GameWorld::StackLink{};
+        scr()->world().id = saved_id_;
+    }
+    StackOfTwo(const StackOfTwo&) = delete;
+    StackOfTwo& operator=(const StackOfTwo&) = delete;
+
+    GameWorld& top() { return *top_; }
+
+private:
+    int saved_id_;
+    GameWorld* top_ = nullptr;
+};
 
 void set_tile(PixieData& grid, int gx, int gy, unsigned char t)
 {
@@ -242,24 +268,24 @@ TEST_F(StairOverlay, chevrons_draw_over_stair_tiles_and_pulse)
     int sx = 0, sy = 0;
     tile_screen_corner(vs, stair_gx, stair_gy, sx, sy);
 
-    // Editor floor-override draw: same scene + tick, NO overlay — this is
-    // the with-vs-without baseline AND the editor exemption pin.
+    // The level editor's authoring view: same scene + tick, NO overlay —
+    // this is the with-vs-without baseline AND the editor exemption pin.
+    vs->editor_authoring_view_ = true;
     effects_reset_for_testing();
-    vs->editor_floor_override_ = 0;
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
+    vs->editor_authoring_view_ = false;
     ASSERT_FALSE(trace_contains("render", "stair_overlay"))
-        << "the level editor's floor-override draw must not show the overlay";
+        << "the level editor's authoring view must not show the overlay";
     const std::vector<RGB> editor_rect =
         grab_rect(sx, sy, GRID_SIZE + 2, GRID_SIZE + 2);
 
     // Play draw: overlay pixels appear over the stair tile.
-    vs->editor_floor_override_ = -1;
     effects_reset_for_testing();
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("render", "stair_overlay floor=0"))
-        << "camera-floor stair tiles must draw the direction overlay";
+        << "the stair tiles of the camera's level must draw the direction overlay";
     const std::vector<RGB> play_rect =
         grab_rect(sx, sy, GRID_SIZE + 2, GRID_SIZE + 2);
     ASSERT_FALSE(rects_equal(editor_rect, play_rect))
@@ -376,7 +402,7 @@ TEST_F(StairOverlay, zz_capture_stair_and_lava_scene)
     restore_world(vs);
 }
 
-TEST_F(StairOverlay, overlay_follows_the_camera_floor)
+TEST_F(StairOverlay, overlay_follows_the_camera_level)
 {
     viewscreen* vs = view0();
     ASSERT_NE(nullptr, vs);
@@ -384,36 +410,34 @@ TEST_F(StairOverlay, overlay_follows_the_camera_floor)
     QuietEffectsGuard quiet;
     GameWorld& world = scr()->world();
     fill_camera_grid(static_cast<unsigned char>(PIX_GRASS1));
-    world.set_floor_count(2);
-    fill_floor_grid(world, 1, static_cast<unsigned char>(PIX_GRASS1));
+    StackOfTwo stack(static_cast<unsigned char>(PIX_GRASS1));
 
     walker* control = world.add_ob(Order::Living, FAMILY_SOLDIER);
     ASSERT_NE(nullptr, control);
     control->setxy(160, 120);
     vs->control = control;
 
-    // Stairs exist ONLY on floor 1.
+    // Stairs exist ONLY in the level above.
     ASSERT_TRUE(do_redraw(vs)); // settle camera
     const int gx = (vs->topx + vs->xview / 2) / GRID_SIZE + 2;
     const int gy = (vs->topy + vs->yview / 2) / GRID_SIZE;
-    set_tile(world.grid_for_floor(1), gx, gy,
-             static_cast<unsigned char>(PIX_ZSTAIR_DOWN));
+    set_tile(stack.top().grid, gx, gy, static_cast<unsigned char>(PIX_ZSTAIR_DOWN));
 
-    // Camera on floor 0: floor 1's stairs draw no overlay (even as ghosts).
+    // Camera on the bottom level: the stairs above draw no overlay (even as
+    // ghosts).
     effects_reset_for_testing();
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_FALSE(trace_contains("render", "stair_overlay"))
-        << "non-camera floors must not draw the overlay";
+        << "the levels the camera is not on must not draw the overlay";
 
-    // Camera on floor 1: its stair now pulses.
-    control->set_floor(1);
+    // Camera on the level above: its stair now pulses.
+    ASSERT_TRUE(og::mission::move_now(*control, stack.top(), 160, 120));
     trace_clear();
     ASSERT_TRUE(do_redraw(vs));
     ASSERT_TRUE(trace_contains("render", "stair_overlay floor=1"))
-        << "the camera floor's stairs draw the overlay";
+        << "the stairs of the camera's level draw the overlay";
 
-    control->set_floor(0);
     effects_reset_for_testing();
     restore_world(vs);
 }

@@ -16,6 +16,7 @@
  */
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/interface/guy_create.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/legacy/base.h>
@@ -157,12 +158,9 @@ LoadSavedGameError load_saved_game_with_error(const char *filename, screen *scre
         static_cast<short>(og::ui::difficulty_percent(og::runtime::current_session->current_difficulty_));
 
 	TRACE("game", "level loaded: scen%d", screenp->world().id);
-	for(auto& uptr : screenp->world().oblist)
-	{
-	    walker* w = uptr.get();
-		if (w)
-			w->set_difficulty(static_cast<Uint32>(w->stats()->level()));
-	}
+	// Every level of the mission takes the settings and the difficulty, and
+	// every walker its levels placed is scaled once.
+	og::mission::scale_placed_walkers(screenp->world());
 
 	// Spawn the deployed roster through the ONE production spawn path
 	// (#218 spawn-triplet collapse): benched members skipped, battle stats
@@ -193,7 +191,10 @@ LoadSavedGameError load_saved_game_with_error(const char *filename, screen *scre
 	    !og::runtime::current_session->myscreen_->save_data.replay_armed_for(og::runtime::current_session->myscreen_->save_data.scen_num))
 	{
 		//                Log("already done level\n");
-		for(auto& uptr : og::runtime::current_session->myscreen_->world().oblist)
+		// A completed mission is purged in every level.
+		GameWorld& purged = og::runtime::current_session->myscreen_->world();
+		for (int index = 0; index < og::mission::level_count(purged); ++index)
+		for(auto& uptr : og::mission::level_at(purged, index)->oblist)
 		{
 		    walker* w = uptr.get();
 			if (w)
@@ -213,7 +214,8 @@ LoadSavedGameError load_saved_game_with_error(const char *filename, screen *scre
 			}
 		}
 
-			for(auto& uptr : screenp->world().weaplist)
+			for (int index = 0; index < og::mission::level_count(screenp->world()); ++index)
+			for(auto& uptr : og::mission::level_at(screenp->world(), index)->weaplist)
 			{
 			    walker* w = uptr.get();
 			if (w)
@@ -233,7 +235,8 @@ LoadSavedGameError load_saved_game_with_error(const char *filename, screen *scre
 			}
 		}
 
-			for(auto& uptr : screenp->world().fxlist)
+			for (int index = 0; index < og::mission::level_count(screenp->world()); ++index)
+			for(auto& uptr : og::mission::level_at(screenp->world(), index)->fxlist)
 			{
 			    walker* w = uptr.get();
 			if (w)

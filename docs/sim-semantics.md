@@ -162,7 +162,7 @@ no roll reaches, and their `plumbing:` line says so), and four other
 plumbing lines. Second, the review's `? ... :` pattern needed both halves of
 a ternary on one line; any `?` now counts, which added 38 lines (a wrapped
 ternary such as `return valid_floor(floor)` / `? extra_floors_[...]` /
-`: grid;`).
+`: grid;`, from the floor accessors a level held then).
 The grep is otherwise as blunt as before: a `for` that only walks a list is a
 candidate and needs its `plumbing:` line, so the check never has to guess
 what a line means.

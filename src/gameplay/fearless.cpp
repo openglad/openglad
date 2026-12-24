@@ -7,7 +7,7 @@
  */
 // New Specials fearlessness (see fearless.h): the walker's own mark, or,
 // with the setting on, a friendly live weapon whose family declares a
-// rally_radius (the war banner) standing near it on its floor.
+// rally_radius (the war banner) standing near it.
 #include <openglad/gameplay/fearless.h>
 
 #include <openglad/core/order.h>
@@ -26,8 +26,8 @@ bool fearless(const walker& w)
 {
     // rule: A walker is fearless (never flees when hit, a fright binding skips it) if it carries
     //   the kit FEARLESS mark, or, with New Specials on, if a live friendly weapon-order rally
-    //   object (war banner: a weapon family declaring rally_radius > 0) stands on its floor within
-    //   rally_radius of its centre. With New Specials off a banner-like pack weapon never makes
+    //   object (war banner: a weapon family declaring rally_radius > 0) stands within rally_radius
+    //   of its centre. With New Specials off a banner-like pack weapon never makes
     //   anyone fearless.
     // tests: KitSeamsSmall.fearless_bit_and_rally_radius_block_the_flee_walk
     // tests: KitCaptain.rallied_walker_does_not_flee_when_hit
@@ -63,7 +63,7 @@ bool fearless(const walker& w)
         // tests: SemFearless.a_banner_is_not_made_fearless_by_its_own_aura
         // tests: SemFearless.a_weapon_without_a_rally_radius_rallies_nobody
         // tests: SemFearless.the_rally_radius_is_inclusive_at_exactly_r
-        if (rally->query_order() != Order::Weapon || rally->floor() != w.floor())
+        if (rally->query_order() != Order::Weapon)
             continue;
         const WeaponFamilyDescriptor* wfd = get_weapon_family_descriptor(
             static_cast<int>(static_cast<unsigned char>(rally->family())));

@@ -13,6 +13,7 @@
 
 #include <openglad/core/order.h>
 #include <openglad/gameplay/fearless.h>  // the fright binding's gate
+#include <openglad/gameplay/mission.h>  // the levels of a mission
 #include <openglad/gameplay/script/campaign_hooks.h>
 #include <openglad/gameplay/script/family_hooks.h>
 

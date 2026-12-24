@@ -684,7 +684,7 @@ inline constexpr Mutation kMut_cpp_d = {
     check("orphan.groups", len(p.groups), 1)
 
     # A row that plays the Gameplay Fixes setting spells its whole tail
-    # after the pin (`kMut_x, {}, 1, nullptr, 0, 1`). It resolves to its pin
+    # after the pin (`kMut_x, {}, 1`). It resolves to its pin
     # and groups with the other row on that pin, never "unresolved".
     fixes_row = _SELF_TEST_TABLE.replace(
         "    { \"row_internal\"",
@@ -694,7 +694,7 @@ inline constexpr Mutation kMut_cpp_d = {
         "      nullptr, 0, 0, false, true,\n"
         "      Exercises::None,\n"
         "      kFacts_row_three, std::size(kFacts_row_three),\n"
-        "      kMut_cpp_b, {}, 1, nullptr, 0, 1 },\n\n    { \"row_internal\"")
+        "      kMut_cpp_b, {}, 1 },\n\n    { \"row_internal\"")
     p = plan(fixes_row, mode="all")
     check("fixes_tail.unresolved", list(p.unresolved), [])
     check("fixes_tail.groups", [(g.mode, g.rows) for g in p.groups],

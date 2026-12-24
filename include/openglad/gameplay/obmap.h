@@ -47,21 +47,13 @@ class obmap
 		// lost, so an enemy weapon in flight, door or grown tree on the box
 		// blocks, as the loud probe's lost roll blocks (a bot gate's strict
 		// pad question, Gameplay Fixes AV). Still no draw; loud ignores it.
-		// The doors-only question of og::reach (GameWorld::door_bars_at): the box of `ob` at
-		// (x, y) is asked on `floor`'s piles, through this loop's own skips (self, stale, dead,
-		// friendly), its height test and its box test, and only a door that bars `ob`
-		// (og::reach::door_bars) and is not its own foe answers "blocked"; every other body is
-		// passed. Nothing is eaten, opened, collided or drawn. Asked with quiet and weapons_block.
-		struct DoorsOnly
-		{
-			int floor = 0;
-		};
+		// doors_only: the doors-only question of og::reach (GameWorld::door_bars_at): the box of
+		// `ob` at (x, y) is asked through this loop's own skips (self, stale, dead, friendly) and
+		// its box test, and only a door that bars `ob` (og::reach::door_bars) and is not its own
+		// foe answers "blocked"; every other body is passed. Nothing is eaten, opened, collided or
+		// drawn. Asked with quiet and weapons_block.
 		short query_list(walker  *ob, short x, short y, bool quiet = false, bool weapons_block = false,
-		                 const DoorsOnly* doors_only = nullptr);
-		// The floor a body of floor `floor` is filed under: 0 to 120, a floor outside filed as floor
-		// 0 or floor 120. The one rule for a walker's own registration, a pile lookup by floor, the
-		// doors-only question and og::reach's maps, which close a door's cells on this floor.
-		static int filed_floor(int floor);
+		                 bool doors_only = false);
 		// How many times a door's body was filed in, moved in or taken out of this map (and once
 		// more when an external clear dropped the doors it filed): og::reach's maps compare it at
 		// every question, so a map built before such a change is not read after it.
@@ -79,19 +71,19 @@ class obmap
 		short remove(walker  *ob);  // This goes in walker's destructor
 		short add(walker  *ob, short x, short y);  // This goes in walker's constructor
 		short move(walker  *ob, short x, short y);  // This goes in walker's setxy
-		std::list<walker*>& obmap_get_list(short x, short y, int floor = 0); //Returns the list at x,y for fnf
-		// The pile at (x, y) on `floor`, or nullptr when no walker is filed
+		std::list<walker*>& obmap_get_list(short x, short y); //Returns the list at x,y for fnf
+		// The pile at (x, y), or nullptr when no walker is filed
 		// there: a read that makes no node (#417). Since #427 every game read
 		// goes through it, GameWorld::find_near_foe's included; obmap_get_list,
 		// which makes the node it answers, stays for the tests that read piles.
-		const std::list<walker*>* find_list(short x, short y, int floor = 0);
-		// #427: forget every walker in the pile at (x, y) on `floor` that
+		const std::list<walker*>* find_list(short x, short y);
+		// #427: forget every walker in the pile at (x, y) that
 		// `world` no longer holds: out of every pile walker_to_pos files it
 		// under and out of walker_to_pos (remove()), or, when
 		// walker_to_pos does not know it, out of this pile alone; the pile,
 		// left empty, goes with its index entry. A forgotten pointer is never
 		// dereferenced (it may be freed).
-		void forget_untracked(short x, short y, int floor, const GameWorld& world);
+		void forget_untracked(short x, short y, const GameWorld& world);
 		short obmapres;
 		size_t size() const;
 

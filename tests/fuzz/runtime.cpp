@@ -59,9 +59,9 @@ public:
         og::resources::refresh_pack_scripts();
         restore_default_campaigns();
 
-        // Real PNG inputs let v10/v11 seeds exercise floor and decor loading.
+        // Real PNG inputs let v10/v11 seeds exercise grid and decor loading.
         // These are fixed auxiliary assets, never a second scenario parser.
-        for (const char* name : {"fuzz", "fuzz_f1", "fuzz_d0", "fuzz_d1",
+        for (const char* name : {"fuzz", "fuzz_d0",
                                  "scen0099", "scen0123", "grid", "grid_fil"}) {
             auto pixels = std::make_unique<unsigned char[]>(16 * 16);
             std::fill_n(pixels.get(), 16 * 16,

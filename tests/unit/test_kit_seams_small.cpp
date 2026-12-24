@@ -147,11 +147,11 @@ protected:
 }  // namespace
 
 // og::sim::fearless is the walker's KIT_FEARLESS mark, or (setting on) a
-// friendly live rally weapon on its floor within the family's rally_radius.
+// friendly live rally weapon within the family's rally_radius.
 // Its two consumers: the flee walk at the end of yell_for_help (the yeller
 // still rallies its friends, it just does not run) and the s_force_fright
 // binding (the ghost's scare). Every arm of the banner rule is flipped once:
-// distance, team, floor, the banner's death and the setting itself.
+// distance, team, the banner's death and the setting itself.
 TEST_F(KitSeamsSmall, fearless_bit_and_rally_radius_block_the_flee_walk)
 {
     og::test::ScopedHookFailureGuard guard;
@@ -162,7 +162,6 @@ TEST_F(KitSeamsSmall, fearless_bit_and_rally_radius_block_the_flee_walk)
     ASSERT_GE(banner_id, 22);
     TestGameWorld tw;
     GameWorld& world = tw.world();
-    world.set_floor_count(2);
     world.new_specials = 1;
 
     walker* hero = add_living(tw, FAMILY_SOLDIER, 0, 160, 160);
@@ -206,10 +205,6 @@ TEST_F(KitSeamsSmall, fearless_bit_and_rally_radius_block_the_flee_walk)
     EXPECT_TRUE(og::sim::fearless(*foe));
     banner->set_team_num(0);
 
-    banner->set_floor(1);
-    EXPECT_FALSE(og::sim::fearless(*hero)) << "a banner on another floor";
-    banner->set_floor(0);
-
     world.new_specials = 0;
     EXPECT_FALSE(og::sim::fearless(*hero))
         << "with the setting off a rally_radius weapon changes nothing";
@@ -248,7 +243,7 @@ TEST_F(KitSeamsSmall, fearless_bit_and_rally_radius_block_the_flee_walk)
 // does not declare it stays as passable as a knife. The teleport case uses
 // range 1, so every one of teleport_ranged's candidate spots overlaps the
 // scenery: with the flag every try is refused and the hop fails.
-TEST_F(KitSeamsSmall, blocks_placement_weapon_stops_teleport_spawn_and_floor_landing)
+TEST_F(KitSeamsSmall, blocks_placement_weapon_stops_teleport_spawn_and_a_landing_between_levels)
 {
     const int wall_id = install_weapon(
         "og.family('weapon', { id = 'kitprobe:wall', wire_id = 'auto',\n"
@@ -275,10 +270,10 @@ TEST_F(KitSeamsSmall, blocks_placement_weapon_stops_teleport_spawn_and_floor_lan
         ASSERT_NE(nullptr, scenery);
         ASSERT_EQ(1u, world.myobmap->walker_to_pos.count(scenery));
 
-        EXPECT_EQ(!solid, og::sim::respawn_spot_clear(world, hopper, kX, kY, 0))
+        EXPECT_EQ(!solid, og::sim::respawn_spot_clear(world, hopper, kX, kY))
             << "respawn / spawn probe";
-        EXPECT_EQ(!solid, world.floor_landing_clear(hopper, kX, kY, 0))
-            << "floor landing probe";
+        EXPECT_EQ(!solid, world.landing_clear(hopper, kX, kY))
+            << "landing probe of a move between levels";
         EXPECT_EQ(!solid, hopper->teleport_ranged(1))
             << "teleport_ranged: every candidate overlaps the scenery";
         if (solid) {

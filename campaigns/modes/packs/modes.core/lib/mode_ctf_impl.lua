@@ -268,17 +268,26 @@ end
 -- zero-RNG — a fully blocked walker stays at its engine revive spot.
 -- Init-time bot placement passes allow_teleport (the ONE RNG draw the CTF
 -- Lua may make, modes.md §4.9-D3, matching the C++ place_at_anchor
--- fallback chain).
+-- fallback chain). In a mission an anchor may stand in another level than
+-- the walker: the walker is sent there unprobed (w:send_to_level), and the
+-- move between levels finds it the nearest clear spot; when nothing within
+-- four rings is clear the move is refused and the walker stays where it
+-- was (no flag-home fallback, no teleport). In a lone level every anchor is
+-- the walker's own and the probes are those of old.
 local function place_at_anchor(w, team, allow_teleport)
   local final_x = -1
   local final_y = 0
   if team >= 0 then
     if team < C.SCORE_TEAM_COUNT then
       local count = og.respawn_anchor_count(team)
+      local here = w:level_id()
       for _ = 1, count do
         local cursor = og.mode_get(S.ANCHOR_CURSOR)
         og.mode_set(S.ANCHOR_CURSOR, cursor + 1)
-        local ax, ay = og.respawn_anchor(team, og.mod(cursor, count))
+        local ax, ay, level = og.respawn_anchor(team, og.mod(cursor, count))
+        if level ~= here then
+          return w:send_to_level(level, ax, ay)
+        end
         if og.spawn_spot_clear(w, ax, ay) then
           final_x = ax
           final_y = ay
@@ -959,18 +968,13 @@ end
 -- owns the win-latch short-circuit)
 -- ---------------------------------------------------------------------------
 
+-- The death scan covers every level of a mission (a fighter sent to an
+-- anchor in another level dies there too); the flags, the control points,
+-- the director and the items are the entry level's, where the flags stand.
 local function on_mode_tick(level, tick)
   local obs = og.oblist()
-  run_death_scan(obs)
-  local livings = {}
-  for k = 1, #obs do
-    local w = obs[k]
-    if w:dead() == 0 then
-      if w:order() == C.ORDER_LIVING then
-        livings[#livings + 1] = w
-      end
-    end
-  end
+  core.each_level(obs, run_death_scan)
+  local livings = core.livings_of(obs)
   run_carried_flags()
   run_dropped_flags()
   run_control_points(livings)

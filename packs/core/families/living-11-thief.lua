@@ -63,7 +63,7 @@ local function check_special_ai(self)
         --   blast reach and no ally in it; the Shift is forced to 0 (bomb).
         -- tests: GameplayFixesBots.thief_bomb_wants_a_foe_inside_its_blast_and_no_ally
         -- tests: parity:thief_bot_bomb_far_fixes_scen99
-        return G.foes_within(self, 1, reach, true) and clear
+        return G.foes_within(self, 1, reach) and clear
       end
     end
     -- Drop-bomb AI uses this fixed per-tick range.
@@ -134,7 +134,7 @@ local function check_special_ai(self)
         -- tests: GameplayFixesThiefBot.taunts_a_foe_beyond_charm_reach
         -- tests: GameplayFixesBots.thief_taunt_wants_a_foe_and_an_ally_in_reach
         -- tests: parity:thief_bot_charm_or_taunt_fixes_scen99
-        if not G.foes_within(self, 1, reach, false) then
+        if not G.foes_within(self, 1, reach) then
           return false
         end
         return G.allies_within(self, 1, reach)
@@ -205,7 +205,6 @@ local function drop_bomb(self)
     self:g_set_scen_shots(self:g_scen_shots() + 1)
   end
   bomb.damage = og.combat.bomb_damage(self.level)
-  bomb:set_floor(self:floor()) -- bomb is armed on the thief's floor
   bomb:setxy(self:xpos() + self:sizex() // 2
                - bomb:sizex() // 2,
              self:ypos() + self:sizey() // 2

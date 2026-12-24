@@ -40,6 +40,11 @@ class cfg_store;
 struct GameplayContext;
 namespace og::sim { class SimEventLog; }
 namespace og::script { class WorldScripts; }
+class GameWorld;
+namespace og::mission {
+class Mission;
+Mission& make_root(GameWorld& world);
+}
 
 namespace og::sim {
 
@@ -161,6 +166,26 @@ public:
     // scripted modes — mode identity comes from the pack's per-level
     // og.register_level_hooks registration, not from type bits.
     static constexpr char TYPE_SCRIPTED = 0x20;
+    // Interior level (SCEN_TYPE_INTERIOR in .fss files): part of whichever
+    // mission reaches it, never listed or completed on its own. The one bit of
+    // `type` that is the level's own; the bits above are the mission's rules,
+    // which og::mission::Mission::add_level copies from the entry level.
+    static constexpr char TYPE_INTERIOR = static_cast<char>(0x80);
+    static constexpr char TYPE_MISSION_RULES = static_cast<char>(
+        TYPE_CAN_EXIT_WHENEVER | TYPE_MUST_DESTROY_GENERATORS |
+        TYPE_MUST_PROTECT_NAMED_NPCS | TYPE_TOWER | TYPE_SCRIPTED);
+
+    // "The level below me is N" / "the level above me is N" (docs/
+    // multi-level-design.md 3.1): tile (x, y) of this level lies over tile
+    // (x + dx, y + dy) of the level below and under tile (x + dx, y + dy) of
+    // the level above. A level_id of 0 or less is no link.
+    struct StackLink
+    {
+        short level_id = -1;
+        short dx = 0;
+        short dy = 0;
+        [[nodiscard]] bool present() const noexcept { return level_id > 0; }
+    };
 
     explicit GameWorld(std::uint32_t seed = 0);
     ~GameWorld();
@@ -192,6 +217,17 @@ public:
     short par_value = 1;
     short time_bonus_limit = 4000;
     short difficulty = 100;
+    StackLink below_link;
+    StackLink above_link;
+
+    // A mission of several levels (og::mission, docs/multi-level-design.md):
+    // the entry level's world, the root, owns the other levels; each of them
+    // knows its root. A lone world has neither, and is a mission of one.
+    // Null for a world that is not the root of a mission.
+    [[nodiscard]] og::mission::Mission* mission() const noexcept { return mission_.get(); }
+    // The root of the mission this world is a level of; null for a root and
+    // for a lone world.
+    [[nodiscard]] GameWorld* mission_root() const noexcept { return mission_root_; }
 
     // og::reach (reach.h): the maps of what a bot can get at. Derived state only (a pure function of
     // the grids, the live doors and the kind of fighter that asks), built on first need; never in
@@ -207,16 +243,13 @@ public:
     // Keep a list of dead guys so weapons can still have valid owners
     EntityList dead_list;
 
-    // Spatial data. floors_[0] is represented by the legacy single
-    // grid/mysmoother/myobmap members below (kept as-is so single-floor levels
-    // run byte-identical code). Stacked floors 1..N live in extra_floors_;
-    // per-floor access goes through grid_for_floor/smoother_for_floor/
-    // obmap_for_floor. All floors share pixmaxx/pixmaxy (same footprint).
-    // See docs/z-axis-design.md.
+    // Spatial data: the level's one grid, decor plane, smoother and collision
+    // map. The levels of a mission stack one above another (og::mission,
+    // docs/multi-level-design.md).
     std::unique_ptr<obmap> myobmap;
     PixieData grid;
-    // Decor plane for floor 0: bytes are decor ids (core/decordefs.h), 0 =
-    // none, same dims as the floor's grid. Invalid (unallocated) for levels
+    // Decor plane: bytes are decor ids (core/decordefs.h), 0 = none, same
+    // dims as the grid. Invalid (unallocated) for levels
     // without decor — every consumer gates on validity, so a no-decor level
     // runs byte-identical sim and render. See docs (tile layering, .fss v11).
     PixieData decor;
@@ -224,99 +257,27 @@ public:
     std::int32_t pixmaxx = 0;
     std::int32_t pixmaxy = 0;
 
-    // Additional stacked floors (index 1..N). Empty for single-floor levels.
-    // Collision uses ONE floor-keyed obmap (myobmap) whose spatial-hash buckets
-    // incorporate the entity's floor (see obmap.cpp), so floor 0's buckets stay
-    // byte-identical and entities on different floors never collide. Only grid +
-    // smoother are genuinely per-floor.
-    struct ExtraFloor {
-        PixieData grid;
-        PixieData decor;
-        smoother floor_smoother;
-    };
-    std::vector<ExtraFloor> extra_floors_;
-
-    [[nodiscard]] int floor_count() const noexcept
-    {
-        return 1 + static_cast<int>(extra_floors_.size());
-    }
-    [[nodiscard]] bool is_multifloor() const noexcept
-    {
-        return !extra_floors_.empty();
-    }
-
     // True when any walker on the level carries the npc_flags bit-2
     // "protected" mark (loaded from v10+ level files). Scopes the
     // SCEN_TYPE_SAVE_ALL death check: with any protected walker present,
     // ONLY flagged walkers are mission-critical; with none, the legacy
     // any-named-team-0 rule applies. Scans oblist + dead_list (a corpse
-    // keeps its flag), so the answer is stable across the fatal tick.
+    // keeps its flag), so the answer is stable across the fatal tick. In a
+    // mission (og::mission) every level is searched.
     [[nodiscard]] bool has_save_all_protected() const;
+    // The same probe over this level's own lists only.
+    [[nodiscard]] bool holds_save_all_protected() const;
 
-    // Per-floor accessors. An out-of-range floor falls back to floor 0; this
-    // doubles as the untrusted-floor clamp for snapshot/save-supplied indices.
-    [[nodiscard]] bool valid_floor(int floor) const noexcept
-    {
-        return floor > 0 && floor <= static_cast<int>(extra_floors_.size());
-    }
-    [[nodiscard]] PixieData& grid_for_floor(int floor) noexcept
-    {
-        // rule: Every per-floor lookup with a floor index outside 1..extra floors (including
-        //   negative or too-large indices from a hostile snapshot/save) falls back to floor 0's
-        //   grid, decor and smoother, so an untrusted floor can never index out of bounds.
-        // tests: MapgenBuilders.stair_pair_paints_aligned_up_down
-        // tests: DecorFormatTest.v11_round_trip_multifloor_planes_and_presence_flags
-        // tests: SemWorld.a_floor_index_outside_the_stacked_floors_reads_floor_zero
-        return valid_floor(floor)
-                   ? extra_floors_[static_cast<std::size_t>(floor - 1)].grid
-                   : grid;
-    }
-    [[nodiscard]] const PixieData& grid_for_floor(int floor) const noexcept
-    {
-        // rule: Every per-floor lookup with a floor index outside 1..extra floors (including
-        //   negative or too-large indices from a hostile snapshot/save) falls back to floor 0's
-        //   grid, decor and smoother, so an untrusted floor can never index out of bounds.
-        // tests: MapgenBuilders.stair_pair_paints_aligned_up_down
-        // tests: DecorFormatTest.v11_round_trip_multifloor_planes_and_presence_flags
-        // tests: SemWorld.a_floor_index_outside_the_stacked_floors_reads_floor_zero
-        return valid_floor(floor)
-                   ? extra_floors_[static_cast<std::size_t>(floor - 1)].grid
-                   : grid;
-    }
-    [[nodiscard]] PixieData& decor_for_floor(int floor) noexcept
-    {
-        // rule: Every per-floor lookup with a floor index outside 1..extra floors (including
-        //   negative or too-large indices from a hostile snapshot/save) falls back to floor 0's
-        //   grid, decor and smoother, so an untrusted floor can never index out of bounds.
-        // tests: MapgenBuilders.stair_pair_paints_aligned_up_down
-        // tests: DecorFormatTest.v11_round_trip_multifloor_planes_and_presence_flags
-        // tests: SemWorld.a_floor_index_outside_the_stacked_floors_reads_floor_zero
-        return valid_floor(floor)
-                   ? extra_floors_[static_cast<std::size_t>(floor - 1)].decor
-                   : decor;
-    }
-    [[nodiscard]] const PixieData& decor_for_floor(int floor) const noexcept
-    {
-        // rule: Every per-floor lookup with a floor index outside 1..extra floors (including
-        //   negative or too-large indices from a hostile snapshot/save) falls back to floor 0's
-        //   grid, decor and smoother, so an untrusted floor can never index out of bounds.
-        // tests: MapgenBuilders.stair_pair_paints_aligned_up_down
-        // tests: DecorFormatTest.v11_round_trip_multifloor_planes_and_presence_flags
-        // tests: SemWorld.a_floor_index_outside_the_stacked_floors_reads_floor_zero
-        return valid_floor(floor)
-                   ? extra_floors_[static_cast<std::size_t>(floor - 1)].decor
-                   : decor;
-    }
-    // True when the decor plane for `floor` is valid and the cell (grid
+    // True when the level's decor plane is valid and the cell (grid
     // coords) carries a concealing decor id (registry `conceals`; SHRUB only
     // in v1). Shared by the four TYPE_TREES concealment consumers (living
     // forestwalk, weapon lineofsight decay, and the two draw-suppression
     // sites). Gated on plane validity + bounds: zero cost and zero RNG on
     // no-decor levels.
-    [[nodiscard]] bool decor_conceals_at(int floor, std::int32_t grid_x,
+    [[nodiscard]] bool decor_conceals_at(std::int32_t grid_x,
                                          std::int32_t grid_y) const noexcept
     {
-        const PixieData& dec = decor_for_floor(floor);
+        const PixieData& dec = decor;
         // rule: A walker is concealed by decor only on a cell whose decor id is registered as
         //   concealing (shrub); a level without a decor plane, an off-map cell or a non-concealing
         //   decor (bones, boulder) never conceals.
@@ -330,24 +291,12 @@ public:
             dec.data[static_cast<std::size_t>(grid_x + dec.w * grid_y)];
         return d < DECOR_MAX && kDecorRegistry[d].conceals;
     }
-    [[nodiscard]] smoother& smoother_for_floor(int floor) noexcept
-    {
-        // rule: Every per-floor lookup with a floor index outside 1..extra floors (including
-        //   negative or too-large indices from a hostile snapshot/save) falls back to floor 0's
-        //   grid, decor and smoother, so an untrusted floor can never index out of bounds.
-        // tests: MapgenBuilders.stair_pair_paints_aligned_up_down
-        // tests: DecorFormatTest.v11_round_trip_multifloor_planes_and_presence_flags
-        // tests: SemWorld.a_floor_index_outside_the_stacked_floors_reads_floor_zero
-        return valid_floor(floor)
-                   ? extra_floors_[static_cast<std::size_t>(floor - 1)].floor_smoother
-                   : mysmoother;
-    }
-    // The grid/smoother sync invariant, in one place (issue #12). Every
-    // smoother holds a NON-OWNING view of its floor's grid buffer, so each
+    // The grid/smoother sync invariant, in one place (issue #12). The
+    // smoother holds a NON-OWNING view of the level's grid buffer, so each
     // site that frees or replaces a grid -- delete_grid, create_new_grid,
     // resize_grid, the .fss reader, the world handoff in LevelRuntimeData,
-    // the mapgen builders and the editor's add_floor -- must re-target that
-    // floor's smoother, or reset it when the grid is gone. A stranded
+    // the mapgen builders and the editor's add_level_above -- must re-target
+    // the smoother, or reset it when the grid is gone. A stranded
     // smoother reads AND writes freed memory the next time a terrain-brush
     // stroke smooths; that is the 2013 editor crash the reporter of issue #12
     // hit after resizing a new level to 30x30 and painting a wall. Nothing in
@@ -355,78 +304,37 @@ public:
     //
     // A smoother borrows TWO pointers and both are checked here: the grid view
     // above, and the RNG its autotile variants are drawn from, which must be
-    // this world's own rng_. Floors moved in from another GameWorld -- the
-    // stack-local one LevelRuntimeData::load builds a level in -- keep the
-    // lender's RNG unless whoever moves them rebinds it.
+    // this world's own rng_. A grid moved in from another GameWorld -- the
+    // stack-local one LevelRuntimeData::load builds a level in -- keeps the
+    // lender's RNG unless whoever moves it rebinds it.
     [[nodiscard]] bool smoothers_in_sync() const noexcept
     {
-        // plumbing: smoothers_in_sync: invariant oracle (every floor's smoother targets its own
-        //   grid and the world's RNG); no game rule, read by tests
+        // plumbing: smoothers_in_sync: invariant oracle (the smoother targets the level's grid and
+        //   the world's RNG); no game rule, read by tests
         //   (test_level_editor_issue12_wall_crash.cpp asserts true after create/resize/load).
         if (grid.valid() ? !mysmoother.targets(grid) : mysmoother.has_target())
             return false;
-        if (!mysmoother.uses_rng(&rng_))
-            return false;
-        for (const ExtraFloor& floor : extra_floors_)
-        {
-            // plumbing: smoothers_in_sync: invariant oracle (every floor's smoother targets its own
-            //   grid and the world's RNG); no game rule, read by tests
-            //   (test_level_editor_issue12_wall_crash.cpp asserts true after create/resize/load).
-            if (floor.grid.valid() ? !floor.floor_smoother.targets(floor.grid)
-                                   : floor.floor_smoother.has_target())
-                return false;
-            // plumbing: smoothers_in_sync: invariant oracle (every floor's smoother targets its own
-            //   grid and the world's RNG); no game rule, read by tests
-            //   (test_level_editor_issue12_wall_crash.cpp asserts true after create/resize/load).
-            if (!floor.floor_smoother.uses_rng(&rng_))
-                return false;
-        }
-        return true;
+        return mysmoother.uses_rng(&rng_);
     }
-    // The restore side of that invariant, in ONE place: point every smoother
-    // -- floor 0 and each stacked floor -- back at this world's own grid
-    // buffers and RNG. Any caller that moves grids or floors INTO a GameWorld
-    // calls this afterwards; smoothers_in_sync() above is its oracle.
+    // The restore side of that invariant, in ONE place: point the smoother
+    // back at this world's own grid buffer and RNG. Any caller that moves a
+    // grid INTO a GameWorld calls this afterwards; smoothers_in_sync() above
+    // is its oracle.
     void rebind_smoothers() noexcept
     {
         // The grids moved in are new terrain to og::reach's maps.
         reach_maps.note_terrain();
         mysmoother.set_rng(&rng_);
-        // plumbing: rebind_smoothers: re-targets each floor's smoother at its grid (or resets it
-        //   when the grid is gone) and the world RNG after a world handoff
+        // plumbing: rebind_smoothers: re-targets the smoother at the grid (or resets it when the
+        //   grid is gone) and the world RNG after a world handoff
         //   (level_runtime_data.cpp,625); oracle smoothers_in_sync, asserted in
         //   TEST(Issue12EditorWallCrash,
-        //   floor_smoothers_follow_the_live_world_rng_across_a_level_load).
+        //   level_smoothers_follow_their_own_world_rng_across_a_mission_load).
         if (grid.valid())
             mysmoother.set_target(grid);
         else
             mysmoother.reset();
-        for (ExtraFloor& floor : extra_floors_)
-        {
-            floor.floor_smoother.set_rng(&rng_);
-            // plumbing: rebind_smoothers: re-targets each floor's smoother at its grid (or resets
-            //   it when the grid is gone) and the world RNG after a world handoff
-            //   (level_runtime_data.cpp,625); oracle smoothers_in_sync, asserted in
-            //   TEST(Issue12EditorWallCrash,
-            //   floor_smoothers_follow_the_live_world_rng_across_a_level_load).
-            if (floor.grid.valid())
-                floor.floor_smoother.set_target(floor.grid);
-            else
-                floor.floor_smoother.reset();
-        }
     }
-    // Single floor-keyed obmap (the floor arg is accepted for symmetry but the
-    // one obmap buckets all floors via ob->floor()).
-    [[nodiscard]] obmap* obmap_for_floor(int /*floor*/) noexcept
-    {
-        return myobmap.get();
-    }
-
-    // Grow/shrink the floor stack to exactly `count` floors (>=1). Floor 0 is
-    // the legacy members; extra floors get a fresh obmap + RNG-wired smoother.
-    // Grids are sized/filled and smoothers re-targeted by the caller after.
-    void set_floor_count(int count);
-
     walker* add_ob(Order order, std::int32_t family, bool atstart = false);
     walker* add_fx_ob(Order order, std::int32_t family);
     walker* add_weap_ob(Order order, std::int32_t family);
@@ -437,6 +345,19 @@ public:
     void retire_corpse(walker* ob);
     walker* find_by_id(std::uint32_t entity_id);
     const walker* find_by_id(std::uint32_t entity_id) const;
+    // The walker this level's id index holds for `entity_id`, or null. An
+    // index marked dirty is rebuilt first, but a miss is an answer: unlike
+    // find_by_id, nothing is rebuilt to look again. For a lookup that asks a
+    // level which normally does not hold the id (one level of a mission among
+    // several, or the level a pane shows), where a rebuild on every miss
+    // would remake the index for nothing.
+    walker* find_in_index(std::uint32_t entity_id);
+    const walker* find_in_index(std::uint32_t entity_id) const;
+#ifdef TESTING
+    // How many times this level's id index was rebuilt (an index marked
+    // dirty, or a find_by_id that missed).
+    [[nodiscard]] std::uint32_t id_index_rebuilds_for_test() const noexcept;
+#endif
     std::uint32_t tracked_entity_id(const walker* entity) const;
     // True when `candidate` is an entity this world still owns (oblist,
     // fxlist, weaplist or dead_list); false for nullptr and for any pointer
@@ -458,6 +379,17 @@ public:
     std::vector<std::pair<short, short>> take_grid_dirty_tiles();
     void clear_grid_dirty_tiles() noexcept;
     void move_entities_from(GameWorld& source);
+    // Carries a level loaded into `source` into this world, which holds no
+    // entity and no grid of its own: the level's title, type, par and time
+    // limit, stack links, grid and decor planes, pixel size, its entities
+    // with the collision map they stand in and its living count, and last
+    // the mission it is the root of (og::mission::carry_mission, once this
+    // world holds its services, bindings and settings). The one list of a
+    // level's own content that the level runtime's load carries from the
+    // world it loaded into the world that keeps it; the mission's state and
+    // the session's settings it carries on its own, before this. `source` is
+    // left a lone world with no entities.
+    void take_level_content_from(GameWorld& source);
     const PixieData* configure_existing_entity(walker& entity, Order order, std::int32_t family);
     void set_entity_derived_stats(walker* entity, Order order, std::int32_t family);
     void set_detach_callback(std::function<void()> callback);
@@ -467,55 +399,67 @@ public:
     bool populate_gameplay_context(GameplayContext& context) const noexcept;
     char damage_tile(short xloc, short yloc);
 
-    bool query_passable(float x, float y, walker* ob);
-    bool query_object_passable(float x, float y, walker* ob);
-    bool query_grid_passable(float x, float y, walker* ob);
-    // Floor-explicit variants. The 3-arg forms above forward with ob->floor();
-    // pathfinding uses these to probe a different target floor for stair edges.
     // quiet = true is a question that changes nothing: the same answer with no
     // draw and no side effect (obmap::query_list's quiet; the grid half skips
     // the arrow slit's shooter-distance roll and treats the slit as passable:
     // the loud answer for a weapon's pad one pixel outside a shooter up to
-    // 38 px a side; a golem's or giant skeleton's can differ). 3-arg forms stay loud.
+    // 38 px a side; a golem's or giant skeleton's can differ). Loud by default.
     // weapons_block (quiet only): an enemy weapon-order body on the box blocks,
     // the weapon-vs-weapon miss taken as lost (obmap::query_list; Gameplay Fixes AV).
-    bool query_passable(float x, float y, walker* ob, int floor, bool quiet = false);
-    bool query_object_passable(float x, float y, walker* ob, int floor, bool quiet = false, bool weapons_block = false);
-    bool query_grid_passable(float x, float y, walker* ob, int floor, bool quiet = false);
+    bool query_passable(float x, float y, walker* ob, bool quiet = false);
+    bool query_object_passable(float x, float y, walker* ob, bool quiet = false, bool weapons_block = false);
+    bool query_grid_passable(float x, float y, walker* ob, bool quiet = false);
     // og::reach: is a door that bars `w` (og::reach::door_bars) and is not w's own foe met by w's
-    // box at (x, y) on `floor`? Asked through obmap::query_list's own loop in its doors-only mode
-    // (obmap::DoorsOnly): nothing eaten, opened, collided or drawn. False with no body map or no
+    // box at (x, y)? Asked through obmap::query_list's own loop in its doors-only mode
+    // (obmap::query_list's doors_only): nothing eaten, opened, collided or drawn. False with no body map or no
     // walker. Defined in reach.cpp.
-    bool door_bars_at(short x, short y, walker* w, int floor);
+    bool door_bars_at(short x, short y, walker* w);
     // The step test of the straight walk (to a foe and to a point) and of the shove: the terrain
-    // refuses w's box at (x, y) on w's floor (the 3-arg query_grid_passable), or, with the Gameplay
+    // refuses w's box at (x, y) (the loud query_grid_passable), or, with the Gameplay
     // Fixes setting on and w a bot, a door that bars w and is not its foe meets the box
     // (door_bars_at; Gameplay Fixes BI, a door a bot cannot open is a wall to it). Defined in
     // reach.cpp.
     bool step_refused(float x, float y, walker* w);
-    // Side-effect-free landing probe for floor transitions (Z-stairs, air
-    // falls, cross-floor teleports): true when ob's bbox at (x, y) on
-    // target_floor is grid-passable AND overlaps no blocking entity there.
-    // Unlike query_object_passable it never routes through ob_pass_check, so
-    // probing cannot eat treasures or fire collide() side effects ("no-eat").
-    bool floor_landing_clear(walker* ob, float x, float y, int target_floor);
+    // Side-effect-free landing probe for an arrival from another level (a
+    // stair, a fall, an exit pad into the mission): true when ob's bbox at
+    // (x, y) in this level is grid-passable AND overlaps no blocking entity
+    // there. Unlike query_object_passable it never routes through
+    // ob_pass_check, so probing cannot eat treasures or fire collide() side
+    // effects ("no-eat").
+    bool landing_clear(walker* ob, float x, float y);
+    // The ring search of every blocked arrival (a stair, a fall or any other
+    // move to another level of a mission): the top-left pixel of the
+    // nearest grid cell around cell (cx, cy) of this level where ob may
+    // land (landing_clear), searched ring by ring out to `rings`, each
+    // ring row by row from the north-west, no RNG; `avoid_air` refuses air
+    // cells. Nothing when no cell within reach is clear. Defined in walker.cpp.
+    [[nodiscard]] std::optional<std::pair<std::int32_t, std::int32_t>>
+    nearest_landing_cell(walker& ob, std::int32_t cx, std::int32_t cy,
+                         std::int32_t rings, bool avoid_air);
+    // How many rings the landing search looks out: a stair arrival 2, a fall 4 (and so does any
+    // other move to another level of a mission).
+    static constexpr std::int32_t kStairLandingRings = 2;
+    static constexpr std::int32_t kFallLandingRings = 4;
+    // True when grid cell (cx, cy) of this level is air; false off the grid. The landing
+    // search's "never onto air" asks this. Defined in walker.cpp.
+    [[nodiscard]] bool air_cell(std::int32_t cx, std::int32_t cy) const;
     // Delayed spawns are intangible (out of the obmap), so entity probes
     // cannot see them. True when any live dormant walker's footprint overlaps
-    // probe's bbox on probe's floor — the check spawn placements use so a new
+    // probe's bbox — the check spawn placements use so a new
     // body is never stacked onto (and can never consume) a walker that has
     // not entered the world yet. Side-effect-free, RNG-free; only ever true
     // when a dormant walker exists, so stock levels are byte-identical.
     bool dormant_occupies_spot(const walker* probe) const;
     // Entity-only occupancy probe for the delayed-spawn wake decision: true
     // when a live blocking entity (living / generator / solid weapon-order
-    // scenery) overlaps ob's bbox at its current spot and floor. Deliberately
+    // scenery) overlaps ob's bbox at its current spot. Deliberately
     // no grid half: the authored spot's terrain is the author's business
     // (legacy wakes never re-validated it) — a wake relocates only to solve
     // ENTITY overlap, never to second-guess terrain.
     bool wake_spot_blocked(walker* ob);
-    // Deterministic same-floor nudge for a delayed-spawn wake whose authored
+    // Deterministic nudge for a delayed-spawn wake whose authored
     // spot is blocked by a live entity: ring-by-ring, row-major scan (the
-    // land_on_nearest_clear_cell order, no RNG) for the nearest clear cell
+    // nearest_landing_cell order, no RNG) for the nearest clear cell
     // within kWakeNudgeRadius rings. Moves ob and returns true, or leaves it
     // untouched and returns false (caller defers the wake to the next tick).
     bool relocate_to_nearest_wake_spot(walker* ob);
@@ -526,46 +470,41 @@ public:
     // grid bytes an unowned projectile can never pass). Water, lava,
     // boulders, columns and torches stay transparent (projectiles fly over
     // them), so ranged guards keep engaging across them. Deterministic and
-    // RNG-free; cross-floor pairs are never in sight.
+    // RNG-free.
     bool clear_sight_line(const walker* from, const walker* to);
 
     // Search the obmap spiral for the first foe met; fall back to the
-    // nearest-foe scan when it finds none or leaves the map. That scan is
-    // floor-blind except for a flyer on a level with floors, who is answered
-    // the nearest foe on its own floor when there is one (#512).
+    // nearest-foe scan when it finds none or leaves the map.
     walker* find_near_foe(walker* ob);
-    // Scan all live, non-dormant foes and return the nearest by 2D distance;
-    // floor-blind except for a flyer on a level with floors (#512).
+    // Scan all live, non-dormant foes and return the nearest by 2D distance.
     walker* find_nearest_foe(walker* ob);
     // The one test of a foe candidate that the quick foe search, the full scan, the range finder
     // (find_foes_in_range) and og::reach::shut_out ask: `w` is alive, awake (not dormant), visible
     // (not hidden), not friendly to `searcher`, and a Living or a Generator. No cloak roll (each
     // search makes its own), no draw. Defined at the end of game_world.cpp.
     [[nodiscard]] static bool foe_candidate(const walker& searcher, const walker& w);
-    // The full foe scan's answer, kept in its one pass: the nearest foe on any
-    // floor and, for a living that flies on a level with more than one floor,
-    // the nearest on its own floor (#512). With Gameplay Fixes on a candidate
-    // that would replace either pick and that only a locked door keeps the
-    // searcher from (og::reach, asked of one Asker for the whole scan) is
-    // passed over for both (fix BJ).
+    // foe_candidate's half that asks nothing of the searcher: `w` is alive, awake (not dormant),
+    // visible (not hidden), and a Living or a Generator. The census of a mission's levels
+    // (og::mission::Routes) asks it too. Defined at the end of game_world.cpp.
+    [[nodiscard]] static bool foe_body(const walker& w);
+    // The full foe scan's answer, kept in its one pass: the nearest foe. With
+    // Gameplay Fixes on a candidate that would replace the pick and that only a
+    // locked door keeps the searcher from (og::reach, asked of one Asker for the
+    // whole scan) is passed over (fix BJ).
     struct NearestFoePick
     {
         walker* any = nullptr;
         std::int32_t any_distance = 10000;
-        walker* own = nullptr;
-        std::int32_t own_distance = 10000;
-        int own_floor = -1;  // -1: the searcher does not fly, or the level has one floor
         std::optional<og::reach::Asker> asker;  // the searcher, for the door question
-        void set_searcher(walker& ob, int floors);
+        void set_searcher(walker& ob);
         void offer(walker* foe, std::int32_t distance);
         [[nodiscard]] walker* answer() const;
     };
-    // The nearest live stain on who's floor (squared centre distance under
-    // 800), or nullptr; a stain on another floor is never answered (#456).
+    // The nearest live stain (squared centre distance under 800), or nullptr.
     walker* find_nearest_blood(walker* who);
     // Every stain find_nearest_blood would consider (live FAMILY_STAIN
-    // treasure on who's floor, squared centre distance under 800), nearest
-    // first; ties keep fxlist order. Draw-free; empty for a null who.
+    // treasure, squared centre distance under 800), nearest first; ties keep
+    // fxlist order. Draw-free; empty for a null who.
     std::vector<walker*> find_blood_in_reach(walker* who);
     walker* find_nearest_player(walker* ob);
     std::list<walker*> find_in_range(const std::list<std::unique_ptr<walker>>& somelist,
@@ -587,8 +526,15 @@ public:
     void create_new_grid();
     void resize_grid(int width, int height);
     void delete_grid();
+    // Drops every object of this world, the other levels of the mission it
+    // is the root of with them (a load, a clear), and restarts the ids.
     void delete_objects();
+    // Drops every object of this level only: the mission it belongs to keeps
+    // every level, and the ids already given stay taken (the level editor's
+    // Level > Clear all objects).
+    void delete_level_objects();
     void clear();
+    // Live Livings not friendly to myguy, in every level of the mission.
     short remaining_foes(walker* myguy) const;
 
     // Reset per-level run counters when starting a fresh mission attempt.
@@ -605,7 +551,11 @@ public:
     // called on client mirror worlds and never consumes the sim RNG.
     void roll_weather();
 
-    // Run one simulation tick.
+    // Run one simulation tick. A lone world (and a root whose mission holds no
+    // other level) runs its own tick; a mission's root runs the mission's tick
+    // (og::mission::Mission::tick), which turns every awake level. A level of
+    // a mission is never ticked on its own: that is a programming error
+    // (asserted; a release build does nothing).
     void tick();
 
     // The level on_load dispatch, factored out of tick() so a staged lobby
@@ -822,6 +772,53 @@ public:
     bool applying_snapshot_ = false;
 
 private:
+    friend class og::mission::Mission;
+    friend og::mission::Mission& og::mission::make_root(GameWorld& world);
+
+    // The pieces of a tick, shared by a lone world's tick() and a mission's
+    // (og::mission::Mission::tick), so each rule has one implementation.
+    // Resets the end of the last tick: game_ended, next_level, ending.
+    void clear_end_flags() noexcept;
+    // The head: the clock advances, then this level's on-load latch and count
+    // (start_level_turn), then the timeout of a level nobody plays. False when
+    // that timeout ended the tick.
+    bool tick_head(og::sim::SimEventLog& events);
+    // A level's own start of turn: its on-load latch, then its tick count.
+    void start_level_turn();
+    // FREEZE TIME counts down one tick.
+    void run_freeze_countdown(og::sim::SimEventLog& events);
+    // The object and weapon turns. With fold_census on (a lone world) each turn
+    // lowers level_done when the walker is a live foe; a mission counts its
+    // foes in one census after every level's turn instead. False when a
+    // withdraw raised during the turns ended the tick.
+    bool run_level_turn(bool fold_census);
+    // A lone world's exit scan: a live exit pad turns "no foes, no exit" (2)
+    // into "cleared, walk to the exit" (1).
+    void scan_exits();
+    // The completion decision (the scripted mode's, or the classic one with
+    // its first-tick strip and lineup step, the win, the end latch and the
+    // respawn step). True when the tick ended the level or the mission.
+    bool run_tick_tail();
+    // The stale-link sweep, then the dead sweep.
+    void sweep_level();
+    // A foe in the census that holds a level open: a Living not friendly to
+    // the player's team (my_team). Dormant and hidden ones count; the caller
+    // checks that it is alive.
+    [[nodiscard]] bool census_foe(const walker& ob) const;
+    // A live exit pad (an exit treasure that is not dead).
+    [[nodiscard]] static bool live_exit_pad(const walker& ob);
+    // A walker that changes level leaves the list of this level that holds it
+    // (the object list, the effect list or the weapon list; no removed id
+    // logged, the living census follows) / joins the same list of the level it
+    // enters, keeping its id. `list` is 0, 1 or 2 for those three lists.
+    struct Departure
+    {
+        int list = 0;
+        std::unique_ptr<walker> entity;
+    };
+    Departure release(walker& entity);
+    void adopt(Departure departure);
+
     // A new grid (made, resized or freed): the network delta's dirty tiles start over, and so do
     // og::reach's terrain maps.
     void grid_replaced() noexcept
@@ -843,6 +840,12 @@ private:
     void remove_from_id_index(const walker* entity);
     void invalidate_entity_tracking();
     void rebuild_id_index();
+    // A level that joins a mission with its content already in it
+    // (og::mission::Mission::adopt_level): every entity takes a new id from
+    // the counter assign_entity_id draws from, the links an entity holds to
+    // itself follow the new id, the id index is rebuilt and the removed-id
+    // log emptied.
+    void renumber_entities();
 
     std::uint32_t level_tick_count_ = 0;
     int last_level_id_ = -1;
@@ -852,6 +855,9 @@ private:
     std::function<void()> detach_callback_;
     std::uint32_t next_entity_id_ = 1;
     bool entity_tracking_dirty_ = false;
+    // Counts the rebuilds of id_index_ (read by tests only; kept in every
+    // build so the class has one layout).
+    std::uint32_t id_index_rebuilds_ = 0;
     std::vector<std::uint32_t> removed_entity_ids_;
     std::vector<std::pair<short, short>> grid_dirty_tiles_;
     // Main-thread only. Future networking I/O must queue work onto the game loop
@@ -862,13 +868,16 @@ private:
     og::sim::SimEventLog* gameplay_sim_events_ = nullptr;
     cfg_store* gameplay_config_ = nullptr;
     std::unique_ptr<og::script::WorldScripts> scripts_;
+    // See mission() and mission_root() above. Declared after scripts_ so a
+    // root's levels go before its script VM.
+    std::unique_ptr<og::mission::Mission> mission_;
+    GameWorld* mission_root_ = nullptr;
 };
 
-// Floor-awareness HUD label. Empty => call sites draw NOTHING (single-floor
-// frames stay byte-identical). Game modes re-label by editing ONLY this
-// function; every surface (SDL FOES-box row, curses status line) updates
-// automatically. Call sites key on non-empty, never on floor_count.
-// walker_floor is clamped to [0, floor_count-1] (mirror int8 safety —
-// attacker-controllable on a network mirror). Pure display: no RNG, no
-// mutation, never on the tick path.
-std::string floor_hud_label(const GameWorld& world, int walker_floor);
+// Floor-awareness HUD label. Empty => call sites draw NOTHING (frames of a
+// level outside a stack stay byte-identical). Game modes re-label by editing
+// ONLY this function; every surface (SDL FOES-box row, curses status line)
+// updates automatically. Call sites key on non-empty. The place shown is the
+// level's own place in its stack. Pure display: no RNG, no mutation, never on
+// the tick path.
+std::string floor_hud_label(const GameWorld& world);

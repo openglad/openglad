@@ -1,5 +1,5 @@
 // Classic (non-CTF) respawn engine tests: death scheduling, requested-delay
-// resolution, spawn-point revives (clear / blocked / cross-floor), mode-2 AI
+// resolution, spawn-point revives (clear / blocked), mode-2 AI
 // respawns with blocked retry, generator/summon skips, the end-of-level
 // revive-all, the team-wipe suppression predicates, CTF non-interference,
 // and the GameServer control reclaim after a classic revive.
@@ -133,20 +133,6 @@ walker* find_alive_with(GameWorld& world, int family, int team,
     return nullptr;
 }
 
-// Fill floor 1 with grass so cross-floor spawn probes have legal terrain
-// (mirrors the test_zaxis helper; PixieData takes buffer ownership).
-void fill_floor1_grass(GameWorld& w)
-{
-    const int gw = w.grid.w;
-    const int gh = w.grid.h;
-    auto* buf = new unsigned char[static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh)];
-    std::fill(buf, buf + static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh),
-              static_cast<unsigned char>(PIX_GRASS1));
-    w.grid_for_floor(1) = PixieData(1, static_cast<unsigned char>(gw),
-                                    static_cast<unsigned char>(gh), buf);
-    w.smoother_for_floor(1).set_target(w.grid_for_floor(1));
-}
-
 } // namespace
 
 TEST(ClassicRespawn, predicate_and_suppression_truth_table)
@@ -247,7 +233,7 @@ TEST(ClassicRespawn, hero_scheduled_on_death_and_revives_at_spawn_point)
     ASSERT_EQ(12, entry.ticks_left);
     ASSERT_EQ(128, entry.x) << "entry records the corpse's spawn point";
     ASSERT_EQ(128, entry.y);
-    ASSERT_EQ(0, entry.floor);
+    ASSERT_EQ(0, entry.level_index);
 
     arena.fx.tick(11);
     ASSERT_TRUE(hero->dead()) << "timer must run out before the revive";
@@ -259,7 +245,6 @@ TEST(ClassicRespawn, hero_scheduled_on_death_and_revives_at_spawn_point)
     ASSERT_EQ(0, hero->user()) << "control binding survives the revive";
     ASSERT_EQ(128, hero->xpos()) << "clear spawn point pulls the hero home";
     ASSERT_EQ(128, hero->ypos());
-    ASSERT_EQ(0, hero->floor());
     ASSERT_TRUE(arena.world().respawn.respawn_queue.empty());
 }
 
@@ -488,24 +473,6 @@ TEST(ClassicRespawn, end_of_level_revives_pending_heroes_and_clears_queue)
     ASSERT_EQ(128, hero->xpos());
     ASSERT_EQ(128, hero->ypos());
     ASSERT_TRUE(arena.world().respawn.respawn_queue.empty());
-}
-
-TEST(ClassicRespawn, hero_revives_across_floors_at_its_spawn_floor)
-{
-    ClassicArena arena(1);
-    GameWorld& w = arena.world();
-    w.set_floor_count(2);
-    fill_floor1_grass(w);
-    walker* hero = arena.hero;
-    hero->set_spawn_point(128, 128, 1); // home is on the upper floor
-
-    arena.fx.kill(hero);
-    arena.fx.tick(13);
-
-    ASSERT_FALSE(hero->dead());
-    EXPECT_EQ(1, hero->floor()) << "revive honors the recorded spawn floor";
-    EXPECT_EQ(128, hero->xpos());
-    EXPECT_EQ(128, hero->ypos());
 }
 
 TEST(ClassicRespawn, scripted_active_worlds_ignore_respawn_mode)
@@ -797,7 +764,7 @@ TEST(ClassicRespawn, full_queue_blocked_evict_keeps_the_incoming_corpse)
         entry.ticks_left = 500;
         entry.x = 224;
         entry.y = 128;
-        entry.floor = 0;
+        entry.level_index = 0;
         w.respawn.respawn_queue.push_back(entry);
     }
 

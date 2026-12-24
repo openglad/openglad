@@ -5,28 +5,6 @@ local FX_MINE = assert(og.family_id("fx", "core:mine"))
 
 local M = {}
 
--- The thief's live mines: how many, and one of them (whose tuning holds the
--- cap). Mines are added with og.add_ob, which puts effects in the oblist.
-local function live_mines(self)
-  local obs = og.oblist()
-  local count = 0
-  local found = nil
-  -- plumbing: live_mines oblist scan; rule below
-  for i = 1, #obs do
-    local ob = obs[i]
-    -- rule: A thief may keep at most mine_cap (3) live mines of its own; another thief's mines and
-    --   dead mines do not count; the fourth is refused for free.
-    -- tests: KitThief.fourth_mine_is_refused
-    if ob:order() == C.ORDER_FX
-        and ob:family() == FX_MINE
-        and ob:dead() == 0
-        and ob:owner() == self then
-      count = count + 1
-      found = ob
-    end
-  end
-  return count, found
-end
 
 -- A bot thief steps off its own mine the way it runs from its bomb.
 local function step_off(self)
@@ -43,11 +21,16 @@ end
 
 -- MINE: a bomb with no fuse, laid under the thief, seen only by its team.
 local function mine(self)
-  local count, found = live_mines(self)
-  -- rule: A thief may keep at most mine_cap (3) live mines of its own; another thief's mines and
-  --   dead mines do not count; the fourth is refused for free. Here: `found and count >= mine_cap`.
+  -- Mines are added with og.add_ob, which puts effects in the oblist; og.owned
+  -- counts them in every level of the mission (design 6.4).
+  local count = og.owned(self, C.ORDER_FX, FX_MINE)
+  -- rule: A thief may keep at most mine_cap (3) live mines of its own, in every level of the
+  --   mission (the ones he left in another level count: a thief gets no fresh mines per level);
+  --   another thief's mines and dead mines do not count; the fourth is refused for free. A thief
+  --   with no mine standing is never refused, whatever a pack sets the cap to.
   -- tests: KitThief.fourth_mine_is_refused
-  if found and count >= og.tuning(found).mine_cap then
+  -- tests: MissionBelongings.a_thief_with_its_mines_in_another_level_lays_no_fresh_one
+  if count > 0 and count >= og.family_tuning("fx", FX_MINE).mine_cap then
     return false, "MINE LIMIT REACHED"
   end
   local laid = og.add_ob("fx", FX_MINE)
@@ -67,7 +50,6 @@ local function mine(self)
   laid.team = self.team
   laid.level = self.level
   laid.damage = og.combat.bomb_damage(self.level)
-  laid:set_floor(self:floor())
   laid:center_on(self)
   laid.lifetime = t.mine_lifetime_base + t.mine_lifetime_per_level * self.level
   laid:set_invisibility_left(t.mine_shimmer)

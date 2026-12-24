@@ -25,6 +25,7 @@ void SimEventLog::push(EventKind kind, std::uint32_t a, std::uint32_t b)
 
     Event ev;
     ev.tick = current_tick_;
+    ev.level = current_level_;
     ev.kind = kind;
     ev.a = a;
     ev.b = b;
@@ -44,6 +45,7 @@ void SimEventLog::push_with_text(EventKind kind, const std::string& text,
 
     Event ev;
     ev.tick = current_tick_;
+    ev.level = current_level_;
     ev.kind = kind;
     ev.a = a;
     ev.b = b;
@@ -64,6 +66,7 @@ void SimEventLog::push_notification(const std::string& message, std::uint32_t du
 
     Event ev;
     ev.tick = current_tick_;
+    ev.level = current_level_;
     ev.kind = EventKind::Notification;
     ev.a = duration;
     ev.target_player = target_player;

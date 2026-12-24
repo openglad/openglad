@@ -745,32 +745,13 @@ TEST_F(SemWalker2, a_generator_emits_in_the_direction_it_rolled)
 // act_fire: a projectile's flight (walker.cpp:1604-1650)
 // ---------------------------------------------------------------------------
 
-namespace {
-
-// Floor 1 of a two-floor world: grass of floor 0's size, `pix` at (tx,ty).
-void floor1_grid(GameWorld& w, int tx, int ty, unsigned char pix)
-{
-    const int gw = w.grid.w;
-    const int gh = w.grid.h;
-    auto* buf = new unsigned char[static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh)];
-    std::fill(buf, buf + static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh),
-              static_cast<unsigned char>(PIX_GRASS1));
-    buf[tx + ty * gw] = pix;
-    w.grid_for_floor(1) = PixieData(1, static_cast<unsigned char>(gw),
-                                    static_cast<unsigned char>(gh), buf);
-    w.smoother_for_floor(1).set_target(w.grid_for_floor(1));
-}
-
-}  // namespace
-
-// A projectile of `family` at (x,y) on `floor`, flying east one step a tick.
-walker* SemWalker2_shot(GameWorld& w, int family, short x, short y, short floor)
+// A projectile of `family` at (x,y), flying east one step a tick.
+walker* SemWalker2_shot(GameWorld& w, int family, short x, short y)
 {
     walker* shot = w.add_ob(Order::Weapon, family);
     if (shot == nullptr)
         return nullptr;
     shot->set_team_num(1);
-    shot->set_floor(floor);
     shot->setxy(x, y);
     shot->set_act_type(ACT_FIRE);
     shot->set_curdir(static_cast<signed char>(FACE_RIGHT));
@@ -786,7 +767,7 @@ walker* SemWalker2_shot(GameWorld& w, int family, short x, short y, short floor)
 // fall); a projectile at rest on the ground stays there.
 TEST_F(SemWalker2, a_lobbed_rock_arcs_lands_and_then_stays_on_the_ground)
 {
-    walker* rock = SemWalker2_shot(world(), FAMILY_ROCK, 160, 160, 0);
+    walker* rock = SemWalker2_shot(world(), FAMILY_ROCK, 160, 160);
     ASSERT_NE(nullptr, rock);
     const WeaponFamilyDescriptor* wfd = get_weapon_family_descriptor(FAMILY_ROCK);
     ASSERT_NE(nullptr, wfd);
@@ -824,57 +805,11 @@ TEST_F(SemWalker2, a_lobbed_rock_arcs_lands_and_then_stays_on_the_ground)
     EXPECT_EQ(17, landed_at) << "the 0.7 / 0.09 arc lands on its 17th tick";
 }
 
-// walker.cpp:1615-1630. Only a projectile that can drop floors falls through
-// an air hole, landing at height 0 on the floor below; one that cannot
-// flies on; a single-floor level never drops anything.
-TEST_F(SemWalker2, only_a_droppable_shot_falls_through_air_and_lands_at_height_0)
-{
-    world().set_floor_count(2);
-    // A knife (can_drop_floors) on floor 1 centred over an air cell.
-    {
-        walker* knife = SemWalker2_shot(world(), FAMILY_KNIFE, 160, 160, 1);
-        ASSERT_NE(nullptr, knife);
-        ASSERT_TRUE(get_weapon_family_descriptor(FAMILY_KNIFE)->can_drop_floors);
-        floor1_grid(world(), (160 + knife->sizex() / 2) / GRID_SIZE,
-                    (160 + knife->sizey() / 2) / GRID_SIZE, PIX_AIR);
-        knife->set_vz(0.35f);
-        knife->set_worldz(0.0f);
-        WalkerActs::fire(*knife);
-        EXPECT_EQ(0, knife->floor()) << "droppable over air, floor 1: drops to floor 0";
-        EXPECT_FALSE(knife->dead());
-        EXPECT_EQ(0.0f, knife->worldz())
-            << "droppable over air, floor > 0: worldz reset to 0 (was 0.35 after the climb)";
-        knife->set_dead(1);
-    }
-    // An arrow (cannot drop floors) over the same kind of hole.
-    {
-        walker* arrow = SemWalker2_shot(world(), FAMILY_ARROW, 320, 320, 1);
-        ASSERT_NE(nullptr, arrow);
-        ASSERT_FALSE(get_weapon_family_descriptor(FAMILY_ARROW)->can_drop_floors);
-        floor1_grid(world(), (320 + arrow->sizex() / 2) / GRID_SIZE,
-                    (320 + arrow->sizey() / 2) / GRID_SIZE, PIX_AIR);
-        WalkerActs::fire(*arrow);
-        EXPECT_EQ(1, arrow->floor()) << "non-droppable family over air: stays on floor 1";
-        EXPECT_FALSE(arrow->dead()) << "non-droppable family over air: flies on";
-    }
-}
-
-TEST_F(SemWalker2, a_single_floor_level_drops_no_shot_through_an_air_tile)
-{
-    ASSERT_EQ(1, world().floor_count());
-    walker* knife = SemWalker2_shot(world(), FAMILY_KNIFE, 160, 160, 0);
-    ASSERT_NE(nullptr, knife);
-    tile((160 + knife->sizex() / 2) / GRID_SIZE, (160 + knife->sizey() / 2) / GRID_SIZE, PIX_AIR);
-    WalkerActs::fire(*knife);
-    EXPECT_FALSE(knife->dead()) << "single-floor level: a knife over air on floor 0 lives";
-    EXPECT_EQ(0, knife->floor()) << "single-floor level: no floor change";
-}
-
 // walker.cpp:1642. A projectile whose range has run out dies where it is:
 // its last act does not walk.
 TEST_F(SemWalker2, a_spent_projectile_dies_without_taking_its_step)
 {
-    walker* knife = SemWalker2_shot(world(), FAMILY_KNIFE, 160, 160, 0);
+    walker* knife = SemWalker2_shot(world(), FAMILY_KNIFE, 160, 160);
     ASSERT_NE(nullptr, knife);
     knife->set_lineofsight(1);
     WalkerActs::fire(*knife);
@@ -898,8 +833,7 @@ TEST_F(SemWalker2, a_shot_stopped_by_a_wall_or_a_corpse_strikes_nothing)
         walker* orc = living_at(FAMILY_ORC, 0, 176, 160);
         ASSERT_NE(nullptr, orc);
         tile(11, 10, PIX_H_WALL1);  // x 176..191: the orc stands in the wall cell
-        walker* arrow = SemWalker2_shot(world(), FAMILY_ARROW,
-                                        0, 160, 0);
+        walker* arrow = SemWalker2_shot(world(), FAMILY_ARROW, 0, 160);
         ASSERT_NE(nullptr, arrow);
         arrow->setxy(static_cast<short>(176 - arrow->sizex()), short{160});
         WalkerActs::fire(*arrow);
@@ -915,7 +849,7 @@ TEST_F(SemWalker2, a_shot_stopped_by_a_wall_or_a_corpse_strikes_nothing)
         corpse->stats()->set_hitpoints(30.0f);
         corpse->set_dead(1);
         ASSERT_TRUE(registered(corpse)) << "the body still stands in the obmap";
-        walker* arrow = SemWalker2_shot(world(), FAMILY_ARROW, 0, 160, 0);
+        walker* arrow = SemWalker2_shot(world(), FAMILY_ARROW, 0, 160);
         ASSERT_NE(nullptr, arrow);
         arrow->setxy(static_cast<short>(176 - arrow->sizex()), short{160});
         const short x_before = arrow->xpos();
@@ -1263,7 +1197,7 @@ TEST_F(SemWalker2, a_mission_losing_death_skips_the_level_death_hook_and_any_oth
 }
 
 // ---------------------------------------------------------------------------
-// set_dormant and change_floor (walker.cpp:2087-2112)
+// set_dormant (walker.cpp:2087-2112)
 // ---------------------------------------------------------------------------
 
 // walker.cpp:2078-2089. Waking an ignored walker leaves it out of the
@@ -1300,37 +1234,4 @@ TEST_F(SemWalker2, waking_an_ignored_walker_keeps_it_out_and_a_repeat_changes_no
     t->set_dormant(true);
     EXPECT_FALSE(registered(t)) << "same value (dormant): still absent";
     EXPECT_TRUE(t->dormant());
-}
-
-// walker.cpp:2104/2112 change_floor. A move to another floor lands at height
-// 0 and leaves the old floor's collision table; a "move" to the same floor
-// changes nothing.
-TEST_F(SemWalker2, a_floor_change_lands_at_height_0_leaves_the_old_floor_and_same_floor_is_a_no_op)
-{
-    world().set_floor_count(2);
-    walker* probe0 = living_at(FAMILY_ORC, 1, 400, 400);
-    walker* probe1 = living_at(FAMILY_ORC, 1, 400, 400);
-    walker* s = living_at(FAMILY_SOLDIER, 0, 160, 160);
-    ASSERT_TRUE(probe0 && probe1 && s);
-    probe1->change_floor(1);
-    ASSERT_EQ(1, probe1->floor());
-    ASSERT_FALSE(world().query_object_passable(160, 160, probe0)) << "control: blocks floor 0";
-
-    s->set_worldz(12.0f);
-    s->change_floor(1);
-    EXPECT_EQ(1, s->floor());
-    EXPECT_EQ(0.0f, s->worldz()) << "different floor, visible: worldz 0 on arrival";
-    EXPECT_TRUE(world().query_object_passable(160, 160, probe0))
-        << "different floor, visible: leaves the old floor";
-    EXPECT_FALSE(world().query_object_passable(160, 160, probe1))
-        << "different floor, visible: collides on the new floor";
-
-    s->set_worldz(12.0f);
-    const auto entry = world().myobmap->walker_to_pos.find(s)->second;
-    s->change_floor(1);
-    EXPECT_EQ(1, s->floor());
-    EXPECT_EQ(12.0f, s->worldz()) << "same floor: worldz untouched";
-    ASSERT_TRUE(registered(s));
-    EXPECT_EQ(entry, world().myobmap->walker_to_pos.find(s)->second)
-        << "same floor: registration unchanged";
 }

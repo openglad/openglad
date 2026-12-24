@@ -33,7 +33,6 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -171,17 +170,16 @@ std::string describe(const ScenarioSpec& spec, std::size_t index)
     os << spec.id << " spawn " << index << " ("
        << og::parity::family_symbol_by_order(static_cast<std::int32_t>(s.order), s.family)
        << ", team " << static_cast<int>(s.team) << ", at " << s.x << ", "
-       << s.y << ", floor " << s.floor << ")";
+       << s.y << ")";
     return os.str();
 }
 
-// The grid a row's spawns are placed on: its level file and, for the
-// multi-floor rows, the floors it builds before spawning.
-using LevelKey = std::tuple<std::string_view, std::int32_t, const og::parity::FloorPaint*, std::size_t>;
+// The grid a row's spawns are placed on: its level file.
+using LevelKey = std::string_view;
 
 LevelKey level_key(const ScenarioSpec& spec)
 {
-    return {spec.scenario_file, spec.floor_count, spec.floor_paints, spec.floor_paint_count};
+    return spec.scenario_file;
 }
 
 struct SpawnRoomReport
@@ -225,7 +223,7 @@ SpawnRoomReport probe_every_spawn()
                     ++report.probed;
                     const bool ground = og::sim::body_ground_clear(
                         world, Order::Living, s.family, static_cast<short>(s.x),
-                        static_cast<short>(s.y), s.floor);
+                        static_cast<short>(s.y));
                     const bool is_listed = listed.count({spec.id, i}) != 0;
                     if (!ground && !is_listed)
                         report.unlisted.push_back(describe(spec, i));

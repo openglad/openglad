@@ -29,8 +29,10 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/gameplay_context.h>
 #include <openglad/gameplay/guy.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/sim_event_log.h>
 #include <openglad/gameplay/statistics.h>
+#include <openglad/gameplay/team_start.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/interface/level_runtime_data.h>
 #include <openglad/interface/game_context.h>
@@ -195,23 +197,32 @@ inline bool is_crew_start_marker(const walker* m)
 // Mirrors src/platform/text/text_protocol.cpp's playtest crew spawn+deploy:
 // derived stats for placed walkers, family-ctor guys leveled to team_level,
 // deployed onto the authored FAMILY_RESERVED_TEAM start markers.
-inline std::vector<walker*> deploy_crew(LevelRuntimeData& level,
+inline std::vector<walker*> deploy_crew([[maybe_unused]] LevelRuntimeData& level,
                                         GameWorld& world,
                                         const std::vector<int>& families,
                                         int team_level)
 {
-    for (auto& uptr : world.oblist)
-    {
-        walker* w = uptr.get();
-        if (w != nullptr)
-            w->set_difficulty(static_cast<std::uint32_t>(w->stats()->level()));
-    }
+    // The walkers every level of the mission placed take their levels and
+    // the difficulty once, before the crew is made, through the pass every
+    // host runs after a load (the SDL game, the dedicated server, the text
+    // client, the replay runner). A sleeping interior level's foes are
+    // scaled too: the company meets them as the game fields them.
+    og::mission::scale_placed_walkers(world);
 
+    // Each member is made in the level of the start marker it will take (the
+    // entry level of a mission when none is left): og::team_start, the text
+    // client's rule.
+    og::team_start::TeamStart start(world);
     std::vector<walker*> crew;
+    std::vector<og::team_start::StartSpot> spots;
     for (std::size_t i = 0; i < families.size(); i++)
     {
         const int family = families[i];
-        walker* w = level.add_ob(Order::Living, family);
+        const og::team_start::StartSpot spot =
+            start.claim(0, og::team_start::MarkerChoice::TeamZeroFirst);
+        walker* w = start.make_in(spot, [family](GameWorld& member_level) {
+            return member_level.add_ob(Order::Living, family);
+        });
         if (w)
         {
             w->set_team_num(0);
@@ -226,57 +237,28 @@ inline std::vector<walker*> deploy_crew(LevelRuntimeData& level,
                 w->stats()->set_level(w->myguy->level);
             w->myguy->update_derived_stats(w);
             crew.push_back(w);
+            spots.push_back(spot);
         }
     }
 
-    auto find_team_marker = [&world](int team) -> walker* {
-        for (const auto& entity : world.oblist)
-        {
-            walker* const m = entity.get();
-            if (!is_crew_start_marker(m))
-                continue;
-            if (team != -1 && m->team_num() != team)
-                continue;
-            return m;
-        }
-        return nullptr;
-    };
-    auto next_team_marker = [&find_team_marker]() -> walker* {
-        if (walker* m = find_team_marker(0))
-            return m;
-        return find_team_marker(-1);
-    };
-    for (walker* w : crew)
-    {
-        if (walker* marker = next_team_marker())
-        {
-            w->set_floor(marker->floor());
-            w->setxy(marker->xpos(), marker->ypos());
-            marker->set_dead(1);
-        }
-        else
-        {
-            w->teleport();
-        }
-    }
-    while (walker* leftover = next_team_marker())
-        leftover->set_dead(1);
+    for (std::size_t i = 0; i < crew.size(); ++i)
+        start.place(*crew[i], spots[i]);
+    start.finish();
 
     world.enemy_freeze = 0;
     world.end = 0;
     return crew;
 }
 
+// Counts over every level of a mission (a lone world: its own list).
 inline int alive_livings_on_team(GameWorld& world, int team)
 {
     int n = 0;
-    for (const auto& uptr : world.oblist)
-    {
-        const walker* ob = uptr.get();
-        if (ob != nullptr && !ob->dead() && !ob->dormant() &&
-            ob->query_order() == Order::Living && ob->team_num() == team)
+    og::mission::for_each_object(world, [&n, team](walker& ob) {
+        if (!ob.dead() && !ob.dormant() && ob.query_order() == Order::Living &&
+            ob.team_num() == team)
             ++n;
-    }
+    });
     return n;
 }
 
@@ -363,17 +345,15 @@ struct CurveBattle
 };
 
 // Every living that is not on the crew's team: the garrisons and ambush
-// posts the level fields against it (asleep wave spawns included).
+// posts the level fields against it (asleep wave spawns included), over
+// every level of a mission (a lone world: its own list).
 inline int host_count(GameWorld& world)
 {
     int n = 0;
-    for (const auto& uptr : world.oblist)
-    {
-        const walker* const w = uptr.get();
-        if (w != nullptr && !w->dead() &&
-            w->query_order() == Order::Living && w->team_num() != 0)
+    og::mission::for_each_object(world, [&n](walker& w) {
+        if (!w.dead() && w.query_order() == Order::Living && w.team_num() != 0)
             ++n;
-    }
+    });
     return n;
 }
 

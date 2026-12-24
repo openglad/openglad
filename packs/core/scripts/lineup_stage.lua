@@ -127,6 +127,61 @@ local function classic_census(obs)
   return teams
 end
 
+-- The census of the level being run (og.in_level's callback).
+local function census_here()
+  return classic_census(og.oblist())
+end
+
+-- The census rows of a whole mission, after the MAP UNITS strip has run in
+-- every level of it. A lone level counts and strips its own lists, exactly as
+-- it always did. In a mission of several levels every level is counted, the
+-- entry level first, each in its own coordinates, and its rows are added team
+-- by team: the squad still fields in the entry level, at the centroid of all
+-- of its team's units, as it did when the levels were the floors of one level.
+local function census_and_strip(levels)
+  -- rule: The classic lineup stage of a mission of several levels counts and strips every level of
+  --   it, asleep or awake, the entry level first (a team's units, its deployed fighters and where
+  --   they stand are added up over the levels); a lone level counts and strips its own lists only.
+  -- tests: MissionLineupStage.the_lineup_stage_counts_and_strips_every_level_and_fields_in_the_entry_level
+  -- tests: MissionLineupStage.a_teams_start_marker_is_its_first_in_level_order
+  -- tests: MissionLineupStage.a_deployed_fighter_in_any_level_keeps_its_team_from_fielding
+  -- tests: MissionLineupStage.a_siteless_squad_measures_every_level_but_looks_for_its_spot_in_the_entry_level
+  -- tests: ClassicLineupTest.gladiator_map_units_off_strips_one_team
+  if #levels == 1 then
+    local teams = classic_census(og.oblist())
+    lineup.strip_authored_troops()
+    return teams
+  end
+  local teams = og.in_level(levels[1], census_here)
+  -- plumbing: every level after the entry level, in the mission's order
+  for i = 2, #levels do
+    local rows = og.in_level(levels[i], census_here)
+    -- plumbing: the four score teams' rows, added up
+    for t = 1, C.SCORE_TEAM_COUNT do
+      local row = teams[t]
+      local add = rows[t]
+      row.units = row.units + add.units
+      row.sx = row.sx + add.sx
+      row.sy = row.sy + add.sy
+      row.roster = row.roster + add.roster
+      row.rsx = row.rsx + add.rsx
+      row.rsy = row.rsy + add.rsy
+      -- rule: In a mission a team's start marker is its first one in level order, the entry level
+      --   first.
+      -- tests: MissionLineupStage.a_teams_start_marker_is_its_first_in_level_order
+      if row.mx < 0 then
+        row.mx = add.mx
+        row.my = add.my
+      end
+    end
+  end
+  -- plumbing: the strip, run in every level of the mission
+  for i = 1, #levels do
+    og.in_level(levels[i], lineup.strip_authored_troops)
+  end
+  return teams
+end
+
 -- The team's squad anchor: the team's troops' centroid (grid-snapped so
 -- the ring walk stays on tile corners) when it authors units — standing
 -- or box-retired alike, so a D3 squad walks on BESIDE its troops — else
@@ -512,8 +567,7 @@ local function stage_level(level)
   if not touched then
     return
   end
-  local teams = classic_census(og.oblist())
-  lineup.strip_authored_troops()
+  local teams = census_and_strip(og.mission_levels())
   -- plumbing: Per-team fill pass; rules above and below.
   for team = 0, C.SCORE_TEAM_COUNT - 1 do
     local row = teams[team + 1]
@@ -530,9 +584,12 @@ local function stage_level(level)
       local centroids = nil
       -- rule: Only a team with no authored units and no start marker uses the spawn-safety rules
       --   (farthest region, never adjacent to a hostile); a sited squad may spawn next to enemies.
+      --   In a mission the region is measured from every level's teams, but the scan and the
+      --   hostiles are the entry level's, where the squad fields.
       -- tests: ClassicLineupTest.hostile_crowd_pushes_the_siteless_squad_clear
       -- tests: ClassicLineupTest.explicit_fair_fields_a_safe_squad_on_unauthored_ground
       -- tests: SemLineupStage.a_sited_squad_may_spawn_beside_a_hostile
+      -- tests: MissionLineupStage.a_siteless_squad_measures_every_level_but_looks_for_its_spot_in_the_entry_level
       if ax < 0 then
         -- D2, the site-less team: the anchor is chosen on the first
         -- member (spawn_spot_clear probes a real walker), farthest from

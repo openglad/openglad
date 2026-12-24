@@ -79,14 +79,13 @@ local function facing_of(self)
   return fx, fy
 end
 
--- A flash at the walker's spot and floor: the visible tell of a cast that
+-- A flash at the walker's spot: the visible tell of a cast that
 -- leaves no object behind.
 local function flash_at(self)
   local flash = og.add_ob("fx", FX_FLASH)
   -- plumbing: flash_at: add_ob nil guard (world full) - the flash is cosmetic
   if flash then
     flash.ani_type = C.ANI_EXPAND_8
-    flash:set_floor(self:floor())
     flash:center_on(self)
   end
 end
@@ -121,19 +120,14 @@ local function stop_channel(owner)
   owner:set_kit_state(owner:kit_state() & ~C.KIT_CHANNEL)
 end
 
--- A foe that steps on a buried skeleton: a living on its floor that walks
--- (a flyer passes over the burrow).
+-- A foe that steps on a buried skeleton: a living that walks (a flyer
+-- passes over the burrow).
 local function walks_over(owner, foe)
-  -- rule: Only a foe that walks over the burrow wakes a buried skeleton: a living on the same
-  --   floor, not a natural flyer and not under a flight potion; generators and foes on other floors
-  --   pass over unnoticed.
+  -- rule: Only a foe that walks over the burrow wakes a buried skeleton: a living, not a natural
+  --   flyer and not under a flight potion; generators pass over unnoticed.
   -- tests: KitSkeleton.dig_in_ignores_flyers_and_generators_over_the_burrow
-  -- tests: KitSkeleton.dig_in_on_floor_one_stays_on_floor_one
   -- tests: KitSkeleton.dig_in_hides_regens_and_pops_when_a_foe_steps_close
   if foe:order() ~= C.ORDER_LIVING then
-    return false
-  end
-  if foe:floor() ~= owner:floor() then
     return false
   end
   if foe:s_query_bit_flags(C.BIT_FLYING) then
@@ -150,7 +144,6 @@ local function foe_on_top(owner, reach)
     -- rule: Only a foe that walks over the burrow wakes a buried skeleton. Here:
     --   `flight_left()==0`.
     -- tests: KitSkeleton.dig_in_ignores_flyers_and_generators_over_the_burrow
-    -- tests: KitSkeleton.dig_in_on_floor_one_stays_on_floor_one
     -- tests: KitSkeleton.dig_in_hides_regens_and_pops_when_a_foe_steps_close
     if walks_over(owner, foe) then
       return foe
@@ -361,7 +354,6 @@ local function wall_segment(self, t, cx, cy)
   if not seg then
     return nil
   end
-  seg:set_floor(self:floor())
   local x = cx - og.div(seg:sizex(), 2)
   local y = cy - og.div(seg:sizey(), 2)
   -- rule: Each of a bone wall's three segments rises only on a clear spot (no door, tree, body or
@@ -398,9 +390,12 @@ end
 -- (no bones, no storm, nothing told) until no more than three per kept
 -- wall stand. A wall is three segments that share one lifetime, and the
 -- oldest has the least left; the new segments are never taken. The count
--- is of segments, so a wall a foe has chipped holds less room.
+-- is of segments, so a wall a foe has chipped holds less room. Segments he
+-- left standing in another level of the mission count too (design 6.4), but
+-- only the ones here fall.
 local function fell_oldest_walls(self, new_segments)
   local cap = 3 * M.walls_cap(self)
+  local others = nil  -- his standing segments the scan below does not count
   local function is_new(wall)
     -- rule: A skeleton keeps at most 3*walls_cap(level) of its own bone-wall segments standing (2
     --   walls at L1 .. 7 at L13, 8 max); after a new wall the oldest own segments (least lifetime)
@@ -474,13 +469,18 @@ local function fell_oldest_walls(self, new_segments)
         end
       end
     end
+    -- rule: A skeleton's segments left standing in another level of the mission count toward its
+    --   cap (they are counted once, by og.owned, with the ones here) but never fall from here.
+    -- tests: MissionBelongings.a_skeleton_that_leaves_and_returns_can_shatter_its_walls_and_they_count_toward_its_cap
+    -- tests: KitSkeleton.level_one_skeleton_keeps_two_walls_and_the_oldest_falls_quietly
+    others = others or og.owned(self, C.ORDER_WEAPON, WEAP_BONE_WALL) - standing
     -- rule: A skeleton keeps at most 3*walls_cap(level) of its own bone-wall segments standing (2
     --   walls at L1 ..
     -- tests: KitSkeleton.bone_walls_kept_follow_the_level_curve
     -- tests: KitSkeleton.level_one_skeleton_keeps_two_walls_and_the_oldest_falls_quietly
     -- tests: KitSkeleton.level_thirteen_skeleton_keeps_seven_walls
     -- tests: KitSkeleton.a_chopped_wall_leaves_room_and_only_the_oldest_needed_fall
-    if standing <= cap or oldest == nil then
+    if standing + others <= cap or oldest == nil then
       return
     end
     oldest.dead = 1
@@ -536,7 +536,6 @@ local function wall_burst(self, wall, range)
         local bone = og.add_ob("weapon", WEAP_BONE)
         -- plumbing: add_ob bone nil guard
         if bone then
-          bone:set_floor(wall:floor())
           bone:center_on(wall)
           bone.team = self.team
           bone:set_owner(self)
@@ -832,11 +831,10 @@ function M.on_kill(self, victim)
   risen.level = og.max(1, og.div(victim.level, 2))
   risen:set_difficulty(risen.level)
   risen:set_summoned(true)
-  risen:set_floor(victim:floor())
   risen:setxy(victim:xpos(), victim:ypos())
   risen.ani_type = C.ANI_TELE_IN
   risen:set_cycle(0)
-  og.scrub_corpse_stain(victim:xpos(), victim:ypos(), victim:floor())
+  og.scrub_corpse_stain(victim:xpos(), victim:ypos())
   return true
 end
 
@@ -878,7 +876,7 @@ end
 -- How many living foes stand at this skeleton's walls (each counted once):
 -- the bones burst from the walls, not from the skeleton.
 local function foes_at_walls(self)
-  local foes = G.living_foes(self, STORM_FOE_SCAN, true)
+  local foes = G.living_foes(self, STORM_FOE_SCAN)
   local weapons = og.weaplist()
   local n = 0
   -- plumbing: at_own_wall weapon scan and foes_at_walls foe scan; rule below
@@ -895,7 +893,7 @@ end
 -- How many living foes within `range` could rise under LEGION: the undead
 -- never do (M.on_kill).
 local function foes_that_can_rise(self, range)
-  local foes = G.living_foes(self, range, false)
+  local foes = G.living_foes(self, range)
   local n = 0
   -- plumbing: foes_that_can_rise scan; rule below
   for i = 1, #foes do
@@ -951,7 +949,7 @@ function M.ai_dig_in(self)
   if lc.spare_mp(self, DIG_IN_SLOT) < og.tuning(self).dig_min_pool then
     return false
   end
-  return G.foes_within(self, 2, DIG_FOES_RANGE, false)
+  return G.foes_within(self, 2, DIG_FOES_RANGE)
 end
 
 -- A wall when hurt with the nearest foe close and in front, where the wall
@@ -979,14 +977,14 @@ function M.ai_wall(self)
     return true
   end
   -- rule: With no wall standing a bot skeleton raises one (shift 0) only when below 70% hp with the
-  --   nearest living foe within 60 px on its floor and inside the three-way fan of its facing
+  --   nearest living foe within 60 px and inside the three-way fan of its facing
   --   (where the wall rises).
   -- tests: KitSkeleton.ai_wall_fires_when_hurt_with_a_foe_close_and_storms_a_crowd
   -- tests: GameplayFixesBots.skeleton_wall_rises_across_the_foes_line
   if not G.hp_below(self, 7, 10) then
     return false
   end
-  local foe = G.nearest_living_foe(self, WALL_FOE_RANGE, true)
+  local foe = G.nearest_living_foe(self, WALL_FOE_RANGE)
   if not foe then
     return false
   end
@@ -1009,21 +1007,21 @@ function M.ai_reassemble(self)
     return true
   end
   -- rule: A bot skeleton below half health picks the ward (shift 0) only when unwarded and fighting
-  --   (a living foe within 60 on its floor); a hurt skeleton never considers LEGION.
+  --   (a living foe within 60); a hurt skeleton never considers LEGION.
   -- tests: KitSkeleton.ai_reassemble_fires_when_hurt_and_legion_when_crowded
   if G.hp_below(self, 1, 2) then
     -- rule: A bot skeleton below half health picks the ward (shift 0) only when unwarded and
-    --   fighting (a living foe within 60 on its floor); a hurt skeleton never considers LEGION.
+    --   fighting (a living foe within 60); a hurt skeleton never considers LEGION.
     --   Here: `warded`.
     -- tests: KitSkeleton.ai_reassemble_fires_when_hurt_and_legion_when_crowded
     if warded(self) then
       return false
     end
     -- rule: A bot skeleton below half health picks the ward (shift 0) only when unwarded and
-    --   fighting (a living foe within 60 on its floor); a hurt skeleton never considers LEGION.
-    --   Here: `not foes_within(1, 60, floor)`.
+    --   fighting (a living foe within 60); a hurt skeleton never considers LEGION.
+    --   Here: `not foes_within(1, 60)`.
     -- tests: KitSkeleton.ai_reassemble_fires_when_hurt_and_legion_when_crowded
-    if not G.foes_within(self, 1, REASSEMBLE_FOE_RANGE, true) then
+    if not G.foes_within(self, 1, REASSEMBLE_FOE_RANGE) then
       return false
     end
     self:set_shifter_down(0)

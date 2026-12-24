@@ -15,6 +15,7 @@ add_library(og_test_support STATIC
     ${CMAKE_SOURCE_DIR}/tests/coverage_internal/company_clock_observers.cpp
     ${CMAKE_SOURCE_DIR}/tests/coverage_internal/game_client_observers.cpp
     ${CMAKE_SOURCE_DIR}/tests/coverage_internal/game_context_observers.cpp
+    ${CMAKE_SOURCE_DIR}/tests/coverage_internal/game_world_observers.cpp
     ${CMAKE_SOURCE_DIR}/tests/coverage_internal/sim_random_observers.cpp
     ${CMAKE_SOURCE_DIR}/tests/coverage_internal/walker_observers.cpp
 )
@@ -55,6 +56,7 @@ set(ALL_INTEGRATION_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/tests/integration/test_menu_layout.cpp
     ${CMAKE_SOURCE_DIR}/tests/integration/test_help.cpp
     ${CMAKE_SOURCE_DIR}/tests/integration/test_load_levels.cpp
+    ${CMAKE_SOURCE_DIR}/tests/integration/test_mission_sdl.cpp
     ${CMAKE_SOURCE_DIR}/tests/integration/test_replay.cpp
     ${CMAKE_SOURCE_DIR}/tests/integration/test_snapshot_size_benchmark.cpp
     ${CMAKE_SOURCE_DIR}/tests/integration/test_difficulty.cpp
@@ -670,6 +672,12 @@ og_add_test_group(og_test_tower_run FILES
     test_tower_run.cpp
 )
 
+# A mission of several levels loaded from its level files through the saved
+# game's load and played through the game loop and the local transport shadow.
+og_add_test_group(og_test_mission FILES
+    test_mission_sdl.cpp
+)
+
 og_add_test_group(og_test_screen FILES
     test_screen_extended.cpp
     test_screen_funcs.cpp
@@ -1102,8 +1110,7 @@ og_add_unit_group(og_unit_sim NO_DEFAULT_TEST FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_sim_event_log.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_sim_world_headless.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_sim_entity.cpp
-    ${CMAKE_SOURCE_DIR}/tests/unit/test_zaxis.cpp
-    ${CMAKE_SOURCE_DIR}/tests/unit/test_zaxis_fx_floor.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_own_team_blast_kills.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_new_tiles.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_new_tiles_legacy_ids.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_decor.cpp
@@ -1162,6 +1169,9 @@ og_add_unit_group(og_unit_network NO_DEFAULT_TEST FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_game_client_coverage.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_link_loss_window.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_net_transport_inprocess.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_net.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_message_parts.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_large_state.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_net_transport_multiplex.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_net_transport_relay_ws.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_net_transport_websocket_client.cpp
@@ -1250,6 +1260,7 @@ og_add_unit_group(og_unit_script NO_DEFAULT_TEST FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_script_bindings_props.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_script_hooks.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_level_scripts.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_scripts.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_campaign_hooks.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_classpack_lua_bind.cpp
 )
@@ -1313,6 +1324,7 @@ og_add_unit_group(og_unit_data NO_DEFAULT_TEST FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_builtin_archives.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_decor_format.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_level_file_io_coverage.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_files.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_migrated_campaigns.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_gladiator_levels.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_special_art.cpp
@@ -1325,9 +1337,14 @@ add_dependencies(og_unit_data check_ability_icons)
 # test_builtin_archives byte-compares every staged-archive member
 # against the committed campaign source trees (one root per
 # campaign — packs/ subtrees included); test_modes_levels reads the
-# modes pack sources for its manifest checks.
+# modes pack sources for its manifest checks. test_mission_files and
+# test_level_file_io_coverage read the old writer's level files of several
+# floors and the scenario fuzzer's seed of two floors, which the loader
+# refuses.
 target_compile_definitions(og_unit_data PRIVATE
     OG_CAMPAIGNS_SOURCE_DIR="${CMAKE_SOURCE_DIR}/campaigns"
+    OG_OLD_FLOORS_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/old_floors"
+    OG_FUZZ_SCENARIO_CORPUS_DIR="${CMAKE_SOURCE_DIR}/tests/fuzz/corpus/scenario"
 )
 
 # The Company Fire pack (campaigns/westlands/packs/westlands.fire): the
@@ -1360,6 +1377,23 @@ og_add_unit_group(og_unit_imaginations_asteroid FILES
 og_add_unit_group(og_unit_respawn FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_respawn_engine.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/test_classic_respawn.cpp
+)
+
+# A mission of several levels (og::mission): the mission's tick, the
+# hand-over of its state between levels, moves between levels and waking;
+# the exit tiles (stairs and air) that move walkers along stack links;
+# who goes where (the ways, the followers left behind, the exit pads);
+# the team across the levels (seats, the team start, respawns, the roster);
+# a stack of levels made into a mission; what a character owns when it
+# changes level (it goes along, ends or stays, and credit follows him).
+og_add_unit_group(og_unit_mission FILES
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_exits.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_play.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_routes.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_team.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_stack.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_mission_belongings.cpp
 )
 
 og_add_unit_group(og_unit_mode FILES
@@ -1444,6 +1478,7 @@ target_compile_definitions(og_unit_onslaught PRIVATE
 
 og_add_unit_group(og_unit_mapgen FILES
     ${CMAKE_SOURCE_DIR}/tests/unit/test_mapgen_builders.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/test_stack_files.cpp
 )
 
 og_add_unit_group(og_unit_tower_gen FILES
@@ -2276,6 +2311,31 @@ add_test(NAME og_version_stamp_selftest
 set_tests_properties(og_version_stamp_selftest PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     TIMEOUT 60
+)
+
+# When a campaign archive is composed again (#625): a file deleted, added,
+# renamed, changed, or put back with an older modification time composes it
+# again, and a build with nothing changed composes nothing and re-runs
+# nothing that reads the archive; a step that packs whole directories (the
+# web build's preload link) runs again on the same changes. The script
+# drives the real functions, og_add_glad_archive and og_add_input_list
+# (cmake/OpenGladGladArchive.cmake), in a project of its own over a scratch
+# tree in a temporary directory, with this build's cmake and generator, and
+# lists the archive's members after every build.
+# Unconditional: Python is a FATAL_ERROR requirement at configure.
+add_test(NAME campaign_archive_rebuild
+    COMMAND ${CMAKE_COMMAND} -E env
+        PYTHONDONTWRITEBYTECODE=1
+        ${Python3_EXECUTABLE}
+        ${CMAKE_SOURCE_DIR}/scripts/test_glad_archive_rebuild.py
+        --cmake ${CMAKE_COMMAND}
+        --generator ${CMAKE_GENERATOR}
+        --make-program ${CMAKE_MAKE_PROGRAM}
+        --source-root ${CMAKE_SOURCE_DIR}
+)
+set_tests_properties(campaign_archive_rebuild PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    TIMEOUT 120
 )
 
 # The heritage-comment audit (scripts/heritage_audit.py, run before every merge

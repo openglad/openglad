@@ -16,6 +16,7 @@
 #include <openglad/gameplay/game_world.h>
 #include <openglad/gameplay/guy.h>
 #include <openglad/gameplay/lobby_state.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/respawn/respawn_state.h>
 #include <openglad/gameplay/script/family_hooks.h>
@@ -49,6 +50,7 @@ enum TdmSlot : int {
 };
 
 inline constexpr int kModeIdTdm = 1;  // mode_core.MODE.TDM
+inline constexpr int kTdmMissionLevel = 9150;  // a second level, no mode row of its own
 inline constexpr int kTdmCadence = 15;
 inline constexpr float kGenPauseOffset = 30000.0f;
 
@@ -770,6 +772,146 @@ TEST_F(ModesTdm, dead_hero_revives_at_team_anchor_with_cursor_rotation)
     EXPECT_FALSE(hero->dead());
     EXPECT_EQ(320, hero->xpos()) << "the cursor rotated to anchor 1";
     EXPECT_EQ(256, hero->ypos());
+}
+
+// A team deathmatch over a mission of two levels: a kill made in the second
+// level is a frag for the killer's team, and the dead hero there is
+// scheduled, comes back and is sent to its team's anchor in the entry level.
+// Break: the mode registering its death hook for the entry level only (the
+// kill in the second level scores no frag and the dead hero waits for the
+// per-tick scan).
+TEST_F(ModesTdm, a_kill_in_another_level_of_the_mission_frags_and_the_dead_come_back)
+{
+    TdmRig rig;
+    GameWorld* second = rig.fx.add_level(kTdmMissionLevel);
+    ASSERT_NE(nullptr, second);
+    walker* killer = rig.fx.spawn_hero_in(*second, FAMILY_SOLDIER, 0, 320, 320, 7, ACT_RANDOM);
+    walker* victim = rig.fx.spawn_hero_in(*second, FAMILY_SOLDIER, 1, 336, 320, 8);
+    ASSERT_NE(nullptr, killer);
+    ASSERT_NE(nullptr, victim);
+    killer->set_damage(5000.0f);
+    victim->set_damage(0.0f);
+    victim->stats()->set_hitpoints(1.0f);
+    rig.fx.world().ctf_requested_respawn_ticks = 10;
+    rig.fx.tick(1);
+    ASSERT_TRUE(rig.active());
+    ASSERT_TRUE(og::mission::is_awake(*second)) << "the hero in it woke the second level";
+
+    for (int i = 0; i < 240 && !victim->dead(); ++i)
+        rig.fx.tick(1);
+    ASSERT_TRUE(victim->dead()) << "the hero kills its foe in the second level";
+    EXPECT_EQ(1, rig.kills(0)) << "the kill is a frag for the killer's team";
+    EXPECT_EQ(0, rig.kills(1));
+    EXPECT_TRUE(has_score_change(rig.fx.events, 0, 1));
+    const std::vector<og::sim::RespawnEntry>& queue = rig.fx.world().respawn.respawn_queue;
+    ASSERT_EQ(1u, queue.size()) << "the death hook of the second level schedules the dead hero";
+    EXPECT_EQ(victim->entity_id(), queue.front().walker_entity_id);
+
+    rig.fx.tick(10);
+    ASSERT_FALSE(victim->dead()) << "the hero comes back";
+    rig.fx.tick(1);
+    EXPECT_EQ(&rig.fx.world(), og::mission::level_of(*victim))
+        << "sent to its team's anchor in the entry level";
+    EXPECT_EQ(544, victim->xpos());
+    EXPECT_EQ(800, victim->ypos());
+    EXPECT_FALSE(has_script_error(rig.fx.world(), ""));
+}
+
+// A team's generator cap in a mission of two levels counts its generators'
+// spawns in both levels and pauses its generators in both: two spawns in
+// each level make the four of level 305's cap.
+// Break: the TDM spawn census reading the entry level only (two spawns are
+// short of the cap and neither tent pauses).
+// Break: TDM toggling the generators of the entry level only (the tent in
+// the second level fires on).
+TEST_F(ModesTdm, a_teams_spawns_in_every_level_of_the_mission_fill_its_cap)
+{
+    // Level 305's manifest caps: team bytes 0-3 -> 4 live spawns each.
+    ModesCtfWorld fx(305);
+    GameWorld* second = fx.add_level(kTdmMissionLevel);
+    ASSERT_NE(nullptr, second);
+    fx.spawn_anchor(0, 96, 96);
+    fx.spawn_anchor(1, 544, 800);
+    fx.spawn_living(FAMILY_SOLDIER, 0, 100, 100);
+    fx.spawn_living(FAMILY_SOLDIER, 1, 400, 700);
+    walker* gen = fx.spawn_generator(FAMILY_TENT, 0, 432, 432);
+    walker* gen_two = fx.spawn_generator_in(*second, FAMILY_TENT, 0, 432, 432);
+    ASSERT_NE(nullptr, gen);
+    ASSERT_NE(nullptr, gen_two);
+    fx.tick(1);
+    ASSERT_EQ(kModeIdTdm, fx.var(kTdmSlotModeId));
+    ASSERT_LT(gen->fire_frequency(), kGenPauseOffset);
+    ASSERT_LT(gen_two->fire_frequency(), kGenPauseOffset);
+
+    for (int i = 0; i < 2; ++i)
+    {
+        walker* spawn = fx.spawn_living(FAMILY_SKELETON, 0, 500 + 20 * i, 500);
+        ASSERT_NE(nullptr, spawn);
+        spawn->set_owner(gen);
+        walker* spawn_two =
+            fx.spawn_living_in(*second, FAMILY_SKELETON, 0, 500 + 20 * i, 500);
+        ASSERT_NE(nullptr, spawn_two);
+        spawn_two->set_owner(gen_two);
+    }
+    align_before_cadence(fx.world());
+    fx.tick(1);
+    EXPECT_GE(gen->fire_frequency(), kGenPauseOffset)
+        << "the spawns of both levels fill the cap";
+    EXPECT_GE(gen_two->fire_frequency(), kGenPauseOffset)
+        << "and the tent in the second level pauses too";
+    EXPECT_FALSE(has_script_error(fx.world(), ""));
+}
+
+namespace {
+
+// A mode a pack registers through mode_core.register_mode with a death hook
+// and no on_mode_tick (level 9098, under the rules pack id so og.use
+// resolves mode_core). The dtor swaps in an empty chunk, as
+// TeamCountProbeScript's does.
+inline constexpr int kNoModeTickProbeLevel = 9098;
+
+struct NoModeTickProbeScript
+{
+    NoModeTickProbeScript()
+    {
+        og::script::register_pack_script(
+            {kRulesPackId, "zz_no_mode_tick_probe.lua",
+             "local core = og.use(\"mode_core\")\n"
+             "core.register_mode({ { id = 9098, mode = \"probe\" } }, \"probe\", {\n"
+             "  on_mode_init = function(level) end,\n"
+             "  on_entity_death = function(ent, killer, killer_team) end,\n"
+             "})\n"});
+    }
+
+    ~NoModeTickProbeScript()
+    {
+        og::script::register_pack_script(
+            {kRulesPackId, "zz_no_mode_tick_probe.lua", ""});
+    }
+};
+
+}  // namespace
+
+// A mode with a death hook and no on_mode_tick of its own, played over a
+// mission of two levels: the tick mode_core gives it registers the death
+// hook for the second level and runs nothing more, with no script error.
+// Break: mode_core's tick calling the mode's on_mode_tick whatever the table
+// holds (a script error on every tick).
+TEST_F(ModesTdm, a_mode_without_a_mode_tick_plays_a_mission_without_error)
+{
+    NoModeTickProbeScript probe;
+    ModesCtfWorld fx(kNoModeTickProbeLevel);
+    GameWorld* second = fx.add_level(kTdmMissionLevel);
+    ASSERT_NE(nullptr, second);
+    fx.spawn_living(FAMILY_SOLDIER, 0, 200, 200);
+    fx.tick(3);
+    ASSERT_TRUE(fx.world().mode.active);
+    constexpr std::uint32_t kEntityDeathBit = 1u << 2;  // LevelHook::EntityDeath
+    EXPECT_EQ(kEntityDeathBit,
+              og::script::hooks::level_hook_kinds_for(kTdmMissionLevel) & kEntityDeathBit)
+        << "the death hook reaches the second level";
+    for (const auto& err : fx.world().scripts().host().errors())
+        ADD_FAILURE() << "script error: " << err.where << ": " << err.message;
 }
 
 TEST_F(ModesTdm, combat_kill_schedules_through_the_death_hook)

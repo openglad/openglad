@@ -2,7 +2,7 @@
  * ID pins + legacy-header lockstep, genre mapping + autotiler inertness,
  * grid passability (snow/marsh/ash walkable; lava solid-to-ground but
  * flyer/weapon-passable), and an A*-routing smoke over a lava strip.
- * Single-floor byte-identity of the passability switch is covered by
+ * Byte-identity of the passability switch is covered by
  * og_test_parity; render membership (reflective/ripple/radar/weather) lives
  * in the SDL integration groups.
  */
@@ -29,7 +29,7 @@ std::array<int, 9> legacy_westlands_pix_ids();
 
 namespace {
 
-// Fill the whole floor-0 grid with one tile byte.
+// Fill the whole grid with one tile byte.
 void fill_grid(GameWorld& w, unsigned char tile)
 {
     const int n = static_cast<int>(w.grid.w) * static_cast<int>(w.grid.h);

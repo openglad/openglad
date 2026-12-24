@@ -88,8 +88,8 @@ int count_alive(const TestGameWorld& tw, Order order, int family)
 
 // A hidden orc beside a soldier: no finder returns it, it is out of the
 // obmap, it does not act (its per-tick drawcycle stands still), a foe that
-// had locked onto it lets go, and setxy / change_floor / the obmap
-// re-registration helper leave it out. Revealed, every answer flips.
+// had locked onto it lets go, and setxy and the obmap re-registration
+// helper leave it out. Revealed, every answer flips.
 TEST(KitSeams, hidden_walker_is_inert_and_skipped_by_every_finder)
 {
     TestGameWorld tw;
@@ -121,14 +121,11 @@ TEST(KitSeams, hidden_walker_is_inert_and_skipped_by_every_finder)
     orc->set_hidden(true);
     check(true);
 
-    // Moving a hidden walker, or changing its floor, keeps it out.
+    // Moving a hidden walker keeps it out.
     orc->setxy(88, 64);
     EXPECT_FALSE(in_obmap(tw, orc)) << "setxy leaves a hidden walker out";
     orc->setworldxy(86.0f, 64.0f);
     EXPECT_FALSE(in_obmap(tw, orc)) << "setworldxy leaves it out";
-    orc->change_floor(1);
-    orc->change_floor(0);
-    EXPECT_FALSE(in_obmap(tw, orc)) << "change_floor leaves it out";
     og::sim::ensure_obmap_registration(world, orc);
     EXPECT_FALSE(in_obmap(tw, orc))
         << "the re-registration helper never registers a hidden walker";
@@ -150,7 +147,7 @@ TEST(KitSeams, hidden_walker_is_inert_and_skipped_by_every_finder)
     EXPECT_NE(orc_cycle, orc->drawcycle()) << "revealed, it acts again";
 }
 
-// The two public landing probes the respawn engine and the floor change use
+// The two public landing probes the respawn engine and a move between levels use
 // treat a hidden walker as not there (it is not in the obmap piles either).
 TEST(KitSeams, landing_probes_ignore_a_hidden_walker)
 {
@@ -161,22 +158,22 @@ TEST(KitSeams, landing_probes_ignore_a_hidden_walker)
     walker* sitter = add_living(tw, FAMILY_ORC, 1, 96, 96);
     ASSERT_TRUE(lander && sitter);
 
-    EXPECT_FALSE(og::sim::respawn_spot_clear(world, lander, 96, 96, 0));
-    EXPECT_FALSE(world.floor_landing_clear(lander, 96.0f, 96.0f, 0));
+    EXPECT_FALSE(og::sim::respawn_spot_clear(world, lander, 96, 96));
+    EXPECT_FALSE(world.landing_clear(lander, 96.0f, 96.0f));
     sitter->set_hidden(true);
-    EXPECT_TRUE(og::sim::respawn_spot_clear(world, lander, 96, 96, 0))
+    EXPECT_TRUE(og::sim::respawn_spot_clear(world, lander, 96, 96))
         << "a hidden walker does not block a respawn spot";
-    EXPECT_TRUE(world.floor_landing_clear(lander, 96.0f, 96.0f, 0))
-        << "nor a floor landing";
+    EXPECT_TRUE(world.landing_clear(lander, 96.0f, 96.0f))
+        << "nor a landing between levels";
 
     // The probes do not lean on the obmap alone: a hidden walker that is
     // somehow still filed in it (the invariant broken) blocks nothing.
     world.myobmap->add(sitter, sitter->xpos(), sitter->ypos());
     ASSERT_TRUE(in_obmap(tw, sitter));
-    EXPECT_TRUE(og::sim::respawn_spot_clear(world, lander, 96, 96, 0))
+    EXPECT_TRUE(og::sim::respawn_spot_clear(world, lander, 96, 96))
         << "the respawn probe skips a hidden walker itself";
-    EXPECT_TRUE(world.floor_landing_clear(lander, 96.0f, 96.0f, 0))
-        << "and so does the floor-landing probe";
+    EXPECT_TRUE(world.landing_clear(lander, 96.0f, 96.0f))
+        << "and so does the landing probe";
     world.myobmap->remove(sitter);
 }
 

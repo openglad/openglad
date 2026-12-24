@@ -30,6 +30,7 @@
 #include <openglad/gameplay/families/generator_family_descriptor.h>
 #include <openglad/gameplay/families/treasure_family_descriptor.h>
 #include <openglad/gameplay/families/weapon_family_descriptor.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/gameplay/mode/mode_state.h>
 #include <openglad/gameplay/walker.h>
 #include <openglad/interface/render/radar.h>
@@ -113,37 +114,25 @@ void plot_ping_blip(short cx, short cy, unsigned char base_color,
     }
 }
 
+// The twin of the pane's own check (view.cpp): a character in any level of
+// the session's mission stays.
 walker* sanitize_radar_control(viewscreen* view, LevelRuntimeData& level)
 {
     if (view == nullptr)
         return nullptr;
 
     walker* candidate = view->control;
-    if (candidate != nullptr && !level.world().tracks(candidate))
+    if (candidate != nullptr && !og::mission::tracks(level.world(), candidate))
         view->control = nullptr;
     return view->control;
 }
 
-// Which floor's terrain (and blips) the radar should show: the level
-// editor's floor override when active, else the control walker's floor.
-// Single-floor levels always report 0, so the legacy radar path is
-// untouched (pixel-identical).
-short radar_terrain_floor(viewscreen* view, walker* control,
-                          LevelRuntimeData& level)
+// The level the minimap shows (docs/multi-level-design.md section 11): the
+// level its pane shows (viewscreen::shown_level); the session's world for a
+// minimap with no pane.
+GameWorld& radar_level(const viewscreen* view, LevelRuntimeData& data)
 {
-    const int floors = level.world().floor_count();
-    if (floors <= 1)
-        return 0;
-    int f = 0;
-    if (view != nullptr && view->editor_floor_override_ >= 0)
-        f = static_cast<int>(view->editor_floor_override_);
-    else if (control != nullptr)
-        f = static_cast<int>(control->floor());
-    if (f < 0)
-        f = 0;
-    if (f >= floors)
-        f = floors - 1;
-    return static_cast<short>(f);
+    return (view != nullptr) ? view->shown_level(data.world()) : data.world();
 }
 } // namespace
 
@@ -187,8 +176,9 @@ void radar::start(LevelRuntimeData* data)
 // update() always match the allocation.
 void radar::sync_to_grid(LevelRuntimeData* data)
 {
-	sizex = static_cast<short>(data->world().grid.w);
-	sizey = static_cast<short>(data->world().grid.h);
+	const GameWorld& level = radar_level(viewscreenp, *data);
+	sizex = static_cast<short>(level.grid.w);
+	sizey = static_cast<short>(level.grid.h);
 	size = static_cast<unsigned short>((static_cast<unsigned short>(sizex))*(static_cast<unsigned short>(sizey)));
 	const auto [block_w, block_h] = radar_block_extents(sizex, sizey);
 	xview = static_cast<short>(block_w);
@@ -270,6 +260,14 @@ short radar::draw(LevelRuntimeData* data)
 	}
 
     walker* control = sanitize_radar_control(viewscreenp, *data);
+	// The level shown: the minimap tracks the level being played (or
+	// edited). Re-bake the terrain bmp only when it changes — update() is
+	// slow — and never for a lone world's level.
+	GameWorld& shown = radar_level(viewscreenp, *data);
+	const bool level_changed =
+	    og::mission::level_count(data->world()) > 1 && &shown != bmp_level_;
+	if (level_changed)
+		update(data);
 	if (control)
 	{
 		radarx = static_cast<short>(control->xpos()/GRID_SIZE - xview/2);
@@ -293,15 +291,6 @@ short radar::draw(LevelRuntimeData* data)
 	if (radary < 0)
 		radary = 0;
 
-	// Multi-floor: the minimap tracks the floor being played (or edited).
-	// Re-bake the terrain bmp only when that floor changes — update() is
-	// slow — and never on single-floor levels (radar_terrain_floor pins 0).
-	const short terrain_floor = radar_terrain_floor(viewscreenp, control, *data);
-	if (terrain_floor != bmp_floor_)
-	{
-		bmp_floor_ = terrain_floor;
-		update(data);
-	}
     
     unsigned char alpha = 255;
     // Deliberately keyed on numviews (humans), never on the camera-inclusive
@@ -328,8 +317,8 @@ short radar::draw(LevelRuntimeData* data)
 			// else and both arms advance it.
 			const GameWorld::EntityList* ls =
 				listtype == 0 // do oblist, standard
-					? &data->world().oblist
-					: &data->world().weaplist; // do weapons
+					? &shown.oblist
+					: &shown.weaplist; // do weapons
 			listtype++;
 
         for(auto e = ls->begin(); e != ls->end(); e++)
@@ -344,11 +333,6 @@ short radar::draw(LevelRuntimeData* data)
 		    if (ob && ob->hidden() &&
 		        (ob->possess_link() != 0 || control == nullptr ||
 		         ob->team_num() != obteam))
-		        continue;
-		    // Multi-floor: only blip entities on the floor the radar shows
-		    // (the terrain floor baked just above).
-		    if (ob && data->world().floor_count() > 1 &&
-		        static_cast<int>(ob->floor()) != static_cast<int>(bmp_floor_))
 		        continue;
             oborder = ob->query_order();
 			const og::RadarBlip* fam_blip =
@@ -505,16 +489,13 @@ short radar::draw(LevelRuntimeData* data)
 		}
 	} // go back to new screen lists (weapons, etc.)
 
-    for (auto& uptr : data->world().fxlist)
+    for (auto& uptr : shown.fxlist)
 	{
 	    walker* ob = uptr.get();
 		if (ob && !ob->dead() && !ob->dormant() &&
 		    !(ob->hidden() &&
 		      (control == nullptr || ob->team_num() != obteam)))
 		{
-			if (data->world().floor_count() > 1 &&
-			    static_cast<int>(ob->floor()) != static_cast<int>(bmp_floor_))
-				continue;
 			oborder  = ob->query_order();
 			obfamily = ob->family();
 			const og::RadarBlip* fam_blip =
@@ -639,7 +620,9 @@ short radar::draw(LevelRuntimeData* data)
 	// Scripted-mode beacon blips (og.set_beacon): unconditional landmarks
 	// resolved through the replicated entity id. Legacy beacon targets keep
 	// their team-coloured point; descriptor-declared FX landmarks use their
-	// own colour and pulse. Jitter 0 must make NO game-rng call.
+	// own colour and pulse. Jitter 0 must make NO game-rng call. The mode is
+	// the mission's (its root's, the session's world); a target blips only
+	// in the level shown.
 	{
 		const GameWorld& beacon_world = data->world();
 		if ((beacon_world.type & GameWorld::TYPE_SCRIPTED) &&
@@ -654,17 +637,15 @@ short radar::draw(LevelRuntimeData* data)
 					continue;
 				if (beacon_target_drawn[slot])
 					continue;
-				const walker* target = beacon_world.find_by_id(
+				// The level's index alone: a target that stands in
+				// another level is a miss that rebuilds nothing.
+				const walker* target = shown.find_in_index(
 					static_cast<std::uint32_t>(beacon.entity_id));
 				if (target == nullptr || target->dead() || target->dormant())
 					continue;
 				// A hidden beacon target gives nothing away to other teams.
 				if (target->hidden() &&
 				    (control == nullptr || target->team_num() != obteam))
-					continue;
-				if (beacon_world.floor_count() > 1 &&
-				    static_cast<int>(target->floor()) !=
-				        static_cast<int>(bmp_floor_))
 					continue;
 				if (!on_screen(
 				        static_cast<short>((target->xpos() + 1) / GRID_SIZE),
@@ -772,29 +753,24 @@ void radar::update(LevelRuntimeData* data)
 	// call update() directly, and an editor radar may never see start());
 	// writing bmp[i+sizex*j] against stale extents is a heap overflow, so
 	// re-derive everything whenever the recorded extents disagree.
-	if (sizex != static_cast<short>(data->world().grid.w)
-	    || sizey != static_cast<short>(data->world().grid.h)
+	// The level shown (radar_level): its size can differ from the level
+	// baked before.
+	GameWorld& level = radar_level(viewscreenp, *data);
+	bmp_level_ = &level;
+	if (sizex != static_cast<short>(level.grid.w)
+	    || sizey != static_cast<short>(level.grid.h)
 	    || bmp.size() != static_cast<std::size_t>(size))
 	{
 		sync_to_grid(data);
 	}
 
-	// Multi-floor: bake the terrain of the floor the radar shows. Fall back
-	// to the base grid when that floor's grid is missing or of a different
-	// size (extents above were derived from the base grid). bmp_floor_ never
-	// leaves 0 on single-floor levels, so this reads the legacy grid there.
-	const PixieData& floor_grid = data->world().grid_for_floor(bmp_floor_);
-	const bool use_floor_grid = floor_grid.valid()
-	    && static_cast<short>(floor_grid.w) == sizex
-	    && static_cast<short>(floor_grid.h) == sizey;
-	const PixieData& baked_grid =
-	    use_floor_grid ? floor_grid : data->world().grid;
+	const PixieData& baked_grid = level.grid;
 
-	// Decor plane of the same floor (BASE+DECOR layering): where a cell
-	// carries decor with a defined radar color, the decor wins over the base
-	// tile color (see decor_radar_color). Gated on validity + matching dims,
-	// so no-decor levels bake through exactly the legacy switch below.
-	const PixieData& decor_plane = data->world().decor_for_floor(bmp_floor_);
+	// Decor plane of the level (BASE+DECOR layering): where a cell carries
+	// decor with a defined radar color, the decor wins over the base tile
+	// color (see decor_radar_color). Gated on validity + matching dims, so
+	// no-decor levels bake through exactly the legacy switch below.
+	const PixieData& decor_plane = level.decor;
 	const bool has_decor = decor_plane.valid()
 	    && static_cast<short>(decor_plane.w) == sizex
 	    && static_cast<short>(decor_plane.h) == sizey;
@@ -991,7 +967,7 @@ void radar::update(LevelRuntimeData* data)
 				// Z-stairs: two STATIC pinned colors (no pulse, never
 				// ctx().rng — a cycled/random index would strobe the bake).
 				// Tile bytes 140/141 are branch-new and absent from all
-				// legacy content, so single-floor radars stay byte-identical.
+				// legacy content, so a lone level's radar stays byte-identical.
 				case PIX_ZSTAIR_UP:   // climb objective pops (reads on snow)
 					temp = YELLOW;      // 88
 					break;

@@ -6,10 +6,12 @@
 #include <openglad/gameplay/walker.h>
 #include <openglad/gameplay/statistics.h>
 #include <openglad/gameplay/game_world.h>
+#include <openglad/gameplay/mission.h>
 #include <openglad/core/colors.h>
 #include <openglad/core/decordefs.h>
 #include <openglad/core/family_presentation.h>
 #include <openglad/core/irandom.h>
+#include <openglad/core/test_trace.h>
 #include <openglad/gameplay/families/effect_family_descriptor.h>
 #include <openglad/gameplay/families/family_descriptor.h>
 #include <openglad/gameplay/families/family_registries.h>
@@ -27,6 +29,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -49,15 +53,19 @@ static void set_tile(LevelRuntimeData& d, int x, int y, unsigned char t)
     d.world().grid.data[static_cast<std::size_t>(y * d.world().grid.w + x)] = t;
 }
 
-// Give floor f an own grid filled with `tile`, matching the base extents.
-static void fill_floor_grid(GameWorld& world, int f, unsigned char tile)
+// Adds a level with id `id`, all `tile`, to the mission `world` is the root
+// of (making it one); null when the mission refuses it.
+static GameWorld* add_level_of(GameWorld& world, int id, unsigned char tile)
 {
-    const int gw = world.grid.w;
-    const int gh = world.grid.h;
-    auto* buf = new unsigned char[static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh)];
-    std::fill(buf, buf + static_cast<std::size_t>(gw) * static_cast<std::size_t>(gh), tile);
-    world.grid_for_floor(f) = PixieData(1, static_cast<unsigned char>(gw),
-                                        static_cast<unsigned char>(gh), buf);
+    auto made = std::make_unique<GameWorld>(5u);
+    made->clear();
+    made->create_new_grid();
+    std::fill(made->grid.data.get(),
+              made->grid.data.get() + static_cast<std::size_t>(made->grid.w) * made->grid.h,
+              tile);
+    made->mysmoother.set_target(made->grid);
+    made->id = id;
+    return og::mission::make_root(world).add_level(std::move(made));
 }
 
 // Palette index the radar actually painted at a grid cell.
@@ -478,11 +486,10 @@ TEST_F(RadarMore, every_water_dominant_shoreline_uses_the_water_color)
     }
 }
 
-// B2: on multifloor levels the minimap tracks the floor being played — the
-// terrain bmp re-bakes from the control walker's floor (and blips filter to
-// it); single-floor levels never leave floor 0, keeping the legacy radar
-// pixel-identical.
-TEST_F(RadarMore, radar_terrain_follows_the_control_floor)
+// In a mission of several levels the minimap tracks the level being played:
+// the terrain bmp re-bakes from the level the control walker stands in; a
+// lone world never re-bakes, keeping the legacy radar pixel-identical.
+TEST_F(RadarMore, radar_terrain_follows_the_control_s_level)
 {
     FixedRandom fixed_rng(1);
     GameContext c;
@@ -492,12 +499,13 @@ TEST_F(RadarMore, radar_terrain_follows_the_control_floor)
     LevelRuntimeData d(1);
     d.create_new_grid();
 
-    // Floor 0 reads snow (white); floor 1 reads ash (249).
+    // The root reads snow (white); the cellar reads ash (249).
     for (int y = 0; y < d.world().grid.h; y++)
         for (int x = 0; x < d.world().grid.w; x++)
             set_tile(d, x, y, PIX_SNOW1);
-    d.world().set_floor_count(2);
-    fill_floor_grid(d.world(), 1, PIX_ASH1);
+    d.world().id = 1;
+    GameWorld* const cellar = add_level_of(d.world(), 2, PIX_ASH1);
+    ASSERT_NE(nullptr, cellar);
 
     walker* control = d.add_ob(Order::Living, FAMILY_SOLDIER);
     ASSERT_NE(nullptr, control);
@@ -508,36 +516,33 @@ TEST_F(RadarMore, radar_terrain_follows_the_control_floor)
     ASSERT_NE(nullptr, vs);
     walker* saved_control = vs->control;
     const short saved_radarstart = vs->radarstart;
-    const Sint32 saved_override = vs->editor_floor_override_;
     vs->control = control;
     vs->radarstart = 1;
-    vs->editor_floor_override_ = -1;
 
     radar r(vs, og::runtime::current_session->myscreen_, 0);
     r.start(&d);
-    ASSERT_EQ(0, static_cast<int>(r.bmp_floor_)) << "starts on floor 0";
-    ASSERT_EQ(COLOR_WHITE, static_cast<int>(r.bmp[0])) << "floor 0 snow baked";
+    ASSERT_EQ(&d.world(), r.bmp_level_) << "starts on the root";
+    ASSERT_EQ(COLOR_WHITE, static_cast<int>(r.bmp[0])) << "the root's snow baked";
 
-    // Control walks up the stairs: the next draw re-bakes floor 1 terrain.
-    control->set_floor(1);
+    // Control walks down to the cellar: the next draw re-bakes its terrain.
+    ASSERT_TRUE(og::mission::move_now(*control, *cellar, GRID_SIZE * 2, GRID_SIZE * 2));
     ASSERT_EQ(1, r.draw(&d));
-    EXPECT_EQ(1, static_cast<int>(r.bmp_floor_)) << "radar follows to floor 1";
-    EXPECT_EQ(249, static_cast<int>(r.bmp[0])) << "floor 1 ash baked";
+    EXPECT_EQ(cellar, r.bmp_level_) << "radar follows to the cellar";
+    EXPECT_EQ(249, static_cast<int>(r.bmp[0])) << "the cellar's ash baked";
 
-    // And back down.
-    control->set_floor(0);
+    // And back up.
+    ASSERT_TRUE(og::mission::move_now(*control, d.world(), GRID_SIZE * 2, GRID_SIZE * 2));
     ASSERT_EQ(1, r.draw(&d));
-    EXPECT_EQ(0, static_cast<int>(r.bmp_floor_)) << "radar returns to floor 0";
-    EXPECT_EQ(COLOR_WHITE, static_cast<int>(r.bmp[0])) << "floor 0 snow again";
+    EXPECT_EQ(&d.world(), r.bmp_level_) << "radar returns to the root";
+    EXPECT_EQ(COLOR_WHITE, static_cast<int>(r.bmp[0])) << "the root's snow again";
 
     vs->control = saved_control;
     vs->radarstart = saved_radarstart;
-    vs->editor_floor_override_ = saved_override;
 }
 
-// B2 (editor): with no control walker, the editor's floor override picks the
-// radar floor, so the minimap shows the floor being edited.
-TEST_F(RadarMore, radar_terrain_follows_the_editor_floor_override)
+// The editor: with no control walker, the level the editor shows picks the
+// radar's level, so the minimap shows the level being edited.
+TEST_F(RadarMore, radar_terrain_follows_the_level_the_editor_shows)
 {
     FixedRandom fixed_rng(1);
     GameContext c;
@@ -549,152 +554,36 @@ TEST_F(RadarMore, radar_terrain_follows_the_editor_floor_override)
     for (int y = 0; y < d.world().grid.h; y++)
         for (int x = 0; x < d.world().grid.w; x++)
             set_tile(d, x, y, PIX_SNOW1);
-    d.world().set_floor_count(2);
-    fill_floor_grid(d.world(), 1, PIX_ASH1);
+    d.world().id = 1;
+    GameWorld* const cellar = add_level_of(d.world(), 2, PIX_ASH1);
+    ASSERT_NE(nullptr, cellar);
+    ASSERT_EQ(1, og::mission::index_of(*cellar));
 
     viewscreen* vs = og::runtime::current_session->myscreen_->viewob[0].get();
     ASSERT_NE(nullptr, vs);
     walker* saved_control = vs->control;
     const short saved_radarstart = vs->radarstart;
-    const Sint32 saved_override = vs->editor_floor_override_;
+    const int saved_editor_level = vs->editor_level_;
     vs->control = nullptr;
     vs->radarstart = 1;
 
     radar r(vs, og::runtime::current_session->myscreen_, 0);
     r.start(&d);
 
-    vs->editor_floor_override_ = 1;
+    vs->editor_level_ = 1;
     ASSERT_EQ(1, r.draw(&d));
-    EXPECT_EQ(1, static_cast<int>(r.bmp_floor_)) << "override picks floor 1";
-    EXPECT_EQ(249, static_cast<int>(r.bmp[0])) << "edited floor's terrain";
+    EXPECT_EQ(cellar, r.bmp_level_) << "the editor shows the cellar";
+    EXPECT_EQ(249, static_cast<int>(r.bmp[0])) << "the edited level's terrain";
 
-    vs->editor_floor_override_ = -1;
+    vs->editor_level_ = -1;
     ASSERT_EQ(1, r.draw(&d));
-    EXPECT_EQ(0, static_cast<int>(r.bmp_floor_))
-        << "no override and no control: back to floor 0";
+    EXPECT_EQ(&d.world(), r.bmp_level_)
+        << "no level picked and no control: back to the root";
     EXPECT_EQ(COLOR_WHITE, static_cast<int>(r.bmp[0]));
 
     vs->control = saved_control;
     vs->radarstart = saved_radarstart;
-    vs->editor_floor_override_ = saved_override;
-}
-
-// B2 (robustness): a floor whose grid was never authored falls back to the
-// base grid (no crash, no garbage), and an out-of-range walker floor clamps
-// to the top floor (above) or to the ground floor (below).
-TEST_F(RadarMore, radar_survives_missing_floor_grid_and_clamps_floor)
-{
-    FixedRandom fixed_rng(1);
-    GameContext c;
-    c.rng = &fixed_rng;
-    GlobalContextGuard guard(&c);
-
-    LevelRuntimeData d(1);
-    d.create_new_grid();
-    for (int y = 0; y < d.world().grid.h; y++)
-        for (int x = 0; x < d.world().grid.w; x++)
-            set_tile(d, x, y, PIX_SNOW1);
-    d.world().set_floor_count(2); // floor 1 exists but has NO grid
-
-    walker* control = d.add_ob(Order::Living, FAMILY_SOLDIER);
-    ASSERT_NE(nullptr, control);
-    control->setxy(GRID_SIZE * 2, GRID_SIZE * 2);
-    control->set_team_num(1);
-    control->set_floor(5); // beyond the top floor: must clamp, not overrun
-
-    viewscreen* vs = og::runtime::current_session->myscreen_->viewob[0].get();
-    ASSERT_NE(nullptr, vs);
-    walker* saved_control = vs->control;
-    const short saved_radarstart = vs->radarstart;
-    const Sint32 saved_override = vs->editor_floor_override_;
-    vs->control = control;
-    vs->radarstart = 1;
-    vs->editor_floor_override_ = -1;
-
-    radar r(vs, og::runtime::current_session->myscreen_, 0);
-    r.start(&d);
-
-    ASSERT_EQ(1, r.draw(&d));
-    EXPECT_EQ(1, static_cast<int>(r.bmp_floor_))
-        << "floor 5 with 2 floors clamps to the top floor";
-    EXPECT_EQ(COLOR_WHITE, static_cast<int>(r.bmp[0]))
-        << "an unauthored floor grid falls back to the base terrain";
-
-    // A negative floor (w:set_floor(-1) is unclamped from a level script)
-    // clamps to the ground floor, and the radar re-bakes floor 0's snow.
-    control->set_floor(-1);
-    ASSERT_EQ(1, r.draw(&d));
-    EXPECT_EQ(0, static_cast<int>(r.bmp_floor_))
-        << "floor -1 clamps to the ground floor";
-    EXPECT_EQ(COLOR_WHITE, static_cast<int>(r.bmp[0]))
-        << "the ground floor's snow is re-baked";
-
-    vs->control = saved_control;
-    vs->radarstart = saved_radarstart;
-    vs->editor_floor_override_ = saved_override;
-}
-
-// B2 (blips): entities blip only on the floor the radar shows.
-TEST_F(RadarMore, radar_blips_filter_to_the_shown_floor)
-{
-    FixedRandom fixed_rng(1);
-    GameContext c;
-    c.rng = &fixed_rng;
-    GlobalContextGuard guard(&c);
-
-    LevelRuntimeData d(1);
-    d.create_new_grid();
-    for (int y = 0; y < d.world().grid.h; y++)
-        for (int x = 0; x < d.world().grid.w; x++)
-            set_tile(d, x, y, PIX_SNOW1);
-    d.world().set_floor_count(2);
-    fill_floor_grid(d.world(), 1, PIX_ASH1);
-
-    walker* control = d.add_ob(Order::Living, FAMILY_SOLDIER);
-    walker* buddy = d.add_ob(Order::Living, FAMILY_ELF);
-    ASSERT_NE(nullptr, control);
-    ASSERT_NE(nullptr, buddy);
-    control->setxy(GRID_SIZE * 2, GRID_SIZE * 2);
-    control->set_team_num(1);
-    control->set_floor(1);
-    buddy->setxy(GRID_SIZE * 6, GRID_SIZE * 6);
-    buddy->set_team_num(1);
-    buddy->set_floor(1);
-
-    viewscreen* vs = og::runtime::current_session->myscreen_->viewob[0].get();
-    ASSERT_NE(nullptr, vs);
-    walker* saved_control = vs->control;
-    const short saved_radarstart = vs->radarstart;
-    const Sint32 saved_override = vs->editor_floor_override_;
-    vs->control = control;
-    vs->radarstart = 1;
-    vs->editor_floor_override_ = -1;
-
-    radar r(vs, og::runtime::current_session->myscreen_, 0);
-    r.start(&d);
-
-    // Draw with the buddy on the radar floor, sample its blip pixel.
-    ASSERT_EQ(1, r.draw(&d));
-    ASSERT_EQ(1, static_cast<int>(r.bmp_floor_));
-    const Sint32 blip_x = r.xloc + ((buddy->xpos() + 1) / GRID_SIZE - r.radarx);
-    const Sint32 blip_y = r.yloc + ((buddy->ypos() + 1) / GRID_SIZE - r.radary);
-    Uint8 on_r = 0, on_g = 0, on_b = 0;
-    og::runtime::current_session->myscreen_->get_pixel(blip_x, blip_y,
-                                                       &on_r, &on_g, &on_b);
-
-    // Same scene with the buddy one floor down: the blip disappears (the
-    // pixel re-blits to the baked terrain).
-    buddy->set_floor(0);
-    ASSERT_EQ(1, r.draw(&d));
-    Uint8 off_r = 0, off_g = 0, off_b = 0;
-    og::runtime::current_session->myscreen_->get_pixel(blip_x, blip_y,
-                                                       &off_r, &off_g, &off_b);
-    EXPECT_FALSE(on_r == off_r && on_g == off_g && on_b == off_b)
-        << "a blip on another floor must not draw over this floor's radar";
-
-    vs->control = saved_control;
-    vs->radarstart = saved_radarstart;
-    vs->editor_floor_override_ = saved_override;
+    vs->editor_level_ = saved_editor_level;
 }
 
 
@@ -702,7 +591,7 @@ TEST_F(RadarMore, radar_blips_filter_to_the_shown_floor)
 // the climb objective pops even on snow) for PIX_ZSTAIR_UP and LIGHT_BLUE
 // (120, the exit-idiom cyan) for PIX_ZSTAIR_DOWN. No pulse, never ctx().rng:
 // a cycled or random index would strobe the bake. Tile bytes 140/141 are
-// branch-new and absent from all legacy content, so single-floor radars stay
+// branch-new and absent from all legacy content, so radars without stairs stay
 // byte-identical by tile absence.
 TEST_F(RadarMore, zstair_tiles_bake_pinned_radar_colors)
 {
@@ -716,17 +605,18 @@ TEST_F(RadarMore, zstair_tiles_bake_pinned_radar_colors)
 
     set_tile(d, 0, 0, PIX_ZSTAIR_UP);
     set_tile(d, 1, 0, PIX_ZSTAIR_DOWN);
-    d.world().set_floor_count(2);
-    fill_floor_grid(d.world(), 1, PIX_ZSTAIR_DOWN);
+    d.world().id = 1;
+    GameWorld* const below = add_level_of(d.world(), 2, PIX_ZSTAIR_DOWN);
+    ASSERT_NE(nullptr, below);
 
     viewscreen* vs = og::runtime::current_session->myscreen_->viewob[0].get();
     ASSERT_NE(nullptr, vs);
     walker* saved_control = vs->control;
     const short saved_radarstart = vs->radarstart;
-    const Sint32 saved_override = vs->editor_floor_override_;
+    const int saved_editor_level = vs->editor_level_;
     vs->control = nullptr;
     vs->radarstart = 1;
-    vs->editor_floor_override_ = -1;
+    vs->editor_level_ = -1;
 
     radar r(vs, og::runtime::current_session->myscreen_, 0);
     r.start(&d);
@@ -737,17 +627,17 @@ TEST_F(RadarMore, zstair_tiles_bake_pinned_radar_colors)
     EXPECT_EQ(120, static_cast<int>(r.bmp[1]))
         << "PIX_ZSTAIR_DOWN bakes LIGHT_BLUE (static, pinned)";
 
-    // Forced re-bake onto floor 1 (editor override): the stair colors bake
-    // identically on stacked floors.
-    vs->editor_floor_override_ = 1;
+    // A re-bake onto the mission's other level (the editor shows it): the
+    // stair colors bake identically on every level of a stack.
+    vs->editor_level_ = 1;
     ASSERT_EQ(1, r.draw(&d));
-    EXPECT_EQ(1, static_cast<int>(r.bmp_floor_)) << "override picks floor 1";
+    EXPECT_EQ(below, r.bmp_level_) << "the editor shows the level below";
     EXPECT_EQ(120, static_cast<int>(r.bmp[0]))
-        << "floor 1's PIX_ZSTAIR_DOWN fill baked after the re-bake";
+        << "the lower level's PIX_ZSTAIR_DOWN fill baked after the re-bake";
 
     vs->control = saved_control;
     vs->radarstart = saved_radarstart;
-    vs->editor_floor_override_ = saved_override;
+    vs->editor_level_ = saved_editor_level;
 }
 
 
@@ -977,8 +867,8 @@ TEST_F(RadarMore, landmark_fx_in_oblist_use_their_descriptor_ping)
 
 // A landmark created with og.add_fx_ob has no acting-object or beacon proxy.
 // It still uses the same public descriptor presentation as an oblist FX.
-// Same-family controls on another floor and just outside the radar prove the
-// direct fxlist path keeps both existing clipping gates.
+// Same-family controls in another level of the mission and just outside the
+// radar prove the direct fxlist path keeps both existing clipping gates.
 TEST_F(RadarMore, landmark_fx_in_fxlist_draw_without_a_beacon)
 {
     og::test::ScopedCampaignMountState mount_restore;
@@ -1007,32 +897,34 @@ TEST_F(RadarMore, landmark_fx_in_fxlist_draw_without_a_beacon)
     for (int y = 0; y < d.world().grid.h; ++y)
         for (int x = 0; x < d.world().grid.w; ++x)
             set_tile(d, x, y, PIX_COBBLE_1);
-    d.world().set_floor_count(2);
-    fill_floor_grid(d.world(), 1, PIX_COBBLE_1);
+    d.world().id = 1;
+    GameWorld* const cellar = add_level_of(d.world(), 2, PIX_COBBLE_1);
+    ASSERT_NE(nullptr, cellar);
 
     constexpr int landmark_gx = 8;
     constexpr int landmark_gy = 8;
-    constexpr int other_floor_gx = 16;
+    constexpr int other_level_gx = 16;
     walker* landmark = d.add_fx_ob(Order::FX, shadow_family);
-    walker* other_floor = d.add_fx_ob(Order::FX, shadow_family);
     ASSERT_NE(nullptr, landmark);
-    ASSERT_NE(nullptr, other_floor);
+    walker* other_level = nullptr;
+    {
+        og::mission::MissionLevelScope in_cellar(*cellar);
+        other_level = cellar->add_fx_ob(Order::FX, shadow_family);
+        ASSERT_NE(nullptr, other_level);
+        other_level->setxy(GRID_SIZE * other_level_gx, GRID_SIZE * landmark_gy);
+    }
     landmark->setxy(GRID_SIZE * landmark_gx, GRID_SIZE * landmark_gy);
-    landmark->set_floor(0);
     landmark->set_team_num(1);
     landmark->set_invisibility_left(120);
-    other_floor->setxy(GRID_SIZE * other_floor_gx,
-                       GRID_SIZE * landmark_gy);
-    other_floor->set_floor(1);
 
     viewscreen* vs = og::runtime::current_session->myscreen_->viewob[0].get();
     ASSERT_NE(nullptr, vs);
     walker* saved_control = vs->control;
     const short saved_radarstart = vs->radarstart;
-    const Sint32 saved_override = vs->editor_floor_override_;
+    const int saved_editor_level = vs->editor_level_;
     vs->control = nullptr; // radar team 0 opposes the invisible landmark
     vs->radarstart = 1;
-    vs->editor_floor_override_ = 0;
+    vs->editor_level_ = 0; // the radar shows the root
 
     radar r(vs, og::runtime::current_session->myscreen_, 0);
     r.start(&d);
@@ -1046,9 +938,9 @@ TEST_F(RadarMore, landmark_fx_in_fxlist_draw_without_a_beacon)
     // The renderer maps `(xpos + 1) / GRID_SIZE`; -9, not -8, is grid -1
     // under C++ truncation toward zero.
     outside->setxy(GRID_SIZE * outside_gx - 1, GRID_SIZE * landmark_gy);
-    outside->set_floor(0);
 
-    EXPECT_EQ(3u, d.world().fxlist.size());
+    EXPECT_EQ(2u, d.world().fxlist.size());
+    EXPECT_EQ(1u, cellar->fxlist.size());
     EXPECT_EQ(0u, d.world().oblist.size());
     for (const og::sim::ModeBeacon& beacon : d.world().mode.beacons)
         EXPECT_EQ(0, beacon.entity_id);
@@ -1081,14 +973,14 @@ TEST_F(RadarMore, landmark_fx_in_fxlist_draw_without_a_beacon)
     const int expected_painted =
         std::distance(expected_colors.begin(), phase) < 2 ? 5 : 9;
     EXPECT_EQ(expected_painted, painted);
-    EXPECT_EQ(background, blip_rgb_at(r, other_floor_gx, landmark_gy));
+    EXPECT_EQ(background, blip_rgb_at(r, other_level_gx, landmark_gy));
     EXPECT_EQ(background, blip_rgb_at(r, outside_gx + 1, landmark_gy));
     EXPECT_EQ(0, counter.calls) << "jitter 0 must not touch the game RNG";
 
-    // Jitter is also resolved by the direct descriptor path. Move the
-    // off-screen control to the filtered floor so exactly one eligible FX
-    // consumes exactly one draw.
-    outside->set_floor(1);
+    // Jitter is also resolved by the direct descriptor path. Drop the
+    // off-screen control so exactly one eligible FX consumes exactly one
+    // draw (the other level's is never read).
+    ASSERT_EQ(1, d.world().remove_ob(outside));
     const EffectFamilyDescriptor saved_shadow = *shadow_d;
     {
         ScopedEffectDescriptorRestore restore(shadow_family, saved_shadow);
@@ -1105,7 +997,7 @@ TEST_F(RadarMore, landmark_fx_in_fxlist_draw_without_a_beacon)
 
     vs->control = saved_control;
     vs->radarstart = saved_radarstart;
-    vs->editor_floor_override_ = saved_override;
+    vs->editor_level_ = saved_editor_level;
 }
 
 // An FX landmark may declare its radar colour as the team sentinel
@@ -1345,22 +1237,16 @@ namespace
 struct BeaconWorld
 {
     LevelRuntimeData d{1};
-    explicit BeaconWorld(int floors)
+    BeaconWorld()
     {
         d.create_new_grid();
         for (int y = 0; y < d.world().grid.h; ++y)
             for (int x = 0; x < d.world().grid.w; ++x)
                 set_tile(d, x, y, PIX_COBBLE_1);
-        if (floors > 1)
-        {
-            d.world().set_floor_count(floors);
-            for (int f = 1; f < floors; ++f)
-                fill_floor_grid(d.world(), f, PIX_COBBLE_1);
-        }
         d.world().type |= GameWorld::TYPE_SCRIPTED;
         d.world().mode.active = true;
     }
-    walker* beacon_target(std::size_t slot, int gx, int gy, int floor)
+    walker* beacon_target(std::size_t slot, int gx, int gy)
     {
         walker* t = d.add_ob(Order::FX, FAMILY_HIT);
         EXPECT_NE(nullptr, t);
@@ -1368,7 +1254,6 @@ struct BeaconWorld
             return nullptr;
         t->setxy(static_cast<short>(GRID_SIZE * gx),
                  static_cast<short>(GRID_SIZE * gy));
-        t->set_floor(static_cast<short>(floor));
         t->set_team_num(1);
         t->set_dead(0);
         d.world().mode.beacons[slot].entity_id =
@@ -1384,56 +1269,101 @@ struct RadarViewGuard
     viewscreen* vs;
     walker* control;
     short radarstart;
-    Sint32 floor_override;
+    int editor_level;
     explicit RadarViewGuard(viewscreen* v)
         : vs(v), control(v->control), radarstart(v->radarstart),
-          floor_override(v->editor_floor_override_)
+          editor_level(v->editor_level_)
     {
         vs->control = nullptr;
         vs->radarstart = 1;
-        vs->editor_floor_override_ = 0;
+        vs->editor_level_ = -1;
     }
     ~RadarViewGuard()
     {
         vs->control = control;
         vs->radarstart = radarstart;
-        vs->editor_floor_override_ = floor_override;
+        vs->editor_level_ = editor_level;
     }
     RadarViewGuard(const RadarViewGuard&) = delete;
     RadarViewGuard& operator=(const RadarViewGuard&) = delete;
 };
 } // namespace
 
-// Scripted-mode beacons: a beacon whose target stands on another floor than
-// the one the radar shows is not drawn. Paired control: the same-floor
-// beacon paints its target's centre dot.
-TEST_F(RadarMore, mode_beacons_on_another_floor_are_not_drawn)
+// In a mission of several levels the minimap shows the level its pane shows
+// (docs/multi-level-design.md section 11): the blips of that level's
+// walkers and the beacons whose targets stand in it, nothing from the
+// mission's other levels. A beacon target is looked up in the shown level's
+// index alone: one that stands elsewhere is a miss that rebuilds nothing.
+// Break: the beacon lookup asking the shown level's find_by_id (a miss
+// rebuilds its index, every frame).
+TEST_F(RadarMore, the_minimap_blips_and_beacons_only_the_level_its_pane_shows)
 {
-    CountingRandom counter;
+    FixedRandom fixed_rng(1);
     GameContext c;
-    c.rng = &counter;
+    c.rng = &fixed_rng;
     GlobalContextGuard guard(&c);
 
-    BeaconWorld world(2);
-    walker* same_floor = world.beacon_target(0, 8, 20, 0);
-    walker* other_floor = world.beacon_target(1, 16, 20, 1);
-    ASSERT_NE(nullptr, same_floor);
-    ASSERT_NE(nullptr, other_floor);
+    BeaconWorld world;
+    LevelRuntimeData& d = world.d;
+    d.world().id = 1;
+    GameWorld* const cellar = add_level_of(d.world(), 2, PIX_COBBLE_1);
+    ASSERT_NE(nullptr, cellar);
+
+    // The pane's hero and a foe in the cellar; a foe above, in the root.
+    walker* hero = nullptr;
+    walker* below = nullptr;
+    walker* below_beacon = nullptr;
+    {
+        og::mission::MissionLevelScope in_cellar(*cellar);
+        hero = cellar->add_ob(Order::Living, FAMILY_SOLDIER);
+        below = cellar->add_ob(Order::Living, FAMILY_ELF);
+        below_beacon = cellar->add_ob(Order::FX, FAMILY_HIT);
+    }
+    ASSERT_NE(nullptr, hero);
+    ASSERT_NE(nullptr, below);
+    ASSERT_NE(nullptr, below_beacon);
+    hero->setxy(GRID_SIZE * 2, GRID_SIZE * 2);
+    below->setxy(GRID_SIZE * 8, GRID_SIZE * 10);
+    below->set_team_num(1);
+    below_beacon->setxy(GRID_SIZE * 8, GRID_SIZE * 20);
+    below_beacon->set_team_num(1);
+    below_beacon->set_dead(0);
+    d.world().mode.beacons[0].entity_id = static_cast<std::int32_t>(below_beacon->entity_id());
+    d.world().mode.beacons[0].team = 255;
+    walker* const above = d.add_ob(Order::Living, FAMILY_ELF);
+    ASSERT_NE(nullptr, above);
+    above->setxy(GRID_SIZE * 12, GRID_SIZE * 10);
+    above->set_team_num(1);
+    walker* const above_beacon = world.beacon_target(1, 16, 20);
+    ASSERT_NE(nullptr, above_beacon);
 
     viewscreen* vs = og::runtime::current_session->myscreen_->viewob[0].get();
     ASSERT_NE(nullptr, vs);
     RadarViewGuard view_guard(vs);
+    vs->control = hero;
     radar r(vs, og::runtime::current_session->myscreen_, 0);
-    r.start(&world.d);
-    ASSERT_EQ(1, r.draw(&world.d));
+    r.start(&d);
+    trace_clear();
+    ASSERT_EQ(hero, cellar->find_by_id(hero->entity_id())) << "the cellar's index is up to date";
+    const std::uint32_t cellar_rebuilds = cellar->id_index_rebuilds_for_test();
+    ASSERT_EQ(1, r.draw(&d));
+    EXPECT_EQ(cellar_rebuilds, cellar->id_index_rebuilds_for_test())
+        << "a beacon whose target stands in another level costs the cellar's index no rebuild";
+    EXPECT_EQ(cellar, r.bmp_level_);
+    ASSERT_EQ(0, r.radarx);
+    ASSERT_EQ(0, r.radary);
 
-    const std::array<int, 3> beacon_color =
-        palette_rgb(same_floor->query_team_color());
-    ASSERT_NE(palette_rgb(17), beacon_color) << "setup: beacon shows on cobble";
-    EXPECT_EQ(beacon_color, blip_rgb_at(r, 8, 20))
-        << "a same-floor beacon paints its target's centre";
-    EXPECT_EQ(palette_rgb(17), blip_rgb_at(r, 16, 20))
-        << "a beacon on another floor is not drawn";
+    const std::array<int, 3> cobble = palette_rgb(17);
+    const std::array<int, 3> foe_color = palette_rgb(below->query_team_color());
+    ASSERT_NE(cobble, foe_color) << "setup: a foe's blip shows on cobble";
+    EXPECT_EQ(foe_color, blip_rgb_at(r, 8, 10)) << "the cellar's foe blips";
+    EXPECT_EQ(cobble, blip_rgb_at(r, 12, 10)) << "the foe in the level above does not";
+    EXPECT_EQ(foe_color, blip_rgb_at(r, 8, 20)) << "the cellar's beacon is drawn";
+    EXPECT_EQ(cobble, blip_rgb_at(r, 16, 20)) << "the beacon in the level above is not";
+    EXPECT_TRUE(trace_contains(
+        "radar", std::format("beacon_blip id={} x=", below_beacon->entity_id()).c_str()));
+    EXPECT_FALSE(trace_contains(
+        "radar", std::format("beacon_blip id={} x=", above_beacon->entity_id()).c_str()));
 }
 
 // A beacon target outside the radar window is skipped instead of painting
@@ -1445,11 +1375,11 @@ TEST_F(RadarMore, mode_beacons_outside_the_radar_window_are_skipped)
     c.rng = &counter;
     GlobalContextGuard guard(&c);
 
-    BeaconWorld world(1);
+    BeaconWorld world;
     // A camera far down the 40x60 grid scrolls the 44-row radar window to
     // rows 16..59; row 8 is above it.
-    walker* inside = world.beacon_target(0, 8, 30, 0);
-    walker* above_window = world.beacon_target(1, 24, 8, 0);
+    walker* inside = world.beacon_target(0, 8, 30);
+    walker* above_window = world.beacon_target(1, 24, 8);
     ASSERT_NE(nullptr, inside);
     ASSERT_NE(nullptr, above_window);
     world.d.level_visuals().topy = GRID_SIZE * 60;
