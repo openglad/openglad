@@ -758,15 +758,22 @@ TEST_F(MissionRoutes, a_hold_post_guard_and_a_sleeping_guard_take_no_way)
     held_wanderer->set_guard_hold_post(true);
     walker* seated = bot(below, 1, 220, 64);
     seated->set_user(1);
+    // A tower wanders and hunts by its act as the hunter does; only its
+    // family, which never moves, keeps it from a stair it could never reach
+    // (the search order of #571).
+    walker* tower = spawn(below, 1, 300, 64, ACT_RANDOM, Order::Living, FAMILY_TOWER1);
+    ASSERT_TRUE(tower->stationary()) << "the staging: the tower's family never moves";
     walker* hunter = bot(below, 1, 260, 64);
 
-    for (walker* w : {held, sleeper, sitter, held_wanderer, seated, hunter})
+    for (walker* w : {held, sleeper, sitter, held_wanderer, seated, tower, hunter})
         choose(below, *w);
     EXPECT_EQ(nullptr, held->way()) << "a guard held at its post stays";
     EXPECT_EQ(nullptr, sleeper->way()) << "a guard asleep until it sees a foe stays";
     EXPECT_EQ(nullptr, sitter->way());
     EXPECT_EQ(nullptr, held_wanderer->way()) << "held at its post";
     EXPECT_EQ(nullptr, seated->way()) << "a seat's walker is the player's to move";
+    // Break: may_take_way without its stationary test gives the tower a way.
+    EXPECT_EQ(nullptr, tower->way()) << "a family that never moves stays";
     EXPECT_NE(nullptr, hunter->way()) << "a bot that hunts goes";
 }
 
